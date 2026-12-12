@@ -9,10 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout Strattester exact source
+      - name: Checkout Strattester-era exact source from Grid (identical commit/tree, shared history)
         uses: actions/checkout@v4
         with:
-          repository: YehorBabenko88/strattester
+          repository: YehorBabenko88/bybit-cluster-grid
           ref: 943095d00d5d56276f3832c42b36b290bea77a84
           path: upstream/strattester
           persist-credentials: false

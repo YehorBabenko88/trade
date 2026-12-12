@@ -26,7 +26,7 @@ jobs:
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: 'false'
         with:
-          repository: YehorBabenko88/strattester
+          repository: YehorBabenko88/bybit-cluster-grid
           ref: a44ce268c39170dfd377b25c75aa3648fcf3476e
           path: .source/market_data
           persist-credentials: false

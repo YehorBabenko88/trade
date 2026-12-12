@@ -38,7 +38,7 @@ jobs:
           GIT_CONFIG_KEY_1: core.eol
           GIT_CONFIG_VALUE_1: lf
         with:
-          repository: YehorBabenko88/strattester
+          repository: YehorBabenko88/bybit-cluster-grid
           ref: e1ea525273aa2181e7357ca84a774ac2fb30ced0
           path: .source/market_data
           persist-credentials: false
