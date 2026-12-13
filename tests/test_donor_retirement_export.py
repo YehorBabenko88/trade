@@ -317,3 +317,14 @@ class CliMapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewManifestTypeTests(unittest.TestCase):
+    setUp = MetaExportTests.setUp
+    export = MetaExportTests.export
+    def test_review_manifest_bool_and_integer_are_distinct(self):
+        self.export(populated())
+        root = self.tmp / 'bundle'
+        rewrite_manifest(root, lambda m: m.update(execution_authority=0))
+        with self.assertRaises(ExportError):
+            verify_export_bundle(root)

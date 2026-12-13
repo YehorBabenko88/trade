@@ -282,7 +282,7 @@ def verify_export_bundle(root):
             raise ExportError("ROW_DIGEST_MISMATCH:" + name)
         rebuilt.append(_entry(name, True, count, digest.hexdigest(),
                               file_digest.hexdigest(), size))
-    if manifest != _manifest(label, rebuilt):
+    if _canonical_bytes(manifest) != _canonical_bytes(_manifest(label, rebuilt)):
         raise ExportError("MANIFEST_MAPPING_MISMATCH")
     extra = sorted(_bundle_files(root) - expected_files)
     if extra:
