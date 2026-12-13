@@ -8,22 +8,48 @@ def allocate_stand_root(root):
     state=root/'direct-state';state.mkdir()  # Existing stand expects caller-owned empty directory.
     return state
 
-def source_git_argv(argv,git,roots):
-    if not(isinstance(argv,(list,tuple)) and len(argv)==6 and argv[0]=='git'
-            and list(argv[1:3])==['--no-replace-objects','-C'] and argv[4]=='show'
-            and Path(argv[3]).resolve() in {path.resolve() for path in roots}
-            and isinstance(argv[5],str) and re.fullmatch('[0-9a-f]{40}:[A-Za-z0-9_./-]{1,256}',argv[5])):
-        raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
-    return [str(git),*argv[1:]]
+SOURCES=('runtime-unified','terminan','math')
+PIN_BYTES=64*1024*1024
 
-def validate_source_git_audit(executable,argv,git,selected,platform):
-    # Windows CPython emits a canonical commandline STRING after list2cmdline;
-    # POSIX emits a vector. Never parse/reinterpret a caller-provided string.
+def file_sha256(path):
+    import hashlib
+    path=Path(path);result=hashlib.sha256();total=0
+    with path.open('rb') as source:
+        while chunk:=source.read(65536):
+            total+=len(chunk)
+            if total>PIN_BYTES:raise RuntimeError('TOOL_PIN_BOUND')
+            result.update(chunk)
+    return result.hexdigest()
+
+def verify_tool_pins(git,git_sha256,runtime_sha256,executable=None):
+    """Caller-supplied pins (ls5_smoke verified package tools); never self-derived."""
+    for value in (git_sha256,runtime_sha256):
+        if type(value) is not str or re.fullmatch('[0-9a-f]{64}',value) is None:raise RuntimeError('BOOTSTRAP_ARGUMENTS')
+    if file_sha256(git)!=git_sha256:raise RuntimeError('GIT_PIN_MISMATCH')
+    if file_sha256(sys.executable if executable is None else executable)!=runtime_sha256:raise RuntimeError('RUNTIME_PIN_MISMATCH')
+
+def prepare_private_runtime(root):
+    """Fresh private bytecode cache and temp dir INSIDE own state (audit scope)."""
+    root=Path(root);cache=root/'pycache';temp=root/'tmp'
+    for path in (cache,temp):
+        path.mkdir(mode=0o700)
+        if os.name!='nt':os.chmod(path,0o700)
+    import tempfile
+    sys.pycache_prefix=str(cache);tempfile.tempdir=str(temp)
+    return cache,temp
+
+def validate_child_audit(executable,argv,git,platform):
+    """Only the pinned Git, as SourceFence.git launches it: [git,'--no-replace-objects',...].
+
+    Windows CPython audits the list2cmdline STRING (executable may be None);
+    POSIX audits the vector with executable=argv[0]. Anything else is denied.
+    """
     import subprocess
-    if not(isinstance(selected,(list,tuple)) and len(selected)==6 and str(executable)==str(git) and selected[0]==str(git)):
-        raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
-    if platform=='nt':valid=type(argv) is str and argv==subprocess.list2cmdline(selected)
-    elif platform=='posix':valid=isinstance(argv,(list,tuple)) and list(argv)==list(selected)
+    prefix=[str(git),'--no-replace-objects']
+    if platform=='nt':
+        valid=(executable is None or str(executable)==str(git)) and type(argv) is str and argv.startswith(subprocess.list2cmdline(prefix)+' ')
+    elif platform=='posix':
+        valid=executable is not None and os.fsdecode(executable)==str(git) and isinstance(argv,(list,tuple)) and len(argv)>2 and [os.fsdecode(item) if isinstance(item,(str,bytes)) else item for item in argv[:2]]==prefix
     else:valid=False
     if not valid:raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
 
@@ -46,9 +72,10 @@ def validate_state_path(value,root):
 
 def main():
     if not(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):raise RuntimeError('SITE_FREE_BOOTSTRAP_REQUIRED')
-    if len(sys.argv)!=6:raise RuntimeError('BOOTSTRAP_ARGUMENTS')
-    nonce,package_raw,run_raw,git_raw,role=sys.argv[1:]
-    if re.fullmatch('[0-9a-f]{32}',nonce) is None or role!='SYNTHETIC_DIRECT_ONLY':raise RuntimeError('BOOTSTRAP_ARGUMENTS')
+    if len(sys.argv)!=8:raise RuntimeError('BOOTSTRAP_ARGUMENTS')
+    nonce,package_raw,run_raw,git_raw,git_sha256,runtime_sha256,role=sys.argv[1:]
+    if (re.fullmatch('[0-9a-f]{32}',nonce) is None or role!='SYNTHETIC_DIRECT_ONLY'
+            or any(re.fullmatch('[0-9a-f]{64}',pin) is None for pin in (git_sha256,runtime_sha256))):raise RuntimeError('BOOTSTRAP_ARGUMENTS')
     # Only stdlib startup and bounded own stdin precede the parent-owned GO.
     print(json.dumps(dict(pid=os.getpid(),nonce=nonce),separators=(',',':')),flush=True)
     received=queue.Queue(maxsize=1)
@@ -59,15 +86,19 @@ def main():
     try:frame=received.get(timeout=5)
     except queue.Empty:raise RuntimeError('BOOTSTRAP_GO_TIMEOUT') from None
     if frame!=('GO '+nonce+'\n').encode('ascii'):raise RuntimeError('BOOTSTRAP_GO_REFUSED')
-    package=Path(package_raw).resolve(strict=True);root=Path(run_raw).resolve(strict=True);git=Path(git_raw).resolve(strict=True)
+    package=Path(package_raw).resolve(strict=True);root=Path(run_raw).resolve(strict=True);git=Path(git_raw)
+    if not git.is_absolute() or git.resolve(strict=True)!=git:raise RuntimeError('ABSOLUTE_CANONICAL_GIT_REQUIRED')
     if package==root or root.is_relative_to(package):raise RuntimeError('STATE_INSIDE_PACKAGE')
-    unified=package/'sources/runtime-unified';stratt=package/'sources/strattester';meta=package/'sources/meta_analyse'
+    # The caller (ls5_smoke) verified these package tool pins; re-check actual bytes here.
+    verify_tool_pins(git,git_sha256,runtime_sha256)
+    unified,terminan,math=(package/'sources'/name for name in SOURCES)
+    prepare_private_runtime(root)
     sys.path.insert(0,str(unified))
     def own_write(value):
         validate_state_path(value,root)
-    pending_git=threading.local()
     def audit(event,args):
         if event.startswith('socket.'):raise RuntimeError('BACKEND_NETWORK_DENIED')
+        if event in ('os.system','os.exec','os.spawn','os.startfile','os.fork','os.forkpty'):raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
         if event=='open':
             path,mode,flags=args
             if (isinstance(mode,str) and any(x in mode for x in 'wax+')) or (isinstance(flags,int) and flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)):own_write(path)
@@ -75,30 +106,16 @@ def main():
         elif event in ('os.mkdir','os.remove','os.rmdir','os.chmod','os.utime'):own_write(args[0])
         elif event in ('os.rename','os.replace'):
             own_write(args[0]);own_write(args[1])
-        elif event=='subprocess.Popen':
-            executable,argv,_,_=args
-            try:validate_source_git_audit(executable,argv,git,getattr(pending_git,'argv',None),os.name)
+        elif event in ('subprocess.Popen','os.posix_spawn'):
+            try:validate_child_audit(args[0],args[1],git,os.name)
             except RuntimeError:
                 print('SOURCE_GIT_AUDIT_DENIED',file=sys.stderr,flush=True);raise
-    # The caller selected and verified this source Git executable before GO.
-    os.environ['PATH']=str(git.parent)+os.pathsep+os.environ.get('PATH','')
-    # Select the exact admitted executable for the existing adapter's unchanged
-    # ['git', ...] source reads. No target algorithm, request or source is patched.
-    import subprocess
-    native_popen=subprocess.Popen
-    def pinned_source_popen(argv,*args,**kwargs):
-        if args or 'executable' in kwargs or kwargs.get('shell',False):raise RuntimeError('SOURCE_GIT_OPTIONS')
-        selected=source_git_argv(argv,git,{stratt,meta})
-        if getattr(pending_git,'argv',None) is not None:raise RuntimeError('NESTED_SOURCE_GIT_DENIED')
-        pending_git.argv=tuple(selected)
-        try:return native_popen(selected,executable=str(git),**kwargs)
-        finally:pending_git.argv=None
-    subprocess.Popen=pinned_source_popen
     sys.addaudithook(audit)
-    from unified_system.gateway_target_adapter import DisposableTargetStand,prepare_target,template_request
+    from unified_system.gateway_target_adapter import DisposableTargetStand,prepare_target,template_request,EXPECTED_ARTIFACT_SHA
     request=json.dumps(template_request(),sort_keys=True,separators=(',',':'),allow_nan=False).encode('ascii')
     state=allocate_stand_root(root)
-    stand=DisposableTargetStand(str(state),stratt_source_root=str(stratt),meta_source_root=str(meta))
+    stand=DisposableTargetStand(str(state),terminan_source_root=str(terminan),math_source_root=str(math),
+        git_executable=str(git),git_sha256=git_sha256,runtime_sha256=runtime_sha256)
     try:
         value=stand.execute(prepare_target(request),context=stand.local_test_context())
         if value['status']!='DIRECT_TARGET_PASS' or stand.invocations!=1:
@@ -107,7 +124,7 @@ def main():
         envelope=json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode('ascii')
         artifact=json.dumps(value['result'],sort_keys=True,separators=(',',':'),allow_nan=False).encode('ascii')
         import hashlib
-        if len(artifact)!=2070 or hashlib.sha256(artifact).hexdigest()!='f4997d7d26211676cd8664e53d7999f8b71f203510f3b9a275b439c403e03940':raise RuntimeError('ACTUAL_ARTIFACT_DIGEST')
+        if hashlib.sha256(artifact).hexdigest()!=EXPECTED_ARTIFACT_SHA:raise RuntimeError('ACTUAL_ARTIFACT_DIGEST')
         for name,raw in [('fresh-request.json',request),('fresh-envelope.json',envelope),('fresh-artifact.json',artifact)]:
             if not 0<len(raw)<=16384:raise RuntimeError('OUTPUT_BOUND')
             with (root/name).open('xb') as stream:stream.write(raw)
@@ -117,6 +134,6 @@ def main():
 if __name__=='__main__':
     try:main()
     except BaseException as error:
-        known={'DISPOSABLE_STAND_UNAVAILABLE','LOCAL_TEST_SCOPE_DENIED','TARGET_CONTRACT_REJECTED','TARGET_SOURCE_UNAVAILABLE','TARGET_INPUT_UNAVAILABLE','TARGET_DATASET_UNAVAILABLE'}
+        known={'GIT_PIN_MISMATCH','RUNTIME_PIN_MISMATCH','BOOTSTRAP_ARGUMENTS','DISPOSABLE_STAND_UNAVAILABLE','LOCAL_TEST_SCOPE_DENIED','TARGET_CONTRACT_REJECTED','TARGET_SOURCE_UNAVAILABLE','TARGET_INPUT_UNAVAILABLE','TARGET_DATASET_UNAVAILABLE'}
         code=str(error) if str(error) in known else 'DETAILS_WITHHELD'
         print('SYNTHETIC_BOOTSTRAP_FAILED:'+type(error).__name__+':'+code,file=sys.stderr,flush=True);raise SystemExit(71)

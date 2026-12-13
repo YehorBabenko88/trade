@@ -215,3 +215,36 @@ covered by `ls5-job-close-red.log` and a nonnative regression.
 Public submit DENY; publication LOCAL_UNATTESTED; provider sends BLOCKED;
 physical cluster, native worker, production and main merge NOT_AUTHORIZED.
 MASTER MISSION remains IN_PROGRESS / NO-GO.
+
+## 2026-12-13 note: harness rewired to the current 4-module target
+
+The text above is retained as history. The donor repositories it names are
+retired; the active harness no longer references them.
+
+- Source roster is now `runtime-unified`, `math`, `terminan`, `harness`.
+  Pins: Terminan `75a906d36574bfdc19acd966e79a6c168dc71ad4` and Math
+  `a5868944bf1bae813403a32b22d329c1da6f8238` are imported from
+  `unified_system.gateway_target_adapter` (TERMINAN_HEAD / MATH_HEAD).
+  runtime-unified is pinned to `4ba74a4d07a3f526a94c86074389ba25e1e9a402`, the
+  first commit on this line carrying the terminan/math `DisposableTargetStand`.
+  The old primary guard pin was replaced by the sha256 of
+  `docs/intelligence/identity/run_qualification.py` at that commit
+  (`75d8951b6a3ee97d05d55af3e970021f63da7b33c27448a063264ce267d7c967`).
+- The artifact check uses the adapter's `EXPECTED_ARTIFACT_SHA`
+  (`c7cdb408...1174`) instead of the old 2070-byte digest; no separate size pin.
+- `bootstrap.py` takes two extra fixed arguments, the Git and Python sha256 pins
+  that `ls5_smoke.py` already verified on the package tools, re-checks the actual
+  bytes after GO (no self-derived pins), creates a fresh private `pycache` and
+  `tmp` inside its own state (sys.pycache_prefix / tempfile.tempdir), and passes
+  the absolute Git and pins to the stand. The `subprocess.Popen` rewrite was
+  removed; the audit hook now admits only children whose program is exactly the
+  pinned Git and whose argv starts with `[git, '--no-replace-objects']` (POSIX
+  vector, or the Windows list2cmdline string). Network stays denied.
+- Render stage: the pinned Terminan has neither `tests/fresh_render/*.cjs` nor
+  `terminan/target_adapter_result.js`; no renderer hash was invented and the
+  render stage is NOT_RUN (`render: NOT_RUN_NO_RENDERER_AT_PINNED_TERMINAN`).
+  Node/Chromium tool pins are kept unchanged but are currently unused.
+- Linux scratch run (python3.12 -I -S -B, /usr/bin/git, package of Unified
+  4ba74a4d + Terminan 75a906d + Math a5868944) printed DIRECT_TARGET_PASS with
+  artifact sha256 `c7cdb408...1174` (2081 bytes). This is NOT a Windows/LS5
+  qualification; the native LS5 smoke with these pins remains NOT_RUN / NO-GO.

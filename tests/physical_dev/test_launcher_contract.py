@@ -111,6 +111,43 @@ class LauncherContractTests(unittest.TestCase):
         with patch('subprocess.check_output',side_effect=AssertionError('no Git process before source label validation')):
             with self.assertRaises(SmokeBlocked):source_bindings(Path('C:/not-executed'),{'source_metadata':{'sources':[]}})
 
+    def test_ls5_pins_equal_current_adapter_heads_and_artifact(self):
+        from tools.physical_dev import ls5_smoke
+        from tools.physical_dev.ls5_smoke import source_bindings,SmokeBlocked
+        from unified_system import gateway_target_adapter as adapter
+        self.assertEqual(ls5_smoke.ARTIFACT,adapter.EXPECTED_ARTIFACT_SHA)
+        good={'runtime-unified':ls5_smoke.RUNTIME_UNIFIED_HEAD,'math':adapter.MATH_HEAD,'terminan':adapter.TERMINAN_HEAD}
+        self.assertEqual((good['math'],good['terminan']),('a5868944bf1bae813403a32b22d329c1da6f8238','75a906d36574bfdc19acd966e79a6c168dc71ad4'))
+        def manifest(pins):return {'source_metadata':{'sources':[{'name':name,'commit':commit} for name,commit in pins.items()]}}
+        with patch('subprocess.check_output',side_effect=AssertionError('no Git process before source label validation')):
+            # Exact current pins pass the label gate and only then reach the (absent) tool bytes.
+            with self.assertRaises(FileNotFoundError):source_bindings(Path('/nonexistent-ls5-package'),manifest(good))
+            for name,stale in [('terminan','2ab52f86aca6a38bd63c1fea71e12a80a2c2ddd9'),('runtime-unified','ba2b1cec0c2b114586afb73696e282117eede987'),('math','0'*40)]:
+                with self.subTest(name=name),self.assertRaises(SmokeBlocked) as raised:source_bindings(Path('/nonexistent-ls5-package'),manifest({**good,name:stale}))
+                self.assertEqual(str(raised.exception),'FIXED_SOURCE_REFERENCE')
+
+    def test_pinned_runtime_unified_commit_carries_this_adapter_and_primary_guard(self):
+        from tools.physical_dev import ls5_smoke
+        from unified_system import gateway_target_adapter as adapter
+        import hashlib,subprocess
+        root=Path(__file__).resolve().parents[2]
+        def blob(relative):
+            try:return subprocess.run(['git','--no-replace-objects','-C',str(root),'show',ls5_smoke.RUNTIME_UNIFIED_HEAD+':'+relative],capture_output=True,check=True,timeout=30).stdout
+            except (OSError,subprocess.CalledProcessError):self.skipTest('pinned runtime-unified commit not present in this checkout')
+        source=blob('unified_system/gateway_target_adapter.py')
+        for constant in ('TERMINAN_HEAD','MATH_HEAD','EXPECTED_ARTIFACT_SHA','EXPECTED_DESCRIPTOR_SHA','DATASET_SHA','RESEARCH_SHA'):
+            with self.subTest(constant=constant):self.assertIn((constant+"='"+getattr(adapter,constant)+"'").encode(),source)
+        self.assertIn(b'def __init__(self,root,*,terminan_source_root,math_source_root,git_executable,git_sha256,runtime_sha256):',source)
+        self.assertEqual(hashlib.sha256(blob('docs/intelligence/identity/run_qualification.py')).hexdigest(),ls5_smoke.PRIMARY_GUARD_SHA256)
+
+    def test_backend_argv_carries_caller_verified_tool_pins(self):
+        from tools.physical_dev.ls5_smoke import backend_argv,GIT_EXE_SHA256,PYTHON_EXE_SHA256
+        argv=backend_argv(Path('C:/p/python.exe'),Path('C:/p/bootstrap.py'),Path('C:/p'),Path('C:/s'),Path('C:/p/git.exe'))
+        self.assertEqual(argv[1:4],['-I','-S','-B'])
+        # bootstrap.py requires exactly 8 sys.argv entries: script + 7 fixed fields.
+        self.assertEqual(len(argv[4:]),8)
+        self.assertEqual(argv[5:],['ROOT_NONCE',str(Path('C:/p')),str(Path('C:/s')),str(Path('C:/p/git.exe')),GIT_EXE_SHA256,PYTHON_EXE_SHA256,'SYNTHETIC_DIRECT_ONLY'])
+
     def test_capture_frame_and_combined_log_ceiling_without_any_child(self):
         from tools.physical_dev.ls5_smoke import Capture
         class Stream:

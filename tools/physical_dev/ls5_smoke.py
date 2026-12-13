@@ -9,8 +9,19 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.physical_dev.package import verify_package
 from tools.physical_dev.supervisor import WindowsSmokeJob,WindowsAPI,OwnWatchdog,SmokeBlocked,child_environment,validate_bootstrap,stop_reason,cleanup_summary
+from unified_system.gateway_target_adapter import EXPECTED_ARTIFACT_SHA,TERMINAN_HEAD,MATH_HEAD
 
-ARTIFACT='f4997d7d26211676cd8664e53d7999f8b71f203510f3b9a275b439c403e03940'
+# Current 4-module direct target (Terminan UI analytics over canonical Math).
+# The artifact digest is the adapter's own golden; no second copy is kept here.
+ARTIFACT=EXPECTED_ARTIFACT_SHA
+# Unified commit 4ba74a4d (claude/uni-donor-final-20261213) carries the
+# terminan/math DisposableTargetStand and its EXPECTED_ARTIFACT_SHA.
+RUNTIME_UNIFIED_HEAD='4ba74a4d07a3f526a94c86074389ba25e1e9a402'
+# sha256 of docs/intelligence/identity/run_qualification.py at RUNTIME_UNIFIED_HEAD.
+PRIMARY_GUARD_SHA256='75d8951b6a3ee97d05d55af3e970021f63da7b33c27448a063264ce267d7c967'
+SOURCE_ROSTER=('runtime-unified','math','terminan','harness')
+PYTHON_EXE_SHA256='4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a'
+GIT_EXE_SHA256='78211c7ed73988da93a6d8a33d47ec6187f464d7ea2a9a00c182bbd7a1ecf30f'
 
 def need(value,code):
     if not value:raise SmokeBlocked(code)
@@ -195,44 +206,42 @@ class Capture:
         for label,raw in self.logs.items():(root/(name+'.'+label+'.log')).write_bytes(raw)
 
 def source_bindings(package,manifest):
-    expected={'runtime-unified':'ba2b1cec0c2b114586afb73696e282117eede987',
-        'strattester':'aed8a7c8a952f96803c207d5e90b133969a47f04','meta_analyse':'f3c01a23fa5baaeeeb28eb8e9397e72b5ef4d5a1','terminan':'2ab52f86aca6a38bd63c1fea71e12a80a2c2ddd9'}
+    expected={'runtime-unified':RUNTIME_UNIFIED_HEAD,'math':MATH_HEAD,'terminan':TERMINAN_HEAD}
     refs={entry['name']:entry for entry in manifest['source_metadata']['sources']}
     for name,commit in expected.items():need(refs.get(name,{}).get('commit')==commit,'FIXED_SOURCE_REFERENCE')
     # Exact executable/source admission, not a claimed loaded-DLL attestation.
-    for relative,sha in [('tooling/python/python.exe','4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a'),
-        ('tooling/git/cmd/git.exe','78211c7ed73988da93a6d8a33d47ec6187f464d7ea2a9a00c182bbd7a1ecf30f'),
+    # The old fresh_render/*.cjs and target_adapter_result.js renderer files do
+    # not exist at TERMINAN_HEAD; no renderer pin is invented (render NOT_RUN).
+    for relative,sha in [('tooling/python/python.exe',PYTHON_EXE_SHA256),
+        ('tooling/git/cmd/git.exe',GIT_EXE_SHA256),
         ('tooling/node/node.exe','d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5'),
-        ('tooling/chromium/chrome-win/headless_shell.exe','ed19d88b4486c39c0265b0c07cbf1d6835d06069e600bede1adb09db0df46c8e'),
-        ('sources/terminan/tests/fresh_render/bootstrap.cjs','9f6dc64e4087089ec6b989924a1a449ebc2cce985b10532f0eb556130c0ef9df'),
-        ('sources/terminan/tests/fresh_render/harness.cjs','6cb6559803ab103657c3bb6dfac3a3e63f862825d43bac6f0db5d8d5bc17cfba'),
-        ('sources/terminan/tests/fresh_render/diagnostics.cjs','1de4447a0955e6df3e3fdc8837092c037acde711aa673d65f8e6da6c693875c8'),
-        ('sources/terminan/tests/fresh_render/owned_lifecycle.cjs','11f82177c95b61e4a6f591e584a0b7b467e64ebafbbeaf28eec26647b40057e1'),
-        ('sources/terminan/tests/fresh_render/sync_spawn_guard.cjs','f14689e5a92c1704f974fdf8cf9cc9aaf79881ca7a6b16f1bcc7487037580810'),
-        ('sources/terminan/terminan/target_adapter_result.js','574dbf0882577708ab1e4c0ed73d6401eb6fabce3b3dc1b1375fc5952689241f')]:
-        need(digest(package/relative)==sha,'FIXED_TOOL_OR_RENDERER_PIN')
+        ('tooling/chromium/chrome-win/headless_shell.exe','ed19d88b4486c39c0265b0c07cbf1d6835d06069e600bede1adb09db0df46c8e')]:
+        need(digest(package/relative)==sha,'FIXED_TOOL_PIN')
     for relative in ('tools/physical_dev/bootstrap.py','tools/physical_dev/ls5_smoke.py','tools/physical_dev/supervisor.py','tools/physical_dev/package.py'):
         need(digest(package/'sources/harness'/relative)==digest(Path(__file__).resolve().parents[2]/relative),'REVIEWED_HARNESS_SOURCE_MISMATCH')
     # Metadata is not Git provenance. Execute only the independently pinned
     # old primary-source guard, with fixed trusted system Git/no overrides.
     trusted=Path('C:/Program Files/Git/cmd/git.exe').resolve(strict=True)
-    need(digest(trusted)=='78211c7ed73988da93a6d8a33d47ec6187f464d7ea2a9a00c182bbd7a1ecf30f','TRUSTED_GIT_BOOTSTRAP')
+    need(digest(trusted)==GIT_EXE_SHA256,'TRUSTED_GIT_BOOTSTRAP')
     helper=package/'sources/runtime-unified/docs/intelligence/identity/run_qualification.py'
-    raw=helper.read_bytes();need(hashlib.sha256(raw).hexdigest()=='e3733379da5e0cde84573f3279d265c91e16eceb8c94aeeda8983b51031216fe','PRIMARY_GUARD_PIN')
+    raw=helper.read_bytes();need(hashlib.sha256(raw).hexdigest()==PRIMARY_GUARD_SHA256,'PRIMARY_GUARD_PIN')
     namespace={'__name__':'physical_pilot_primary_guard','__file__':str(helper)};exec(compile(raw,str(helper),'exec'),namespace)
     clean={'SystemRoot':os.environ.get('SystemRoot','C:\\Windows'),'PATH':str(trusted.parent)+';C:\\Windows\\System32','GIT_OPTIONAL_LOCKS':'0',
            'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'NUL','GIT_NO_LAZY_FETCH':'1','GIT_ALLOW_PROTOCOL':'','GIT_TERMINAL_PROMPT':'0'}
-    primary=PrimaryGit(trusted,clean,{str(package/'sources'/name) for name in ('runtime-unified','strattester','meta_analyse','terminan','harness')})
+    primary=PrimaryGit(trusted,clean,{str(package/'sources'/name) for name in SOURCE_ROSTER})
     def git(root,*args):return subprocess.check_output([str(trusted),'--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',str(root),*args],env=clean,timeout=primary.remaining())
     namespace['git']=git
     namespace['subprocess']=primary
     with primary:
-        for name in ('runtime-unified','strattester','meta_analyse','terminan','harness'):
+        for name in SOURCE_ROSTER:
             source=package/'sources'/name;offline_repository(source);head=git(source,'rev-parse','HEAD').decode().strip()
             need(head==refs.get(name,{}).get('commit'),'ACTUAL_PRIMARY_SOURCE_HEAD')
             need(git(source,'rev-parse','HEAD^{tree}').decode().strip()==refs[name]['tree'],'ACTUAL_PRIMARY_SOURCE_TREE')
             namespace['inventory'](source)
     return refs
+
+def backend_argv(python,backend,package,root,git):
+    return [str(python),'-I','-S','-B',str(backend),'ROOT_NONCE',str(package),str(root),str(git),GIT_EXE_SHA256,PYTHON_EXE_SHA256,'SYNTHETIC_DIRECT_ONLY']
 
 def launch(job,argv,image,env,root,name,started,all_processes,all_captures,stages):
     nonce=secrets.token_hex(16);argv=[nonce if value=='ROOT_NONCE' else value for value in argv]
@@ -274,24 +283,20 @@ def execute(package,manifest_raw,pin,root):
     result={'schema':'unified.ls5.disposable-smoke.v1','package_sha256':pin,'source_refs':refs,
         'public_submit':'DENY','publication':'LOCAL_UNATTESTED','resource_qualification':'NOT_GRANTED',
         'parent_chain':'UNKNOWN_MAY_BE_STRICTER','native_job_admission':False,'physical_cluster_admission':False,
-        'target':'NO_COMPLETION_EVIDENCE','render':'NO_COMPLETION_EVIDENCE','cleanup':'PENDING','result':'NOT_PASSED','stages':{}}
+        'target':'NO_COMPLETION_EVIDENCE','render':'NOT_RUN_NO_RENDERER_AT_PINNED_TERMINAN','cleanup':'PENDING','result':'NOT_PASSED','stages':{}}
     started=time.perf_counter_ns()
     try:
         # This is the FIRST mutating Job call; sources/isolation must be reviewed.
         job=WindowsSmokeJob();result['parent_token']=job.parent_token;result['configured_limits']=job.readback
         watchdog=OwnWatchdog(job,started);watchdog.start()
-        python=package/'tooling/python/python.exe';git=package/'tooling/git/cmd/git.exe';node=package/'tooling/node/node.exe'
+        python=package/'tooling/python/python.exe';git=package/'tooling/git/cmd/git.exe'
         backend=package/'sources/harness/tools/physical_dev/bootstrap.py'
-        result['backend_identity']=launch(job,[str(python),'-I','-S','-B',str(backend),'ROOT_NONCE',str(package),str(root),str(git),'SYNTHETIC_DIRECT_ONLY'],python,env,root,'backend',started,processes,captures,result['stages'])
-        request=root/'fresh-request.json';envelope=root/'fresh-envelope.json';artifact=root/'fresh-artifact.json'
-        need(artifact.stat().st_size==2070 and digest(artifact)==ARTIFACT,'ACTUAL_TARGET_ARTIFACT')
+        # source_bindings verified these exact package tool bytes; bootstrap re-checks them.
+        result['backend_identity']=launch(job,backend_argv(python,backend,package,root,git),python,env,root,'backend',started,processes,captures,result['stages'])
+        artifact=root/'fresh-artifact.json'
+        need(digest(artifact)==ARTIFACT,'ACTUAL_TARGET_ARTIFACT')
         result['target']='ACTUAL_DIRECT_TARGET_BYTES_MATCH';result['artifact_sha256']=ARTIFACT
-        bootstrap=package/'sources/terminan/tests/fresh_render/bootstrap.cjs';module=package/'tooling/node_modules/@playwright/test';browser=package/'tooling/chromium/chrome-win/headless_shell.exe'
-        result['render_identity']=launch(job,[str(node),'--no-addons',str(bootstrap),'ROOT_NONCE',str(root),str(request),str(envelope),str(artifact),digest(request),digest(envelope),digest(artifact),str(module),str(browser)],node,env,root,'render',started,processes,captures,result['stages'])
-        receipts=list(root.glob('fresh-render-*/render-receipt.json'));need(len(receipts)==1,'FRESH_RENDER_RECEIPT_REQUIRED')
-        view=json.loads(receipts[0].read_bytes());need(view.get('result')=='LOCAL_RENDER_PASS_NOT_AUTH_OR_PHYSICAL_ACCEPTANCE' and view.get('cleanup',{}).get('confirmed') is True,'FRESH_RENDER_OR_SDK_CLEANUP_NOT_PASSED')
-        need(view.get('input_sha256')==dict(request=digest(request),envelope=digest(envelope),artifact=digest(artifact)),'FRESH_RENDER_INPUT_BINDING')
-        result['render']='FRESH_LOCAL_UNATTESTED_BYTES_AND_DOM_MATCH';result['render_receipt_sha256']=digest(receipts[0])
+        # Render stage retired: the pinned Terminan has no fresh_render harness.
     except BaseException as error:
         failure=error;result['failure_type']=type(error).__name__;result['failure_code']=str(error) if isinstance(error,SmokeBlocked) else 'DETAILS_WITHHELD'
     finally:
@@ -344,7 +349,7 @@ def execute(package,manifest_raw,pin,root):
             result['package_before_after_equal']=True
         except BaseException as error:
             result['package_before_after_equal']=False;failure=failure or error
-        result['result']='SCOPED_FUNCTIONAL_SMOKE_PASS_NOT_NATIVE_RESOURCE_OR_CLUSTER_ACCEPTANCE' if failure is None else 'FAIL_OR_UNCONFIRMED'
+        result['result']='SCOPED_BACKEND_SMOKE_PASS_RENDER_NOT_RUN_NOT_NATIVE_RESOURCE_OR_CLUSTER_ACCEPTANCE' if failure is None else 'FAIL_OR_UNCONFIRMED'
         (root/'smoke-receipt.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     if failure is not None:raise SmokeBlocked('DISPOSABLE_SMOKE_FAILED') from failure
     return result
