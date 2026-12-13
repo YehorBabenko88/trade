@@ -168,5 +168,14 @@ class NoPrivateKeyMaterialTests(unittest.TestCase):
         self.assertEqual(_main(['--dist', str(dirty)]), 2)
 
 
+class PrivateKeyGuardWiringTests(unittest.TestCase):
+    def test_offline_ci_runs_tracked_tree_guard_before_suite(self):
+        text = (ROOT / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8')
+        step = 'python scripts/check_no_private_key_material.py --git-tree .'
+        self.assertIn(step, text)
+        self.assertLess(text.index(step), text.index('python scripts/ci_unittest.py'))
+        self.assertNotIn('secrets.', text)
+
+
 if __name__ == '__main__':
     unittest.main()

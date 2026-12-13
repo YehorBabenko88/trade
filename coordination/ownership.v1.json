@@ -1,6 +1,6 @@
 {
   "schema": "unified.ownership.v1",
-  "revision": 3,
+  "revision": 4,
   "root_owner": "ROOT",
   "max_internal_subagents": 3,
   "execution": "EIGHT_EXISTING_USER_OWNED_THREADS_NO_DUPLICATE_INTERNAL_AGENTS",
@@ -251,32 +251,7 @@
         "Send exact HEAD/tree, test inventory, CI run/attempt/jobs and SHA256 evidence"
       ],
       "user_owned_thread_id": "01a1b15f-356d-7363-b6b8-6acfdb3de44f",
-      "comparative_pr_read_only": 111,
-      "additional_allocations": [
-        {
-          "repository": "strattester",
-          "branch": "agent7/research-paper-recovery-20261106",
-          "worktree": "C:/Users/LS-5/Documents/Codex/2026-11-06/codex-agent-7-distributed-research-math/work/audit-strat-pr70",
-          "base_head": "25eb939f8a816a80ac7c042ce75ec4d9173cd4ce",
-          "allowed_files": [
-            "tests/research/test_agent7_paper_integrity.py",
-            "tests/research/test_agent7_research_replay.py",
-            "docs/research/agent7-regression-evidence.json"
-          ],
-          "allowed_new_path_prefixes": []
-        },
-        {
-          "repository": "meta_analyse",
-          "branch": "agent7/meta-research-contract-20261106",
-          "worktree": "C:/Users/LS-5/Documents/Codex/2026-11-06/codex-agent-7-distributed-research-math/work/audit-meta-pr76",
-          "base_head": "2c4db055e56e36384a2661d443f9abc7b2331e90",
-          "allowed_files": [
-            "tests/test_agent7_ohlcv_research_contract.py",
-            "docs/AGENT7_RESEARCH_CONTRACT_EVIDENCE.json"
-          ],
-          "allowed_new_path_prefixes": []
-        }
-      ]
+      "comparative_pr_read_only": 111
     },
     {
       "agent_id": "A8",
@@ -345,5 +320,29 @@
       "A8"
     ],
     "scope": "OWN_ALLOCATION_ONLY_NOT_TRANSFERRED_TO_REVISION_3"
+  },
+  "retired_donor_allocations": {
+    "decision": "D9 2026-12-13 donor retirement (owner-delegated): coordination baseline lists the four receiving modules only",
+    "previous_revision": 3,
+    "previous_ownership_sha256": "22150f804b1b3a0d6e2047887585b1b550d189bb410fbc894ef566c553594ebe",
+    "removed": [
+      {
+        "agent_id": "A7",
+        "repository": "strattester",
+        "branch": "agent7/research-paper-recovery-20261106"
+      },
+      {
+        "agent_id": "A7",
+        "repository": "meta_analyse",
+        "branch": "agent7/meta-research-contract-20261106"
+      }
+    ],
+    "receivers": [
+      "unified-system",
+      "bybit-cluster-grid",
+      "math",
+      "Terminan"
+    ],
+    "history": "Revision 3 bytes remain recoverable from Git history and acceptance/20261106 (unchanged)"
   }
 }

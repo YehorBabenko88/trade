@@ -27,19 +27,6 @@
         "branch": "mission3/cluster-predeploy-20261031"
       }
     },
-    "strattester": {
-      "implementation": "PARTIAL_REQUIRES_SOURCE_AUDIT",
-      "testing": "EXACT_HEAD_COMPONENT_CI_METADATA_ONLY",
-      "acceptance": "BLOCKED",
-      "pin": {
-        "repository": "YehorBabenko88/strattester",
-        "head": "25eb939f8a816a80ac7c042ce75ec4d9173cd4ce",
-        "tree": "29c8bf9b4a607291d845e3026904074a33480373",
-        "pr": 70,
-        "pr_url": "https://github.com/YehorBabenko88/strattester/pull/70",
-        "branch": "mission3/ci-diagnostics-20261031"
-      }
-    },
     "math": {
       "implementation": "PARTIAL_REQUIRES_SOURCE_AUDIT",
       "testing": "EXACT_HEAD_COMPONENT_CI_METADATA_ONLY",
@@ -51,19 +38,6 @@
         "pr": 110,
         "pr_url": "https://github.com/YehorBabenko88/math/pull/110",
         "branch": "mission3/pinned-browser-host-20261031"
-      }
-    },
-    "meta_analyse": {
-      "implementation": "PARTIAL_REQUIRES_SOURCE_AUDIT",
-      "testing": "EXACT_HEAD_COMPONENT_CI_METADATA_ONLY",
-      "acceptance": "BLOCKED",
-      "pin": {
-        "repository": "YehorBabenko88/meta_analyse",
-        "head": "2c4db055e56e36384a2661d443f9abc7b2331e90",
-        "tree": "20b1e615f6035b7b4fc83e6115eba2984900f47e",
-        "pr": 76,
-        "pr_url": "https://github.com/YehorBabenko88/meta_analyse/pull/76",
-        "branch": "mission3/meta-ci-evidence-20261031"
       }
     },
     "Terminan": {
@@ -157,5 +131,21 @@
   "physical_acceptance": "BLOCKED_NO_GO",
   "physical_fault_injection": "NOT_AUTHORIZED",
   "isolated_acceptance": "AUTHORIZED_ONLY_DISPOSABLE_DECLARED_RESOURCES",
-  "ownership_validator_F08": "FIX_VERIFIED_INDEPENDENTLY_OFFLINE_AT_c0965c5612227662d3673820865aeee703cb5452"
+  "ownership_validator_F08": "FIX_VERIFIED_INDEPENDENTLY_OFFLINE_AT_c0965c5612227662d3673820865aeee703cb5452",
+  "retired_modules": {
+    "decision": "D9 2026-12-13 donor retirement (owner-delegated): four receiving modules only; retired ids are bare donor ids, not admissible sources",
+    "previous_matrix_sha256": "5db643fc6ed4df32446a3b26224b8e0d57615b85cfd2077e3561602bf49c907f",
+    "modules": {
+      "strattester": {
+        "head": "25eb939f8a816a80ac7c042ce75ec4d9173cd4ce",
+        "tree": "29c8bf9b4a607291d845e3026904074a33480373",
+        "acceptance": "BLOCKED"
+      },
+      "meta_analyse": {
+        "head": "2c4db055e56e36384a2661d443f9abc7b2331e90",
+        "tree": "20b1e615f6035b7b4fc83e6115eba2984900f47e",
+        "acceptance": "BLOCKED"
+      }
+    }
+  }
 }

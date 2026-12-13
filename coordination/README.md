@@ -17,7 +17,7 @@ All open PRs, their HEAD/tree and observed primary CI checks are in repository-a
 
 The manifest selects current primary Draft heads for audit. Parallel feature PRs are listed in the repository inventory; their presence does not mean they have been combined into those heads. No compatibility or runtime PASS is inferred.
 
-Files: api-contracts.v1.json (existing/proposed interfaces), ownership.v1.json (exclusive scopes and dependency graph), integration-manifest.v1.json (six exact pins), integration-matrix.v1.json (acceptance gates), repository-audit.json (observed GitHub metadata).
+Files: api-contracts.v1.json (existing/proposed interfaces), ownership.v1.json (exclusive scopes and dependency graph), integration-manifest.v1.json (revision 4: four receiving-module pins; revision 3 six-pin baseline in Git history), integration-matrix.v1.json (acceptance gates), repository-audit.json (observed GitHub metadata).
 
 Operator authentication uses local Windows accounts only. Equal usernames on different machines are distinct identities; roles require protected enrollment of verified issuer/user SIDs. The current prototype is not a runtime authentication provider.
 
