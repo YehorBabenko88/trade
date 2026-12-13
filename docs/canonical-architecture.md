@@ -4,10 +4,12 @@ Status: NO_GO. This source candidate changes the active owner roster; it is not 
 
 | Previous owner | Canonical owner | Repository |
 |---|---|---|
-| Grid acquisition/storage, Strattester datasets | `market_data` (`market-data`) | `YehorBabenko88/strattester` |
-| Numerical implementations across modules | Math | `YehorBabenko88/math` |
-| Meta Analyse analytics, Strattester research, paper/replay | `terminan` | `YehorBabenko88/Terminan` |
-| Unified orchestration | `unified_system` | `YehorBabenko88/unified-system` |
+| Grid acquisition/storage, Strattester datasets, cross-PC task distribution and failover | `market_data` (`market-data`) | `YehorBabenko88/bybit-cluster-grid` |
+| Numerical implementations across modules, Strattester research and backtests | Math | `YehorBabenko88/math` |
+| Meta Analyse UI/companion, paper ledger, MetaScalp levels | `terminan` | `YehorBabenko88/Terminan` |
+| Unified infrastructure (connectivity, databases, installation, testing) | `unified_system` | `YehorBabenko88/unified-system` |
+
+> 2026-12-13 correction: the repository of `market_data` is `bybit-cluster-grid` (as in `integration/four_owner/cohort.json`); an earlier revision of this table named the retired `strattester` repository. The owner's charter is [ARCHITECTURE-4-MODULES.md](ARCHITECTURE-4-MODULES.md).
 
 Active contract changes: release `unified.release.v4`, lock version 2, Windows package lock v3, lifecycle `unified.lifecycle.v2` / API 2.0. Retired module identifiers are rejected rather than aliased. Research producer is `terminan`; dataset/snapshot producer is `market_data`. API callers and synthetic test fixtures use these canonical owners. Source repository names remain explicit remote identities, not Python import aliases.
 

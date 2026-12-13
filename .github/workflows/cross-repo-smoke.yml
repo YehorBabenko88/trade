@@ -9,13 +9,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout Strattester-era exact source from Grid (identical commit/tree, shared history)
-        uses: actions/checkout@v4
-        with:
-          repository: YehorBabenko88/bybit-cluster-grid
-          ref: 943095d00d5d56276f3832c42b36b290bea77a84
-          path: upstream/strattester
-          persist-credentials: false
       - name: Checkout Grid exact source
         uses: actions/checkout@v4
         with:
@@ -29,7 +22,6 @@ jobs:
       - name: Verify pinned source revisions
         shell: bash
         run: |
-          test "$(git -C upstream/strattester rev-parse HEAD)" = "943095d00d5d56276f3832c42b36b290bea77a84"
           test "$(git -C upstream/grid rev-parse HEAD)" = "bf9f108b6777085d6725675eac778d61ec55f42b"
       - name: Run actual source contract smoke
         run: python -m scripts.verify_cross_repo upstream

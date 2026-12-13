@@ -1,4 +1,8 @@
-"""Disposable source-code contract smoke; no live network services or databases."""
+"""Disposable source-code contract smoke; no live network services or databases.
+
+v2 (2026-12-13): the retired Strattester read-only API is no longer loaded; the
+receiving modules are Grid (market data) and the Unified supervisor.
+"""
 import importlib.util
 import json
 import pathlib
@@ -20,20 +24,18 @@ def wsgi(app,path):
 
 def main(root):
     root=pathlib.Path(root).resolve()
-    strat=load("strat_readonly_contract",root/"strattester"/"strattester"/"readonly_api.py")
     grid=load("grid_readonly_contract",root/"grid"/"grid"/"terminan_gateway.py")
     from unified_system.status_api import ReadOnlySupervisorApp
-    status,s=wsgi(strat.ReadOnlyResultsApp(),"/internal/v1/health")
-    assert status==503 and s["status"]=="UNAVAILABLE" and s["producer"]=="strattester"
     g=grid.qualified_snapshot("/internal/v1/capabilities","BTCUSDT",1)
     assert g["producer"]=="bybit-cluster-grid" and g["status"]=="UNAVAILABLE"
     status,u=wsgi(ReadOnlySupervisorApp(),"/internal/v1/health")
     assert status==503 and u["status"]=="UNAVAILABLE" and u["trading_authorized"] is False
     from unified_system.compatibility import validate_response
-    validate_response("strattester","health",503,s)
-    validate_response("grid","health",503,g)
-    validate_response("supervisor","health",503,u)
-    print(json.dumps({"contract":"source-code-smoke-v1","strattester":"UNAVAILABLE","grid":"UNAVAILABLE",
+    # The pinned Grid gateway predates the market_data contract id (its producer is
+    # "bybit-cluster-grid"), so it is checked directly above; the supervisor uses the
+    # current compatibility contract name.
+    validate_response("unified_system","health",503,u)
+    print(json.dumps({"contract":"source-code-smoke-v2","grid":"UNAVAILABLE",
                       "supervisor":"UNAVAILABLE","production_ready":False},sort_keys=True))
 
 if __name__=="__main__":

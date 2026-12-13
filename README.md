@@ -4,12 +4,14 @@ The canonical application has four owners:
 
 | Module | Responsibility | Repository |
 |---|---|---|
-| market_data | Acquisition, history, provenance and persistence | strattester |
-| math | Numerical kernels, rounding and statistics | math |
-| terminan | Analytics, UI, simulation and strategy replay | Terminan |
-| unified_system | Infrastructure, services, installation and integration | unified-system |
+| unified_system | Infrastructure: PC-to-PC connectivity, database provisioning and health, auxiliary services, installation, system testing | unified-system |
+| market_data | Exchange data (history and live), storage, data API; distribution of compute tasks between PCs by capacity; orchestrator and fault tolerance (1–2 PCs down) | bybit-cluster-grid |
+| math | All computations: patterns/regularities, levels, strategy testing (backtests), ML/research, statistics | math |
+| terminan | User terminal: visualisation of the system and markets, charts, control of the system, system information | Terminan |
 
-Release status: **NO_GO**. Source migration is in progress. Exact-head hosted CI, clean Windows installation, update/recovery, original-data backup/restore and independent operational acceptance remain release gates. Grid and Meta Analyse are preserved migration sources until all unique capabilities and necessary data have moved.
+Owner charter and gap matrix: [docs/ARCHITECTURE-4-MODULES.md](docs/ARCHITECTURE-4-MODULES.md). The donor repositories strattester and meta_analyse are retired; their functionality lives in these four modules.
+
+Release status: **NO_GO**. Source migration is in progress. Exact-head hosted CI, clean Windows installation, update/recovery, original-data backup/restore and independent operational acceptance remain release gates. The retired donors (strattester, meta_analyse) are preserved in r41-custody-archive; installed Meta data moves through `python -m unified_system.donor_retirement` (see docs/donor-retirement/meta-export-v1.md).
 
 The infrastructure command validates a pinned runtime configuration in prepare mode:
 
