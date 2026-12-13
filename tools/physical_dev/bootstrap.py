@@ -38,20 +38,44 @@ def prepare_private_runtime(root):
     sys.pycache_prefix=str(cache);tempfile.tempdir=str(temp)
     return cache,temp
 
-def validate_child_audit(executable,argv,git,platform):
-    """Only the pinned Git, as SourceFence.git launches it: [git,'--no-replace-objects',...].
+def validate_source_command(selected, git, roots=None):
+    """The finite read-only command vocabulary actually used by SourceFence."""
+    prefix=[str(git),'--no-replace-objects','-c','core.fsmonitor=false','-c','core.hooksPath='+os.devnull,'-C']
+    if (type(selected) not in (list,tuple) or len(selected)<9
+            or any(type(x) is not str for x in selected) or list(selected[:7])!=prefix):
+        raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+    root=selected[7]
+    if roots is not None and root not in {str(x) for x in roots}:
+        raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+    args=tuple(selected[8:])
+    allowed={('rev-parse','HEAD'),('rev-parse','HEAD^{tree}'),
+             ('for-each-ref','--format=%(refname)','refs/replace'),
+             ('ls-tree','-rz','--full-tree','HEAD'),
+             ('diff','--cached','--no-ext-diff','--no-textconv','--name-only','HEAD'),
+             ('cat-file','--batch'),('check-attr','--cached','-z','--stdin','text'),
+             ('ls-files','--others','-z'),('config','--get','remote.origin.url')}
+    if args not in allowed:raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+    return list(selected)
 
-    Windows CPython audits the list2cmdline STRING (executable may be None);
-    POSIX audits the vector with executable=argv[0]. Anything else is denied.
+
+def validate_child_audit(executable,argv,git,platform,*,selected=None,roots=None):
+    """Match one preselected source-read vector, never parse a Windows string.
+
+    main binds the vector in thread-local state around the retained Popen call.
+    Raw pinned-Git launches, extra options, aliases and foreign roots are denied.
     """
     import subprocess
-    prefix=[str(git),'--no-replace-objects']
+    if selected is None:
+        if platform!='posix':raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+        selected=argv
+    selected=validate_source_command(selected,git,roots)
     if platform=='nt':
-        valid=(executable is None or str(executable)==str(git)) and type(argv) is str and argv.startswith(subprocess.list2cmdline(prefix)+' ')
+        valid=(executable is None or str(executable)==str(git)) and type(argv) is str and argv==subprocess.list2cmdline(selected)
     elif platform=='posix':
-        valid=executable is not None and os.fsdecode(executable)==str(git) and isinstance(argv,(list,tuple)) and len(argv)>2 and [os.fsdecode(item) if isinstance(item,(str,bytes)) else item for item in argv[:2]]==prefix
+        valid=executable is not None and os.fsdecode(executable)==str(git) and isinstance(argv,(list,tuple)) and list(argv)==selected
     else:valid=False
     if not valid:raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+
 
 def validate_state_path(value,root):
     if isinstance(value,int):return
@@ -96,6 +120,8 @@ def main():
     sys.path.insert(0,str(unified))
     def own_write(value):
         validate_state_path(value,root)
+    pending_git=threading.local()
+    source_roots={str(terminan),str(math)}
     def audit(event,args):
         if event.startswith('socket.'):raise RuntimeError('BACKEND_NETWORK_DENIED')
         if event in ('os.system','os.exec','os.spawn','os.startfile','os.fork','os.forkpty'):raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
@@ -107,9 +133,22 @@ def main():
         elif event in ('os.rename','os.replace'):
             own_write(args[0]);own_write(args[1])
         elif event in ('subprocess.Popen','os.posix_spawn'):
-            try:validate_child_audit(args[0],args[1],git,os.name)
+            try:
+                selected=getattr(pending_git,'argv',None)
+                if selected is None:raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+                validate_child_audit(args[0],args[1],git,os.name,selected=selected,roots=source_roots)
             except RuntimeError:
                 print('SOURCE_GIT_AUDIT_DENIED',file=sys.stderr,flush=True);raise
+    import subprocess
+    native_popen=subprocess.Popen
+    def source_popen(argv,*args,**kwargs):
+        if args or set(kwargs)!={'stdin','stdout','stderr','env'} or getattr(pending_git,'argv',None) is not None:
+            raise RuntimeError('NON_SOURCE_GIT_CHILD_DENIED')
+        selected=validate_source_command(argv,git,source_roots)
+        pending_git.argv=tuple(selected)
+        try:return native_popen(selected,**kwargs)
+        finally:pending_git.argv=None
+    subprocess.Popen=source_popen
     sys.addaudithook(audit)
     from unified_system.gateway_target_adapter import DisposableTargetStand,prepare_target,template_request,EXPECTED_ARTIFACT_SHA
     request=json.dumps(template_request(),sort_keys=True,separators=(',',':'),allow_nan=False).encode('ascii')

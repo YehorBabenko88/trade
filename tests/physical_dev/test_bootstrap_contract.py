@@ -17,11 +17,11 @@ class BootstrapPathTests(unittest.TestCase):
     def test_audit_admits_only_pinned_git_with_no_replace_objects_prefix(self):
         from tools.physical_dev.bootstrap import validate_child_audit
         git='C:/private tooling/git.exe'
-        selected=[git,'--no-replace-objects','-c','core.fsmonitor=false','-c','core.hooksPath=NUL','-C','C:/private source','show','a'*40+':module.py']
+        selected=[git,'--no-replace-objects','-c','core.fsmonitor=false','-c','core.hooksPath='+os.devnull,'-C','C:/private source','rev-parse','HEAD']
         commandline=subprocess.list2cmdline(selected)
         # Windows audits the list2cmdline string; executable is None unless given.
-        self.assertIsNone(validate_child_audit(None,commandline,git,'nt'))
-        self.assertIsNone(validate_child_audit(git,commandline,git,'nt'))
+        self.assertIsNone(validate_child_audit(None,commandline,git,'nt',selected=selected))
+        self.assertIsNone(validate_child_audit(git,commandline,git,'nt',selected=selected))
         self.assertIsNone(validate_child_audit(git,selected,git,'posix'))
         for exe,raw,platform in [('C:/foreign/git.exe',commandline,'nt'),(None,subprocess.list2cmdline(['C:/foreign/git.exe',*selected[1:]]),'nt'),
                 (None,subprocess.list2cmdline([git,*selected[2:]]),'nt'),(None,subprocess.list2cmdline([git]),'nt'),(git,selected,'nt'),
@@ -67,7 +67,7 @@ class BootstrapPathTests(unittest.TestCase):
         self.assertEqual(len(seen),1);command=seen[0]
         self.assertEqual(command[:2],[str(git),'--no-replace-objects'])
         self.assertIsNone(validate_child_audit(command[0],command,git,'posix'))
-        self.assertIsNone(validate_child_audit(None,subprocess.list2cmdline(command),git,'nt'))
+        self.assertIsNone(validate_child_audit(None,subprocess.list2cmdline(command),git,'nt',selected=command))
         with self.assertRaises(RuntimeError):validate_child_audit('git',['git',*command[1:]],git,'posix')
 
     def test_bootstrap_refuses_wrong_git_or_runtime_pin(self):
