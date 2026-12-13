@@ -1,0 +1,37 @@
+{
+  "scope": "WINDOWS_CP312_SOURCE_DERIVED_RECEIVERS_ONLY_CANDIDATE_NOT_ADMITTED",
+  "supersedes_inputs_of": "integration/windows-candidate (historical; kept unchanged for provenance)",
+  "donor_inputs": [],
+  "inputs": [
+    {
+      "path": "bybit-cluster-grid/requirements.txt",
+      "sha256": "0bea9e0fc705570d541af38d649b02f455843cdfcdbdc26a3175e15b206a7072",
+      "source": "claude/grid-donor-free-20261212@d69b4f9d6250a957583e62a8a8956945ef4c6169"
+    },
+    {
+      "path": "math/scripts/book-ingestion-requirements.txt",
+      "sha256": "7fb8650d608b38a8e55c23826b20242d703d320794a42ce02caf8c3d985bd98b",
+      "source": "claude/math-donor-capabilities-20261212@2b6ba5b07d99aacbc3a96bf7198d7b7b644e632c"
+    },
+    {
+      "path": "unified-system/integration/windows-candidate-receivers/uni-runtime.in",
+      "sha256": "219146bfbdf4c059bd9c9902be99aea018a3cea3a5b03cfe874daefc5f757916",
+      "source": "this tree"
+    },
+    {
+      "path": "unified-system/integration/windows-candidate-receivers/grid-pyproject-constraints.txt",
+      "sha256": "f7419af4df73a0bd00dde743acea2cfd83275a224941c78810e2a6c41589a247",
+      "source": "derived from bybit-cluster-grid/pyproject.toml sha256 09ff4845c6f62d9c63e7dfd02429d89735d9c9047745c84ff770564bca7a5d35"
+    }
+  ],
+  "resolver": "uv 0.11.32 (x86_64-unknown-linux-gnu)",
+  "native_test": "NOT_RUN",
+  "installation_closure": false,
+  "not_from_index": [
+    "math-sdk (local Math wheel, dependency-free)"
+  ],
+  "lock_sha256": "7053a612d33ea390e66da34e94535957b1a3c0533f6a7a9bf2bd50b7c188ef4d",
+  "candidate_wheels_packages": 46,
+  "resolution_command": "uv pip compile bybit-cluster-grid/requirements.txt math/scripts/book-ingestion-requirements.txt unified-system/integration/windows-candidate-receivers/uni-runtime.in -c unified-system/integration/windows-candidate-receivers/grid-pyproject-constraints.txt --python-version 3.12.10 --python-platform x86_64-pc-windows-msvc --only-binary :all: --generate-hashes --emit-index-annotation --default-index https://pypi.org/simple",
+  "lock_file": "requirements-cp312-win_amd64.lock"
+}
