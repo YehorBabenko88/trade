@@ -1,0 +1,9 @@
+# unified-system runtime third-party imports (unified_system/*, scheduler_components/*).
+# Previously satisfied only indirectly through donor manifests (strattester pyproject:
+# psutil, tzdata; meta_analyse lock: httpx). Ranges, not pins: the lock pins.
+cryptography>=43,<50
+httpx>=0.27,<1
+jsonschema>=4.23,<5
+psutil>=5.9,<8
+# zoneinfo on Windows has no system tz database (scheduler_components/schedules.py).
+tzdata>=2025.2
