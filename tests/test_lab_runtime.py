@@ -26,7 +26,7 @@ class CanonicalLabRuntimePolicyTests(unittest.TestCase):
         self.root=Path(self.tmp.name)/'capsule'
         self.state=Path(self.tmp.name)/'state'
         self.credential=Path(self.tmp.name)/'credentials'
-        repos={'unified_system':'unified-system','market_data':'strattester','math':'math','terminan':'Terminan'}
+        repos={'unified_system':'unified-system','market_data':'bybit-cluster-grid','math':'math','terminan':'Terminan'}
         sources={n:dict(root='sources/'+n,repository='YehorBabenko88/'+repos[n],version='1.0.0',commit='a'*40,tree='b'*40,dependencies={}) for n in MODULE_IDS}
         bootstrap='sources/unified_system/unified_system/owned_python.py'
         files={'tools/python.exe':{'sha256':'c'*64,'bytes':1},'tools/git.exe':{'sha256':'d'*64,'bytes':1},bootstrap:{'sha256':'e'*64,'bytes':1}}

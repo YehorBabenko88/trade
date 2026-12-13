@@ -25,14 +25,15 @@
       "draft": true
     },
     {
-      "repository": "YehorBabenko88/strattester",
+      "repository": "strattester",
       "pr": 74,
       "head": "072d22214136148b47e82d21fec9e269bd7468ac",
       "tree": "ffaff34af5375b23235491d92a250ccb66eb03df",
       "base": "a56c24a0f25a0c5ea9222fcd953a49536c91dfc9",
       "ref": "agent7/financial-calculation-boundary-20261107",
       "state": "open",
-      "draft": true
+      "draft": true,
+      "retired_module": true
     },
     {
       "repository": "YehorBabenko88/math",
@@ -45,14 +46,15 @@
       "draft": true
     },
     {
-      "repository": "YehorBabenko88/meta_analyse",
+      "repository": "meta_analyse",
       "pr": 78,
       "head": "f3c01a23fa5baaeeeb28eb8e9397e72b5ef4d5a1",
       "tree": "c155c935a801fa98b7c78219c9798ce1f1be8848",
       "base": "88b45c328bfdc8131ff0c6d139fddd8b27a4050c",
       "ref": "agent7/meta-git-sourceproof-20261106",
       "state": "open",
-      "draft": true
+      "draft": true,
+      "retired_module": true
     },
     {
       "repository": "YehorBabenko88/Terminan",
@@ -227,5 +229,13 @@
     }
   },
   "successor_scope": "ISOLATED_SLICE_A_ONLY_EXACT_SHARED_API_ACK_PENDING",
-  "two_domain_lab": "NOT_ADMITTED_NO_SAME_VOLUME_SUBSTITUTION"
+  "two_domain_lab": "NOT_ADMITTED_NO_SAME_VOLUME_SUBSTITUTION",
+  "retired_modules": {
+    "decision": "D9 2026-12-13 donor retirement (owner-delegated): snapshot entries of retired donor modules carry the bare module id only (heads/trees unchanged)",
+    "ids": [
+      "strattester",
+      "meta_analyse"
+    ],
+    "previous_sha256": "989b08dc66491c3d6796a83b095884a15fdff0e53b045866143d5f8334bb5202"
+  }
 }
