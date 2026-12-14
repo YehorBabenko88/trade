@@ -5,26 +5,34 @@ from unittest.mock import patch
 from scripts.operator_contract_ci import HELPER_CASES, REQUIRED_CASES, validate_junit, require_pin, require_fixture_lock, receipt
 
 
-def _with_isolated_interpreter(test):
+def _with_isolated_interpreter(test=None, *, needs_pytest=False):
     """Use a real isolated child for cache invariants in general discovery."""
     from functools import wraps
+    if test is None:
+        return lambda method: _with_isolated_interpreter(method, needs_pytest=needs_pytest)
     @wraps(test)
     def run(self):
         import subprocess
         import sys
-        if sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode:
+        if not needs_pytest and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode:
             return test(self)
         root = Path(__file__).resolve().parents[1]
+        dependencies = []
+        if needs_pytest:
+            import pytest
+            dependencies.append(str(Path(pytest.__file__).resolve().parents[1]))
         code = (
-            'import sys, unittest; sys.path.insert(0, sys.argv[1]); '
-            'suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[2]); '
-            'result = unittest.TextTestRunner(verbosity=2).run(suite); '
+            'import sys, unittest; sys.path.insert(0, sys.argv[1]); sys.path.extend(sys.argv[3:]); '
+            'from tests.test_operator_contract_ci import EvidenceTests; '
+            'name = sys.argv[2]; case = EvidenceTests(name); '
+            'setattr(case, name, getattr(EvidenceTests, name).__wrapped__.__get__(case)); '
+            'result = unittest.TextTestRunner(verbosity=2).run(case); '
             'raise SystemExit(0 if result.testsRun == 1 and result.wasSuccessful() and not result.skipped else 1)'
         )
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
                 [sys.executable, '-I', '-S', '-B', '-X', 'pycache_prefix=' + str(Path(folder) / 'cache'),
-                 '-c', code, str(root), 'tests.test_operator_contract_ci.EvidenceTests.' + test.__name__],
+                 '-c', code, str(root), test.__name__, *dependencies],
                 cwd=root, capture_output=True, text=True, timeout=60, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -102,6 +110,7 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ISOLATED_NO_BYTECODE_CACHE_REQUIRED"):
                 run("a" * 40, ".", "external-temp", "external-junit")
 
+    @_with_isolated_interpreter(needs_pytest=True)
     def test_execution_helper_checks_foreign_cached_app_after_pytest(self):
         import sys, types
         import pytest
@@ -127,8 +136,10 @@ class EvidenceTests(unittest.TestCase):
         from scripts import run_operator_command_contracts as runner
         api = self.cache_api()
         with tempfile.TemporaryDirectory() as folder:
-            cache = Path(folder) / 'post-cache';cache.mkdir()
+            cache = Path(sys.pycache_prefix);cache.mkdir(exist_ok=True)
             state = (cache, api['plain_directory'](cache))
+            # Prove the existing loaded modules pass before injecting the bad cache path.
+            api['verify_loaded'](state, root, root)
             reflected = types.SimpleNamespace(__file__=str(root/'unified_system/operator_control_plane.py'), __cached__=str(Path(folder)/'foreign.pyc'))
             with patch.object(source_guard,'SourceFence',Fence), patch.object(pytest,'main',return_value=0) as executed, patch('scripts.operator_contract_ci.validate_junit',return_value=86), patch.object(runner,'cache_bootstrap',return_value=(api,state,root/'integration/four_owner/import_custody.py')), patch.dict(sys.modules,{'unified_system.reflected_cache_fixture':reflected}), patch.object(sys,'path',sys.path.copy()), patch.object(sys,'pycache_prefix',str(cache)):
                 with self.assertRaisesRegex(ValueError,'APPLICATION_CACHED_PATH_REJECTED'):
