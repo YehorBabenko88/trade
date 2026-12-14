@@ -31,7 +31,7 @@ def _with_isolated_interpreter(test=None, *, needs_pytest=False):
         )
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
-                [sys.executable, '-I', '-S', '-B', '-X', 'pycache_prefix=' + str(Path(folder) / 'cache'),
+                [sys.executable, '-I', '-S', '-B', '-X', 'pycache_prefix=' + str(Path(folder).resolve() / 'cache'),
                  '-c', code, str(root), test.__name__, *dependencies],
                 cwd=root, capture_output=True, text=True, timeout=60, check=False,
             )
@@ -190,7 +190,8 @@ class EvidenceTests(unittest.TestCase):
             for name in tuple(sys.modules):
                 if api['application'](name):del sys.modules[name]
             with tempfile.TemporaryDirectory() as folder:
-                base=Path(folder);cache=base/'cache';sys.pycache_prefix=str(cache);state=api['begin'](cache,())
+                base=Path(folder).resolve();cache=base/'cache';sys.pycache_prefix=str(cache);state=api['begin'](cache,())
+                api['verify_loaded'](state,base,base)
                 source=base/'constant.py';source.write_bytes(b'VALUE=1\n')
                 fixture=types.ModuleType('unified_system.constant_fixture');fixture.__file__=str(source);fixture.__cached__=str(base/'foreign.pyc')
                 sys.modules[fixture.__name__]=fixture
