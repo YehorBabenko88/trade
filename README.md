@@ -11,7 +11,7 @@ The canonical application has four owners:
 
 Owner charter and gap matrix: [docs/ARCHITECTURE-4-MODULES.md](docs/ARCHITECTURE-4-MODULES.md). Accepted donor functionality targets these four modules; complete adoption and installed-data retirement require separate evidence. See [branch consolidation policy](docs/BRANCH-CONSOLIDATION.md).
 
-Release status: **NO_GO**. Source migration is in progress. Exact-head hosted CI, clean Windows installation, update/recovery, original-data backup/restore and independent operational acceptance remain release gates. The retired donors (strattester, meta_analyse) are preserved in r41-custody-archive; installed Meta data moves through `python -m unified_system.donor_retirement` (see docs/donor-retirement/meta-export-v1.md).
+Release status: **NO_GO**. Source migration is in progress. Exact-head hosted CI, clean Windows installation, update/recovery, original-data backup/restore and independent operational acceptance remain release gates. The donor repositories (strattester, meta_analyse) are preserved in r41-custody-archive (retirement gates G6/G8 still open); installed Meta data moves through `python -m unified_system.donor_retirement` (see docs/donor-retirement/meta-export-v1.md).
 
 The infrastructure command validates a pinned runtime configuration in prepare mode:
 
