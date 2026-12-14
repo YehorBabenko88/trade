@@ -1,0 +1,70 @@
+name: A2 Windows native child contract (unified-system#151)
+# Real Windows PowerShell 5.1 children on both supported hosted images and all
+# supported Python versions. Existing test bounds only; no protection changes.
+on:
+  pull_request:
+  push:
+    branches: ['codex/r77-uni-a-windows-child-20261214']
+permissions:
+  contents: read
+jobs:
+  native-child:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        python-version: ['3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install hash-pinned test dependencies
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r docs/ci/requirements-unittest.lock
+      - name: Native child contract, hijack negatives and previously timing-out native tests
+        env:
+          PYTHONPATH: tests
+        run: >-
+          python -B -m unittest -v
+          tests.test_windows_native_child_contract
+          tests.test_installation_native_diagnostic
+          tests.test_installation_service
+          tests.test_lab_capsule_acl
+          tests.test_installation_uninstall
+          tests.test_service_actuator
+          tests.test_service_activation
+      - name: Inverse portable child contract against exact r77 PRE source
+        if: always() && (github.ref == 'refs/heads/codex/r77-uni-a-windows-child-20261214' || github.head_ref == 'codex/r77-uni-a-windows-child-20261214')
+        shell: python
+        run: |
+          import re, subprocess, sys
+          pre = '15e67d27a96c29bf4da319651090ca5c3808f92f'
+          path = 'unified_system/installation_service.py'
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          assert git('rev-parse', 'HEAD^') == pre, 'INVERSE_PRE_PARENT_MISMATCH'
+          assert git('rev-parse', pre + ':' + path) == 'ba9b49c640c312fd55af84d1bf5218f4ba5df6d9'
+          assert git('rev-parse', 'HEAD:' + path) == '2d0503cc0328fed20890f836ba681f3c978fab6a'
+          expected = {'test_environment_is_minimal_and_path_is_fixed_not_inherited',
+                      'test_argv_is_absolute_noprofile_encoded_with_trusted_prelude',
+                      'test_argv_refuses_relative_or_foreign_executables',
+                      'test_argv_rejects_lookalike_same_basename_outside_system_directory',
+                      'test_run_uses_system_directory_as_working_directory'}
+          try:
+              subprocess.run(['git', 'restore', '--source=' + pre, '--', path], check=True)
+              result = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v',
+                  'tests.test_windows_native_child_contract.PortableContractTests'],
+                  text=True, capture_output=True)
+              print(result.stdout + result.stderr)
+              observed = set(re.findall(r'^(?:FAIL|ERROR): (test_\w+) ', result.stderr, re.M))
+              assert result.returncode == 1 and observed == expected, 'INVERSE_FAILURE_IDS_MISMATCH'
+          finally:
+              subprocess.run(['git', 'restore', '--source=HEAD', '--', path], check=True)
+              subprocess.run(['git', 'diff', '--exit-code', '--', path], check=True)
