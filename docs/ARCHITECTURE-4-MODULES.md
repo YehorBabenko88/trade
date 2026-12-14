@@ -3,11 +3,17 @@
 This is the owner's definition of the system. Every capability has exactly one owner
 module; modules talk only through versioned interfaces (HTTP/JSON, process boundary or
 published data formats), never by importing each other's internal packages. The donor
-repositories `strattester` and `meta_analyse` are retired; their functionality lives in
-the four modules below (archive: `YehorBabenko88/r41-custody-archive`).
+repositories `strattester` and `meta_analyse` are donor sources whose accepted
+functionality targets the four modules below. Source preservation does not prove
+complete adoption or authorize retirement of installed data (archive:
+`YehorBabenko88/r41-custody-archive`).
 
 Status: **NO_GO / RELEASE HOLD**. This document is the target and the gap list, not a
 release receipt.
+
+All-ref reconciliation and acceptance are governed by
+[BRANCH-CONSOLIDATION.md](BRANCH-CONSOLIDATION.md). One canonical main per module
+is the target; no main merge or deletion is authorized by this charter.
 
 ## 1. Modules and duties
 
@@ -71,15 +77,15 @@ lineage).
 | Thread | Task |
 |---|---|
 | UNI A #151 | LAN mTLS transport wired into running services; certificate issuance/discovery for PC enrollment |
-| UNI B #152 | Grid main ↔ candidate consolidation; one public API `/market/v1` (+OpenAPI); FloatingLeader wiring on main |
+| UNI B #152 | Grid main ↔ candidate consolidation in a review branch; one public API `/market/v1` (+OpenAPI); FloatingLeader integration for a future main PR |
 | UNI C #153 | Authenticated operator API v1 with HTTP listener and real session verifier (services, node status, install/update, DB health) for Terminan |
 | UNI D #154 | Terminan/Grid arithmetic → Math: `paper.py` sizing/ruin, footprint aggregation, wall trackers, POC lifecycle, level generator |
 | UNI E #155 | Move UNI scheduler/HA/collector code to Grid; move Grid installer/PG/Tailscale/backup/deployment to UNI; remove Grid's `unified_system.*` imports |
-| UNI F #156 | `coordination/*.json` to the 4 repositories; retire donor-built `integration/windows-candidate`; secrets store and rotation |
+| UNI F #156 | Full all-ref/PR registry and custody/disposition evidence; `coordination/*.json` to the 4 repositories; plan replacement of donor-built `integration/windows-candidate`; secrets store and rotation |
 | UNI G #172 | Dead code: remove `grid/backtest` after Math cutover; merge Grid's 4 job queues; remove duplicate gateways |
 | UNI H #173 | Market-data completeness: live relay on one lineage, data-coverage endpoint, alerts feed, log_tail read route, HTTP fleet stop/resume |
 | UNI I #174 | Real PCs: install on ≥3 PCs, kill-1/kill-2 failover drill with compute jobs, PG readiness |
-| UNI J #175 | Integrated build: installer from the 4 final refs, exact-SHA CI, updater and notifications |
+| UNI J #175 | Four-module consolidation candidates and dependency DAG; integrated installer from the 4 final refs, exact-SHA CI, updater and notifications; independent acceptance by F |
 | CODEX-E #121 | G8 Meta preservation on a real install; native LS5 smoke; hosted mission3-preflight |
 | CODEX-F #122 | Python CI for Math candidate; OpenAPI/contract tests; import-boundary enforcement across modules |
 | Math A #143 | Merge Math main into candidate (9 conflicts), `market_profile_math` shim, purity scopes, API registry |
