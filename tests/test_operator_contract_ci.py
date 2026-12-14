@@ -5,6 +5,32 @@ from unittest.mock import patch
 from scripts.operator_contract_ci import HELPER_CASES, REQUIRED_CASES, validate_junit, require_pin, require_fixture_lock, receipt
 
 
+def _with_isolated_interpreter(test):
+    """Use a real isolated child for cache invariants in general discovery."""
+    from functools import wraps
+    @wraps(test)
+    def run(self):
+        import subprocess
+        import sys
+        if sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode:
+            return test(self)
+        root = Path(__file__).resolve().parents[1]
+        code = (
+            'import sys, unittest; sys.path.insert(0, sys.argv[1]); '
+            'suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[2]); '
+            'result = unittest.TextTestRunner(verbosity=2).run(suite); '
+            'raise SystemExit(0 if result.testsRun == 1 and result.wasSuccessful() and not result.skipped else 1)'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, '-I', '-S', '-B', '-X', 'pycache_prefix=' + str(Path(folder) / 'cache'),
+                 '-c', code, str(root), 'tests.test_operator_contract_ci.EvidenceTests.' + test.__name__],
+                cwd=root, capture_output=True, text=True, timeout=60, check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    return run
+
+
 class EvidenceTests(unittest.TestCase):
     def test_root_pin_is_required_and_fence_owns_exact_head_check(self):
         require_pin('a' * 40)
@@ -117,6 +143,7 @@ class EvidenceTests(unittest.TestCase):
         exec(compile(helper.read_bytes(), str(helper), 'exec', dont_inherit=True), api)
         return api
 
+    @_with_isolated_interpreter
     def test_shared_cache_refuses_reused_and_polluted_prefix(self):
         import sys
         api = self.cache_api()
@@ -137,12 +164,14 @@ class EvidenceTests(unittest.TestCase):
                 if name not in before:del sys.modules[name]
             sys.modules.update(before)
 
+    @_with_isolated_interpreter
     def test_shared_cache_rejects_preloaded_application(self):
         import sys,types
         api = self.cache_api()
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {'unified_system.constant_fixture': types.ModuleType('constant_fixture')}), patch.object(sys,'pycache_prefix',str(Path(folder)/'cache')):
             with self.assertRaisesRegex(ValueError,'PRELOADED_APPLICATION_MODULE_REJECTED'):api['begin'](Path(sys.pycache_prefix),())
 
+    @_with_isolated_interpreter
     def test_shared_cache_rejects_reflected_cached_path(self):
         import sys,types
         api = self.cache_api();before = dict(sys.modules);prefix = sys.pycache_prefix
@@ -161,6 +190,7 @@ class EvidenceTests(unittest.TestCase):
                 if name not in before:del sys.modules[name]
             sys.modules.update(before)
 
+    @_with_isolated_interpreter
     def test_shared_cache_cli_prefix_must_match(self):
         import sys
         api=self.cache_api()
