@@ -149,6 +149,36 @@ class MuxTlsTests(unittest.TestCase):
         if isinstance(s,Exception):raise s
         return client,server,c,s
 
+    def test_queued_app_and_mux_receive_preserve_cancel_and_deadline(self):
+        import threading,time
+        client,server,c,s=self.pair()
+        for kind,send,receive in (
+            ('APP',lambda raw:c.send(raw,'control'),s.receive),
+            ('MUX_FRAGMENT',c.send_mux_fragment,s.receive_mux_fragment),
+        ):
+            with self.subTest(kind=kind):
+                raw=b'queued-deadline-control'
+                send(raw)
+                with s.cv:
+                    end=time.monotonic()+3
+                    while not any(d.record_kind==kind for d in s.incoming):
+                        remaining=end-time.monotonic()
+                        self.assertGreater(remaining,0,'record was not queued')
+                        s.cv.wait(min(.01,remaining))
+                    before=list(s.incoming)
+                    held=s.control_held
+                    grants={k:v['grant'] for k,v in s.rx_streams.items()}
+                cancel=threading.Event();cancel.set()
+                with self.assertRaisesRegex(TransportError,'CANCELLED'):
+                    receive(deadline=time.monotonic()+3,cancel=cancel)
+                with self.assertRaisesRegex(TransportError,'DEADLINE'):
+                    receive(deadline=time.monotonic()-1)
+                with s.cv:
+                    self.assertEqual(s.incoming,before)
+                    self.assertEqual(s.control_held,held)
+                    self.assertEqual({k:v['grant'] for k,v in s.rx_streams.items()},grants)
+                self.assertEqual(receive(deadline=time.monotonic()+3).payload,raw)
+
     def test_negotiated_control_only_data_record_and_app_demux(self):
         import time
         client,server,c,s=self.pair();raw=b'x'*65536

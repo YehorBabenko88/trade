@@ -430,6 +430,8 @@ class Connection:
                 if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
                 _need(time.monotonic()<deadline,'DEADLINE');self.cv.wait(.01)
             self._current()
+            if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
+            _need(time.monotonic()<deadline,'DEADLINE')
             delivery=min((d for d in self.incoming if d.record_kind==record_kind),key=lambda d:('control','live','bulk').index(d.traffic_class))
             self.incoming.remove(delivery)
             if delivery.stream_id:
