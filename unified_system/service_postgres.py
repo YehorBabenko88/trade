@@ -157,7 +157,7 @@ class PostgresOwnership:
     except PostgresBlocked as error:
      if error.code not in ('POSTGRES_START_PENDING','POSTGRES_NOT_READY') or time.monotonic()>=deadline:raise
      time.sleep(.05)
-   validate_sql(self.record['plan'],proof,self.record['system_identifier']);return self
+   validate_sql(self.record['plan'],proof,self.record['system_identifier']);self.require_current();return self
   except PostgresBlocked:
    self.close();raise
   except Exception:
