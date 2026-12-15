@@ -57,6 +57,17 @@ class CausalGateTests(unittest.TestCase):
     with self.assertRaises(ValueError):q.require_external_output(out,[root])
    q.require_external_output(pathlib.Path(tmp)/'evidence',[root])
  def test_source_change_after_tests_rejects_qualification(self):
+  # The hosted builder requires real interpreter isolation. Ordinary Root
+  # discovery must reach the postcheck without bypassing that earlier gate.
+  if not (sys.flags.isolated and sys.dont_write_bytecode):
+   code=("import sys,unittest; sys.path.insert(0,sys.argv[1]); "
+         "suite=unittest.defaultTestLoader.loadTestsFromName(sys.argv[2]); "
+         "result=unittest.TextTestRunner(verbosity=2).run(suite); "
+         "raise SystemExit(0 if result.testsRun==1 and result.wasSuccessful() and not result.skipped and not result.expectedFailures and not result.unexpectedSuccesses else 1)")
+   case='tests.test_ci_paper_causal.CausalGateTests.test_source_change_after_tests_rejects_qualification'
+   child=subprocess.run([sys.executable,'-I','-S','-B','-c',code,str(ROOT),case],cwd=ROOT,capture_output=True,text=True,timeout=60,check=False)
+   self.assertEqual(child.returncode,0,child.stdout+child.stderr)
+   return
   q=self.module().builder();finished=[]
   class Fence:
    def __init__(self,root,*a,**kw):self.root=root;self.before=None
