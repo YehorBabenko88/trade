@@ -23,9 +23,10 @@ try {
   Reject {Test-UnifiedPackageSignature ([byte[]]@()) $signature $pin}
   Reject {Test-UnifiedPackageSignature $bytes $signature 'latest'}
   $module=Get-Module SecurityPackage
-  # Real detached CMS signatures bind each schema and inventory before contract validation.
-  foreach ($schema in @('unified.windows-package-lock.v1','unified.windows-package-lock.v2')) {
-    $names = if ($schema.EndsWith('.v1')) { @('grid','strattester','unified','terminan','math') } else { @('unified-system','grid','strattester','math','meta_analyse','terminan') }
+  # Current v3 accepts exactly the four receiver identities. Legacy inventories
+  # are retained below solely as signed rejection controls, not active packages.
+  foreach ($schema in @('unified.windows-package-lock.v3')) {
+    $names = @('unified_system','market_data','math','terminan')
     $sources = [ordered]@{}
     foreach ($name in $names) { $sources[$name] = @{commit=('a'*40);tree=('b'*40)} }
     $manifest = @{schema=$schema;identity_sid='S-1-5-21-100';sources=$sources;requirements=@{powershell='5.1,7';postgresql_major=18}}
@@ -41,21 +42,35 @@ try {
       $bad.sources.PSObject.Properties.Remove($name)
       Reject { & $module {param($data) Assert-UnifiedManifestContract $data 'S-1-5-21-100'} $bad }
     }
-    foreach ($mutation in @('extra','alias','schema','downgrade','source-type','pin','pg','ps','identity')) {
+    foreach ($mutation in @('extra','alias','schema','downgrade','source-type','pin','pg','ps','identity','donor-stratt','donor-meta')) {
       $bad = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
       switch ($mutation) {
         'extra' { $bad.sources | Add-Member -NotePropertyName unknown -NotePropertyValue @{commit=('a'*40);tree=('b'*40)} }
-        'alias' { $name = if ($schema.EndsWith('.v2')) {'unified-system'} else {'unified'}; $bad.sources.PSObject.Properties.Remove($name); $bad.sources | Add-Member -NotePropertyName UNIFIED -NotePropertyValue @{commit=('a'*40);tree=('b'*40)} }
-        'schema' { $bad.schema = 'unified.windows-package-lock.v3' }
-        'downgrade' { $bad.schema = if ($schema.EndsWith('.v2')) {'unified.windows-package-lock.v1'} else {'unified.windows-package-lock.v2'} }
+        'alias' { $bad.sources.PSObject.Properties.Remove('unified_system'); $bad.sources | Add-Member -NotePropertyName UNIFIED_SYSTEM -NotePropertyValue @{commit=('a'*40);tree=('b'*40)} }
+        'schema' { $bad.schema = 'unified.windows-package-lock.v4' }
+        'downgrade' { $bad.schema = 'unified.windows-package-lock.v2' }
         'source-type' { $bad.sources = @() }
-        'pin' { $bad.sources.grid.commit = $true }
+        'pin' { $bad.sources.market_data.commit = $true }
+        'donor-stratt' { $bad.sources.PSObject.Properties.Remove('market_data'); $bad.sources | Add-Member -NotePropertyName strattester -NotePropertyValue @{commit=('a'*40);tree=('b'*40)} }
+        'donor-meta' { $bad.sources.PSObject.Properties.Remove('math'); $bad.sources | Add-Member -NotePropertyName meta_analyse -NotePropertyValue @{commit=('a'*40);tree=('b'*40)} }
         'pg' { $bad.requirements.postgresql_major = '18' }
         'ps' { $bad.requirements.powershell = '7' }
         'identity' { $bad.identity_sid = 'admin' }
       }
       Reject { & $module {param($data) Assert-UnifiedManifestContract $data 'S-1-5-21-100'} $bad }
     }
+  }
+  foreach ($legacySchema in @('unified.windows-package-lock.v1','unified.windows-package-lock.v2')) {
+    $legacyNames = if ($legacySchema.EndsWith('.v1')) { @('grid','strattester','unified','terminan','math') } else { @('unified-system','grid','strattester','math','meta_analyse','terminan') }
+    $legacySources = [ordered]@{}
+    foreach ($name in $legacyNames) { $legacySources[$name] = @{commit=('a'*40);tree=('b'*40)} }
+    $legacyManifest = @{schema=$legacySchema;identity_sid='S-1-5-21-100';sources=$legacySources;requirements=@{powershell='5.1,7';postgresql_major=18}}
+    $legacyBytes = [Text.Encoding]::UTF8.GetBytes(($legacyManifest | ConvertTo-Json -Depth 8 -Compress))
+    $legacyCms = New-Object Security.Cryptography.Pkcs.SignedCms((New-Object Security.Cryptography.Pkcs.ContentInfo(,$legacyBytes)),$true)
+    $legacyCms.ComputeSignature($signer)
+    Test-UnifiedPackageSignature $legacyBytes $legacyCms.Encode() $pin
+    $legacyParsed = [Text.Encoding]::UTF8.GetString($legacyBytes) | ConvertFrom-Json
+    Reject { & $module {param($data) Assert-UnifiedManifestContract $data 'S-1-5-21-100'} $legacyParsed }
   }
   foreach ($path in @('../x','//server/share','C:/outside','C:\x:ads')) {Reject {& $module {param($p) Assert-LocalPath $p} $path}}
   # Native PS5.1/7 regression: reject a real harmless local junction BEFORE

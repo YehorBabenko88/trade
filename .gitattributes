@@ -35,3 +35,8 @@ tests/test_operator_contract_ci.py text eol=lf
 
 # Raw historical integration provenance must never be newline-normalized.
 docs/migration/retired-six-owner/raw/*.txt -text
+
+# Receiver-only dependency candidate: retain exact provenance-pinned raw bytes.
+integration/windows-candidate-receivers/requirements-cp312-win_amd64.lock -text
+integration/windows-candidate-receivers/uni-runtime.in -text
+integration/windows-candidate-receivers/grid-pyproject-constraints.txt -text
