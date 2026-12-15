@@ -14,21 +14,23 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install hash-pinned full-suite test dependencies
+        id: test_deps
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r docs/ci/requirements-unittest.lock
       - name: Full offline suite
         run: python scripts/ci_unittest.py
       - name: Isolated preparation and unsigned-artifact rejection PS7
-        if: matrix.shell == 'pwsh'
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
         env:
           UNIFIED_PREPARATION_TEST_SHELL: pwsh
         run: python -B -m unittest tests.test_release_preparation -v
       - name: In-memory signature and fail-closed checks PS5.1
-        if: matrix.shell == 'powershell'
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'powershell' }}
         shell: powershell
         run: |
           $global:LASTEXITCODE=0
@@ -44,7 +46,7 @@ jobs:
             throw
           }
       - name: In-memory signature and fail-closed checks PS7
-        if: matrix.shell == 'pwsh'
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
         shell: pwsh
         run: |
           $global:LASTEXITCODE=0
@@ -60,7 +62,7 @@ jobs:
             throw
           }
       - name: ADMINIT preparation contract on disposable runner PS5.1
-        if: matrix.shell == 'powershell'
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'powershell' }}
         shell: powershell
         run: |
           $global:LASTEXITCODE=0
@@ -76,7 +78,7 @@ jobs:
             throw
           }
       - name: ADMINIT preparation contract on disposable runner PS7
-        if: matrix.shell == 'pwsh'
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
         shell: pwsh
         run: |
           $global:LASTEXITCODE=0
@@ -91,6 +93,33 @@ jobs:
             Write-Output ('::error file='+$file+',line='+$line+'::INSTALLER_PREPARATION_NATIVE_FAILURE')
             throw
           }
+      - name: Receiver lock raw-byte qualification
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' }}
+        run: python -B -m unittest -v tests.test_windows_candidate_receivers
+      - name: Exact PRE inverse on disposable Windows worktree
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && (github.ref == 'refs/heads/codex/r80-uni-a-security-20261215' || github.head_ref == 'codex/r80-uni-a-security-20261215') }}
+        shell: python
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
+        run: |
+          import os, pathlib, subprocess, sys, tempfile
+          pre = '62cc97b99889ea40269e84f135c6d3e0bb65d671'
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD^'], text=True).strip() == pre
+          with tempfile.TemporaryDirectory(prefix='uni-a-r80-') as tmp:
+              work = pathlib.Path(tmp) / 'pre'
+              subprocess.run(['git', '-c', 'core.autocrlf=true', 'worktree', 'add', '--detach', str(work), pre], check=True)
+              try:
+                  result = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v',
+                      'tests.test_windows_candidate_receivers.ReceiversOnlyCandidate.test_lock_and_local_inputs_are_pinned'],
+                      cwd=work, text=True, capture_output=True)
+                  print(result.stdout + result.stderr)
+                  assert result.returncode == 1 and '772ed23f231396cecd346b8b0406584340766d2cd4e80ec93ca0e06619e2e6cc' in result.stderr and '7053a612d33ea390e66da34e94535957b1a3c0533f6a7a9bf2bd50b7c188ef4d' in result.stderr, 'LOCK_INVERSE_NOT_REPRODUCED'
+                  result = subprocess.run([os.environ['TEST_SHELL'], '-NoProfile', '-NonInteractive', '-File',
+                      'tests/windows/Test-SecurityPackage.ps1'], cwd=work, text=True, capture_output=True)
+                  print(result.stdout + result.stderr)
+                  assert result.returncode != 0 and 'Unknown manifest schema' in result.stdout + result.stderr, 'SCHEMA_INVERSE_NOT_REPRODUCED'
+              finally:
+                  subprocess.run(['git', 'worktree', 'remove', '--force', str(work)], check=True)
       - name: Bind exact checkout evidence
         shell: pwsh
         env:
