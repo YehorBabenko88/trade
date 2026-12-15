@@ -174,7 +174,7 @@ class MuxTlsTests(unittest.TestCase):
                 with self.assertRaisesRegex(TransportError,'DEADLINE'):
                     receive(deadline=time.monotonic()-1)
                 with s.cv:
-                    self.assertEqual(s.incoming,before)
+                    self.assertEqual(list(s.incoming),before)
                     self.assertEqual(s.control_held,held)
                     self.assertEqual({k:v['grant'] for k,v in s.rx_streams.items()},grants)
                 self.assertEqual(receive(deadline=time.monotonic()+3).payload,raw)
