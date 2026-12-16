@@ -89,7 +89,7 @@ class SourceHarnessCalibrationTests(unittest.TestCase):
   self.assertFalse(h.result_passed(result,21))
 
  def test_every_preserved_case_body_matches_declared_protocol_ast_proof(self):
-  import ast,hashlib
+  import ast,hashlib,sys
   repo=ROOT.parents[3]
   proof=json.loads((repo/'docs/intelligence/canonical-native-profile/native-case-method-transform-proof.json').read_bytes())
   self.assertEqual(proof['baseline'],'b3abfb4542df7b28c7f3dd57d5ff34cda5f9746f')
@@ -102,7 +102,9 @@ class SourceHarnessCalibrationTests(unittest.TestCase):
    node=next(node for node in cls.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==row['new_method'])
    for part in ast.walk(node):
     if hasattr(part,'type_params') and not part.type_params:del part.type_params
-   self.assertEqual(hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest(),row['new_ast_sha256'])
+   # Python 3.13 omits empty optional fields by default; preserve historical AST bytes.
+   dump_options={'show_empty':True} if sys.version_info >= (3,13) else {}
+   self.assertEqual(hashlib.sha256(ast.dump(node,include_attributes=False,**dump_options).encode()).hexdigest(),row['new_ast_sha256'])
    self.assertIs(row['exact_declared_transform'],True)
    actual.append(row['new_module'][:-3]+'.'+row['new_class']+'.'+row['new_method'])
   manifest=json.loads((repo/'release/integration/native-negative-v2/manifest.json').read_bytes())

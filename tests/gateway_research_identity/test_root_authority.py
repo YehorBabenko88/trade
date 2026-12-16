@@ -225,7 +225,9 @@ class SourceParityTests(unittest.TestCase):
     # Python3.12 adds empty type_params; omit only that version-only AST field.
     for part in ast.walk(node):
      if hasattr(part,'type_params') and not part.type_params:del part.type_params
-    self.assertEqual(hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest(),item['expected_ast_sha256'],item['target']+':'+item['name'])
+    # Python 3.13 omits empty optional fields by default; preserve historical AST bytes.
+    dump_options={'show_empty':True} if sys.version_info >= (3,13) else {}
+    self.assertEqual(hashlib.sha256(ast.dump(node,include_attributes=False,**dump_options).encode()).hexdigest(),item['expected_ast_sha256'],item['target']+':'+item['name'])
  def test_audit_denies_synthetic_socket_process_and_ctypes_events(self):
   for event in ('socket.connect','subprocess.Popen','ctypes.dlopen'):
    with audit,self.assertRaises(AssertionError):sys.audit(event,None)
