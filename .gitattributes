@@ -40,3 +40,7 @@ docs/migration/retired-six-owner/raw/*.txt -text
 integration/windows-candidate-receivers/requirements-cp312-win_amd64.lock -text
 integration/windows-candidate-receivers/uni-runtime.in -text
 integration/windows-candidate-receivers/grid-pyproject-constraints.txt -text
+
+# control-mux contracts are loaded through sha256 pins: keep exact raw bytes.
+docs/control-mux/contracts/*.json -text
+unified_system/control_mux/contracts/*.json -text
