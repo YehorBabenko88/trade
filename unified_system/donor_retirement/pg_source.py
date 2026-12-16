@@ -11,6 +11,10 @@ from __future__ import annotations
 from .retirement_receipt import IDENTITY_SQL, check_statement
 
 
+class PostgresSourceDependencyUnavailable(RuntimeError):
+    """Optional read-only PostgreSQL driver is unavailable."""
+
+
 class PostgresReadOnlySource:
     def __init__(self, dsn, expected_database):
         if type(expected_database) is not str or not expected_database:
@@ -19,7 +23,10 @@ class PostgresReadOnlySource:
         self.expected_cluster = expected_database
 
     def connect(self):
-        import psycopg  # lazy: only operator hosts with a source DB need it
+        try:
+            import psycopg  # lazy: only operator hosts with a source DB need it
+        except ImportError:
+            raise PostgresSourceDependencyUnavailable("POSTGRES_SOURCE_PSYCOPG_UNAVAILABLE") from None
 
         connection = psycopg.connect(self._dsn, autocommit=True,
                                      options="-c default_transaction_read_only=on")

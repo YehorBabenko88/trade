@@ -17,6 +17,10 @@ class _BasicAccounting(ctypes.Structure):
                 ('TotalPageFaultCount','TotalProcesses','ActiveProcesses','TotalTerminatedProcesses')]
 
 
+class WindowsJobDependencyUnavailable(RuntimeError):
+    """Optional Windows resume dependency is unavailable."""
+
+
 class WindowsJob:
     def __init__(self, pid, resume_primary_thread=False):
         if os.name != "nt":
@@ -82,7 +86,10 @@ class WindowsJob:
             if not kernel.AssignProcessToJobObject(self._job, process):
                 raise ctypes.WinError(ctypes.get_last_error())
             if resume_primary_thread:
-                import psutil
+                try:
+                    import psutil
+                except ImportError:
+                    raise WindowsJobDependencyUnavailable("WINDOWS_JOB_PSUTIL_UNAVAILABLE") from None
                 threads = psutil.Process(int(pid)).threads()
                 if len(threads) != 1:
                     raise RuntimeError("suspended owned child must have exactly one thread")

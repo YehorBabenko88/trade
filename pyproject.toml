@@ -14,6 +14,10 @@ dependencies = [
   "tzdata==2025.2",
 ]
 
+[project.optional-dependencies]
+windows-job = ["psutil==7.2.2; sys_platform == 'win32'"]
+postgres-retirement = ["psycopg[binary]==3.3.6"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["unified_system", "unified_system.*", "scheduler_components", "scheduler_components.*"]
