@@ -12,13 +12,24 @@ import test_manifest_front as fixtures
 from unified_system.gateway_runtime_composition import commission_disposable_query_front
 
 
+
+def _fixture_env(*names):
+    """Typed refusal for an absent external fixture (MASTER r91): NOT_RUN locally,
+    BLOCKED (hard error) under GitHub Actions, where the lane must provision it."""
+    missing=[n for n in names if not os.environ.get(n)]
+    if missing:
+        reason='NOT_RUN_FIXTURE_ABSENT:'+','.join(missing)
+        if os.environ.get('GITHUB_ACTIONS')=='true':raise RuntimeError('BLOCKED_'+reason)
+        raise unittest.SkipTest(reason)
+    return [os.environ[n] for n in names]
+
 class QueryFrontTests(unittest.TestCase):
     def setUp(self):
         self.fixture=fixtures.ManifestFrontTests();self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.request=json.loads((fixtures.FIXTURE/'actual-query.request.canonical.json').read_bytes())
-        self.source=os.environ.get('GRID_GATEWAY_SOURCE_ROOT',
-            'C:/Users/LS-5/Documents/Codex/2026-11-06/codex-agent-3-bybit-historical-live/work/grid-gateway-query')
+        # The lane provisions Grid f19f7fee here; no developer-specific default path.
+        self.source,=_fixture_env('GRID_GATEWAY_SOURCE_ROOT')
         for name in ('data-schema','segment-index','rows','coverage','dependencies'):
             self.fixture.store.put((fixtures.FIXTURE/(name+'.canonical.json')).read_bytes())
         q=self.request
