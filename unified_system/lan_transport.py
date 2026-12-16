@@ -257,10 +257,10 @@ class Connection:
         self.last_rx=self.created_at
         self.outgoing=deque();self.incoming=deque();self.queued_bytes=0
         self.tx_streams={};self.rx_streams={};self.reserved=0;self.control_held=0
-        self.threads=[]
+        self.threads=[];self.readers={}
         for name in ('control','data'):
             thread=threading.Thread(target=self._reader,args=(name,),daemon=True)
-            self.threads.append(thread);thread.start()
+            self.threads.append(thread);self.readers[name]=thread;thread.start()
         for control_only in (True,False):
             thread=threading.Thread(target=self._sender,args=(control_only,),daemon=True);self.threads.append(thread);thread.start()
         thread=threading.Thread(target=self._heartbeat,daemon=True);self.threads.append(thread);thread.start()
@@ -471,7 +471,24 @@ class Connection:
         for sock in self.channels.values():
             try:sock.shutdown(socket.SHUT_RDWR)
             except OSError:pass
-            sock.close()
+        # OpenSSL keeps the raw descriptor number. Freeing it while this
+        # channel's reader is inside SSL_read, or a writer inside send, lets the
+        # next file that reuses the number be read as TLS and receive the fatal
+        # alert or pending record (observed: a TLS alert at offset 5 of a budget
+        # SQLite file). Shutdown above wakes both; release the descriptor only
+        # after the channel reader has exited and under the write lock. If either
+        # does not happen in time keep the descriptor open (the socket finalizer
+        # closes it later) rather than risk writing into another file.
+        current=threading.current_thread()
+        for name,sock in self.channels.items():
+            reader=getattr(self,'readers',{}).get(name)
+            if reader is not None and reader is not current:
+                reader.join(5)
+                if reader.is_alive():continue
+            lock=self.locks[name]
+            if lock.acquire(timeout=5):
+                try:sock.close()
+                finally:lock.release()
 
 
 class LanTransport:
