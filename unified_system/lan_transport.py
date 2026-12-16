@@ -209,7 +209,13 @@ def _read_frame(sock,budget,peer,deadline,on_idle=None,cancel=None):
     _need(header['traffic_class']!='control' or header['kind']=='MUX_FRAGMENT' or size<=MAX_CONTROL,'FRAME_BOUNDS')
     _need(header['kind'] not in ('OPEN','CREDIT','PING','PONG') or size==0,'FRAME_BOUNDS')
     budget.wait_take('rx',peer,header['traffic_class'],_PREFIX.size+hsize+size,deadline=body_deadline,cancel=cancel)
+    # A durable debit is not permission to accept a frame after expiry.
+    # In particular, zero-length control payloads never enter _read_exact.
+    if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
+    _need(time.monotonic()<body_deadline,'DEADLINE')
     payload=_read_exact(sock,size,body_deadline)
+    if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
+    _need(time.monotonic()<body_deadline,'DEADLINE')
     return header,payload
 
 

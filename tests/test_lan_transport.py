@@ -102,6 +102,102 @@ class TLSIsolationTests(unittest.TestCase):
         if isinstance(s,Exception):raise s
         return client,server,c,s
 
+    def _raw_frame_pair(self):
+        # Exercise framing over actual ephemeral loopback mTLS, without a
+        # background Connection reader consuming the deliberately refused frame.
+        import socket
+        doc=self.document()
+        registry=PeerRegistry.from_document(doc)
+        client=self.transport('PC1',registry);server=self.transport('LS5',registry)
+        listener=socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1',0));listener.listen(1);listener.settimeout(3)
+        raw_client=socket.create_connection(listener.getsockname(),timeout=3)
+        self.addCleanup(raw_client.close)
+        raw_server,_=listener.accept();raw_server.settimeout(3)
+        self.addCleanup(raw_server.close)
+        outcome=queue.Queue()
+        def accept():
+            try:outcome.put(server.server_context.wrap_socket(raw_server,server_side=True))
+            except Exception as exc:outcome.put(exc)
+        worker=threading.Thread(target=accept,daemon=True);worker.start()
+        try:
+            tx=client.client_context.wrap_socket(raw_client,server_hostname=None)
+            self.addCleanup(tx.close)
+        finally:worker.join(3)
+        self.assertFalse(worker.is_alive(),'raw TLS accept did not finish')
+        rx=outcome.get(timeout=1)
+        if isinstance(rx,Exception):raise rx
+        self.addCleanup(rx.close)
+        self.assertIsNotNone(tx.getpeercert());self.assertIsNotNone(rx.getpeercert())
+        return client.budget,server.budget,tx,rx
+
+    def test_rx_control_permit_fence_keeps_exact_durable_debit(self):
+        from types import SimpleNamespace
+        from unified_system import lan_transport as lan
+        tx_budget,rx_budget,tx,rx=self._raw_frame_pair()
+        for kind,stream,value in (('OPEN',1,1),('CREDIT',1,65536),('PING',0,0),('PONG',0,0)):
+            for mode in ('live','expired','cancelled'):
+                with self.subTest(kind=kind,mode=mode):
+                    before_tx=tx_budget.counters().get('tx',0)
+                    before_rx=rx_budget.counters().get('rx',0)
+                    lan._write_frame(tx,threading.Lock(),tx_budget,'LS5',kind,stream,'control',b'',value,time.monotonic()+3)
+                    wire=tx_budget.counters()['tx']-before_tx
+                    deadline=time.monotonic()+3;cancel=threading.Event()
+                    now=time.monotonic
+                    shifted=[False]
+                    def frame_clock():
+                        return deadline+1 if shifted[0] else now()
+                    real_wait=rx_budget.wait_take
+                    def permit(*args,**kwargs):
+                        real_wait(*args,**kwargs)
+                        # After the genuine FULL SQLite commit, deterministically
+                        # inject expiry at the framing clock or caller cancellation.
+                        if mode=='expired':shifted[0]=True
+                        if mode=='cancelled':cancel.set()
+                    with patch.object(lan,'time',SimpleNamespace(monotonic=frame_clock)),patch.object(rx_budget,'wait_take',side_effect=permit):
+                        if mode=='live':
+                            header,payload=lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                            self.assertEqual((header['kind'],header['stream'],header['value'],payload),(kind,stream,value,b''))
+                        else:
+                            reason='DEADLINE' if mode=='expired' else 'CANCELLED'
+                            with self.assertRaisesRegex(TransportError,'^'+reason+'$'):
+                                lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                    self.assertGreater(wire,0)
+                    self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+
+    def test_rx_final_payload_fence_keeps_exact_durable_debit(self):
+        from types import SimpleNamespace
+        from unified_system import lan_transport as lan
+        tx_budget,rx_budget,tx,rx=self._raw_frame_pair()
+        for mode in ('live','expired','cancelled'):
+            with self.subTest(mode=mode):
+                payload=b'final-payload-control'
+                before_tx=tx_budget.counters().get('tx',0)
+                before_rx=rx_budget.counters().get('rx',0)
+                lan._write_frame(tx,threading.Lock(),tx_budget,'LS5','APP',0,'control',payload,0,time.monotonic()+3)
+                wire=tx_budget.counters()['tx']-before_tx
+                deadline=time.monotonic()+3;cancel=threading.Event()
+                shifted=[False];now=time.monotonic
+                def frame_clock():
+                    return deadline+1 if shifted[0] else now()
+                real_read=lan._read_exact
+                def observed_read(sock,n,*args,**kwargs):
+                    result=real_read(sock,n,*args,**kwargs)
+                    if result==payload:
+                        if mode=='expired':shifted[0]=True
+                        if mode=='cancelled':cancel.set()
+                    return result
+                with patch.object(lan,'time',SimpleNamespace(monotonic=frame_clock)),patch.object(lan,'_read_exact',side_effect=observed_read):
+                    if mode=='live':
+                        header,got=lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                        self.assertEqual((header['kind'],got),('APP',payload))
+                    else:
+                        reason='DEADLINE' if mode=='expired' else 'CANCELLED'
+                        with self.assertRaisesRegex(TransportError,'^'+reason+'$'):
+                            lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+
     def test_real_mtls_payload_credit_classes_and_actual_byte_accounting(self):
         client,server,c,s=self.pair()
         for cls,size in (('control',100),('live',65536),('bulk',10000),('live',65536)):
