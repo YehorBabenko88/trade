@@ -179,6 +179,38 @@ class MuxTlsTests(unittest.TestCase):
                     self.assertEqual({k:v['grant'] for k,v in s.rx_streams.items()},grants)
                 self.assertEqual(receive(deadline=time.monotonic()+3).payload,raw)
 
+    def test_send_admission_fence_after_memory_reservation(self):
+        import threading,time
+        from unittest.mock import patch
+        client,server,c,s=self.pair()
+        for kind,send in (
+            ('APP',lambda raw,**kw:c.send(raw,'control',**kw)),
+            ('MUX_FRAGMENT',c.send_mux_fragment),
+        ):
+            for reason in ('CANCELLED','DEADLINE'):
+                with self.subTest(kind=kind,reason=reason):
+                    raw=b'send-admission-fence';cancel=threading.Event()
+                    take=client.memory.take
+                    with c.cv:
+                        before=(list(c.outgoing),c.queued_bytes,dict(c.tx_streams),client.memory.used)
+                        deadline=time.monotonic()+.25
+                        def reserve(size):
+                            acquired=take(size)
+                            if acquired:
+                                if reason=='CANCELLED':cancel.set()
+                                else:
+                                    while time.monotonic()<deadline:
+                                        time.sleep(.001)
+                            return acquired
+                        with patch.object(client.memory,'take',side_effect=reserve):
+                            with self.assertRaisesRegex(TransportError,reason):
+                                send(raw,deadline=deadline,cancel=cancel)
+                        self.assertEqual((list(c.outgoing),c.queued_bytes,dict(c.tx_streams),client.memory.used),before)
+        c.send(b'fresh-control','control')
+        self.assertEqual(s.receive().payload,b'fresh-control')
+        c.send_mux_fragment(b'fresh-mux')
+        self.assertEqual(s.receive_mux_fragment().payload,b'fresh-mux')
+
     def test_negotiated_control_only_data_record_and_app_demux(self):
         import time
         client,server,c,s=self.pair();raw=b'x'*65536
@@ -207,16 +239,49 @@ class MuxTlsTests(unittest.TestCase):
         return client,server,c,s,left,right,binding
 
     def test_complete_large_messages_real_mtls_and_budget_overhead(self):
-        import queue,threading,time
+        import queue,re,threading,time
+        from unittest.mock import patch
         client,server,c,s,left,right,binding=self.channels()
+        def error_label(value):
+            if value is None:return 'NONE'
+            code=str(value)
+            # Never include arbitrary exception text, payload or peer credentials.
+            if re.fullmatch(r'[A-Z][A-Z0-9_]{0,80}',code):return code
+            return type(value).__name__
         for kind,size in ((3,133128),(4,2097152)):
             payload=b'Z'*size;outcome=queue.Queue();beforetx=client.budget.counters()['tx'];beforerx=server.budget.counters()['rx']
+            fragment_started=[];fragment_elapsed=[]
+            original=c.send_mux_fragment
+            def observed_fragment(*args,**kwargs):
+                started=time.monotonic();fragment_started.append(started)
+                try:return original(*args,**kwargs)
+                finally:fragment_elapsed.append(time.monotonic()-started)
             def send():
-                try:outcome.put(left.send(kind,payload,deadline=time.monotonic()+5))
-                except Exception as exc:outcome.put(exc)
-            t=threading.Thread(target=send);t.start();got=right.receive(deadline=time.monotonic()+5);t.join(5)
-            self.assertFalse(t.is_alive());result=outcome.get(timeout=1)
-            if isinstance(result,Exception):raise result
+                started=time.monotonic()
+                try:result=left.send(kind,payload,deadline=started+5)
+                except Exception as exc:result=exc
+                outcome.put((result,time.monotonic()-started))
+            receive_error=None;got=None
+            with patch.object(c,'send_mux_fragment',new=observed_fragment):
+                t=threading.Thread(target=send);t.start();started=time.monotonic()
+                try:got=right.receive(deadline=started+5)
+                except Exception as exc:receive_error=exc
+                finally:receive_elapsed=time.monotonic()-started;t.join(5)
+            try:result,send_elapsed=outcome.get_nowait()
+            except queue.Empty:result=None;send_elapsed=None
+            detail=(f'kind={kind} bytes={size} receiver={error_label(receive_error)} '
+                    f'receive_seconds={receive_elapsed:.6f} '
+                    f'sender={error_label(result) if isinstance(result,Exception) else ("PENDING" if result is None else "OK")} '
+                    f'send_seconds={send_elapsed} sender_alive={t.is_alive()} '
+                    f'fragment_attempts={len(fragment_started)} fragment_returns={len(fragment_elapsed)} '
+                    f'last_fragment_seconds={fragment_elapsed[-1] if fragment_elapsed else None} '
+                    f'client_close={error_label(c.error)} server_close={error_label(s.error)}')
+            if receive_error is not None:
+                receive_error.add_note(detail);raise receive_error
+            self.assertFalse(t.is_alive(),detail)
+            self.assertIsNotNone(result,detail)
+            if isinstance(result,Exception):
+                result.add_note(detail);raise result
             self.assertEqual((got.kind,got.transfer_id,got.payload),(kind,result,payload))
             minimum=size+mux.HEADER.size*((size+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE)
             self.assertGreater(client.budget.counters()['tx']-beforetx,minimum)
