@@ -16,6 +16,76 @@ def require_source_origin(fence,repository):
  if origin not in ('https://github.com/'+repository,'https://github.com/'+repository+'.git','git@github.com:'+repository+'.git'):raise ValueError('SOURCE_REPOSITORY_ORIGIN_REJECTED')
  return origin
 
+def build_uni_preview(fence,head,out,build_python,rel):
+ """Build the existing UNI Python owner independently; not runtime/API admission."""
+ import ast,base64,csv,io
+ packages=('unified_system/','scheduler_components/')
+ sql_prefix='sql/collector/'
+ selected={name:fence.blobs[blob] for name,blob in fence.files.items()
+           if name=='pyproject.toml' or name.startswith(packages) or name.startswith(sql_prefix)}
+ required={'pyproject.toml','unified_system/__init__.py','unified_system/__main__.py',
+           'unified_system/windows-toolchain.catalog.json','scheduler_components/__init__.py',
+           sql_prefix+'001_collector_metadata_v1.sql',sql_prefix+'readback_v1.sql'}
+ if not required<=selected.keys():raise ValueError('UNI_PACKAGE_SOURCE_REQUIRED')
+ peer_roots={'market_data','grid','market_math','market_compute_api','history_statistics',
+             'math_backtest','terminan','strattester','meta_analyse'}
+ foreign=[];external=set()
+ for name,raw in sorted(selected.items()):
+  if not name.endswith('.py'):continue
+  for node in ast.walk(ast.parse(raw,filename=name)):
+   roots=([alias.name.split('.')[0] for alias in node.names] if isinstance(node,ast.Import)
+          else [node.module.split('.')[0]] if isinstance(node,ast.ImportFrom) and node.level==0 and node.module else [])
+   for root in roots:
+    if root in peer_roots:foreign.append(dict(path=name,line=node.lineno,root=root))
+    elif root not in sys.stdlib_module_names and root not in {'unified_system','scheduler_components'}:external.add(root)
+ wheels=out/'uni-wheels';wheels.mkdir()
+ with tempfile.TemporaryDirectory(prefix='uni-preview-',dir=out) as scratch:
+  scratch=pathlib.Path(scratch);source=scratch/'source';source.mkdir()
+  for name,raw in selected.items():
+   path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+  call([build_python,'-m','pip','wheel','--no-index','--no-deps','--no-build-isolation','--wheel-dir',wheels,source],
+       env={**os.environ,'SOURCE_DATE_EPOCH':'315532800'})
+  files=list(wheels.glob('*.whl'))
+  if len(files)!=1:raise ValueError('ONE_UNI_WHEEL_REQUIRED')
+  wheel=files[0];members={}
+  with zipfile.ZipFile(wheel) as archive:
+   names=archive.namelist()
+   if len(names)!=len(set(names)):raise ValueError('DUPLICATE_UNI_WHEEL_MEMBER')
+   records=[n for n in names if n.endswith('.dist-info/RECORD')]
+   if len(records)!=1:raise ValueError('UNI_RECORD_REQUIRED')
+   record=records[0];rows=list(csv.reader(io.StringIO(archive.read(record).decode('utf-8'))))
+   if any(len(row)!=3 for row in rows) or len(rows)!=len(names) or {row[0] for row in rows}!=set(names):raise ValueError('UNI_RECORD_CLOSURE')
+   for name,digest,size in rows:
+    raw=archive.read(name)
+    if name==record:
+     if digest or size:raise ValueError('UNI_RECORD_SELF_HASH')
+    elif digest!='sha256='+base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip('=') or size!=str(len(raw)):
+     raise ValueError('UNI_RECORD_MISMATCH')
+    if name.startswith(packages):source_name=name
+    elif '.data/data/share/unified-system/sql/collector/' in name:
+     source_name=sql_prefix+name.rsplit('/',1)[1]
+    elif name.startswith(record.rsplit('/',1)[0]+'/'):continue
+    else:raise ValueError('FOREIGN_UNI_WHEEL_MEMBER')
+    if source_name in members or selected.get(source_name)!=raw:raise ValueError('UNI_RAW_SOURCE_MISMATCH')
+    members[source_name]=hashlib.sha256(raw).hexdigest()
+  if set(members)!=set(selected)-{'pyproject.toml'}:raise ValueError('UNI_SOURCE_MEMBER_CLOSURE')
+  envdir=scratch/'installed';venv.EnvBuilder(with_pip=True).create(envdir);python=envdir/rel
+  call([python,'-m','pip','install','--no-index','--no-deps',wheel],cwd=scratch)
+  smoke="import importlib.util,pathlib,sysconfig,unified_system,scheduler_components; site=pathlib.Path(sysconfig.get_paths()['purelib']).resolve(); assert all(pathlib.Path(m.__file__).resolve().is_relative_to(site) for m in (unified_system,scheduler_components)); assert all(importlib.util.find_spec(n) is None for n in "+repr(sorted(peer_roots)) + "); print('UNI_OWNER_IMPORTS_ONLY')"
+  with (out/'uni-wheel-preview.log').open('wb') as log:
+   call([python,'-I','-B','-c',smoke],cwd=scratch,stdout=log,stderr=subprocess.STDOUT)
+   call([python,'-I','-B','-m','unified_system','--help'],cwd=scratch,stdout=log,stderr=subprocess.STDOUT)
+   refused=subprocess.run([str(python),'-I','-B','-m','unified_system','--config',str(scratch/'missing.json')],cwd=scratch,stdout=log,stderr=subprocess.STDOUT,timeout=30)
+   if refused.returncode!=1:raise ValueError('UNI_MISSING_CONFIG_NOT_REFUSED')
+  proof=dict(schema='unified.uni-wheel-preview.v1',head=head,tree=fence.git('rev-parse','HEAD^{tree}').decode().strip(),
+             wheel=dict(file=wheel.name,bytes=wheel.stat().st_size,sha256=hashlib.sha256(wheel.read_bytes()).hexdigest()),
+             raw_members_sha256=members,scope='RAW_WHEEL_AND_SELECTED_NO_DEPS_IMPORT_CLI_ONLY',
+             foreign_static_imports=foreign,external_static_roots=sorted(external),
+             api_isolation='BLOCKED' if foreign else 'NOT_RUN',dependency_closure='NOT_RUN',
+             native_installation='NOT_RUN',release_status='NO_GO',execution_authority=False,trading_authorized=False)
+  (out/'uni-wheel-preview.json').write_text(json.dumps(proof,sort_keys=True,indent=2)+'\n',encoding='utf8')
+  return proof
+
 def main(argv=None,*,suite='all',cohort_file='integration/four_owner/cohort.json',runner_file='integration/four_owner/run_installed.py'):
  parser=argparse.ArgumentParser(description=__doc__)
  for name in ('root-head','market-data','math','terminan','out'):parser.add_argument('--'+name,required=True)
@@ -76,6 +146,7 @@ def main(argv=None,*,suite='all',cohort_file='integration/four_owner/cohort.json
       if name.split('/')[0] in ('grid','strattester','meta_analyse') or name=='market_profile_math.py':raise ValueError('RETIRED_MODULE_IN_WHEEL')
       bindings[name]=dict(owner=owner,commit=heads[owner],source_path=source_name,sha256=hashlib.sha256(archive.read(name)).hexdigest());entries.append(name)
     built[owner]=dict(file=str(wheel),sha256=hashlib.sha256(wheel.read_bytes()).hexdigest(),raw_members=entries)
+   report['uni_wheel_preview']=build_uni_preview(fences['unified_system'],heads['unified_system'],out,build_python,rel)
    root_bindings={name:record['raw_sha256'] for name,record in before['unified_system']['runtime_files'].items()}
    (out/'root-bindings.json').write_text(json.dumps(root_bindings,sort_keys=True),encoding='utf8')
    (out/'sdk-bindings.json').write_text(json.dumps(bindings,sort_keys=True,indent=2),encoding='utf8')
