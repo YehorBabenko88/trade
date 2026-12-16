@@ -16,6 +16,75 @@ def require_source_origin(fence,repository):
  if origin not in ('https://github.com/'+repository,'https://github.com/'+repository+'.git','git@github.com:'+repository+'.git'):raise ValueError('SOURCE_REPOSITORY_ORIGIN_REJECTED')
  return origin
 
+def qualify_uni_declared_dependencies(fence,out,wheel,python,scratch):
+ """Canonical Ubuntu 3.13 receipt; full runtime/API remains a separate gate."""
+ import platform
+ from urllib.parse import unquote,urlsplit
+ lock_name='docs/ci/requirements-unittest.lock'
+ source_name='docs/ci/unittest-dependencies.source.json'
+ lock_raw=fence.blobs[fence.files[lock_name]]
+ source_raw=fence.blobs[fence.files[source_name]]
+ catalogue=json.loads(source_raw)
+ approved={}
+ for package,spec in catalogue['packages'].items():
+  for item in spec['wheels']:
+   if item['filename'] in approved:raise ValueError('UNI_DEPENDENCY_CATALOG_DUPLICATE')
+   approved[item['filename']]=(package,spec['version'],item['sha256'],item['bytes'])
+ bundle=out/'uni-declared-dependencies';bundle.mkdir()
+ lock=scratch/'reviewed-unittest.lock';lock.write_bytes(lock_raw)
+ all_wheels=scratch/'verified-wheelhouse';all_wheels.mkdir()
+ # Use the sole integrated lock, not a second hand-maintained dependency lock.
+ call([python,'-m','pip','download','--only-binary=:all:','--require-hashes','--dest',all_wheels,'-r',lock],cwd=scratch)
+ for path in all_wheels.iterdir():
+  entry=approved.get(path.name)
+  if entry is None or hashlib.sha256(path.read_bytes()).hexdigest()!=entry[2] or path.stat().st_size!=entry[3]:
+   raise ValueError('UNI_DEPENDENCY_SOURCE_RECEIPT_MISMATCH')
+ report=scratch/'resolve.json'
+ call([python,'-m','pip','install','--dry-run','--ignore-installed','--no-index','--only-binary=:all:',
+       '--find-links',all_wheels,'--report',report,wheel],cwd=scratch)
+ resolution=json.loads(report.read_bytes())
+ selected=[];owner_seen=False;deps=bundle/'deps';deps.mkdir()
+ norm=lambda name:re.sub(r'[-_.]+','-',name).lower()
+ for item in resolution['install']:
+  location=urlsplit(item['download_info']['url'])
+  if location.scheme!='file' or location.netloc not in ('','localhost'):raise ValueError('UNI_NONLOCAL_RESOLUTION')
+  name=pathlib.Path(unquote(location.path)).name
+  digest=item['download_info']['archive_info']['hashes']['sha256']
+  metadata=item['metadata']
+  if name==wheel.name:
+   if owner_seen or digest!=hashlib.sha256(wheel.read_bytes()).hexdigest() or norm(metadata['name'])!='unified-system':
+    raise ValueError('UNI_RESOLVED_OWNER_MISMATCH')
+   owner_seen=True;continue
+  path=all_wheels/name
+  entry=approved.get(name)
+  if entry is None or not path.is_file() or digest!=entry[2] or norm(metadata['name'])!=norm(entry[0]) or metadata['version']!=entry[1]:
+   raise ValueError('UNI_RESOLVED_DEPENDENCY_MISMATCH')
+  if any(norm(x['name'])==norm(entry[0]) for x in selected):raise ValueError('UNI_DUPLICATE_DEPENDENCY')
+  shutil.copyfile(path,deps/name)
+  selected.append(dict(name=entry[0],version=entry[1],filename=name,sha256=digest,bytes=entry[3]))
+ if not owner_seen or not selected:raise ValueError('UNI_DECLARED_CLOSURE_EMPTY')
+ selected.sort(key=lambda x:norm(x['name']))
+ # Derived, artifact-specific receipt; source of authority remains existing lock/catalogue.
+ derived=bundle/'requirements.lock'
+ derived.write_text(''.join(f"{x['name']}=={x['version']} --hash=sha256:{x['sha256']}\n" for x in selected),encoding='utf8')
+ call([python,'-m','pip','install','--no-index','--find-links',deps,'--only-binary=:all:','--require-hashes','-r',derived],cwd=scratch)
+ with (bundle/'pip-check.log').open('wb') as log:
+  call([python,'-I','-m','pip','check'],cwd=scratch,stdout=log,stderr=subprocess.STDOUT)
+ # Deliberately keep missing operational capabilities visible, including non-wheel source resources.
+ probe="import importlib.util,json,pathlib,sysconfig; site=pathlib.Path(sysconfig.get_paths()['purelib']); print(json.dumps({'roots':{n:importlib.util.find_spec(n) is not None for n in ('httpx','cryptography','yaml','tzdata','integration','jsonschema','psutil','psycopg','market_data','terminan','market_math','grid')},'resources':{p:(site/p).is_file() for p in ('release/contracts/control-mux-closed-review4/control-mux-closed.schema.json','docs/control-mux/contracts/reconciliation-v3-review2.schema.json')}}))"
+ result=json.loads(subprocess.check_output([str(python),'-I','-B','-c',probe],cwd=scratch,text=True,timeout=30))
+ if not all(result['roots'][n] for n in ('httpx','cryptography','yaml','tzdata')) or any(result['roots'][n] for n in ('market_data','terminan','market_math','grid')):
+  raise ValueError('UNI_DECLARED_IMPORT_SCOPE_MISMATCH')
+ if platform.system()!='Linux' or sys.version_info[:2]!=(3,13):raise ValueError('UNI_CANONICAL_BUILD_PLATFORM')
+ receipt=dict(schema='unified.uni-declared-dependency-receipt.v1',declared_closure='PASS_SCOPED',
+              runtime_closure='BLOCKED',api_isolation='BLOCKED',native_installation='NOT_RUN',release_status='NO_GO',
+              platform=platform.platform(),os_release=platform.freedesktop_os_release(),python=sys.version,
+              source_lock_sha256=hashlib.sha256(lock_raw).hexdigest(),source_catalogue_sha256=hashlib.sha256(source_raw).hexdigest(),
+              derived_lock_sha256=hashlib.sha256(derived.read_bytes()).hexdigest(),wheel_sha256=hashlib.sha256(wheel.read_bytes()).hexdigest(),
+              dependencies=selected,installed_inventory=result,run_id=os.environ.get('GITHUB_RUN_ID'),job=os.environ.get('GITHUB_JOB'),attempt=os.environ.get('GITHUB_RUN_ATTEMPT'))
+ (bundle/'receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n',encoding='utf8')
+ return receipt
+
 def build_uni_preview(fence,head,out,build_python,rel):
  """Build the existing UNI Python owner independently; not runtime/API admission."""
  import ast,base64,csv,io
@@ -77,11 +146,14 @@ def build_uni_preview(fence,head,out,build_python,rel):
    call([python,'-I','-B','-m','unified_system','--help'],cwd=scratch,stdout=log,stderr=subprocess.STDOUT)
    refused=subprocess.run([str(python),'-I','-B','-m','unified_system','--config',str(scratch/'missing.json')],cwd=scratch,stdout=log,stderr=subprocess.STDOUT,timeout=30)
    if refused.returncode!=1:raise ValueError('UNI_MISSING_CONFIG_NOT_REFUSED')
+  declared={'declared_closure':'NOT_RUN','reason':'SEPARATE_CANONICAL_UBUNTU_3_13_CELL'}
+  if sys.platform=='linux' and sys.version_info[:2]==(3,13):
+   declared=qualify_uni_declared_dependencies(fence,out,wheel,python,scratch)
   proof=dict(schema='unified.uni-wheel-preview.v1',head=head,tree=fence.git('rev-parse','HEAD^{tree}').decode().strip(),
              wheel=dict(file=wheel.name,bytes=wheel.stat().st_size,sha256=hashlib.sha256(wheel.read_bytes()).hexdigest()),
              raw_members_sha256=members,scope='RAW_WHEEL_AND_SELECTED_NO_DEPS_IMPORT_CLI_ONLY',
              foreign_static_imports=foreign,external_static_roots=sorted(external),
-             api_isolation='BLOCKED' if foreign else 'NOT_RUN',dependency_closure='NOT_RUN',
+             api_isolation='BLOCKED' if foreign else 'NOT_RUN',dependency_closure='BLOCKED',declared_dependencies=declared,
              native_installation='NOT_RUN',release_status='NO_GO',execution_authority=False,trading_authorized=False)
   (out/'uni-wheel-preview.json').write_text(json.dumps(proof,sort_keys=True,indent=2)+'\n',encoding='utf8')
   return proof
