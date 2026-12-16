@@ -258,12 +258,18 @@ class Connection:
         self.outgoing=deque();self.incoming=deque();self.queued_bytes=0
         self.tx_streams={};self.rx_streams={};self.reserved=0;self.control_held=0
         self.threads=[];self.readers={}
-        for name in ('control','data'):
-            thread=threading.Thread(target=self._reader,args=(name,),daemon=True)
-            self.threads.append(thread);self.readers[name]=thread;thread.start()
-        for control_only in (True,False):
-            thread=threading.Thread(target=self._sender,args=(control_only,),daemon=True);self.threads.append(thread);thread.start()
-        thread=threading.Thread(target=self._heartbeat,daemon=True);self.threads.append(thread);thread.start()
+        # From here on this Connection owns the channels: any failure releases
+        # them through close(), which waits for already started readers.
+        try:
+            for name in ('control','data'):
+                thread=threading.Thread(target=self._reader,args=(name,),daemon=True)
+                self.threads.append(thread);self.readers[name]=thread;thread.start()
+            for control_only in (True,False):
+                thread=threading.Thread(target=self._sender,args=(control_only,),daemon=True);self.threads.append(thread);thread.start()
+            thread=threading.Thread(target=self._heartbeat,daemon=True);self.threads.append(thread);thread.start()
+        except BaseException:
+            self.readers={k:t for k,t in self.readers.items() if t.ident is not None}
+            self.close('CONNECTION_START_FAILED');raise
 
     def _heartbeat(self):
         try:
@@ -550,7 +556,7 @@ class LanTransport:
             admitted=self.registry
             _need(len([c for c in self.connections.values() if not c.closed])<5,'CONNECTION_LIMIT')
             self.connecting.add(peer)
-        channels={};raw=None;acquired=False
+        channels={};raw=None;acquired=False;handed_off=False
         try:
             acquired=self.attempts.acquire(timeout=max(0,deadline-time.monotonic()))
             _need(acquired,'DEADLINE');nonce=str(uuid.uuid4())
@@ -566,6 +572,9 @@ class LanTransport:
             with self.lock:
                 _need(self.registry.digest==admitted.digest,'POLICY_REVOKED')
                 for tls in channels.values():self.registry.authenticate(tls,peer,application_protocol=self.application_protocol)
+                # Irreversible ownership transfer: Connection (even a failing
+                # constructor) releases these channels through Connection.close.
+                handed_off=True
                 connection=Connection(self,peer,nonce,channels);self.connections[peer]=connection
             return connection
         except ssl.SSLError as exc:
@@ -579,14 +588,14 @@ class LanTransport:
         finally:
             with self.lock:self.connecting.discard(peer)
             if acquired:self.attempts.release()
-            if peer not in self.connections or self.connections[peer].channels is not channels:
+            if not handed_off:
                 for sock in channels.values():sock.close()
             if raw is not None:raw.close()
 
     def accept(self,*,deadline=None):
         _need(self.listener is not None)
         deadline=time.monotonic()+5 if deadline is None else deadline
-        channels={};identity=None;nonce=None;raw=None
+        channels={};identity=None;nonce=None;raw=None;handed_off=False
         with self.accept_lock:
             with self.lock:admitted=self.registry
             try:
@@ -608,12 +617,13 @@ class LanTransport:
                     for tls in channels.values():self.registry.authenticate(tls,identity,application_protocol=self.application_protocol)
                     _need(identity not in self.connections or self.connections[identity].closed,'DUPLICATE_CONNECTION')
                     _need(len([c for c in self.connections.values() if not c.closed])<5,'CONNECTION_LIMIT')
+                    handed_off=True
                     connection=Connection(self,identity,nonce,channels);self.connections[identity]=connection
                 return connection
             except ssl.SSLError as exc:raise TransportError('AUTH_REJECTED') from exc
             except (OSError,BudgetError) as exc:raise TransportError('DISCONNECTED') from exc
             finally:
-                if identity not in self.connections or self.connections[identity].channels is not channels:
+                if not handed_off:
                     for sock in channels.values():sock.close()
                 if raw is not None:raw.close()
 

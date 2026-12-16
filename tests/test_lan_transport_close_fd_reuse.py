@@ -136,5 +136,104 @@ class CloseDuringSendTests(unittest.TestCase):
         self.assertEqual(events.count('close'), 2)
 
 
+class HandoffOwnershipTests(unittest.TestCase):
+    """connect/accept must never raw-close channels already handed to a Connection.
+
+    Their finally used the *current* connections[peer] identity; a concurrent
+    replacement between publication and finally made it close sockets whose
+    reader/sender threads were running, bypassing Connection.close (UNI G r88).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import test_lan_transport as fixtures
+        cls.fixtures = fixtures
+        fixtures.TLSIsolationTests.setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fixtures.TLSIsolationTests.tearDownClass()
+
+    def setUp(self):
+        self.fixture = self.fixtures.TLSIsolationTests()
+        self.fixture.setUp()
+
+    def tearDown(self):
+        self.fixture.tearDown()
+
+    def test_published_channels_survive_concurrent_map_replacement(self):
+        from unified_system import lan_transport as lan
+        original = lan.Connection
+        made = []
+
+        class Replaced:
+            closed = True
+            channels = {}
+            threads = []
+
+            def close(self, reason='CLOSED'):
+                pass
+
+        class ReplacingConnection(original):
+            def __init__(self, owner, peer, nonce, channels):
+                super().__init__(owner, peer, nonce, channels)
+                made.append(self)
+                # Simulates another thread replacing the published entry
+                # before connect()/accept() reach their finally.
+                owner.connections[peer] = Replaced()
+
+        from unittest import mock
+        with mock.patch.object(lan, 'Connection', ReplacingConnection):
+            client, server, c, s = self.fixture.pair()
+        self.assertEqual(len(made), 2)
+        # Check both sides before closing either: closing one side legitimately
+        # disconnects the other through its own Connection.close.
+        for connection in made:
+            self.assertFalse(connection.closed, connection.error)
+            for name, sock in connection.channels.items():
+                with self.subTest(side=connection.owner.node_id, channel=name):
+                    self.assertNotEqual(sock.fileno(), -1, 'finally raw-closed a channel owned by a live Connection')
+        for connection in made:
+            connection.close()
+        # A peer-initiated close may still be running in that side's reader;
+        # wait for every worker before asserting the descriptors are released.
+        for connection in made:
+            for thread in connection.threads:
+                thread.join(10)
+            for sock in connection.channels.values():
+                self.assertEqual(sock.fileno(), -1)
+
+    def test_constructor_failure_after_thread_start_closes_through_owner_path(self):
+        from unified_system import lan_transport as lan
+        from unittest import mock
+        started = []
+        real_thread = lan.threading.Thread
+
+        class FailingThread(real_thread):
+            def start(self):
+                started.append(self)
+                if len(started) == 3:
+                    raise RuntimeError('thread start failed')
+                return super().start()
+
+        closes = []
+        real_close = lan.Connection.close
+
+        def spy_close(conn, reason='CLOSED'):
+            closes.append(reason)
+            return real_close(conn, reason)
+
+        with mock.patch.object(lan.threading, 'Thread', FailingThread), \
+             mock.patch.object(lan.Connection, 'close', spy_close):
+            with self.assertRaises(Exception):
+                self.fixture.pair()
+        # The partially started Connection must release its channels through
+        # the owner-safe close (which waits for started readers), not raw close.
+        self.assertIn('CONNECTION_START_FAILED', closes)
+        for thread in started[:2]:
+            thread.join(5)
+            self.assertFalse(thread.is_alive(), 'reader left running after constructor failure')
+
+
 if __name__ == '__main__':
     unittest.main()
