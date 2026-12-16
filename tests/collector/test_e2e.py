@@ -7,6 +7,16 @@ from unified_system.collector_entry import main as collector_main
 from unified_system.journal import Journal
 from test_profile import fixture
 
+def _fixture_env(*names):
+    """Typed refusal for an absent external fixture (MASTER r91): NOT_RUN locally,
+    BLOCKED (hard error) under GitHub Actions, where the lane must provision it."""
+    missing=[n for n in names if not os.environ.get(n)]
+    if missing:
+        reason='NOT_RUN_FIXTURE_ABSENT:'+','.join(missing)
+        if os.environ.get('GITHUB_ACTIONS')=='true':raise RuntimeError('BLOCKED_'+reason)
+        raise unittest.SkipTest(reason)
+    return [os.environ[n] for n in names]
+
 def complete(coro):
  try:
   try:coro.send(None)
@@ -16,6 +26,7 @@ def complete(coro):
 
 class OfflineCollectorTests(unittest.TestCase):
  def setUp(self):
+  _fixture_env('COLLECTOR_E2E_SCRATCH','COLLECTOR_INPUT_MANIFEST','COLLECTOR_CODE_ROOT')
   self.parent=Path(os.environ['COLLECTOR_E2E_SCRATCH'])/self._testMethodName;self.parent.mkdir(exist_ok=False)
   self.manifest=Path(os.environ['COLLECTOR_INPUT_MANIFEST']).read_bytes()
   value=fixture();value['source_manifest_sha256']=hashlib.sha256(self.manifest).hexdigest()

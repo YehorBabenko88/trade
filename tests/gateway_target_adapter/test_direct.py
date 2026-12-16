@@ -18,6 +18,17 @@ from unified_system.gateway_target_adapter import (
 )
 
 FIXTURE=Path(__file__).parent/'fixtures'
+
+def _fixture_env(*names):
+    """Typed refusal for an absent external fixture (MASTER r91): NOT_RUN locally,
+    BLOCKED (hard error) under GitHub Actions, where the lane must provision it."""
+    missing=[n for n in names if not os.environ.get(n)]
+    if missing:
+        reason='NOT_RUN_FIXTURE_ABSENT:'+','.join(missing)
+        if os.environ.get('GITHUB_ACTIONS')=='true':raise RuntimeError('BLOCKED_'+reason)
+        raise unittest.SkipTest(reason)
+    return [os.environ[n] for n in names]
+_fixture_env('TARGET_TERMINAN_ROOT','TARGET_MATH_ROOT','TARGET_GIT','TARGET_GIT_SHA256','TARGET_RUNTIME_SHA256')
 TERMINAN=os.environ['TARGET_TERMINAN_ROOT']
 MATH=os.environ['TARGET_MATH_ROOT']
 CUSTODY=dict(terminan_source_root=TERMINAN,math_source_root=MATH,git_executable=os.environ['TARGET_GIT'],git_sha256=os.environ['TARGET_GIT_SHA256'],runtime_sha256=os.environ['TARGET_RUNTIME_SHA256'])

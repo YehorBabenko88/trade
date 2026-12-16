@@ -13,6 +13,16 @@ from unified_system.gateway_research_identity import ResearchIdentityBroker,Rese
 from consul_lab import ConsulLab
 from canonical_profile_fixture import bind_profile
 
+def _fixture_env(*names):
+    """Typed refusal for an absent external fixture (MASTER r91): NOT_RUN locally,
+    BLOCKED (hard error) under GitHub Actions, where the lane must provision it."""
+    missing=[n for n in names if not os.environ.get(n)]
+    if missing:
+        reason='NOT_RUN_FIXTURE_ABSENT:'+','.join(missing)
+        if os.environ.get('GITHUB_ACTIONS')=='true':raise RuntimeError('BLOCKED_'+reason)
+        raise unittest.SkipTest(reason)
+    return [os.environ[n] for n in names]
+
 ROOT=Path(__file__).resolve().parents[2]
 fixture_raw=subprocess.check_output(['git','--no-replace-objects','-C',str(ROOT),'show',
     'f155126a95e80139b1b9679c1870ffd66c29360e:tests/test_gateway_identity.py'])
@@ -23,6 +33,7 @@ exec(compile(fixture_raw,'<pinned-TLSFixture>','exec'),fixture.__dict__)
 class NativeBrokerTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
+        _fixture_env('A2_RESEARCH_CONSUL_BINARY')
         cls.temp=tempfile.TemporaryDirectory(prefix='a2-native-principal-')
         cls.lab=ConsulLab(os.environ['A2_RESEARCH_CONSUL_BINARY'],Path(cls.temp.name)/'consul')
         try: cls.lab.__enter__()

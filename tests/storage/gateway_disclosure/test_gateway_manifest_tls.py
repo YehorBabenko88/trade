@@ -15,8 +15,20 @@ from unified_system.storage.object_store import ObjectStore
 from support_owner import load_owner
 
 
+def _fixture_env(*names):
+    """Typed refusal for an absent external fixture (MASTER r91): NOT_RUN locally,
+    BLOCKED (hard error) under GitHub Actions, where the lane must provision it."""
+    missing=[n for n in names if not os.environ.get(n)]
+    if missing:
+        reason='NOT_RUN_FIXTURE_ABSENT:'+','.join(missing)
+        if os.environ.get('GITHUB_ACTIONS')=='true':raise RuntimeError('BLOCKED_'+reason)
+        raise unittest.SkipTest(reason)
+    return [os.environ[n] for n in names]
+
+
 class ActualTLSDisclosureTests(unittest.TestCase):
     def setUp(self):
+        _fixture_env('A4_COMPONENT_ROOT')
         self.owner,self.helper=load_owner()
         self.tls=self.helper.TLSFixture()
         self.addCleanup(self.tls.close)
