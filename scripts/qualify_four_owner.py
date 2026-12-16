@@ -16,9 +16,24 @@ def require_source_origin(fence,repository):
  if origin not in ('https://github.com/'+repository,'https://github.com/'+repository+'.git','git@github.com:'+repository+'.git'):raise ValueError('SOURCE_REPOSITORY_ORIGIN_REJECTED')
  return origin
 
+CANONICAL_PROFILE=dict(os_id='ubuntu',os_version_id='24.04',machine='x86_64',python=(3,13))
+
+def canonical_build_profile():
+ """Exact canonical build cell (MASTER r87: Ubuntu 24.04 x86_64 CPython 3.13); refuse anything else."""
+ import platform
+ try:release=platform.freedesktop_os_release()
+ except OSError:release={}
+ profile=dict(os_id=release.get('ID'),os_version_id=release.get('VERSION_ID'),machine=platform.machine(),
+              python=tuple(sys.version_info[:2]),implementation=sys.implementation.name)
+ expected=dict(CANONICAL_PROFILE,implementation='cpython')
+ if profile!=expected:raise ValueError('UNI_CANONICAL_BUILD_PLATFORM')
+ return dict(profile,python_full=sys.version.split()[0],platform=platform.platform(),
+             image_os=os.environ.get('ImageOS'),image_version=os.environ.get('ImageVersion'))
+
 def qualify_uni_declared_dependencies(fence,out,wheel,python,scratch):
  """Canonical Ubuntu 3.13 receipt; full runtime/API remains a separate gate."""
  import platform
+ build_profile=canonical_build_profile()
  from urllib.parse import unquote,urlsplit
  lock_name='docs/ci/requirements-unittest.lock'
  source_name='docs/ci/unittest-dependencies.source.json'
@@ -75,10 +90,9 @@ def qualify_uni_declared_dependencies(fence,out,wheel,python,scratch):
  result=json.loads(subprocess.check_output([str(python),'-I','-B','-c',probe],cwd=scratch,text=True,timeout=30))
  if not all(result['roots'][n] for n in ('httpx','cryptography','yaml','tzdata')) or any(result['roots'][n] for n in ('market_data','terminan','market_math','grid')):
   raise ValueError('UNI_DECLARED_IMPORT_SCOPE_MISMATCH')
- if platform.system()!='Linux' or sys.version_info[:2]!=(3,13):raise ValueError('UNI_CANONICAL_BUILD_PLATFORM')
  receipt=dict(schema='unified.uni-declared-dependency-receipt.v1',declared_closure='PASS_SCOPED',
               runtime_closure='BLOCKED',api_isolation='BLOCKED',native_installation='NOT_RUN',release_status='NO_GO',
-              platform=platform.platform(),os_release=platform.freedesktop_os_release(),python=sys.version,
+              platform=platform.platform(),os_release=platform.freedesktop_os_release(),python=sys.version,build_profile=build_profile,
               source_lock_sha256=hashlib.sha256(lock_raw).hexdigest(),source_catalogue_sha256=hashlib.sha256(source_raw).hexdigest(),
               derived_lock_sha256=hashlib.sha256(derived.read_bytes()).hexdigest(),wheel_sha256=hashlib.sha256(wheel.read_bytes()).hexdigest(),
               dependencies=selected,installed_inventory=result,run_id=os.environ.get('GITHUB_RUN_ID'),job=os.environ.get('GITHUB_JOB'),attempt=os.environ.get('GITHUB_RUN_ATTEMPT'))
