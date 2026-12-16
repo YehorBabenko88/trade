@@ -251,6 +251,18 @@ class MuxTlsTests(unittest.TestCase):
         for kind,size in ((3,133128),(4,2097152)):
             payload=b'Z'*size;outcome=queue.Queue();beforetx=client.budget.counters()['tx'];beforerx=server.budget.counters()['rx']
             fragment_started=[];fragment_elapsed=[]
+            budget_timings={};budget_lock=threading.Lock()
+            def observe_budget(budget,label):
+                original_wait=budget.wait_take
+                def observed(direction,peer,traffic_class,size,**kwargs):
+                    started=time.monotonic()
+                    try:return original_wait(direction,peer,traffic_class,size,**kwargs)
+                    finally:
+                        elapsed=time.monotonic()-started
+                        with budget_lock:
+                            entry=budget_timings.setdefault(label+'_'+direction,[0,0.,0.])
+                            entry[0]+=1;entry[1]+=elapsed;entry[2]=max(entry[2],elapsed)
+                return observed
             original=c.send_mux_fragment
             def observed_fragment(*args,**kwargs):
                 started=time.monotonic();fragment_started.append(started)
@@ -262,20 +274,26 @@ class MuxTlsTests(unittest.TestCase):
                 except Exception as exc:result=exc
                 outcome.put((result,time.monotonic()-started))
             receive_error=None;got=None
-            with patch.object(c,'send_mux_fragment',new=observed_fragment):
+            with patch.object(c,'send_mux_fragment',new=observed_fragment), \
+                 patch.object(client.budget,'wait_take',new=observe_budget(client.budget,'client')), \
+                 patch.object(server.budget,'wait_take',new=observe_budget(server.budget,'server')):
                 t=threading.Thread(target=send);t.start();started=time.monotonic()
                 try:got=right.receive(deadline=started+5)
                 except Exception as exc:receive_error=exc
                 finally:receive_elapsed=time.monotonic()-started;t.join(5)
             try:result,send_elapsed=outcome.get_nowait()
             except queue.Empty:result=None;send_elapsed=None
+            with budget_lock:
+                budget_summary=','.join(f'{key}:{count}/{total:.6f}/{maximum:.6f}'
+                    for key,(count,total,maximum) in sorted(budget_timings.items()))
             detail=(f'kind={kind} bytes={size} receiver={error_label(receive_error)} '
                     f'receive_seconds={receive_elapsed:.6f} '
                     f'sender={error_label(result) if isinstance(result,Exception) else ("PENDING" if result is None else "OK")} '
                     f'send_seconds={send_elapsed} sender_alive={t.is_alive()} '
                     f'fragment_attempts={len(fragment_started)} fragment_returns={len(fragment_elapsed)} '
                     f'last_fragment_seconds={fragment_elapsed[-1] if fragment_elapsed else None} '
-                    f'client_close={error_label(c.error)} server_close={error_label(s.error)}')
+                    f'client_close={error_label(c.error)} server_close={error_label(s.error)} '
+                    f'budget_calls_total_max_seconds={budget_summary}')
             if receive_error is not None:
                 receive_error.add_note(detail);raise receive_error
             self.assertFalse(t.is_alive(),detail)
