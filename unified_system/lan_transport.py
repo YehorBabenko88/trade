@@ -339,8 +339,9 @@ class Connection:
                 with self.cv:
                     if self.closed:return
                     job=None;open_stream=None
-                    candidates=(j for j in self.outgoing if (j['kind']=='APP' and j['cls']=='control')==control_only)
-                    for candidate in sorted(candidates,key=lambda j:('control','live','bulk').index(j['cls'])):
+                    candidates=sorted((j for j in self.outgoing if (j['kind']=='APP' and j['cls']=='control')==control_only),
+                                      key=lambda j:('control','live','bulk').index(j['cls']))
+                    for candidate in candidates:
                         if candidate['error'] or time.monotonic()>=candidate['deadline'] or candidate['cancel'] is not None and candidate['cancel'].is_set():
                             job=candidate;break
                         stream=self.tx_streams.get(candidate['stream'])
@@ -348,7 +349,14 @@ class Connection:
                             stream['opened']=True;open_stream=(candidate['stream'],stream['cls']);break
                         if stream and stream['sent']+len(candidate['payload'])>stream['grant']:continue
                         job=candidate;break
-                    if open_stream is None and job is None:self.cv.wait(.01);continue
+                    if open_stream is None and job is None:
+                        # Queue publication, CREDIT and close notify this condition.
+                        # A plain caller Event cannot notify it; retain cancellation polling.
+                        if not candidates:self.cv.wait()
+                        else:
+                            remaining=max(0,min(j['deadline'] for j in candidates)-time.monotonic())
+                            self.cv.wait(min(.01,remaining) if any(j['cancel'] is not None for j in candidates) else remaining)
+                        continue
                     if job:
                         self.outgoing.remove(job)
                         if job['cancel'] is not None and job['cancel'].is_set():job['error']='CANCELLED'
@@ -435,7 +443,9 @@ class Connection:
             while not any(d.record_kind==record_kind for d in self.incoming):
                 self._current()
                 if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
-                _need(time.monotonic()<deadline,'DEADLINE');self.cv.wait(.01)
+                remaining=deadline-time.monotonic()
+                _need(remaining>0,'DEADLINE')
+                self.cv.wait(min(.01,remaining) if cancel is not None else remaining)
             self._current()
             if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
             _need(time.monotonic()<deadline,'DEADLINE')

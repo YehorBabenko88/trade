@@ -109,6 +109,61 @@ class ReassemblyContractTests(unittest.TestCase):
         with self.assertRaisesRegex(mux.MuxError,'MEMORY'):self.rx.push(self.frames(b'x')[0])
         self.assertEqual(self.memory.used,8388608);self.memory.release(8388608)
 
+class TransportNotificationTests(unittest.TestCase):
+    """Deterministic wait-policy checks, independent of OS timer granularity."""
+    def test_idle_sender_waits_for_notification(self):
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        state=SimpleNamespace(closed=False,outgoing=[],tx_streams={},cv=MagicMock())
+        def stop(*args):state.closed=True
+        state.cv.wait.side_effect=stop
+        Connection._sender(state,False)
+        state.cv.wait.assert_called_once_with()
+
+    def test_credit_wait_uses_deadline_and_retains_external_cancel_poll(self):
+        import threading,time
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        for cancel in (None,threading.Event()):
+            with self.subTest(cancel=cancel is not None):
+                job=dict(kind='MUX_FRAGMENT',cls='control',stream=16,payload=b'x',
+                         error=None,cancel=cancel,deadline=time.monotonic()+10)
+                state=SimpleNamespace(closed=False,outgoing=[job],
+                    tx_streams={16:dict(opened=True,sent=0,grant=0)},cv=MagicMock())
+                def stop(*args):state.closed=True
+                state.cv.wait.side_effect=stop
+                Connection._sender(state,False)
+                state.cv.wait.assert_called_once()
+                timeout=state.cv.wait.call_args.args[0]
+                if cancel is None:self.assertGreater(timeout,1)
+                else:self.assertGreater(timeout,0);self.assertLessEqual(timeout,.01)
+                self.assertEqual(state.outgoing,[job])
+                self.assertEqual(state.tx_streams[16]['sent'],0)
+
+    def test_receive_wait_uses_deadline_and_retains_external_cancel_poll(self):
+        import threading,time
+        from collections import deque
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        for cancel in (None,threading.Event()):
+            with self.subTest(cancel=cancel is not None):
+                delivery=SimpleNamespace(record_kind='APP',traffic_class='control',stream_id=0,payload=b'x')
+                state=SimpleNamespace(incoming=deque(),cv=MagicMock(),_current=lambda:None,
+                    control_held=1,owner=SimpleNamespace(memory=MagicMock()))
+                state.cv.wait.side_effect=lambda *args:state.incoming.append(delivery)
+                result=Connection._receive(state,'APP',deadline=time.monotonic()+10,cancel=cancel)
+                self.assertIs(result,delivery)
+                state.cv.wait.assert_called_once()
+                timeout=state.cv.wait.call_args.args[0]
+                if cancel is None:self.assertGreater(timeout,1)
+                else:self.assertGreater(timeout,0);self.assertLessEqual(timeout,.01)
+                state.owner.memory.release.assert_called_once_with(1)
+                self.assertEqual(state.control_held,0)
+
+
 class MuxTlsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
