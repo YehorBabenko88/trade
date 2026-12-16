@@ -21,6 +21,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 unified_system = ["windows-toolchain.catalog.json"]
+"unified_system.control_mux" = ["contracts/*.json"]
 
 [tool.setuptools.data-files]
 "share/unified-system/sql/collector" = ["sql/collector/001_collector_metadata_v1.sql", "sql/collector/readback_v1.sql"]

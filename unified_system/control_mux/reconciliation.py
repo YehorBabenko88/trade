@@ -4,12 +4,13 @@ Only MuxAuthority's captured consistent native records may supply a returned
 HTTP document. Pure encoding/preflight neither observes an index nor grants work.
 """
 import hashlib,json
-from pathlib import Path
+from importlib import resources
 import jsonschema
 from .codec import encode,decode,validate,PROFILE_SHA,matrix
 from .commands import validate_original
 SCHEMA_SHA='a7c9730c6125320c537bd41ddb0d364cfc08eb92ec05d9eb20e73c956868c64e'
-_path=Path(__file__).resolve().parents[2]/'docs/control-mux/contracts/reconciliation-v3-review2.schema.json'
+# Byte-identical package copy of docs/control-mux/contracts/reconciliation-v3-review2.schema.json.
+_path=resources.files(__package__)/'contracts'/'reconciliation-v3-review2.schema.json'
 _raw=_path.read_bytes()
 if hashlib.sha256(_raw).hexdigest()!=SCHEMA_SHA:raise RuntimeError('RECONCILIATION_CONTRACT_PIN')
 schema=json.loads(_raw)
