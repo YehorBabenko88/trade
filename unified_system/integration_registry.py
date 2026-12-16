@@ -10,6 +10,10 @@ import re
 
 MODULES=frozenset(('unified-system','bybit-cluster-grid','math','Terminan'))
 
+# Immutable, reviewed preparation package; never a live admission profile.
+_HISTORICAL_INDEX_SHA256='6cca8855e37c66b428b6e71b52150e67af39a62aa9afc2450dab8c56e23df039'
+_HISTORICAL_MODULES=MODULES|frozenset(('strattester','meta_analyse'))
+
 class RegistryRejected(ValueError):pass
 
 def need(value,reason):
@@ -57,6 +61,9 @@ def _path_key(value,*,prefix=False):
     return value.casefold()
 
 def verify_ownership(ownership):
+    return _verify_ownership(ownership, MODULES)
+
+def _verify_ownership(ownership, modules):
     need(ownership.get('schema')=='unified.ownership.v1','OWNERSHIP_SCHEMA_REJECTED')
     agents=ownership.get('agents');need(type(agents) is list and len(agents)==8,'EIGHT_OWNERS_REQUIRED')
     need({a['agent_id'] for a in agents}=={'A'+str(i) for i in range(1,9)},'UNIQUE_OWNERS_REQUIRED')
@@ -65,7 +72,7 @@ def verify_ownership(ownership):
         extras=agent.get('additional_allocations',[])
         need(type(extras) is list,'ALLOCATION_LIST_REQUIRED')
         for allocation in [agent,*extras]:
-            need(type(allocation) is dict and allocation['repository'] in MODULES,'UNKNOWN_REPOSITORY_OWNER')
+            need(type(allocation) is dict and allocation['repository'] in modules,'UNKNOWN_REPOSITORY_OWNER')
             paths=[_path_key(p) for p in allocation['allowed_files']]+[_path_key(p,prefix=True) for p in allocation['allowed_new_path_prefixes']]
             allocations.append((allocation,paths))
     need(len({a['branch'].casefold() for a,_ in allocations})==len(allocations) and len({a['worktree'].replace('\\','/').casefold() for a,_ in allocations})==len(allocations),'ISOLATION_COLLISION')
@@ -103,8 +110,12 @@ def verify_acceptance_package(package_root,*,expected_index_sha256):
     need(release.get('schema')=='unified.release-acceptance-manifest.v1','RELEASE_SCHEMA_REJECTED')
     for value in (approval,release):
         need(value.get('runtime_admission')=='BLOCKED' and value.get('installable') is False and value.get('physical_fault_injection')=='NOT_AUTHORIZED' and value.get('production_deployment')=='NOT_AUTHORIZED' and value.get('tailscale_removal')=='BLOCKED' and value.get('go')=='NO-GO','UNAUTHORIZED_ACCEPTANCE_UPGRADE')
-    need(release.get('source_modules')==baseline.get('modules') and set(baseline['modules'])==MODULES,'ACCEPTANCE_SOURCE_SET_MISMATCH')
+    modules = MODULES
+    if expected_index_sha256 == _HISTORICAL_INDEX_SHA256:
+        need(index.get('package_id')=='unified-acceptance-20261106-r2','ACCEPTANCE_PROFILE_REJECTED')
+        modules = _HISTORICAL_MODULES
+    need(type(baseline.get('modules')) is dict and release.get('source_modules')==baseline['modules'] and set(baseline['modules'])==modules,'ACCEPTANCE_SOURCE_SET_MISMATCH')
     for field,name in [('coordination_manifest_sha256','integration-baseline.json'),('ownership_sha256','ownership-registry.json'),('node_inventory_sha256','node-inventory.json'),('contract_status_sha256','contract-status.json'),('ci_evidence_index_sha256','ci-evidence-index.json'),('rollback_plan_sha256','rollback-plan.md'),('physical_plan_sha256','physical-acceptance-plan.json')]:
         need(release.get(field)==files[name],'ACCEPTANCE_REFERENCE_MISMATCH')
-    verify_ownership(decode((root/'ownership-registry.json').read_bytes()))
+    _verify_ownership(decode((root/'ownership-registry.json').read_bytes()), modules)
     return {'integrity':'VERIFIED_PREPARATION_ONLY','runtime_admission':'BLOCKED','physical_authorized':False,'go':'NO-GO'}

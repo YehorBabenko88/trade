@@ -65,6 +65,21 @@ class AcceptanceTests(unittest.TestCase):
         pin=hashlib.sha256((package/'package-index.json').read_bytes()).hexdigest()
         result=verify_acceptance_package(package,expected_index_sha256=pin)
         self.assertFalse(result['physical_authorized']);self.assertEqual(result['go'],'NO-GO')
+    def test_historical_ownership_never_grants_live_scope(self):
+        package=ROOT.parent/'acceptance/20261106'
+        owners=json.loads((package/'ownership-registry.json').read_bytes())
+        with self.assertRaisesRegex(RegistryRejected,'UNKNOWN_REPOSITORY_OWNER'):
+            verify_ownership(owners)
+    def test_rehashed_historical_index_cannot_select_six_module_profile(self):
+        from unified_system.integration_registry import verify_acceptance_package
+        source=ROOT.parent/'acceptance/20261106'
+        with tempfile.TemporaryDirectory(prefix='acceptance-profile-test-') as temporary:
+            target=Path(temporary)/'package';shutil.copytree(source,target)
+            index=target/'package-index.json'
+            index.write_bytes(index.read_bytes()+b'\n')
+            pin=hashlib.sha256(index.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(RegistryRejected,'ACCEPTANCE_SOURCE_SET_MISMATCH'):
+                verify_acceptance_package(target,expected_index_sha256=pin)
     def test_modified_member_and_wrong_external_pin_rejected(self):
         from unified_system.integration_registry import verify_acceptance_package
         source=ROOT.parent/'acceptance/20261106'
