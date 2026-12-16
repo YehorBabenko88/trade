@@ -179,6 +179,38 @@ class MuxTlsTests(unittest.TestCase):
                     self.assertEqual({k:v['grant'] for k,v in s.rx_streams.items()},grants)
                 self.assertEqual(receive(deadline=time.monotonic()+3).payload,raw)
 
+    def test_send_admission_fence_after_memory_reservation(self):
+        import threading,time
+        from unittest.mock import patch
+        client,server,c,s=self.pair()
+        for kind,send in (
+            ('APP',lambda raw,**kw:c.send(raw,'control',**kw)),
+            ('MUX_FRAGMENT',c.send_mux_fragment),
+        ):
+            for reason in ('CANCELLED','DEADLINE'):
+                with self.subTest(kind=kind,reason=reason):
+                    raw=b'send-admission-fence';cancel=threading.Event()
+                    take=client.memory.take
+                    with c.cv:
+                        before=(list(c.outgoing),c.queued_bytes,dict(c.tx_streams),client.memory.used)
+                        deadline=time.monotonic()+.25
+                        def reserve(size):
+                            acquired=take(size)
+                            if acquired:
+                                if reason=='CANCELLED':cancel.set()
+                                else:
+                                    while time.monotonic()<deadline:
+                                        time.sleep(.001)
+                            return acquired
+                        with patch.object(client.memory,'take',side_effect=reserve):
+                            with self.assertRaisesRegex(TransportError,reason):
+                                send(raw,deadline=deadline,cancel=cancel)
+                        self.assertEqual((list(c.outgoing),c.queued_bytes,dict(c.tx_streams),client.memory.used),before)
+        c.send(b'fresh-control','control')
+        self.assertEqual(s.receive().payload,b'fresh-control')
+        c.send_mux_fragment(b'fresh-mux')
+        self.assertEqual(s.receive_mux_fragment().payload,b'fresh-mux')
+
     def test_negotiated_control_only_data_record_and_app_demux(self):
         import time
         client,server,c,s=self.pair();raw=b'x'*65536

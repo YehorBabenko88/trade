@@ -307,6 +307,13 @@ class Connection:
                 if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
                 _need(time.monotonic()<deadline,'OVERLOADED')
                 self.cv.wait(.01);self._current()
+            # Admission may have waited or reserved memory after cancellation.
+            # Refuse before publishing a job or opening a stream; we own the
+            # reservation until publication transfers it to the sender.
+            if cancel is not None and cancel.is_set():
+                self.owner.memory.release(len(payload));raise TransportError('CANCELLED')
+            if time.monotonic()>=deadline:
+                self.owner.memory.release(len(payload));raise TransportError('DEADLINE')
             # Capacity wait releases cv; another sender may have opened this
             # stream in the meantime. Never replace its cumulative credit state.
             prior=self.tx_streams.get(stream)
