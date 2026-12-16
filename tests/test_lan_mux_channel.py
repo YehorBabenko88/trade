@@ -109,6 +109,82 @@ class ReassemblyContractTests(unittest.TestCase):
         with self.assertRaisesRegex(mux.MuxError,'MEMORY'):self.rx.push(self.frames(b'x')[0])
         self.assertEqual(self.memory.used,8388608);self.memory.release(8388608)
 
+class TransportNotificationTests(unittest.TestCase):
+    """Deterministic wait-policy checks, independent of OS timer granularity."""
+    def test_idle_sender_waits_for_notification(self):
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        state=SimpleNamespace(closed=False,outgoing=[],tx_streams={},cv=MagicMock())
+        def stop(*args):state.closed=True
+        state.cv.wait.side_effect=stop
+        Connection._sender(state,False)
+        state.cv.wait.assert_called_once_with()
+
+    def test_credit_wait_uses_deadline_and_retains_external_cancel_poll(self):
+        import threading,time
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        for cancel in (None,threading.Event()):
+            with self.subTest(cancel=cancel is not None):
+                job=dict(kind='MUX_FRAGMENT',cls='control',stream=16,payload=b'x',
+                         error=None,cancel=cancel,deadline=time.monotonic()+10)
+                state=SimpleNamespace(closed=False,outgoing=[job],
+                    tx_streams={16:dict(opened=True,sent=0,grant=0)},cv=MagicMock())
+                def stop(*args):state.closed=True
+                state.cv.wait.side_effect=stop
+                Connection._sender(state,False)
+                state.cv.wait.assert_called_once()
+                timeout=state.cv.wait.call_args.args[0]
+                if cancel is None:self.assertGreater(timeout,1)
+                else:self.assertGreater(timeout,0);self.assertLessEqual(timeout,.01)
+                self.assertEqual(state.outgoing,[job])
+                self.assertEqual(state.tx_streams[16]['sent'],0)
+
+    def test_large_deadline_capped_to_platform_wait_limit(self):
+        import threading
+        from collections import deque
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        job=dict(kind='MUX_FRAGMENT',cls='control',stream=16,payload=b'x',
+                 error=None,cancel=None,deadline=1e100)
+        state=SimpleNamespace(closed=False,outgoing=[job],
+            tx_streams={16:dict(opened=True,sent=0,grant=0)},cv=MagicMock())
+        def stop(*args):state.closed=True
+        state.cv.wait.side_effect=stop
+        Connection._sender(state,False)
+        state.cv.wait.assert_called_once_with(threading.TIMEOUT_MAX)
+        delivery=SimpleNamespace(record_kind='APP',traffic_class='control',stream_id=0,payload=b'x')
+        receiver=SimpleNamespace(incoming=deque(),cv=MagicMock(),_current=lambda:None,
+            control_held=1,owner=SimpleNamespace(memory=MagicMock()))
+        receiver.cv.wait.side_effect=lambda *args:receiver.incoming.append(delivery)
+        self.assertIs(Connection._receive(receiver,'APP',deadline=float('inf')),delivery)
+        receiver.cv.wait.assert_called_once_with(threading.TIMEOUT_MAX)
+
+    def test_receive_wait_uses_deadline_and_retains_external_cancel_poll(self):
+        import threading,time
+        from collections import deque
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        for cancel in (None,threading.Event()):
+            with self.subTest(cancel=cancel is not None):
+                delivery=SimpleNamespace(record_kind='APP',traffic_class='control',stream_id=0,payload=b'x')
+                state=SimpleNamespace(incoming=deque(),cv=MagicMock(),_current=lambda:None,
+                    control_held=1,owner=SimpleNamespace(memory=MagicMock()))
+                state.cv.wait.side_effect=lambda *args:state.incoming.append(delivery)
+                result=Connection._receive(state,'APP',deadline=time.monotonic()+10,cancel=cancel)
+                self.assertIs(result,delivery)
+                state.cv.wait.assert_called_once()
+                timeout=state.cv.wait.call_args.args[0]
+                if cancel is None:self.assertGreater(timeout,1)
+                else:self.assertGreater(timeout,0);self.assertLessEqual(timeout,.01)
+                state.owner.memory.release.assert_called_once_with(1)
+                self.assertEqual(state.control_held,0)
+
+
 class MuxTlsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -251,6 +327,18 @@ class MuxTlsTests(unittest.TestCase):
         for kind,size in ((3,133128),(4,2097152)):
             payload=b'Z'*size;outcome=queue.Queue();beforetx=client.budget.counters()['tx'];beforerx=server.budget.counters()['rx']
             fragment_started=[];fragment_elapsed=[]
+            budget_timings={};budget_lock=threading.Lock()
+            def observe_budget(budget,label):
+                original_wait=budget.wait_take
+                def observed(direction,peer,traffic_class,size,**kwargs):
+                    started=time.monotonic()
+                    try:return original_wait(direction,peer,traffic_class,size,**kwargs)
+                    finally:
+                        elapsed=time.monotonic()-started
+                        with budget_lock:
+                            entry=budget_timings.setdefault(label+'_'+direction,[0,0.,0.])
+                            entry[0]+=1;entry[1]+=elapsed;entry[2]=max(entry[2],elapsed)
+                return observed
             original=c.send_mux_fragment
             def observed_fragment(*args,**kwargs):
                 started=time.monotonic();fragment_started.append(started)
@@ -262,20 +350,26 @@ class MuxTlsTests(unittest.TestCase):
                 except Exception as exc:result=exc
                 outcome.put((result,time.monotonic()-started))
             receive_error=None;got=None
-            with patch.object(c,'send_mux_fragment',new=observed_fragment):
+            with patch.object(c,'send_mux_fragment',new=observed_fragment), \
+                 patch.object(client.budget,'wait_take',new=observe_budget(client.budget,'client')), \
+                 patch.object(server.budget,'wait_take',new=observe_budget(server.budget,'server')):
                 t=threading.Thread(target=send);t.start();started=time.monotonic()
                 try:got=right.receive(deadline=started+5)
                 except Exception as exc:receive_error=exc
                 finally:receive_elapsed=time.monotonic()-started;t.join(5)
             try:result,send_elapsed=outcome.get_nowait()
             except queue.Empty:result=None;send_elapsed=None
+            with budget_lock:
+                budget_summary=','.join(f'{key}:{count}/{total:.6f}/{maximum:.6f}'
+                    for key,(count,total,maximum) in sorted(budget_timings.items()))
             detail=(f'kind={kind} bytes={size} receiver={error_label(receive_error)} '
                     f'receive_seconds={receive_elapsed:.6f} '
                     f'sender={error_label(result) if isinstance(result,Exception) else ("PENDING" if result is None else "OK")} '
                     f'send_seconds={send_elapsed} sender_alive={t.is_alive()} '
                     f'fragment_attempts={len(fragment_started)} fragment_returns={len(fragment_elapsed)} '
                     f'last_fragment_seconds={fragment_elapsed[-1] if fragment_elapsed else None} '
-                    f'client_close={error_label(c.error)} server_close={error_label(s.error)}')
+                    f'client_close={error_label(c.error)} server_close={error_label(s.error)} '
+                    f'budget_calls_total_max_seconds={budget_summary}')
             if receive_error is not None:
                 receive_error.add_note(detail);raise receive_error
             self.assertFalse(t.is_alive(),detail)
