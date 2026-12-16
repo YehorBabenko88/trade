@@ -3,7 +3,7 @@
   "members": [
     {
       "path": "profile.schema.json",
-      "sha256": "d10dc381ee85e464d630def280ed6dc16336d844274b1ecdd46194715619e5d1"
+      "sha256": "1e67d20ee3dfe026be3f08667c74eaa4957bd35f53605396195ad1402e93a484"
     },
     {
       "path": "principal.schema.json",
