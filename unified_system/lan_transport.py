@@ -355,7 +355,7 @@ class Connection:
                         if not candidates:self.cv.wait()
                         else:
                             remaining=max(0,min(j['deadline'] for j in candidates)-time.monotonic())
-                            self.cv.wait(min(.01,remaining) if any(j['cancel'] is not None for j in candidates) else remaining)
+                            self.cv.wait(min(.01,remaining) if any(j['cancel'] is not None for j in candidates) else min(remaining,threading.TIMEOUT_MAX))
                         continue
                     if job:
                         self.outgoing.remove(job)
@@ -445,7 +445,7 @@ class Connection:
                 if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
                 remaining=deadline-time.monotonic()
                 _need(remaining>0,'DEADLINE')
-                self.cv.wait(min(.01,remaining) if cancel is not None else remaining)
+                self.cv.wait(min(.01,remaining) if cancel is not None else min(remaining,threading.TIMEOUT_MAX))
             self._current()
             if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
             _need(time.monotonic()<deadline,'DEADLINE')

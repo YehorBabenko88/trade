@@ -142,6 +142,27 @@ class TransportNotificationTests(unittest.TestCase):
                 self.assertEqual(state.outgoing,[job])
                 self.assertEqual(state.tx_streams[16]['sent'],0)
 
+    def test_large_deadline_capped_to_platform_wait_limit(self):
+        import threading
+        from collections import deque
+        from types import SimpleNamespace
+        from unified_system.lan_transport import Connection
+        from unittest.mock import MagicMock
+        job=dict(kind='MUX_FRAGMENT',cls='control',stream=16,payload=b'x',
+                 error=None,cancel=None,deadline=1e100)
+        state=SimpleNamespace(closed=False,outgoing=[job],
+            tx_streams={16:dict(opened=True,sent=0,grant=0)},cv=MagicMock())
+        def stop(*args):state.closed=True
+        state.cv.wait.side_effect=stop
+        Connection._sender(state,False)
+        state.cv.wait.assert_called_once_with(threading.TIMEOUT_MAX)
+        delivery=SimpleNamespace(record_kind='APP',traffic_class='control',stream_id=0,payload=b'x')
+        receiver=SimpleNamespace(incoming=deque(),cv=MagicMock(),_current=lambda:None,
+            control_held=1,owner=SimpleNamespace(memory=MagicMock()))
+        receiver.cv.wait.side_effect=lambda *args:receiver.incoming.append(delivery)
+        self.assertIs(Connection._receive(receiver,'APP',deadline=float('inf')),delivery)
+        receiver.cv.wait.assert_called_once_with(threading.TIMEOUT_MAX)
+
     def test_receive_wait_uses_deadline_and_retains_external_cancel_poll(self):
         import threading,time
         from collections import deque
