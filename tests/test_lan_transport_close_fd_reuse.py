@@ -161,9 +161,44 @@ class HandoffOwnershipTests(unittest.TestCase):
     def tearDown(self):
         self.fixture.tearDown()
 
+    def pair(self, seconds=20, prepare=None):
+        # Same as the shared fixture's pair(), but with a deadline that tolerates
+        # slow durable budget commits on hosted Windows (~45 ms each); the 2 s
+        # fixture deadline expired there before the handshake reached Connection.
+        import queue
+        import threading
+        import time
+        from unified_system.lan_transport import PeerRegistry
+        fixture = self.fixture
+        doc = fixture.document()
+        server = fixture.transport('LS5', PeerRegistry.from_document(doc))
+        port = server.listen()
+        doc['nodes'][0]['endpoints'][0]['port'] = port
+        client = fixture.transport('PC1', PeerRegistry.from_document(doc))
+        if prepare is not None:
+            prepare(client)
+            prepare(server)
+        outcome = queue.Queue()
+
+        def accept():
+            try:
+                outcome.put(server.accept(deadline=time.monotonic() + seconds))
+            except BaseException as exc:
+                outcome.put(exc)
+
+        thread = threading.Thread(target=accept)
+        thread.start()
+        try:
+            c = client.connect('LS5', deadline=time.monotonic() + seconds)
+        finally:
+            thread.join(seconds + 5)
+        s = outcome.get(timeout=1)
+        if isinstance(s, BaseException):
+            raise s
+        return client, server, c, s
+
     def test_published_channels_survive_concurrent_map_replacement(self):
         from unified_system import lan_transport as lan
-        original = lan.Connection
         made = []
 
         class Replaced:
@@ -174,17 +209,35 @@ class HandoffOwnershipTests(unittest.TestCase):
             def close(self, reason='CLOSED'):
                 pass
 
-        class ReplacingConnection(original):
-            def __init__(self, owner, peer, nonce, channels):
-                super().__init__(owner, peer, nonce, channels)
-                made.append(self)
-                # Simulates another thread replacing the published entry
-                # before connect()/accept() reach their finally.
-                owner.connections[peer] = Replaced()
+        class ReplacingMap(dict):
+            """Replaces a freshly published Connection on the next membership
+            check, i.e. inside the window between publication and the
+            connect()/accept() finally (another thread replacing the entry)."""
+            armed = False
 
-        from unittest import mock
-        with mock.patch.object(lan, 'Connection', ReplacingConnection):
-            client, server, c, s = self.fixture.pair()
+            def __setitem__(self, key, value):
+                super().__setitem__(key, value)
+                if isinstance(value, lan.Connection):
+                    made.append(value)
+                    self.armed = True
+
+            def __contains__(self, key):
+                if self.armed:
+                    self.armed = False
+                    super().__setitem__(key, Replaced())
+                return super().__contains__(key)
+
+        def prepare(transport):
+            transport.connections = ReplacingMap(transport.connections)
+
+        client, server, c, s = self.pair(prepare=prepare)
+        # Code whose finally never reads the map is unaffected by when the
+        # replacement happens; apply it now so both versions end replaced.
+        for transport in (client, server):
+            if transport.connections.armed:
+                transport.connections.armed = False
+                for peer in list(transport.connections):
+                    dict.__setitem__(transport.connections, peer, Replaced())
         self.assertEqual(len(made), 2)
         # Check both sides before closing either: closing one side legitimately
         # disconnects the other through its own Connection.close.
@@ -225,8 +278,11 @@ class HandoffOwnershipTests(unittest.TestCase):
 
         with mock.patch.object(lan.threading, 'Thread', FailingThread), \
              mock.patch.object(lan.Connection, 'close', spy_close):
-            with self.assertRaises(Exception):
-                self.fixture.pair()
+            with self.assertRaises(Exception) as raised:
+                self.pair()
+        # Whichever side hit the failing start, the failure must be that start
+        # (or the peer seeing its close), never a handshake deadline.
+        self.assertNotEqual(str(raised.exception), 'DEADLINE')
         # The partially started Connection must release its channels through
         # the owner-safe close (which waits for started readers), not raw close.
         self.assertIn('CONNECTION_START_FAILED', closes)
