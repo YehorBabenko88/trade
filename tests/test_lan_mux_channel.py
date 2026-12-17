@@ -437,6 +437,8 @@ class MuxTlsTests(unittest.TestCase):
         from lan_failure_diagnostics import FailureDiagnostics
         diagnostic=FailureDiagnostics(rx_details=True)
         diagnostic.register_connection(c);diagnostic.register_connection(s)
+        # Match connection slot order even when _send refuses before wait_take.
+        diagnostic.register_store(client.budget);diagnostic.register_store(server.budget)
         with diagnostic.observe(lan_transport,network_budget),diagnostic.failure_boundary():
             for i in range((len(payload)+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE):
                 chunk=payload[i*mux.CHUNK_SIZE:(i+1)*mux.CHUNK_SIZE]

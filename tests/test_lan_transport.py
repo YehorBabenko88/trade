@@ -672,6 +672,40 @@ class FailureDiagnosticsPureTests(unittest.TestCase):
         diag.emit_failure(AssertionError('first'));diag.emit_failure(AssertionError('second'))
         self.assertEqual(output.getvalue().count('LAN_FAIL_DIAG_V1 '),1)
 
+    def test_pre_registered_stores_on_early_sender_refusal(self):
+        import contextlib,io
+        from types import SimpleNamespace
+        helper=self.helper();output=io.StringIO();calls=[]
+        class Problem(ValueError):pass
+        original=Problem('DEADLINE')
+        class Connection:
+            def _send(self,*args,**kwargs):calls.append('send');raise original
+            def _emit(self,*args,**kwargs):calls.append('emit');raise AssertionError('unexpected emit')
+        class Store:
+            @contextlib.contextmanager
+            def transaction(self):
+                calls.append('transaction');yield None
+        class NodeBudget(Store):
+            def wait_take(self,*args,**kwargs):calls.append('wait')
+        lan=SimpleNamespace(Connection=Connection,_read_exact=lambda *a,**k:None,TransportError=Problem)
+        budget=SimpleNamespace(_Store=Store,NodeBudget=NodeBudget,BudgetError=Problem)
+        diag=helper.FailureDiagnostics(writer=output.write,rx_details=True)
+        client,server=NodeBudget(),NodeBudget()
+        diag.register_store(client);diag.register_store(client);diag.register_store(server)
+        self.assertIs(diag._stores[0]['ref'],client);self.assertIs(diag._stores[1]['ref'],server)
+        with self.assertRaises(Problem) as caught:
+            with diag.observe(lan,budget),diag.failure_boundary():Connection()._send(b'PRIVATE_PAYLOAD')
+        self.assertIs(caught.exception,original);self.assertEqual(calls,['send'])
+        line=output.getvalue();self.assertEqual(line.count('\n'),1)
+        self.assertLessEqual(len(line.encode('ascii')),helper.LIMIT);self.assertNotIn('PRIVATE',line)
+        value=json.loads(line.split(' ',1)[1]);self.assertEqual(value['code'],'DEADLINE')
+        self.assertEqual(len(value['stores']),2)
+        for row in value['stores']:
+            self.assertEqual((row['phase'],row['waiters'],row['n'],row['budget_waiters']),('NONE',0,0,0))
+            self.assertFalse(row['held']);self.assertNotIn('rx',row)
+        diag.register_store(NodeBudget())
+        self.assertEqual(len(diag._stores),2);self.assertTrue(diag._truncated)
+
     def test_wrappers_call_originals_once_and_restore(self):
         import contextlib
         from types import SimpleNamespace

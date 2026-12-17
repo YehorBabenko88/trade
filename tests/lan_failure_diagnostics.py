@@ -132,13 +132,26 @@ class FailureDiagnostics:
             self.emit_failure(exc)
             raise
 
+    def _store_row(self,store,start):
+        # Caller holds the observer lock; registration is not a budget event.
+        row=next((r for r in self._stores if r['ref'] is store),None)
+        if row is None:
+            if len(self._stores)>=2:self._truncated=True;return None
+            row=dict(ref=store,phase='NONE',waiters=0,held=False,entry_ms=0,hold_ms=0,max_ms=0,n=0,since=start,budget_waiters=0,budget_ms=0,budget_since=start)
+            self._stores.append(row)
+        return row
+
+    def register_store(self,store):
+        """Reserve a neutral observation slot without touching the actual store."""
+        if not self._lock.acquire(False):self._unavailable=True;return
+        try:self._store_row(store,time.monotonic())
+        finally:self._lock.release()
+
     def _store(self,store,phase,start):
         if not self._lock.acquire(False):self._unavailable=True;return
         try:
-            row=next((r for r in self._stores if r['ref'] is store),None)
-            if row is None:
-                if len(self._stores)>=2:self._truncated=True;return
-                row=dict(ref=store,phase='NONE',waiters=0,held=False,entry_ms=0,hold_ms=0,max_ms=0,n=0,since=start,budget_waiters=0,budget_ms=0,budget_since=start);self._stores.append(row)
+            row=self._store_row(store,start)
+            if row is None:return
             elapsed=int((time.monotonic()-start)*1000)
             if phase=='WAIT':
                 row['waiters']+=1
@@ -156,10 +169,8 @@ class FailureDiagnostics:
     def _budget_event(self,store,active,start):
         if not self._lock.acquire(False):self._unavailable=True;return
         try:
-            row=next((r for r in self._stores if r['ref'] is store),None)
-            if row is None:
-                if len(self._stores)>=2:self._truncated=True;return
-                row=dict(ref=store,phase='NONE',waiters=0,held=False,entry_ms=0,hold_ms=0,max_ms=0,n=0,since=start,budget_waiters=0,budget_ms=0,budget_since=start);self._stores.append(row)
+            row=self._store_row(store,start)
+            if row is None:return
             if active:
                 if not row['budget_waiters']:row['budget_since']=start
                 row['budget_waiters']+=1
