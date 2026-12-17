@@ -433,11 +433,16 @@ class MuxTlsTests(unittest.TestCase):
     def test_real_hash_failure_no_complete_payload_and_memory_cleanup(self):
         import time
         client,server,c,s,left,right,binding=self.channels();payload=b'x'*133128;transfer=str(uuid.uuid4())
-        for i in range((len(payload)+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE):
-            chunk=payload[i*mux.CHUNK_SIZE:(i+1)*mux.CHUNK_SIZE]
-            c.send_mux_fragment(mux.encode_fragment(binding,c.nonce,transfer,3,len(payload),i,b'0'*32,chunk),deadline=time.monotonic()+3)
-        with self.assertRaisesRegex(mux.MuxError,'HASH'):right.receive(deadline=time.monotonic()+3)
-        self.assertEqual(server.memory.used,0)
+        from unified_system import lan_transport,network_budget
+        from lan_failure_diagnostics import FailureDiagnostics
+        diagnostic=FailureDiagnostics(rx_details=True)
+        diagnostic.register_connection(c);diagnostic.register_connection(s)
+        with diagnostic.observe(lan_transport,network_budget),diagnostic.failure_boundary():
+            for i in range((len(payload)+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE):
+                chunk=payload[i*mux.CHUNK_SIZE:(i+1)*mux.CHUNK_SIZE]
+                c.send_mux_fragment(mux.encode_fragment(binding,c.nonce,transfer,3,len(payload),i,b'0'*32,chunk),deadline=time.monotonic()+3)
+            with self.assertRaisesRegex(mux.MuxError,'HASH'):right.receive(deadline=time.monotonic()+3)
+            self.assertEqual(server.memory.used,0)
 
     def test_real_partial_disconnect_discards_incomplete_transfer(self):
         import time

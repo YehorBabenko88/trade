@@ -43,6 +43,12 @@ def format_failure(state,code='OTHER'):
         body['connections'].append(dict(slot=_int(item.get('slot'),2),closed=_bool(item.get('closed')),why=_enum(item.get('why'),_CODES),age_ms=_int(item.get('age_ms')),q=_int(item.get('q'),64),qb=_int(item.get('qb'),1048576),streams=streams,jobs=jobs,alive=[_bool(x) for x in _items(item.get('alive'),5)]))
     for item in _items(state.get('stores'),2):
         item=_dict(item);body['stores'].append(dict(phase=_enum(item.get('phase'),_PHASES),waiters=_int(item.get('waiters'),16),held=_bool(item.get('held')),entry_ms=_int(item.get('entry_ms')),hold_ms=_int(item.get('hold_ms')),max_ms=_int(item.get('max_ms')),n=_int(item.get('n')),budget_waiters=_int(item.get('budget_waiters'),16),budget_ms=_int(item.get('budget_ms'))))
+        if type(item.get('rx')) is dict:
+            rx=item['rx']
+            body['stores'][-1]['rx']=dict(phase=_enum(rx.get('phase'),frozenset(('WAIT','RETURN','ERROR'))),
+                entry_ms=_int(rx.get('entry_ms'),9999999,-9999999),
+                remaining_ms=_int(rx.get('remaining_ms'),9999999,-9999999),
+                elapsed_ms=_int(rx.get('elapsed_ms')),code=_enum(rx.get('code'),_CODES))
     for item in _items(state.get('io'),4):
         item=_dict(item);body['io'].append(dict(slot=_int(item.get('slot'),2),channel=_enum(item.get('channel'),frozenset(('control','data'))),read=_enum(item.get('read'),_PHASES),write=_enum(item.get('write'),_KINDS),n=_int(item.get('n'),65536),remaining_ms=_int(item.get('remaining_ms'),9999999,-9999999),elapsed_ms=_int(item.get('elapsed_ms')),active=_bool(item.get('active')),error=_enum(item.get('error'),_CODES)))
     if any(type(state.get(name)) in (list,tuple) and len(state[name])>cap for name,cap in (('connections',2),('stores',2),('io',4))):body['truncated']=True
@@ -59,7 +65,8 @@ def format_failure(state,code='OTHER'):
 
 
 class FailureDiagnostics:
-    def __init__(self,writer=None):
+    def __init__(self,writer=None,*,rx_details=False):
+        self._rx_details=rx_details
         self._writer=writer;self._lock=threading.Lock();self._connections=[];self._stores=[];self._io={}
         self._emitted=False;self._unavailable=False;self._truncated=False;self._frozen=None;self._errors=()
         self._test_thread=threading.get_ident()  # Private ownership only; never serialized.
@@ -161,6 +168,18 @@ class FailureDiagnostics:
                 row['budget_ms']=int((time.monotonic()-start)*1000)
         finally:self._lock.release()
 
+    def _rx_event(self,store,phase,deadline,start,code='NONE'):
+        # Optional bounded latest RX permit sample; never query the ledger here.
+        if not self._lock.acquire(False):self._unavailable=True;return
+        try:
+            row=next((r for r in self._stores if r['ref'] is store),None)
+            if row is None:self._unavailable=True;return
+            now=time.monotonic()
+            row['rx']=dict(phase=phase,entry_ms=int((deadline-start)*1000),
+                           remaining_ms=int((deadline-now)*1000),
+                           elapsed_ms=int((now-start)*1000),code=code)
+        finally:self._lock.release()
+
     def _freeze(self,exc):
         # Only the test-thread send can own its pre-cleanup snapshot. Worker
         # errors still update bounded IO phases, but cannot replace this state.
@@ -208,7 +227,16 @@ class FailureDiagnostics:
                 owner._note(owner._store,store,'TX_ERROR' if entered else 'TX_ENTER_ERROR',start);raise
         def observed_wait(store,*args,**kwargs):
             start=time.monotonic();owner._note(owner._budget_event,store,True,start)
-            try:return wait(store,*args,**kwargs)
+            rx=owner._rx_details and (args[0] if args else kwargs.get('direction'))=='rx'
+            deadline=kwargs.get('deadline')
+            if rx:owner._note(owner._rx_event,store,'WAIT',deadline,start)
+            try:
+                result=wait(store,*args,**kwargs)
+                if rx:owner._note(owner._rx_event,store,'RETURN',deadline,start)
+                return result
+            except BaseException as exc:
+                if rx:owner._note(lambda:owner._rx_event(store,'ERROR',deadline,start,owner._code(exc)))
+                raise
             finally:owner._note(owner._budget_event,store,False,start)
         def observed_send(connection,*args,**kwargs):
             owner._note(owner.register_connection,connection)
