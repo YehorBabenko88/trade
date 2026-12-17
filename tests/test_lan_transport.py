@@ -156,15 +156,18 @@ class TLSIsolationTests(unittest.TestCase):
                         if mode=='expired':shifted[0]=True
                         if mode=='cancelled':cancel.set()
                     with patch.object(lan,'time',SimpleNamespace(monotonic=frame_clock)),patch.object(rx_budget,'wait_take',side_effect=permit):
+                        try: outcome=('ACCEPTED',lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel))
+                        except TransportError as exc: outcome=(str(exc),None)
+                    with self.subTest(check='durable_rx'):
+                        self.assertGreater(wire,0)
+                        self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+                    with self.subTest(check='outcome'):
                         if mode=='live':
-                            header,payload=lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                            self.assertEqual(outcome[0],'ACCEPTED')
+                            header,payload=outcome[1]
                             self.assertEqual((header['kind'],header['stream'],header['value'],payload),(kind,stream,value,b''))
                         else:
-                            reason='DEADLINE' if mode=='expired' else 'CANCELLED'
-                            with self.assertRaisesRegex(TransportError,'^'+reason+'$'):
-                                lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
-                    self.assertGreater(wire,0)
-                    self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+                            self.assertEqual(outcome[0],'DEADLINE' if mode=='expired' else 'CANCELLED')
 
     def test_rx_final_payload_fence_keeps_exact_durable_debit(self):
         from types import SimpleNamespace
@@ -189,14 +192,94 @@ class TLSIsolationTests(unittest.TestCase):
                         if mode=='cancelled':cancel.set()
                     return result
                 with patch.object(lan,'time',SimpleNamespace(monotonic=frame_clock)),patch.object(lan,'_read_exact',side_effect=observed_read):
+                    try: outcome=('ACCEPTED',lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel))
+                    except TransportError as exc: outcome=(str(exc),None)
+                with self.subTest(check='durable_rx'):
+                    self.assertGreater(wire,0)
+                    self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+                with self.subTest(check='outcome'):
                     if mode=='live':
-                        header,got=lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
+                        self.assertEqual(outcome[0],'ACCEPTED')
+                        header,got=outcome[1]
                         self.assertEqual((header['kind'],got),('APP',payload))
                     else:
-                        reason='DEADLINE' if mode=='expired' else 'CANCELLED'
-                        with self.assertRaisesRegex(TransportError,'^'+reason+'$'):
-                            lan._read_frame(rx,rx_budget,'PC1',deadline,cancel=cancel)
-                self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+                        self.assertEqual(outcome[0],'DEADLINE' if mode=='expired' else 'CANCELLED')
+
+    def test_rx_reader_deadline_survives_cv_and_implicit_response(self):
+        # Real raw loopback mTLS + NodeBudget, one actual _reader iteration.
+        # Construct only the reader fixture: no competing lifecycle threads.
+        from collections import deque
+        from types import SimpleNamespace
+        from unified_system import lan_transport as lan
+        cases=(('OPEN',1,1,b''),('CREDIT',1,lan.WINDOW,b''),
+               ('PING',0,0,b''),('PONG',0,0,b''),('APP',0,0,b'control'))
+        for kind,stream,value,payload in cases:
+            modes=('live','expired','cv_expired')
+            if kind in ('OPEN','PING'):modes+=('response_expired',)
+            for mode in modes:
+                with self.subTest(kind=kind,mode=mode):
+                    tx_budget,rx_budget,tx,rx=self._raw_frame_pair()
+                    owner=self.transports[-1]
+                    conn=lan.Connection.__new__(lan.Connection)
+                    conn.owner=owner;conn.peer_id='PC1'
+                    conn.admitted_peer=owner.registry.peer('PC1')
+                    conn.admitted_local=owner.registry.peer(owner.node_id)
+                    conn.channels={'control':rx};conn.locks={'control':threading.Lock()}
+                    conn.closed=False;conn.closed_event=threading.Event()
+                    conn.last_rx=0;conn.rx_streams={};conn.tx_streams={1:dict(cls='live',grant=0,sent=0)}
+                    conn.reserved=0;conn.control_held=0;conn.incoming=deque()
+                    shifted=[False];original_deadline=[];outcome=[];responses=[]
+                    now=time.monotonic
+                    def clock():
+                        return original_deadline[0]+1 if shifted[0] else now()
+                    class Gate(threading.Condition):
+                        def __enter__(self):
+                            result=super().__enter__()
+                            # Inject expiry after actual condition acquisition.
+                            if mode=='cv_expired':shifted[0]=True
+                            return result
+                    conn.cv=Gate(threading.RLock())
+                    def stop(reason):
+                        outcome.append(reason);conn.closed=True;conn.closed_event.set()
+                    before_tx=tx_budget.counters().get('tx',0)
+                    before_rx=rx_budget.counters().get('rx',0)
+                    lan._write_frame(tx,threading.Lock(),tx_budget,'LS5',kind,stream,'control',payload,value,now()+3)
+                    wire=tx_budget.counters()['tx']-before_tx
+                    real_wait=rx_budget.wait_take;real_read=lan._read_frame;real_emit=conn._emit
+                    def permit(direction,*args,**kwargs):
+                        result=real_wait(direction,*args,**kwargs)
+                        if direction=='rx':original_deadline.append(kwargs['deadline'])
+                        return result
+                    def read(*args,**kwargs):
+                        if original_deadline:raise TransportError('TEST_END')
+                        result=real_read(*args,**kwargs)
+                        if mode=='expired':shifted[0]=True
+                        return result
+                    def emit(*args,**kwargs):
+                        responses.append(kwargs.get('deadline'))
+                        if mode=='response_expired':shifted[0]=True
+                        return real_emit(*args,**kwargs)
+                    try:
+                        with patch.object(lan,'time',SimpleNamespace(monotonic=clock)),patch.object(lan,'_read_frame',side_effect=read),patch.object(rx_budget,'wait_take',side_effect=permit),patch.object(conn,'_emit',side_effect=emit),patch.object(conn,'close',side_effect=stop),patch.object(rx,'send',wraps=rx.send) as sent:
+                            conn._reader('control')
+                        with self.subTest(check='durable_rx'):
+                            self.assertGreater(wire,0)
+                            self.assertEqual(rx_budget.counters()['rx']-before_rx,wire)
+                        admitted=mode in ('live','response_expired')
+                        with self.subTest(check='outcome'):
+                            self.assertEqual(outcome,['TEST_END' if mode=='live' else 'DEADLINE'])
+                        with self.subTest(check='mutation'):
+                            self.assertEqual(bool(conn.rx_streams),admitted and kind=='OPEN')
+                            self.assertEqual(conn.tx_streams[1]['grant'],lan.WINDOW if admitted and kind=='CREDIT' else 0)
+                            self.assertEqual(len(conn.incoming),int(admitted and kind=='APP'))
+                            self.assertEqual(bool(conn.last_rx),admitted)
+                        with self.subTest(check='response'):
+                            self.assertEqual(responses,original_deadline if admitted and kind in ('OPEN','PING') else [])
+                            self.assertEqual(sent.call_count>0,mode=='live' and kind in ('OPEN','PING'))
+                    finally:
+                        # Fixture replaces close only to retain state for assertions.
+                        # Return its actual memory reservation explicitly.
+                        owner.memory.release(conn.reserved+conn.control_held)
 
     def test_real_mtls_payload_credit_classes_and_actual_byte_accounting(self):
         client,server,c,s=self.pair()

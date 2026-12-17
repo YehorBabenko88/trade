@@ -196,7 +196,7 @@ def _read_exact(sock,n,deadline,on_idle=None):
     return bytes(out)
 
 
-def _read_frame(sock,budget,peer,deadline,on_idle=None,cancel=None):
+def _read_frame(sock,budget,peer,deadline,on_idle=None,cancel=None,*,with_deadline=False):
     first=_read_exact(sock,1,deadline,on_idle)
     body_deadline=time.monotonic()+5 if on_idle is not None else min(deadline,time.monotonic()+5)
     hsize,size=_PREFIX.unpack(first+_read_exact(sock,_PREFIX.size-1,body_deadline))
@@ -216,7 +216,7 @@ def _read_frame(sock,budget,peer,deadline,on_idle=None,cancel=None):
     payload=_read_exact(sock,size,body_deadline)
     if cancel is not None and cancel.is_set():raise TransportError('CANCELLED')
     _need(time.monotonic()<body_deadline,'DEADLINE')
-    return header,payload
+    return (header,payload,body_deadline) if with_deadline else (header,payload)
 
 
 def _write_frame(sock,lock,budget,peer,kind,stream,traffic_class,payload,value,deadline,cancel=None,message_id=None):
@@ -390,56 +390,70 @@ class Connection:
                         job['done'].set();self.cv.notify_all()
         except (OSError,ValueError) as exc:self.close(str(exc))
 
+    def _rx_current(self,deadline):
+        # Called under cv: do not admit a frame that expired waiting for it.
+        self._current()
+        _need(time.monotonic()<deadline,'DEADLINE')
+
     def _reader(self,channel):
         try:
             while not self.closed:
-                h,payload=_read_frame(self.channels[channel],self.owner.budget,self.peer_id,time.monotonic()+IDLE_TIMEOUT,
-                                      on_idle=lambda:time.monotonic()-self.last_rx<IDLE_TIMEOUT,cancel=self.closed_event)
-                self.last_rx=time.monotonic()
-                self._current();kind=h['kind'];stream=h['stream'];cls=h['traffic_class']
-                if kind in ('PING','PONG'):
-                    _need(channel=='control' and cls=='control' and stream==0 and h['value']==0 and not payload)
-                    if kind=='PING':self._emit('PONG',0,'control')
-                elif kind=='OPEN':
-                    _need(channel=='control' and cls=='control' and not payload and 1<=stream<=MAX_STREAMS and h['value'] in (1,2,3))
-                    is_mux=h['value']==3
-                    _need(not is_mux or self.owner.application_protocol==MUX_PROTOCOL and stream==16,'MUX_NOT_NEGOTIATED')
-                    _need(is_mux or self.owner.application_protocol!=MUX_PROTOCOL or stream!=16)
-                    stream_class={1:'live',2:'bulk',3:'control'}[h['value']]
-                    _need(_ROLES[stream_class] in self.owner.registry.peer(self.peer_id).roles,'CLASS_NOT_ADMITTED')
-                    with self.cv:
-                        self._current()
+                h,payload,deadline=_read_frame(self.channels[channel],self.owner.budget,self.peer_id,time.monotonic()+IDLE_TIMEOUT,
+                                      on_idle=lambda:time.monotonic()-self.last_rx<IDLE_TIMEOUT,cancel=self.closed_event,with_deadline=True)
+                kind=h['kind'];stream=h['stream'];cls=h['traffic_class'];response=None
+                with self.cv:
+                    self._rx_current(deadline)
+                    if kind in ('PING','PONG'):
+                        _need(channel=='control' and cls=='control' and stream==0 and h['value']==0 and not payload)
+                        if kind=='PING':response=('PONG',0,0)
+                    elif kind=='OPEN':
+                        _need(channel=='control' and cls=='control' and not payload and 1<=stream<=MAX_STREAMS and h['value'] in (1,2,3))
+                        is_mux=h['value']==3
+                        _need(not is_mux or self.owner.application_protocol==MUX_PROTOCOL and stream==16,'MUX_NOT_NEGOTIATED')
+                        _need(is_mux or self.owner.application_protocol!=MUX_PROTOCOL or stream!=16)
+                        stream_class={1:'live',2:'bulk',3:'control'}[h['value']]
+                        _need(_ROLES[stream_class] in self.owner.registry.peer(self.peer_id).roles,'CLASS_NOT_ADMITTED')
                         _need(stream not in self.rx_streams and len(self.rx_streams)<MAX_STREAMS)
                         _need(self.owner.memory.take(WINDOW),'OVERLOADED')
+                        try:self._rx_current(deadline)
+                        except BaseException:
+                            self.owner.memory.release(WINDOW);raise
                         self.reserved+=WINDOW;self.rx_streams[stream]=dict(cls=stream_class,grant=WINDOW,received=0)
-                    self._emit('CREDIT',stream,'control',value=WINDOW)
-                elif kind=='CREDIT':
-                    _need(channel=='control' and cls=='control' and not payload)
-                    with self.cv:
-                        self._current()
+                        response=('CREDIT',stream,WINDOW)
+                    elif kind=='CREDIT':
+                        _need(channel=='control' and cls=='control' and not payload)
                         s=self.tx_streams.get(stream);_need(s is not None)
                         if h['value']>s['grant']:
                             _need(h['value']-s['sent']<=WINDOW,'CREDIT_BOUNDS')
+                            self._rx_current(deadline)
                             s['grant']=h['value']
                         self.cv.notify_all()
-                else:
-                    _need(kind in ('APP','MUX_FRAGMENT') and h['value']==0 and len(payload)>0)
-                    if kind=='MUX_FRAGMENT':
-                        _need(self.owner.application_protocol==MUX_PROTOCOL and channel=='data' and cls=='control' and stream==16,'MUX_NOT_NEGOTIATED')
-                    elif channel=='data':_need(cls!='control' and (self.owner.application_protocol!=MUX_PROTOCOL or stream!=16))
-                    _need(_ROLES[cls] in self.owner.registry.peer(self.peer_id).roles,'CLASS_NOT_ADMITTED')
-                    with self.cv:
-                        self._current()
+                    else:
+                        _need(kind in ('APP','MUX_FRAGMENT') and h['value']==0 and len(payload)>0)
+                        if kind=='MUX_FRAGMENT':
+                            _need(self.owner.application_protocol==MUX_PROTOCOL and channel=='data' and cls=='control' and stream==16,'MUX_NOT_NEGOTIATED')
+                        elif channel=='data':_need(cls!='control' and (self.owner.application_protocol!=MUX_PROTOCOL or stream!=16))
+                        _need(_ROLES[cls] in self.owner.registry.peer(self.peer_id).roles,'CLASS_NOT_ADMITTED')
                         _need(len(self.incoming)<MAX_QUEUE,'OVERLOADED')
                         if channel=='control':
                             _need(cls=='control' and stream==0 and len(payload)<=MAX_CONTROL)
                             _need(self.control_held+len(payload)<=65536 and self.owner.memory.take(len(payload)),'OVERLOADED')
+                            try:self._rx_current(deadline)
+                            except BaseException:
+                                self.owner.memory.release(len(payload));raise
                             self.control_held+=len(payload)
                         else:
                             s=self.rx_streams.get(stream)
                             _need(s is not None and s['cls']==cls and s['received']+len(payload)<=s['grant'],'CREDIT_BOUNDS')
+                            self._rx_current(deadline)
                             s['received']+=len(payload)
                         self.incoming.append(Delivery(self.peer_id,stream,cls,h['message_id'],payload,kind));self.cv.notify_all()
+                    self.last_rx=time.monotonic()
+                # Never hold cv across budget waits or TLS writes. Responses
+                # inherit the admitted frame's body deadline, not a fresh 5s.
+                if response is not None:
+                    _need(time.monotonic()<deadline,'DEADLINE')
+                    self._emit(response[0],response[1],'control',value=response[2],deadline=deadline)
         except (OSError,ValueError) as exc:self.close(str(exc))
 
     def receive(self,*,deadline=None,cancel=None):
