@@ -11,7 +11,7 @@ Stages (``plan`` prints them)::
 
   preflight  python, PostgreSQL binaries, free disk, fresh root
   install    venvs: grid (requirements + Math wheel + market-data), terminan
-             (Terminan wheel + Math wheel), math (Math wheel only); pip check
+             (Terminan wheel only, no Math), math (Math wheel only); pip check
   infra      private PostgreSQL: initdb, start on 127.0.0.1:<random>, own DB
   grid       Grid coordinator (uvicorn, loopback, random token): /health,
              runtime gate INFRA_ONLY, /market/v1 with and without token
@@ -19,10 +19,14 @@ Stages (``plan`` prints them)::
              private DB, then Grid /market/v1/overview must show a last price
   synthetic  optional: labelled synthetic rows for ZZSMOKEUSDT so the
              candles -> Terminan -> Math levels chain can be checked offline
-  terminan   Terminan on its own loopback port: Grid connection, health,
-             compute jobs, instruments/candles/levels/footprint
-  math       Math wheel imports in its own venv (no Grid/Terminan import)
-  logs       logs exist, Grid log lines are JSON, no token in any log
+  mathsvc    Math service (math-service, own venv, loopback, random token):
+             public health, token refusal, one kernel call
+  terminan   Terminan on its own loopback port, wired to Grid and to the Math
+             service: Grid connection, health, compute jobs, offline paper
+             replay executed by Math, instruments/candles/levels/footprint
+  math       Math wheel imports in its own venv (no Grid/Terminan import);
+             Terminan's venv cannot import any Math module
+  logs       logs exist, Grid and Math log lines are JSON, no token in any log
   stop       stop Terminan, coordinator and PostgreSQL; ports closed
   uninstall  optional (--uninstall): delete --root (only with our marker)
 
@@ -55,8 +59,10 @@ from pathlib import Path
 
 MARKER = ".real-machine-smoke-root"
 SYNTHETIC_SYMBOL = "ZZSMOKEUSDT"
-STAGES = ("preflight", "install", "infra", "grid", "data", "synthetic", "terminan",
+STAGES = ("preflight", "install", "infra", "grid", "data", "synthetic", "mathsvc", "terminan",
           "math", "logs", "stop", "uninstall")
+MATH_MODULES = ("math_service", "market_profile_math", "market_compute_api", "market_math",
+                "math_paper", "math_backtest", "math_research")
 NOT_AUTHORIZED = (
     "Windows service/SCM installation or autostart",
     "firewall, ACL, PATH, Tailscale, Consul or ESET changes",
@@ -112,6 +118,37 @@ def _http(url, headers=None, timeout=10):
         return status, None
 
 
+def _post(url, payload, headers=None, timeout=30):
+    """(status, parsed JSON or None) for a JSON POST. Never raises for HTTP errors."""
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status, raw = response.status, response.read(4 << 20)
+    except urllib.error.HTTPError as exc:
+        status, raw = exc.code, exc.read(1 << 16)
+    except (OSError, urllib.error.URLError):
+        return None, None
+    try:
+        return status, json.loads(raw)
+    except ValueError:
+        return status, None
+
+
+def paper_sample(start_ms=1_800_000_000_000 - 1_800_000_000_000 % 60_000):
+    """Synthetic offline replay (not market data): one short target fill."""
+    return {"schema": "terminan.paper.replay.v1", "run_id": "smoke-paper",
+            "source": {"snapshot_sha256": "a" * 64, "as_of_ms": start_ms + 62_000,
+                       "units": {"price": "quote/base", "volume": "base"}},
+            "parameters": {},
+            "events": [{"kind": "closed_minute", "event_ms": start_ms + 60_000, "symbol": SYNTHETIC_SYMBOL,
+                        "profile": [{"price": "100", "volume": "1"}], "close": "100"},
+                       {"kind": "trade", "event_ms": start_ms + 61_000, "symbol": SYNTHETIC_SYMBOL,
+                        "price": "102"},
+                       {"kind": "trade", "event_ms": start_ms + 62_000, "symbol": SYNTHETIC_SYMBOL,
+                        "price": "100"}]}
+
+
 class Run:
     def __init__(self, args):
         self.args = args
@@ -165,7 +202,8 @@ class Run:
 
     def env(self, **extra):
         base = {k: v for k, v in os.environ.items()
-                if not k.startswith(("PG", "PYTHON", "GRID_", "TERMINAN_", "MARKET_DATA_", "UNIFIED_"))}
+                if not k.startswith(("PG", "PYTHON", "GRID_", "TERMINAN_", "MARKET_DATA_", "UNIFIED_",
+                                     "MATH_"))}
         base["PYTHONDONTWRITEBYTECODE"] = "1"
         base.update({k: str(v) for k, v in extra.items()})
         return base
@@ -221,7 +259,8 @@ class Run:
         pip("math", a.math_wheel)
         # One resolver run, so requirements.txt and market-data's own pins must agree.
         pip("grid", "-r", app / "requirements.txt", a.math_wheel, app)
-        pip("terminan", a.terminan_wheel, a.math_wheel)
+        # Terminan reaches Math only through the Math service; no Math wheel here.
+        pip("terminan", a.terminan_wheel)
         for module, py in venvs.items():
             self.command(f"install-{module}", [py, "-m", "pip", "check"])
             self.command(f"install-{module}", [py, "-m", "pip", "freeze", "--all"])
@@ -330,10 +369,33 @@ class Run:
         self.state["synthetic"] = True
         return {"symbol": SYNTHETIC_SYMBOL, "label": "SYNTHETIC_NOT_MARKET_DATA", "minutes": 180}
 
+    def mathsvc(self):
+        port, token = _free_port(), secrets.token_hex(24)
+        self.secrets.append(token)
+        env = self.env(MATH_SERVICE_PORT=port, MATH_SERVICE_TOKEN=token)
+        self.start("math-service", [_bin(self.root / "venv" / "math", "math-service")], env, cwd=self.root)
+        self.state.update(math_port=port, math_token=token)
+        base = f"http://127.0.0.1:{port}"
+        health = self.wait_http(base + "/math/v1/health", seconds=60)
+        self.check("mathsvc", health.get("api") == "math.service.v1" and health.get("ready") is True,
+                   "Math service not ready", health=health)
+        self.check("mathsvc", health.get("execution_authority") is False and
+                   health.get("trading_authorized") is False, "Math service must not hold authority")
+        call = {"schema": "math.kernel.call.v1", "kernel": "price_bucket",
+                "args": [{"$d": "100.005"}, {"$d": "0.01"}], "kwargs": {}}
+        status, _ = _post(base + "/math/v1/kernel", call)
+        self.check("mathsvc", status == 401, "Math service accepted a call without its token", status=status)
+        status, result = _post(base + "/math/v1/kernel", call, {"x-math-token": token})
+        self.check("mathsvc", status == 200 and (result or {}).get("value") == {"$d": "100.01"},
+                   "Math kernel call failed", status=status, result=result)
+        return {"port": port, "version": health.get("version"), "kernels": len(health.get("kernels", []))}
+
     def terminan(self):
         port = _free_port()
         env = self.env(TERMINAN_PORT=port, TERMINAN_GRID_URL=f"http://127.0.0.1:{self.state['grid_port']}",
-                       TERMINAN_GRID_TOKEN=self.state["grid_token"])
+                       TERMINAN_GRID_TOKEN=self.state["grid_token"],
+                       TERMINAN_MATH_URL=f"http://127.0.0.1:{self.state['math_port']}",
+                       TERMINAN_MATH_TOKEN=self.state["math_token"])
         self.start("terminan", [_bin(self.root / "venv" / "terminan", "terminan")], env, cwd=self.root)
         self.state["terminan_port"] = port
         base = f"http://127.0.0.1:{port}"
@@ -345,6 +407,13 @@ class Run:
         status, jobs = _http(base + "/api/compute/jobs")
         self.check("terminan", status == 200 and jobs.get("state") == "OK", "compute jobs not visible", status=status)
         out = {"port": port, "instruments": source.get("instruments")}
+        status, replay = _post(base + "/api/paper/replay", paper_sample())
+        fills = (replay or {}).get("fills") or []
+        self.check("terminan", status == 200 and len(fills) == 1 and fills[0].get("reason") == "target"
+                   and (replay or {}).get("executed_by", {}).get("api") == "math.service.v1"
+                   and replay.get("trading_authorized") is False,
+                   "offline paper replay was not executed by Math", status=status, replay=replay)
+        out["paper_replay"] = {"fills": len(fills), "executed_by": replay["executed_by"]["api"]}
         if self.state.get("synthetic"):
             q = f"?symbol={SYNTHETIC_SYMBOL}"
             status, candles = _http(base + "/api/candles" + q + "&timeframe=1h")
@@ -368,10 +437,15 @@ class Run:
                   "from importlib.metadata import version\n"
                   "print(json.dumps({'math_sdk':version('math-sdk'),'modules':mods}))\n")
         self.command("math", [self.state["venvs"]["math"], "-c", script])
-        return {"imports": "OK"}
+        isolated = ("import importlib.util as u,sys\n"
+                    f"found=[m for m in {MATH_MODULES!r} if u.find_spec(m)]\n"
+                    "assert not found, found\n")
+        self.command("math", [self.state["venvs"]["terminan"], "-c", isolated])
+        return {"imports": "OK", "terminan_venv_math_modules": 0}
 
     def check_logs(self):
-        expected = ["grid-coordinator.log", "terminan.log", "postgres-server.log", "events.jsonl"]
+        expected = ["grid-coordinator.log", "math-service.log", "terminan.log", "postgres-server.log",
+                    "events.jsonl"]
         missing = [n for n in expected if not (self.logs / n).is_file()]
         self.check("logs", not missing, "missing logs", missing=missing)
         leaked = []
@@ -382,7 +456,11 @@ class Run:
         json_lines = sum(1 for line in (self.logs / "grid-coordinator.log").read_text(
             encoding="utf-8", errors="replace").splitlines() if line.startswith("{") and _is_json(line))
         self.check("logs", json_lines > 0, "Grid wrote no structured JSON log lines")
-        return {"dir": str(self.logs), "grid_json_lines": json_lines,
+        math_lines = [line for line in (self.logs / "math-service.log").read_text(
+            encoding="utf-8", errors="replace").splitlines() if line.strip()]
+        self.check("logs", math_lines and all(_is_json(line) for line in math_lines),
+                   "Math service log lines are not all JSON")
+        return {"dir": str(self.logs), "grid_json_lines": json_lines, "math_json_lines": len(math_lines),
                 "files": sorted(p.name for p in self.logs.iterdir())}
 
     def stop(self):
@@ -408,7 +486,7 @@ class Run:
         plan = ["preflight", "install", "infra", "grid"]
         plan += ["data"] if a.collect_public_data else []
         plan += ["synthetic"] if a.synthetic else []
-        plan += ["terminan", "math", "logs"]
+        plan += ["mathsvc", "terminan", "math", "logs"]
         ok = True
         try:
             for stage in plan:

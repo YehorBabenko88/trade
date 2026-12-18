@@ -9,16 +9,17 @@ an operator needs before multi-computer work:
 
 | Area | What the run does | Pass condition |
 | --- | --- | --- |
-| Installation | Separate venvs for Grid (requirements + Math wheel + `market-data`, one resolver run), Terminan (wheel + Math wheel) and Math (wheel only); `pip check`; `pip freeze --all` logged | every install and `pip check` exits 0 |
+| Installation | Separate venvs for Grid (requirements + Math wheel + `market-data`, one resolver run), Terminan (Terminan wheel only, **no Math**) and Math (wheel only); `pip check`; `pip freeze --all` logged | every install and `pip check` exits 0 |
 | Infrastructure | Private PostgreSQL: `initdb` (SCRAM password, generated), `pg_ctl start` on `127.0.0.1:<random>`, own `grid_smoke` database | server answers; no existing cluster/DB is touched |
 | Grid | Real coordinator (`uvicorn grid.coordinator:app`, loopback, random token) creates its schema | `/health` 200 with `runtime_state=INFRA_ONLY`; `/market/v1/instruments` 401 without token, 200 with it; `/compute/jobs` 200 |
 | Data collection (`--collect-public-data`) | Registers BTCUSDT with Grid's own public discovery code, then `market-data backfill --symbols BTCUSDT --max-pages N` (public REST) | backfill `chunks>=1, failed=0`; Grid `/market/v1/overview` shows a last price |
 | Offline chain (`--synthetic`) | Inserts rows for `ZZSMOKEUSDT`, labelled `SYNTHETIC_NOT_MARKET_DATA` | candles, footprint and Math levels reach Terminan |
-| Terminan | `terminan` on its own port (`TERMINAN_PORT`) with `TERMINAN_GRID_URL`/`TOKEN` | `/api/grid/source` CONNECTED with `execution_authority=false`; Grid health and compute jobs visible |
-| Inter-module communication | Grid ⇄ PostgreSQL, Terminan → Grid `/market/v1` and `/compute/jobs`, Terminan → Math (levels/POC) | the checks above, over real HTTP and SQL |
-| Math | Imports `market_compute_api`, `market_profile_math`, `math_backtest`, `math_paper` in the Math-only venv | no Grid/Terminan module is imported |
-| Logging | Every process writes `<root>/logs/<name>.log`; stages go to `events.jsonl`; result to `summary.json` | logs present; Grid lines are JSON; the generated token/password appear in **no** log |
-| Stop | Terminan, coordinator, then `pg_ctl stop -m fast` | all ports closed |
+| Math service | `math-service` from the Math venv on `127.0.0.1:<random>` with a generated `MATH_SERVICE_TOKEN` | `/math/v1/health` ready, `execution_authority=false`; a kernel call is 401 without the token and correct with it |
+| Terminan | `terminan` on its own port (`TERMINAN_PORT`) with `TERMINAN_GRID_URL`/`TOKEN` and `TERMINAN_MATH_URL`/`TOKEN` | `/api/grid/source` CONNECTED with `execution_authority=false`; Grid health and compute jobs visible; `/api/paper/replay` (synthetic sample) returns one fill executed by `math.service.v1` |
+| Inter-module communication | Grid ⇄ PostgreSQL, Terminan → Grid `/market/v1` and `/compute/jobs`, Terminan → Math service (levels, POC, paper) | the checks above, over real HTTP and SQL |
+| Math | Imports `market_compute_api`, `market_profile_math`, `math_backtest`, `math_paper` in the Math-only venv; the Terminan venv must not find any Math module | no Grid/Terminan module is imported; zero Math modules in Terminan's venv |
+| Logging | Every process writes `<root>/logs/<name>.log`; stages go to `events.jsonl`; result to `summary.json` | logs present; Grid and Math service lines are JSON; the generated tokens/password appear in **no** log |
+| Stop | Terminan, Math service, coordinator, then `pg_ctl stop -m fast` | all ports closed |
 | Removal (`--uninstall` or `uninstall --root`) | Deletes the root | only with the script's marker file and with PostgreSQL stopped |
 
 Never performed: Windows service/SCM install or autostart; firewall, ACL,
@@ -67,27 +68,44 @@ Exit code 0 only when every executed stage passed. Attach
 `<root>/logs/summary.json` and the logs (they contain no generated secret) to
 the owner issue; keep failed runs too.
 
-## Defects found by this kit (fixes on qualification branches)
+## Defects found by this kit, now fixed in the candidates (r104)
 
-The fixes are offered to the Grid and Terminan owners for their MASTER
-reconciliation tasks; the serial candidates are not moved until the owners
-adopt them. Until then run the kit with these exact commits:
+Run the kit with the serial candidates; they carry these fixes:
 
-- Grid `claude/grid-qual-r103-market-api` (`3f8c01fb`, parent candidate
-  `df32f6c6`):
-  - the candidate coordinator did not serve `/market/v1` (Terminan's only
-    market source), so every Terminan market read was 404. Ported from Grid
-    main; the research route reads only an explicitly configured store
-    (`GRID_RESEARCH_RESULTS_DB`) and no longer imports a Grid backtest engine;
+- Grid `claude/grid-candidate-compute-20261214` (`3f8c01fb`):
+  - the coordinator did not serve `/market/v1` (Terminan's only market
+    source), so every Terminan market read was 404. Ported from Grid main;
+    the research route reads only an explicitly configured store
+    (`GRID_RESEARCH_RESULTS_DB`) and imports no Grid backtest engine;
   - `requirements.txt` allowed `websockets>=13.0` (fresh installs got 17.x)
-    while `market-data` requires `>=15,<16` and tests run 15.0.1.
-- Terminan `claude/terminan-qual-r103-port` (`367f526`, parent candidate
-  `c91d94dd`): port fixed at 8765, the same as `run_coordinator.py`; now
-  `TERMINAN_PORT` (default unchanged).
+    while `market-data` requires `>=15,<16`.
+- Terminan `claude/terminan-control-20261213`: `TERMINAN_PORT` (was fixed at
+  8765, the same as `run_coordinator.py`); and Terminan no longer imports
+  Math at all (below).
+- Math `claude/math-job-contract-20261213` (`453f506d`): the `math-service`
+  command (versioned loopback HTTP API `math.service.v1`).
 
-Known coupling, not hidden by the kit: Terminan still imports the Math
-library in-process (levels, footprint POC, paper replay), so its venv needs
-the Math wheel. Removing that is the Terminan owner's MASTER task.
+## Module boundaries as run by the kit
+
+- **Terminan → Math: service only.** Terminan calls `math-service`
+  (`/math/v1/kernel`, `/compute`, `/paper/replay`, `/paper/session`) with
+  `TERMINAN_MATH_URL` and `TERMINAN_MATH_TOKEN`; its venv has no Math wheel.
+  Paper execution (POC, entries, exits, fees, slippage, sizing) runs in Math;
+  Terminan keeps requests, receipts and display state.
+- **Terminan → Grid: service only** (`/market/v1`, `/compute/jobs`).
+- **Grid → Math: pinned library.** `market-data` uses Math's numeric
+  primitives (`market_math`: price buckets, footprint cells, integrity
+  checks) inside per-trade ingestion, where a network call per event is not
+  viable. Grid pins the exact Math distribution (`math-sdk==0.1.1.dev41`) and
+  the kit installs the same wheel into Grid's venv. This is a deliberate,
+  documented exception for hot-path primitives; computation jobs, research,
+  backtests and paper go to Math as the owner.
+
+The sandbox run of r104 (Linux, Grid `3f8c01fb`, Math wheel `b2efca51…` from
+`453f506d`, Terminan wheel `483fd2f9…` from `7e0b357`, `--synthetic --uninstall`) passed every
+stage; with the previous Terminan wheel (in-process Math import) the
+`terminan` stage fails with `MATH_SDK_UNAVAILABLE`. `--collect-public-data`
+was NOT run there (no DNS for `api.bybit.com` in that sandbox).
 
 ## Not covered yet (owner work, separate gates)
 
