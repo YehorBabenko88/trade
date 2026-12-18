@@ -1,0 +1,5 @@
+# Derived from bybit-cluster-grid/pyproject.toml [project].dependencies; math-sdk is the
+# local Math wheel (not on the index) and is excluded here.
+aiohttp>=3.10,<4
+psycopg[binary]>=3.2,<4
+websockets>=15,<16

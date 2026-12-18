@@ -1,0 +1,21 @@
+{
+  "scope": "CLOSED_NATIVE_RECORD_DATA_NOT_ISSUED_AUTHORITY",
+  "members": [
+    {
+      "path": "profile.schema.json",
+      "sha256": "1e67d20ee3dfe026be3f08667c74eaa4957bd35f53605396195ad1402e93a484"
+    },
+    {
+      "path": "principal.schema.json",
+      "sha256": "cae4952fd7763322f4f8a8754cc6cf2eefcad0faa0e915f6ab9e392bcd9f724d"
+    },
+    {
+      "path": "policy.schema.json",
+      "sha256": "912ed3f1beb17d6ca1ae8e28faaa0ff073aa37726e06bbef4b8f9aa286591518"
+    },
+    {
+      "path": "principal_session.schema.json",
+      "sha256": "74572913bcbb28131ab7c777e3349ec6d9ff45c2ecc268457aae702ab28137fd"
+    }
+  ]
+}
