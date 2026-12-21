@@ -49,7 +49,7 @@ ADMINIT or office computers without a separate owner grant; deletion outside
 py -3.13 scripts\real_machine_smoke.py plan
 py -3.13 scripts\real_machine_smoke.py run --root D:\smoke\run1 `
   --grid-src D:\src\bybit-cluster-grid `
-  --math-wheel D:\wheels\math_sdk-0.1.1.dev41-py3-none-any.whl `
+  --math-wheel D:\wheels\math_sdk-0.1.2-py3-none-any.whl `
   --terminan-wheel D:\wheels\unified_terminan-0.1.0-py3-none-any.whl `
   --pg-bin D:\pgsql\bin --synthetic --collect-public-data --keep-running 600
 ```
@@ -70,7 +70,8 @@ the owner issue; keep failed runs too.
 
 ## Defects found by this kit, now fixed in the candidates (r104)
 
-Run the kit with the serial candidates; they carry these fixes:
+These candidates were merged into the module mains on 2026-12-18; run the kit
+with the four `main` branches, which carry these fixes:
 
 - Grid `claude/grid-candidate-compute-20261214` (`3f8c01fb`):
   - the coordinator did not serve `/market/v1` (Terminan's only market
@@ -96,7 +97,7 @@ Run the kit with the serial candidates; they carry these fixes:
 - **Grid → Math: pinned library.** `market-data` uses Math's numeric
   primitives (`market_math`: price buckets, footprint cells, integrity
   checks) inside per-trade ingestion, where a network call per event is not
-  viable. Grid pins the exact Math distribution (`math-sdk==0.1.1.dev41`) and
+  viable. Grid pins the exact Math distribution (`math-sdk==0.1.2`) and
   the kit installs the same wheel into Grid's venv. This is a deliberate,
   documented exception for hot-path primitives; computation jobs, research,
   backtests and paper go to Math as the owner.
@@ -106,6 +107,14 @@ The sandbox run of r104 (Linux, Grid `3f8c01fb`, Math wheel `b2efca51…` from
 stage; with the previous Terminan wheel (in-process Math import) the
 `terminan` stage fails with `MATH_SDK_UNAVAILABLE`. `--collect-public-data`
 was NOT run there (no DNS for `api.bybit.com` in that sandbox).
+
+Re-run on the four mains (r106, 2026-12-21, Linux, `--synthetic --uninstall`):
+Grid `212afc37`, Math wheel `0a4d6ff9…` (math-sdk 0.1.2 from `4b488ceb`),
+Terminan wheel `483fd2f9…` (from `49d56f98`; same bytes as the r104 wheel).
+Every stage passed (`mathsvc` reports version 0.1.2, 12 kernels; Terminan's
+paper replay is executed by `math.service.v1`; Terminan's venv has 0 Math
+modules) and uninstall left nothing behind. `--collect-public-data` was again
+not run (no route to `api.bybit.com` from that sandbox).
 
 ## Not covered yet (owner work, separate gates)
 
