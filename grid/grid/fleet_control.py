@@ -173,3 +173,48 @@ async def reconcile_fleet_operation(pool):
     await pool.execute("UPDATE fleet_operations SET status='DONE',completed_at=now(),details=$2::jsonb WHERE id=$1",
                        op["id"],json.dumps({"pending":[],"failed":{}}))
     return {"action":action,"status":"DONE","pending":[],"failed":{},"state":final_state}
+
+
+async def _supersede(pool,action):
+    await pool.execute("""UPDATE fleet_operations SET status='SUPERSEDED',completed_at=now()
+      WHERE action=$1 AND status='RUNNING'""",action)
+
+
+async def fleet_view(pool):
+    """Gate state and the latest STOP/RESUME, after reconciling acknowledgements."""
+    await reconcile_fleet_operation(pool)
+    state=await runtime_state(pool)
+    op=await latest_operation(pool)
+    when=state.get("updated_at")
+    return {"state":state["state"],"reason":state.get("reason"),
+            "requested_by":state.get("requested_by"),
+            "updated_at":when.isoformat() if hasattr(when,"isoformat") else None,
+            "operation":None if not op else {"action":op["action"],"status":op["status"],
+                                             "created_at":op["created_at"].isoformat()}}
+
+
+async def pause_fleet(pool,nodes,requested_by):
+    """Pause everything now. The gate leaves ACTIVE before any PC is told, so no
+    new download, live collection or Math job starts from this moment; the PCs
+    then stop their collectors and acknowledge (STOPPING -> STOPPED). A resume
+    still waiting for acknowledgements is superseded, so it cannot reopen ACTIVE
+    behind the pause."""
+    await ensure_fleet_schema(pool)
+    current=(await runtime_state(pool))["state"]
+    if current not in ("STOPPED","STOPPING","PAUSED","DELETING"):
+        await _supersede(pool,"RESUME")
+        await fleet_stop(pool,nodes,requested_by)
+    return await fleet_view(pool)
+
+
+async def resume_fleet(pool,nodes,requested_by):
+    """Start (from INFRA_ONLY) or resume everything. ACTIVE opens only once every
+    PC acknowledged; a PC the operator had stopped by hand stays stopped."""
+    await ensure_fleet_schema(pool)
+    current=(await runtime_state(pool))["state"]
+    if current=="DELETING":
+        raise ValueError("fleet delete in progress")
+    if current not in ("ACTIVE","RESUMING"):
+        await _supersede(pool,"STOP")
+        await fleet_resume(pool,nodes,requested_by)
+    return await fleet_view(pool)

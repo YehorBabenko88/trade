@@ -791,6 +791,34 @@ async def status(x_grid_token:str=Header(default="")):
     auth(x_grid_token)
     return {"nodes":nodes,"assignments":assignments,"instrument_count":len(instruments)}
 
+def _operator(payload):
+    by=str((payload or {}).get("by") or "operator")
+    return "api:"+"".join(c for c in by if c.isalnum() or c in "._-")[:64]
+
+@app.get("/fleet/state")
+async def fleet_state_route(x_grid_token:str=Header(default="")):
+    """The fleet gate: downloads, live collection and Math run only in ACTIVE."""
+    auth(x_grid_token)
+    from .fleet_control import fleet_view
+    return await fleet_view(db.pool)
+
+@app.post("/fleet/pause")
+async def fleet_pause_route(payload:dict|None=None,x_grid_token:str=Header(default="")):
+    """Pause the whole system at once (see fleet_control.pause_fleet)."""
+    auth(x_grid_token)
+    from .fleet_control import pause_fleet
+    return await pause_fleet(db.pool,nodes,_operator(payload))
+
+@app.post("/fleet/resume")
+async def fleet_resume_route(payload:dict|None=None,x_grid_token:str=Header(default="")):
+    """Start (from INFRA_ONLY) or resume the whole system (see fleet_control.resume_fleet)."""
+    auth(x_grid_token)
+    from .fleet_control import resume_fleet
+    try:
+        return await resume_fleet(db.pool,nodes,_operator(payload))
+    except ValueError as exc:
+        raise HTTPException(409,str(exc))
+
 @app.get("/cluster/summary")
 async def cluster_summary(x_grid_token:str=Header(default="")):
     """PCs, total capacity and load, storage and work queues (for Terminan)."""
@@ -802,6 +830,10 @@ async def cluster_summary(x_grid_token:str=Header(default="")):
                                                     settings.resource_disk_free_gb,
                                                     settings.resource_reserve_cores))
     out["instrument_count"]=len(instruments)
+    try:
+        out["runtime_state"]=(await runtime_state(db.pool))["state"]
+    except Exception:
+        out["runtime_state"]=None
     try:
         out["queues"]=await queue_stats(db.pool)
     except Exception:
