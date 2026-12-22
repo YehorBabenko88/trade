@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const workflow=readFileSync(new URL('../.github/workflows/adminit-synthetic-containment.yml',import.meta.url),'utf8');
+const workflow=readFileSync(new URL('../../.github/workflows/math-adminit-synthetic-containment.yml',import.meta.url),'utf8');
 test('native public upload excludes raw report and bootstrap streams',()=>{
  const upload=workflow.slice(workflow.indexOf('- name: Retain redacted metadata only'));
  assert.ok(upload.includes('adminit-build/evidence-sha256.json'));

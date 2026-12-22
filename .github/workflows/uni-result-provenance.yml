@@ -1,0 +1,17 @@
+# Converted from uni/.github/workflows/result-provenance.yml for the trade monorepo.
+name: 'uni: Canonical result provenance refusal contract'
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/uni
+defaults:
+  run:
+    working-directory: uni
+jobs:
+  source-contract:
+    uses: ./.github/workflows/uni-owner-source-suite.yml
+    with:
+      suite: provenance

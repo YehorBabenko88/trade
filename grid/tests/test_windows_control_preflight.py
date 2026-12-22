@@ -38,7 +38,7 @@ def test_legacy_handoff_is_staged_not_imported_before_start():
 
 
 def test_bundle_runtime_layout_matches_bootstrap():
-    wf=Path(".github/workflows/windows-bundle.yml").read_text(encoding="utf-8")
+    wf=Path("../.github/workflows/grid-windows-bundle.yml").read_text(encoding="utf-8")
     bootstrap=Path("installer/bootstrap.ps1").read_text(encoding="utf-8")
     assert 'Join-Path $bundle "runtime"' in wf
     assert 'Join-Path $runtime "python.exe"' in wf

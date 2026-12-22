@@ -240,8 +240,13 @@ class Run:
         a = self.args
         # Grid runs from an exported tree of the exact commit, not the checkout.
         archive = self.root / "grid-source.zip"
+        # --grid-src may be a Grid checkout or the grid/ folder of the trade
+        # monorepo; then the archive holds only that folder's tree.
+        prefix = subprocess.run(["git", "-C", a.grid_src, "rev-parse", "--show-prefix"],
+                                capture_output=True, text=True, check=True).stdout.strip().rstrip("/")
+        treeish = self.state["grid_commit"] + (":" + prefix if prefix else "")
         subprocess.run(["git", "-C", a.grid_src, "archive", "--format=zip", "-o", str(archive),
-                        self.state["grid_commit"]], check=True)
+                        treeish], check=True)
         app = self.root / "app" / "grid"
         with zipfile.ZipFile(archive) as z:
             z.extractall(app)

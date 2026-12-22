@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 test('external workflow actions are immutable and Pester download is verified',async()=>{
- for(const name of await readdir('.github/workflows')){
-  const text=await readFile('.github/workflows/'+name,'utf8');
+ for(const name of (await readdir('../.github/workflows')).filter(n=>n.startsWith('math-')).map(n=>n.slice(5))){
+  const text=await readFile('../.github/workflows/math-'+name,'utf8');
   for(const match of text.matchAll(/uses:\s*([^\s]+)@([^\s]+)/g)) assert.match(match[2],/^[a-f0-9]{40}$/);
  }
- const windows=await readFile('.github/workflows/windows-deployment.yml','utf8');
+ const windows=await readFile('../.github/workflows/math-windows-deployment.yml','utf8');
  assert.doesNotMatch(windows,/Save-Module/);assert.match(windows,/install-pester-verified.ps1/);
 });
 
@@ -44,11 +44,11 @@ test('provenance is unqualified without a committed lock and rejects wrong sourc
 
 test('each producer checks tracked source before and after tests; Pester is prepared before candidate JS',async()=>{
  for(const name of ['ci.yml','book-ingestion.yml','browser.yml','postgres-integration.yml','windows-deployment.yml']){
-  const workflow=await readFile('.github/workflows/'+name,'utf8');
+  const workflow=await readFile('../.github/workflows/math-'+name,'utf8');
   assert.match(workflow,/SOURCE_IDENTITY_RECEIPT: \$\{\{ runner.temp \}\}\/math-source-before.json/);
   assert.ok(workflow.indexOf('node scripts/verify-source-identity.mjs --before')<workflow.indexOf('node scripts/ci-provenance.mjs'));
  }
- const windows=await readFile('.github/workflows/windows-deployment.yml','utf8');
+ const windows=await readFile('../.github/workflows/math-windows-deployment.yml','utf8');
  assert.ok(windows.indexOf('Prepare pinned fixture framework')<windows.indexOf('node scripts/verify-source-identity.mjs'));
  assert.ok(windows.indexOf('-VerifyOnly')<windows.indexOf('Import-Module'));
  assert.match(windows,/tests\/sql-byte-integrity.test.mjs/);
@@ -56,7 +56,7 @@ test('each producer checks tracked source before and after tests; Pester is prep
 
 test('job environment never references runner context unavailable during workflow planning',async()=>{
  for(const name of ['ci.yml','book-ingestion.yml','browser.yml','postgres-integration.yml','windows-deployment.yml']){
-  const workflow=await readFile('.github/workflows/'+name,'utf8');
+  const workflow=await readFile('../.github/workflows/math-'+name,'utf8');
   for(const block of workflow.matchAll(/^    env:\r?\n(?:      [^\r\n]*\r?\n)+/gm))assert.doesNotMatch(block[0],/\$\{\{\s*runner\./,name);
  }
 });

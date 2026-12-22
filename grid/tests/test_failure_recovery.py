@@ -275,7 +275,7 @@ def test_postgres_partial_repair_requires_transaction_marker():
 
 def test_windows_ci_parses_every_installer_script():
     from pathlib import Path
-    w=Path(".github/workflows/windows-bundle.yml").read_text(encoding="utf-8")
+    w=Path("../.github/workflows/grid-windows-bundle.yml").read_text(encoding="utf-8")
     assert "Parse all PowerShell installer scripts" in w
     assert "Language.Parser]::ParseFile" in w
     assert "PowerShell parse failed" in w

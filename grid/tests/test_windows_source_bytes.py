@@ -12,7 +12,7 @@ def test_postgres_example_survives_real_autocrlf_checkout():
         git('init');git('config','core.autocrlf','false')
         (repo/'.gitattributes').write_bytes((root/'.gitattributes').read_bytes())
         path=repo/'config/ha/postgresql18.conf.example';path.parent.mkdir(parents=True)
-        expected=subprocess.check_output(['git','--no-replace-objects','-C',str(root),'cat-file','blob','HEAD:config/ha/postgresql18.conf.example']);path.write_bytes(expected)
+        expected=subprocess.check_output(['git','--no-replace-objects','-C',str(root),'cat-file','blob','HEAD:./config/ha/postgresql18.conf.example']);path.write_bytes(expected)
         git('add','.');git('-c','user.name=Lab','-c','user.email=lab@example.invalid','commit','-m','source bytes')
         git('config','core.autocrlf','true');path.unlink();git('checkout','HEAD','--','config/ha/postgresql18.conf.example')
         assert path.read_bytes()==expected,'Windows autocrlf changed raw-qualified PostgreSQL config'

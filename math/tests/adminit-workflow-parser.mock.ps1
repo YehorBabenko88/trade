@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $count=0
 foreach($name in @('adminit-synthetic-containment.yml','q01-hosted-windows-synthetic.yml','q01-reliability.yml')){
- $lines=[IO.File]::ReadAllLines((Join-Path $root ('.github/workflows/'+$name)))
+ $lines=[IO.File]::ReadAllLines((Join-Path $root ('../.github/workflows/math-'+$name)))
  $shell=''
  for($i=0;$i -lt $lines.Length;$i++){
   if($lines[$i] -match '^      - '){$shell=''}

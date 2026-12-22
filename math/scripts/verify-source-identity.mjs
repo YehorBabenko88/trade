@@ -10,14 +10,18 @@ const contexts={
  '.github/workflows/postgres-integration.yml':['Full suite Node 22 / PostgreSQL 16','Full suite Node 22 / PostgreSQL 18','Full suite Node 24 / PostgreSQL 16','Full suite Node 24 / PostgreSQL 18','Windows native suite / Node 22','Windows native suite / Node 24'],
  '.github/workflows/windows-deployment.yml':['Windows contracts / powershell','Windows contracts / pwsh']
 };
+// Math was YehorBabenko88/math (workflows at .github/workflows/<name>.yml); in the
+// trade monorepo Math is the math/ folder and its workflows are .github/workflows/math-<name>.yml.
+const repositories={'YehorBabenko88/math':{workflow:path=>path,prefix:''},'YehorBabenko88/trade':{workflow:path=>path.replace('.github/workflows/math-','.github/workflows/'),prefix:'math/'}};
 export function validateProvenanceMetadata(env){
  for(const key of ['GITHUB_SHA','GITHUB_REPOSITORY','GITHUB_WORKFLOW_REF','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','PROVENANCE_CONTEXT'])if(typeof env[key]!=='string'||/[\u0000-\u001f\u007f]/.test(env[key]))throw Error('Invalid provenance metadata: '+key);
- if(env.GITHUB_REPOSITORY!=='YehorBabenko88/math')throw Error('Invalid provenance repository metadata');
+ if(!Object.hasOwn(repositories,env.GITHUB_REPOSITORY??''))throw Error('Invalid provenance repository metadata');
  if(!/^[a-f0-9]{40}$/.test(env.GITHUB_SHA??''))throw Error('Invalid provenance source SHA metadata');
  for(const key of ['GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT'])if(!/^[1-9][0-9]*$/.test(env[key]??'')||BigInt(env[key])>9223372036854775807n)throw Error('Invalid provenance run/attempt metadata');
  const prefix=env.GITHUB_REPOSITORY+'/',ref=env.GITHUB_WORKFLOW_REF;
  if(typeof ref!=='string'||!ref.startsWith(prefix))throw Error('Invalid provenance workflow metadata');
  const match=ref.slice(prefix.length).match(/^(\.github\/workflows\/[a-z-]+\.yml)@(refs\/(?:heads|tags)\/[A-Za-z0-9_./-]+|refs\/pull\/[1-9][0-9]*\/merge)$/);
+ if(match){const own=repositories[env.GITHUB_REPOSITORY].workflow(match[1]);if(env.GITHUB_REPOSITORY==='YehorBabenko88/trade'&&own===match[1])throw Error('Invalid provenance workflow metadata');match[1]=own;}
  if(!match||!contexts[match[1]]||match[2].includes('..')||match[2].includes('//')||match[2].endsWith('/'))throw Error('Invalid provenance workflow metadata');
  if(!contexts[match[1]].includes(env.PROVENANCE_CONTEXT))throw Error('Invalid provenance job context');
  return {repository:env.GITHUB_REPOSITORY,workflowPath:match[1],runId:env.GITHUB_RUN_ID,runAttempt:env.GITHUB_RUN_ATTEMPT,context:env.PROVENANCE_CONTEXT};
@@ -30,11 +34,15 @@ function noSymlink(path){
 }
 export function verifySourceIdentity(sourceSha){
  if(!/^[a-f0-9]{40}$/.test(sourceSha??''))throw Error('Invalid source SHA');
- const root=git('rev-parse','--show-toplevel').toString('utf8').trim();noSymlink(root);
+ // The source root is the repository root, or exactly its math/ folder in the trade monorepo.
+ const prefix=git('rev-parse','--show-prefix').toString('utf8').trim();
+ if(prefix!==''&&prefix!=='math/')throw Error('Source identity requires repository root or its math/ folder');
+ const root=resolve(git('rev-parse','--show-toplevel').toString('utf8').trim(),prefix);noSymlink(root);
  if((process.platform==='win32'?realpathSync.native(process.cwd()).toLowerCase():realpathSync.native(process.cwd()))!==(process.platform==='win32'?realpathSync.native(root).toLowerCase():realpathSync.native(root)))throw Error('Source identity requires repository root: '+JSON.stringify({cwd:realpathSync.native(process.cwd()),root:realpathSync.native(root)}));
  if(git('rev-parse','HEAD').toString().trim()!==sourceSha)throw Error('Checkout differs from workflow source SHA');
  if(git('diff-index','--cached','--name-only',sourceSha,'--').length)throw Error('Source index differs from committed source');
- const entries=git('ls-tree','-rz','--full-tree',sourceSha).toString('utf8').split('\0').filter(Boolean);
+ // From the source root, ls-tree lists exactly that folder's tracked files, relative to it.
+ const entries=git('ls-tree','-rz',...(prefix?[]:['--full-tree']),sourceSha).toString('utf8').split('\0').filter(Boolean);
  const autocrlf=git('config','--default','false','--get','core.autocrlf').toString().trim();
  const files=[];
  for(const entry of entries){

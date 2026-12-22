@@ -1,0 +1,54 @@
+# Converted from uni/.github/workflows/supervisor-local-integration.yml for the trade monorepo.
+name: 'uni: Supervisor local-only source-bound component integration (132 cases)'
+on:
+  pull_request:
+    paths: ['uni/unified_system/**', 'uni/tests/test_node_task_journal.py', 'uni/tests/test_node_supervisor_v2.py', 'uni/tests/test_ci_queue_controller.py', 'uni/tests/test_mission_controller.py', 'uni/tests/test_journal.py', 'uni/tests/test_supervisor_deployment.py', 'uni/tests/test_supervisor_local_integration.py', 'uni/tests/test_lab_release.py', 'uni/tests/test_installation_service.py', 'uni/release/evidence/supervisor-local-integration-fixtures/**', '.github/workflows/uni-supervisor-local-integration.yml', 'uni/scheduler_components/**', 'uni/tools/ci/**', '.github/workflows/uni-preparation-integrity.yml', '.github/workflows/uni-durable-mission-controller.yml', 'uni/tests/test_mission_workflow_inventory.py', 'uni/scripts/qualify_root_components.py', 'uni/tests/test_root_component_qualification.py', 'uni/docs/qualification/root-components-20261120/**']
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: root-components-supervisor-${{ github.event_name }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/uni
+defaults:
+  run:
+    working-directory: uni
+jobs:
+  component:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.10'
+      - name: Exact source-bound supervisor mandatory cases
+        shell: python -I -S -B {0}
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import os,pathlib,subprocess,sys
+          subprocess.run([sys.executable,'-I','-S','-B','scripts/qualify_root_components.py','--group','supervisor','--expected-head',os.environ['EXPECTED_HEAD'],'--out',str(pathlib.Path(os.environ['RUNNER_TEMP'])/'root-components-supervisor')],check=True)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: root-components-supervisor-${{ matrix.os }}-${{ matrix.python || '3.12.10' }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/root-components-supervisor/
+          if-no-files-found: error

@@ -1,0 +1,50 @@
+# Converted from terminan/.github/workflows/companion.yml for the trade monorepo.
+name: 'terminan: companion'
+
+# MetaScalp desktop companion (terminan/companion), formerly the separate
+# meta_analyse repository. Market data comes from Grid only; tests use fakes.
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/terminan
+defaults:
+  run:
+    working-directory: terminan
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        id: math-python
+        with:
+          python-version: '3.13'
+      - name: Separate Math service environment (Math needs CPython 3.13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          py=$("${{ steps.math-python.outputs.python-path }}" -c "import os,venv; d=os.path.join(os.environ['RUNNER_TEMP'],'math-env'); venv.create(d, with_pip=True); print(os.path.join(d,'Scripts','python.exe') if os.name=='nt' else os.path.join(d,'bin','python'))")
+          "$py" -m pip install --no-deps ../math
+          "$py" -c "import math_service"
+          echo "TERMINAN_TEST_MATH_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "TERMINAN_REQUIRE_MATH_SERVICE=1" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+      - run: python -m pip install -e ".[companion,companion-test]"
+      - run: python -m pytest -q -p no:cacheprovider tests/companion

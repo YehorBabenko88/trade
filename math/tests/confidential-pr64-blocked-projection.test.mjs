@@ -28,7 +28,7 @@ test('PR64 collector failure code is fixed, not arbitrary error text',()=>{
 });
 
 test('public failure cannot be mistaken for success evidence',()=>{
- const workflow=readFileSync(new URL('../.github/workflows/confidential-collector.yml',import.meta.url),'utf8');
+ const workflow=readFileSync(new URL('../../.github/workflows/math-confidential-collector.yml',import.meta.url),'utf8');
  assert.match(workflow,/PINNED_SYNTHETIC_QUALIFICATION_BLOCKED/);
  assert.match(workflow,/process\.exitCode=child\.status===0\?0:1/);
  assert.match(workflow,/if: always\(\) && steps\.collect\.outputs\.safe_public == 'true'/);

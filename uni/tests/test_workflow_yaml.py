@@ -5,7 +5,7 @@ import yaml
 
 class WorkflowYamlTests(unittest.TestCase):
     def test_all_workflows_have_scalar_run_commands(self):
-        paths=sorted((Path(__file__).resolve().parents[1]/'.github/workflows').glob('*.yml'))
+        paths=sorted((Path(__file__).resolve().parents[2]/'.github/workflows').glob('uni-*.yml'))
         self.assertTrue(paths)
         for path in paths:
             with self.subTest(workflow=path.name):

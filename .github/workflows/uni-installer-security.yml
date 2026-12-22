@@ -1,0 +1,141 @@
+# Converted from uni/.github/workflows/installer-security.yml for the trade monorepo.
+name: 'uni: Installer security PLAN_ONLY'
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/uni
+defaults:
+  run:
+    working-directory: uni
+jobs:
+  windows-security:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install hash-pinned full-suite test dependencies
+        id: test_deps
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r docs/ci/requirements-unittest.lock
+      - name: Full offline suite
+        run: python scripts/ci_unittest.py
+      - name: Isolated preparation and unsigned-artifact rejection PS7
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
+        env:
+          UNIFIED_PREPARATION_TEST_SHELL: pwsh
+        run: python -B -m unittest tests.test_release_preparation -v
+      - name: In-memory signature and fail-closed checks PS5.1
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'powershell' }}
+        shell: powershell
+        run: |
+          $global:LASTEXITCODE=0
+          try {
+            & ./tests/windows/Test-SecurityPackage.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'NATIVE_TEST_NONZERO_EXIT' }
+          } catch {
+            $locations=@{'SecurityPackage.psm1'='scripts/SecurityPackage.psm1';'Test-SecurityPackage.ps1'='tests/windows/Test-SecurityPackage.ps1';'Test-AdminitPreparation.ps1'='tests/windows/Test-AdminitPreparation.ps1';'Collect-AdminitInventory.ps1'='scripts/Collect-AdminitInventory.ps1';'Build-UnifiedRelease.ps1'='scripts/Build-UnifiedRelease.ps1'}
+            $name=[IO.Path]::GetFileName([string]$_.InvocationInfo.ScriptName)
+            $file='tests/windows/Test-SecurityPackage.ps1';$line=1
+            if ($locations.ContainsKey($name)) {$file=$locations[$name];$candidate=[int]$_.InvocationInfo.ScriptLineNumber;if($candidate -ge 1 -and $candidate -le 100000){$line=$candidate}}
+            Write-Output ('::error file='+$file+',line='+$line+'::INSTALLER_SIGNATURE_NATIVE_FAILURE')
+            throw
+          }
+      - name: In-memory signature and fail-closed checks PS7
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE=0
+          try {
+            & ./tests/windows/Test-SecurityPackage.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'NATIVE_TEST_NONZERO_EXIT' }
+          } catch {
+            $locations=@{'SecurityPackage.psm1'='scripts/SecurityPackage.psm1';'Test-SecurityPackage.ps1'='tests/windows/Test-SecurityPackage.ps1';'Test-AdminitPreparation.ps1'='tests/windows/Test-AdminitPreparation.ps1';'Collect-AdminitInventory.ps1'='scripts/Collect-AdminitInventory.ps1';'Build-UnifiedRelease.ps1'='scripts/Build-UnifiedRelease.ps1'}
+            $name=[IO.Path]::GetFileName([string]$_.InvocationInfo.ScriptName)
+            $file='tests/windows/Test-SecurityPackage.ps1';$line=1
+            if ($locations.ContainsKey($name)) {$file=$locations[$name];$candidate=[int]$_.InvocationInfo.ScriptLineNumber;if($candidate -ge 1 -and $candidate -le 100000){$line=$candidate}}
+            Write-Output ('::error file='+$file+',line='+$line+'::INSTALLER_SIGNATURE_NATIVE_FAILURE')
+            throw
+          }
+      - name: ADMINIT preparation contract on disposable runner PS5.1
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'powershell' }}
+        shell: powershell
+        run: |
+          $global:LASTEXITCODE=0
+          try {
+            & ./tests/windows/Test-AdminitPreparation.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'NATIVE_TEST_NONZERO_EXIT' }
+          } catch {
+            $locations=@{'SecurityPackage.psm1'='scripts/SecurityPackage.psm1';'Test-SecurityPackage.ps1'='tests/windows/Test-SecurityPackage.ps1';'Test-AdminitPreparation.ps1'='tests/windows/Test-AdminitPreparation.ps1';'Collect-AdminitInventory.ps1'='scripts/Collect-AdminitInventory.ps1';'Build-UnifiedRelease.ps1'='scripts/Build-UnifiedRelease.ps1'}
+            $name=[IO.Path]::GetFileName([string]$_.InvocationInfo.ScriptName)
+            $file='tests/windows/Test-AdminitPreparation.ps1';$line=1
+            if ($locations.ContainsKey($name)) {$file=$locations[$name];$candidate=[int]$_.InvocationInfo.ScriptLineNumber;if($candidate -ge 1 -and $candidate -le 100000){$line=$candidate}}
+            Write-Output ('::error file='+$file+',line='+$line+'::INSTALLER_PREPARATION_NATIVE_FAILURE')
+            throw
+          }
+      - name: ADMINIT preparation contract on disposable runner PS7
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && matrix.shell == 'pwsh' }}
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE=0
+          try {
+            & ./tests/windows/Test-AdminitPreparation.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'NATIVE_TEST_NONZERO_EXIT' }
+          } catch {
+            $locations=@{'SecurityPackage.psm1'='scripts/SecurityPackage.psm1';'Test-SecurityPackage.ps1'='tests/windows/Test-SecurityPackage.ps1';'Test-AdminitPreparation.ps1'='tests/windows/Test-AdminitPreparation.ps1';'Collect-AdminitInventory.ps1'='scripts/Collect-AdminitInventory.ps1';'Build-UnifiedRelease.ps1'='scripts/Build-UnifiedRelease.ps1'}
+            $name=[IO.Path]::GetFileName([string]$_.InvocationInfo.ScriptName)
+            $file='tests/windows/Test-AdminitPreparation.ps1';$line=1
+            if ($locations.ContainsKey($name)) {$file=$locations[$name];$candidate=[int]$_.InvocationInfo.ScriptLineNumber;if($candidate -ge 1 -and $candidate -le 100000){$line=$candidate}}
+            Write-Output ('::error file='+$file+',line='+$line+'::INSTALLER_PREPARATION_NATIVE_FAILURE')
+            throw
+          }
+      - name: Receiver lock raw-byte qualification
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' }}
+        run: python -B -m unittest -v tests.test_windows_candidate_receivers
+      - name: Exact PRE inverse on disposable Windows worktree
+        if: ${{ !cancelled() && steps.test_deps.outcome == 'success' && (github.ref == 'refs/heads/codex/r80-uni-a-security-20261215' || github.head_ref == 'codex/r80-uni-a-security-20261215') }}
+        shell: python
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
+        run: |
+          import os, pathlib, subprocess, sys, tempfile
+          pre = '62cc97b99889ea40269e84f135c6d3e0bb65d671'
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD^'], text=True).strip() == pre
+          with tempfile.TemporaryDirectory(prefix='uni-a-r80-') as tmp:
+              work = pathlib.Path(tmp) / 'pre'
+              subprocess.run(['git', '-c', 'core.autocrlf=true', 'worktree', 'add', '--detach', str(work), pre], check=True)
+              try:
+                  result = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v',
+                      'tests.test_windows_candidate_receivers.ReceiversOnlyCandidate.test_lock_and_local_inputs_are_pinned'],
+                      cwd=work, text=True, capture_output=True)
+                  print(result.stdout + result.stderr)
+                  assert result.returncode == 1 and '772ed23f231396cecd346b8b0406584340766d2cd4e80ec93ca0e06619e2e6cc' in result.stderr and '7053a612d33ea390e66da34e94535957b1a3c0533f6a7a9bf2bd50b7c188ef4d' in result.stderr, 'LOCK_INVERSE_NOT_REPRODUCED'
+                  result = subprocess.run([os.environ['TEST_SHELL'], '-NoProfile', '-NonInteractive', '-File',
+                      'tests/windows/Test-SecurityPackage.ps1'], cwd=work, text=True, capture_output=True)
+                  print(result.stdout + result.stderr)
+                  assert result.returncode != 0 and 'Unknown manifest schema' in result.stdout + result.stderr, 'SCHEMA_INVERSE_NOT_REPRODUCED'
+              finally:
+                  subprocess.run(['git', 'worktree', 'remove', '--force', str(work)], check=True)
+      - name: Bind exact checkout evidence
+        shell: pwsh
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
+        run: |
+          @{schema='unified.security-ci.v1';head=(git rev-parse HEAD);tree=(git rev-parse 'HEAD^{tree}');run_id=$env:GITHUB_RUN_ID;attempt=$env:GITHUB_RUN_ATTEMPT;job=$env:GITHUB_JOB;shell=$env:TEST_SHELL;runner=$env:RUNNER_NAME;source_provenance='NOT_EVALUATED';physical='NOT_RUN';production='NO_GO'} | ConvertTo-Json | Set-Content security-evidence.json -Encoding utf8
+          (Get-FileHash security-evidence.json -Algorithm SHA256).Hash | Set-Content security-evidence.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: security-evidence-${{ matrix.shell }}
+          path: |
+            uni/security-evidence.json
+            uni/security-evidence.sha256

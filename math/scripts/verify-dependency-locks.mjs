@@ -36,7 +36,7 @@ export function validateDependencyLocks(manifest,lock){
 export const dependencyPolicy='math-dependency-contract/v1';
 export function verifyCommittedDependencies({repository='.',sourceSha}={}){
  if(!/^[a-f0-9]{40}$/.test(sourceSha??''))throw Error('Invalid dependency source SHA');
- const blob=path=>execFileSync('git',['--no-replace-objects','-C',repository,'show',sourceSha+':'+path],{stdio:['ignore','pipe','pipe']});
+ const blob=path=>execFileSync('git',['--no-replace-objects','-C',repository,'show',sourceSha+':./'+path],{stdio:['ignore','pipe','pipe']});
  const manifest=blob('package.json'),lock=blob('package-lock.json'),python=blob('scripts/book-ingestion-requirements.txt');
  validateDependencyLocks(JSON.parse(manifest),JSON.parse(lock));validatePythonLocks(python.toString('utf8'));
  const digest=b=>createHash('sha256').update(b).digest('hex');

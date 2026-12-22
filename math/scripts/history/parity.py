@@ -137,7 +137,7 @@ def main():
             if git('ls-tree', 'HEAD', '--', path) or (ROOT / path).exists():
                 raise ValueError('RETIRED_HISTORY_SIZING_PRESENT')
         else:
-            current[path]=git('show','HEAD:'+path)
+            current[path]=git('show','HEAD:./'+path)
     if args.kernel_profile == CANDIDATE_PROFILE:
         # Fixed source pins above identify the approved cohort, not a mutable
         # branch name. Refuse a dirty tracked checkout or any mismatching blob.

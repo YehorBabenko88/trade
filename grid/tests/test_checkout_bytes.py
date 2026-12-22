@@ -16,7 +16,7 @@ class PinnedCheckoutTests(unittest.TestCase):
             git('init','-q');git('config','core.autocrlf','true')
             expected={}
             for name in names:
-                raw=subprocess.check_output(['git','-C',str(source),'show','HEAD:'+name])
+                raw=subprocess.check_output(['git','-C',str(source),'show','HEAD:./'+name])
                 if name=='.gitattributes':raw=(source/name).read_bytes()
                 expected[name]=raw
                 path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)

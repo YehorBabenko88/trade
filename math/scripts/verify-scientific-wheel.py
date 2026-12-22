@@ -16,7 +16,7 @@ def verify(source, expected_head):
         return subprocess.check_output(['git', '--no-replace-objects', '-C', str(source), *args], timeout=30)
     if git('rev-parse', 'HEAD').decode().strip() != expected_head:
         raise ValueError('SOURCE_HEAD_MISMATCH')
-    manifest = tomllib.loads(git('show', 'HEAD:pyproject.toml').decode('utf-8'))
+    manifest = tomllib.loads(git('show', 'HEAD:./pyproject.toml').decode('utf-8'))
     dist = metadata.distribution(manifest['project']['name'])
     if dist.version != manifest['project']['version'] or set(dist.metadata['Requires-Python'].split(',')) != set(manifest['project']['requires-python'].split(',')):
         raise ValueError('DISTRIBUTION_METADATA_MISMATCH')
@@ -47,7 +47,7 @@ def verify(source, expected_head):
         record = base64.urlsafe_b64encode(digest).decode().rstrip('=')
         if item.hash is None or item.hash.mode != 'sha256' or item.hash.value != record or item.size != len(raw):
             raise ValueError('RECORD_MISMATCH:' + path)
-        if raw != git('show', 'HEAD:' + path):
+        if raw != git('show', 'HEAD:./' + path):
             raise ValueError('SOURCE_BYTES_MISMATCH:' + path)
         return digest.hex()
     result = {path: check(target, records[target], path) for target, path in sorted(expected.items())}

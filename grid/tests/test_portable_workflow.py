@@ -4,7 +4,7 @@ import yaml
 
 
 def test_transport_matrix_uses_supported_literal_shells_and_reports_selected_cell():
-    workflow=yaml.safe_load(Path('.github/workflows/portable-sdk-qualification.yml').read_text())
+    workflow=yaml.safe_load(Path('../.github/workflows/grid-portable-sdk-qualification.yml').read_text())
     job=workflow['jobs']['component-sdk']
     assert set(job['strategy']['matrix']['engine'])=={'powershell','pwsh'}
     steps=job['steps']
@@ -26,7 +26,7 @@ def test_transport_matrix_uses_supported_literal_shells_and_reports_selected_cel
 def test_source_hash_pins_match_canonical_raw_git_blobs_after_materialization():
     import hashlib
     import subprocess
-    workflow=yaml.safe_load(Path('.github/workflows/portable-sdk-qualification.yml').read_text())
+    workflow=yaml.safe_load(Path('../.github/workflows/grid-portable-sdk-qualification.yml').read_text())
     pins=workflow['jobs']['component-sdk']['env']
     for filename,key in (
         ('installer/PortableRuntime.psm1','LIBRARY_SHA256'),
@@ -36,7 +36,7 @@ def test_source_hash_pins_match_canonical_raw_git_blobs_after_materialization():
     ):
         # CI checkout-index with autocrlf=false materializes these raw Git bytes.
         # A Windows working tree may still have CRLF or mixed line endings.
-        raw=subprocess.check_output(['git','show','HEAD:'+filename])
+        raw=subprocess.check_output(['git','show','HEAD:./'+filename])
         assert hashlib.sha256(raw).hexdigest()==pins[key],key
 
 def test_every_externally_pinned_grid_sdk_input_disables_text_conversion():
@@ -50,7 +50,7 @@ def test_every_externally_pinned_grid_sdk_input_disables_text_conversion():
 
 
 def test_reviewed_fixed_root_checkout_and_source_hashes_are_coherent():
-    job=yaml.safe_load(Path('.github/workflows/portable-sdk-qualification.yml').read_text())['jobs']['component-sdk']
+    job=yaml.safe_load(Path('../.github/workflows/grid-portable-sdk-qualification.yml').read_text())['jobs']['component-sdk']
     expected={
         'UNIFIED_SHA':'21b8861e93f3bbe93480aec8011758ae66b40d7d',
         'UNIFIED_TREE':'dce0f1f998b23cd3011d1f363d8b5f73bca3dfc4',
@@ -59,5 +59,5 @@ def test_reviewed_fixed_root_checkout_and_source_hashes_are_coherent():
         'CATALOG_SHA256':'8f03e40a411033532a9a349025db9c6299a2cb52da16b8a839e7d4912bc5041b',
     }
     assert {key:job['env'][key] for key in expected}==expected
-    checkout=next(step for step in job['steps'] if step.get('with',{}).get('repository')=='YehorBabenko88/unified-system')
+    checkout=next(step for step in job['steps'] if step.get('with',{}).get('repository')=='${{ github.repository }}' and step['with'].get('path')=='grid/.source/unified-system')
     assert checkout['with']['ref']==expected['UNIFIED_SHA']

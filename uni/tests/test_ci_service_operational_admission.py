@@ -91,7 +91,8 @@ class AdmissionTests(unittest.TestCase):
                 self.check(history=history)
 
     def test_workflow_cannot_reach_native_before_both_admissions(self):
-        text = (ROOT/guard.WORKFLOW).read_text()
+        # Monorepo: the UNI workflow lives at the trade root as uni-<name>.
+        text = (ROOT.parent/'.github/workflows'/('uni-'+guard.WORKFLOW.rsplit('/',1)[1])).read_text()
         self.assertIn("needs.admission.outputs.admitted == 'true'", text)
         self.assertIn("github.event_name == 'workflow_dispatch'", text)
         self.assertIn('environment: '+guard.ENVIRONMENT, text)

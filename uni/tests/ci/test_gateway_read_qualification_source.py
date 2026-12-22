@@ -120,7 +120,7 @@ def selected_ids():
 class ReadSourceCohortTests(unittest.TestCase):
     def test_exact_current_primary_helper_pin(self):
         wrapper = ast.parse((ROOT/WRAPPER).read_bytes())
-        raw = subprocess.check_output(['git', '-C', str(ROOT), 'show', 'HEAD:'+HELPER])
+        raw = subprocess.check_output(['git', '-C', str(ROOT), 'show', 'HEAD:./'+HELPER])
         self.assertEqual(literal(wrapper, 'GUARD_SHA256'), hashlib.sha256(raw).hexdigest())
 
     def test_exact_selected_inventory_without_importing_or_executing_cases(self):

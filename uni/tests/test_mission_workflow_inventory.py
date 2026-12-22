@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def workflow_data():
-    text = (ROOT / '.github/workflows/durable-mission-controller.yml').read_text()
+    text = (ROOT.parent/'.github/workflows/uni-durable-mission-controller.yml').read_text()
     line = next(s.strip() for s in text.splitlines() if s.strip().startswith('required=['))
     required = ast.literal_eval(line.split('=', 1)[1])
     child = text.split('child="""', 1)[1].split('"""', 1)[0]
@@ -32,14 +32,14 @@ def static_case_ids():
 
 class MissionWorkflowInventoryTests(unittest.TestCase):
     def assert_root_matrix_inputs(self, filename):
-        text = (ROOT / '.github/workflows' / filename).read_text()
+        text = (ROOT.parent/'.github/workflows'/('uni-'+filename)).read_text()
         pull = text.split('  pull_request:', 1)[1].split('  push:', 1)[0]
         line = next(s.strip() for s in pull.splitlines() if s.strip().startswith('paths:'))
         paths = ast.literal_eval(line.split(':', 1)[1].strip())
-        self.assertTrue({'scheduler_components/**', 'tools/ci/**',
-                         '.github/workflows/preparation-integrity.yml',
-                         '.github/workflows/durable-mission-controller.yml',
-                         'tests/test_mission_workflow_inventory.py'} <= set(paths))
+        self.assertTrue({'uni/scheduler_components/**', 'uni/tools/ci/**',
+                         '.github/workflows/uni-preparation-integrity.yml',
+                         '.github/workflows/uni-durable-mission-controller.yml',
+                         'uni/tests/test_mission_workflow_inventory.py'} <= set(paths))
 
     def test_gateway_matrix_is_triggered_by_root_integration_inputs(self):
         self.assert_root_matrix_inputs('gateway-identity.yml')

@@ -52,7 +52,7 @@ def test_ml_bootstrap_recreates_missing_ready_journal_without_pip():
 
 
 def test_windows_bundle_contains_ml_requirements_and_checks_presence():
-    workflow = Path(".github/workflows/windows-bundle.yml").read_text(encoding="utf-8")
+    workflow = Path("../.github/workflows/grid-windows-bundle.yml").read_text(encoding="utf-8")
     assert "run_worker.py,run_coordinator.py,requirements.txt,requirements-ml.txt" in workflow
     assert 'if(!(Test-Path (Join-Path $bundle "requirements-ml.txt")))' in workflow
     # All main pushes now build the Windows bundle, regardless of changed paths.
@@ -144,7 +144,7 @@ def test_ml_bootstrap_recreates_venv_if_pip_is_broken():
     script=Path("installer/bootstrap-ml.ps1").read_text(encoding="utf-8")
     assert '& $MLPython -m pip --version' in script
     assert 'if($LASTEXITCODE -ne 0){$Recreate=$true}' in script
-    workflow=Path(".github/workflows/windows-bundle.yml").read_text(encoding="utf-8")
+    workflow=Path("../.github/workflows/grid-windows-bundle.yml").read_text(encoding="utf-8")
     assert 'Repair ML venv with missing pip on Windows' in workflow
 
 

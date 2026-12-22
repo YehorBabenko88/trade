@@ -43,15 +43,17 @@ class ComponentWorkflowPreservationTests(unittest.TestCase):
   folder=ROOT/'docs/qualification/root-components-20261120/original-source'
   names={'final-integration.yml':'final-integration.yml','combined-infrastructure.yml':'combined-infrastructure.yml','five-module-infra.yml':'four-owner-infra.yml','supervisor-local-integration.yml':'supervisor-local-integration.yml'}
   for old,new in names.items():
-   original=(folder/(old+'.txt')).read_text();current=(ROOT/'.github/workflows'/new).read_text()
+   original=(folder/(old+'.txt')).read_text();current=(ROOT.parent/'.github/workflows'/('uni-'+new)).read_text()
    self.assertIn('  pull_request:',current);self.assertIn('    branches: [main]',current)
    if old=='supervisor-local-integration.yml':
     before=next(x.strip() for x in original.splitlines() if x.strip().startswith('paths:'))
     after=next(x.strip() for x in current.splitlines() if x.strip().startswith('paths:'))
-    self.assertTrue(set(ast.literal_eval(before.split(':',1)[1]))<=set(ast.literal_eval(after.split(':',1)[1])))
+    # Monorepo: module paths sit under uni/, workflow files at the root as uni-<name>.
+    moved={('.github/workflows/uni-'+p.rsplit('/',1)[1]) if p.startswith('.github/workflows/') else 'uni/'+p for p in ast.literal_eval(before.split(':',1)[1])}
+    self.assertTrue(moved<=set(ast.literal_eval(after.split(':',1)[1])))
    for axis in ('3.11','3.12','3.13','3.12.10'):
     if "'"+axis+"'" in original:self.assertIn("'"+axis+"'",current)
-  self.assertFalse((ROOT/'.github/workflows/five-module-infra.yml').exists())
+  self.assertFalse((ROOT.parent/'.github/workflows/uni-five-module-infra.yml').exists())
 
 
 if __name__=='__main__':

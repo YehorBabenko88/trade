@@ -31,7 +31,7 @@ function assertAggregateContract(sql){
  assert.doesNotMatch(aggregate,/continue-on-error|\|\|\s*true/);
 }
 test('aggregate contract rejects broadened synthetic exclusion, missing always, weakened result and missing matrix cell',async()=>{
- const sql=await readFile(new URL('../.github/workflows/postgres-integration.yml',import.meta.url),'utf8');
+ const sql=await readFile(new URL('../../.github/workflows/math-postgres-integration.yml',import.meta.url),'utf8');
  assertAggregateContract(sql);
  assertAggregateContract(sql.replace(/\r?\n/g,'\r\n'));
  for(const mutated of [
@@ -46,7 +46,7 @@ test('aggregate contract rejects broadened synthetic exclusion, missing always, 
 });
 
 test('mandatory PostgreSQL CI covers the full matrix without selective triggers or file filters',async()=>{
- const sql=await readFile(new URL('../.github/workflows/postgres-integration.yml',import.meta.url),'utf8');
+ const sql=await readFile(new URL('../../.github/workflows/math-postgres-integration.yml',import.meta.url),'utf8');
  assert.match(sql,/node: \['22', '24'\]/);assert.match(sql,/postgres: \['16', '18'\]/);
  assert.doesNotMatch(sql,/\b(?:paths|branches):|test-(?:skip|name)-pattern|\*-live\.test|continue-on-error/);
  assert.match(sql,/node scripts\/test-full-ci\.mjs/);assert.match(sql,/BOOK_INGESTION_PYTHON: python/);
@@ -55,7 +55,7 @@ test('mandatory PostgreSQL CI covers the full matrix without selective triggers 
 });
 test('PDF and browser remain unconditional, bounded, read-only checks without test retries',async()=>{
  for(const file of ['book-ingestion.yml','browser.yml','ci.yml']){
-  const sql=await readFile(new URL('../.github/workflows/'+file,import.meta.url),'utf8');
+  const sql=await readFile(new URL('../../.github/workflows/math-'+file,import.meta.url),'utf8');
   assert.doesNotMatch(sql,/\b(?:paths|branches):|pull_request_target|secrets\.|write-all|continue-on-error/);
   assert.match(sql,/timeout-minutes:/);assert.match(sql,/contents: read/);assert.match(sql,/persist-credentials: false/);
  }

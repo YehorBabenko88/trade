@@ -1,0 +1,253 @@
+# Converted from terminan/.github/workflows/tests.yml for the trade monorepo.
+name: 'terminan: tests'
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/terminan
+defaults:
+  run:
+    working-directory: terminan
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: math-python
+        with:
+          python-version: '3.13'
+      - name: Separate Math service environment (Math needs CPython 3.13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          py=$("${{ steps.math-python.outputs.python-path }}" -c "import os,venv; d=os.path.join(os.environ['RUNNER_TEMP'],'math-env'); venv.create(d, with_pip=True); print(os.path.join(d,'Scripts','python.exe') if os.name=='nt' else os.path.join(d,'bin','python'))")
+          "$py" -m pip install --no-deps ../math
+          "$py" -c "import math_service"
+          echo "TERMINAN_TEST_MATH_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "TERMINAN_REQUIRE_MATH_SERVICE=1" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Terminan must not see Math in its own environment
+        shell: bash
+        run: python -c "import importlib.util as u; assert all(u.find_spec(m) is None for m in ('math_service','market_profile_math','market_compute_api'))"
+      - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q terminan
+
+  paper-source-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          # Pinned historical Terminan commit that still carried the original Meta source (meta/).
+          repository: ${{ github.repository }}
+          ref: 9d0fb5c79a5da13b23f8daa066035b09f676a6fc
+          path: terminan/upstream/meta
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        id: math-python
+        with:
+          python-version: '3.13'
+      - name: Separate Math service environment (Math needs CPython 3.13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          py=$("${{ steps.math-python.outputs.python-path }}" -c "import os,venv; d=os.path.join(os.environ['RUNNER_TEMP'],'math-env'); venv.create(d, with_pip=True); print(os.path.join(d,'Scripts','python.exe') if os.name=='nt' else os.path.join(d,'bin','python'))")
+          "$py" -m pip install --no-deps ../math
+          "$py" -c "import math_service"
+          echo "TERMINAN_TEST_MATH_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "TERMINAN_REQUIRE_MATH_SERVICE=1" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      # The pinned original Meta engine (the parity oracle) imports Math itself;
+      # Terminan's engine still reaches Math only through the service peer.
+      - run: python -m pip install --no-deps ../math
+      - run: python tests/check_paper_source_parity.py
+        env:
+          # Math comes from this commit's math/ folder.
+          PARITY_MATH_ROOT: ../math
+          PARITY_MATH_SHA: ${{ github.sha }}
+
+  wheel-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YehorBabenko88/bybit-cluster-grid
+          # Legacy cohort contract: this check imports the `grid` package, which
+          # only the November unified-grid-market-data build shipped (Grid main
+          # ships `market_data`, Python 3.13). Kept as-is; the mains are checked
+          # end to end by the UNI real-machine smoke (/market/v1 + Math service).
+          ref: 67969e4aa99f2a07b8273379ea9b3a0bfa3d1311
+          path: terminan/upstream/grid-sdk
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        id: math-python
+        with:
+          python-version: '3.13'
+      - name: Separate Math service environment (Math needs CPython 3.13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          py=$("${{ steps.math-python.outputs.python-path }}" -c "import os,venv; d=os.path.join(os.environ['RUNNER_TEMP'],'math-env'); venv.create(d, with_pip=True); print(os.path.join(d,'Scripts','python.exe') if os.name=='nt' else os.path.join(d,'bin','python'))")
+          "$py" -m pip install --no-deps ../math
+          "$py" -c "import math_service"
+          echo "TERMINAN_TEST_MATH_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "TERMINAN_REQUIRE_MATH_SERVICE=1" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build independent Terminan wheel
+        shell: bash
+        run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Install wheel outside source checkout
+        shell: bash
+        run: |
+          python -m pip install --no-deps --target "$RUNNER_TEMP/terminan-check" dist/*.whl
+          python -c "import os,subprocess,sys,tempfile; env=os.environ.copy(); env['PYTHONPATH']=os.path.join(os.environ['RUNNER_TEMP'],'terminan-check'); code='from importlib.resources import files; import terminan; from terminan.paper import PaperEngine; from terminan.server import Handler; assert terminan.__version__==\"0.1.0\"; assert files(\"terminan\").joinpath(\"index.html\").is_file(); assert files(\"terminan\").joinpath(\"monitor.html\").is_file(); assert PaperEngine().enabled is False; print(\"INSTALLED_TERMINAN=PASS\")'; subprocess.run([sys.executable,'-c',code],env=env,cwd=tempfile.mkdtemp(),check=True)"
+
+      - name: Check installed Grid cohort with the Math service
+        shell: bash
+        run: |
+          export TERMINAN_COHORT_PATH="$RUNNER_TEMP/terminan-check"
+          python -m pip install --no-deps --target "$TERMINAN_COHORT_PATH" ./upstream/grid-sdk
+          python -I tests/check_installed_grid_levels.py
+
+  api-isolation:
+    # Strict: installed Terminan imports no Math or Grid module (r85 debt retired
+    # in r104; Math is reached via its service). Not release qualification.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build source-pinned diagnostic wheels (not admitted artifacts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/r85-math" ../math
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/r85-grid" ../grid
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/r85-term" .
+      - name: Run strict API isolation in clean installed Terminan
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/r85-clean"
+          clean="$RUNNER_TEMP/r85-clean/bin/python"
+          "$clean" -m pip install --no-deps "$RUNNER_TEMP"/r85-term/*.whl
+          export MATH_S_PEER_WHEELS="$(python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          pins = {}
+          for name, folder in (("math-sdk", "r85-math"), ("market-data", "r85-grid")):
+              wheel, = (root / folder).glob("*.whl")
+              pins[name] = {"path": str(wheel), "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()}
+          print(json.dumps(pins))
+          PY
+          )"
+          # These hashes identify this job's own source-pinned builds only;
+          # they are NOT an independent artifact admission lock.
+          echo "DIAGNOSTIC_ONLY peer wheel digests: $MATH_S_PEER_WHEELS"
+          gate="$MODULE_WORKSPACE/tests/check_installed_api_only.py"
+          cd "$RUNNER_TEMP"
+          "$clean" -I "$gate" ScannerTests DiagnosticInventoryTests PinnedWheelTests WebIsolationTests WebIsolationDiagnosticTests -v
+          echo "API_ISOLATION=PASS (static imports); not release qualification"
+
+
+  grid-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install exact Playwright test package (no browser download)
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Test source-quality UI in a real browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null 2>&1; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null 2>&1; then
+            export CHROME_PATH="$(command -v google-chrome-stable)"
+          elif command -v chromium >/dev/null 2>&1; then
+            export CHROME_PATH="$(command -v chromium)"
+          else
+            echo "Chromium/Chrome unavailable; browser qualification cannot pass"
+            exit 1
+          fi
+          node --test tests/browser/test_grid_source.cjs
+          node --test tests/browser/test_raw_operator_json.cjs
+
+  canonical-wheel:
+    # Canonical initial build cohort (MASTER r87): Ubuntu 24.04 x86_64 CPython 3.13.
+    # Publishes the exact Terminan wheel bytes and a receipt; build bytes only, not
+    # API isolation or release qualification.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build, receipt and verify the Terminan wheel
+        shell: bash
+        env:
+          SOURCE_DATE_EPOCH: '315532800'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install --no-deps --only-binary=:all: setuptools==80.9.0 wheel==0.45.1
+          python -m pip wheel --no-deps --no-build-isolation --no-index -w "$RUNNER_TEMP/terminan-wheel" .
+          python - <<'PY'
+          import hashlib,importlib.metadata,json,os,pathlib,platform,subprocess,sys
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'terminan-wheel'
+          wheels=sorted(d.glob('*.whl'));assert len(wheels)==1,'ONE_WHEEL_REQUIRED'
+          w=wheels[0];rel=platform.freedesktop_os_release()
+          assert (rel.get('ID'),rel.get('VERSION_ID'),platform.machine(),sys.version_info[:2])==('ubuntu','24.04','x86_64',(3,13)),'CANONICAL_BUILD_PLATFORM'
+          git=lambda a:subprocess.check_output(['git','rev-parse',a],text=True).strip()
+          receipt=dict(schema='terminan.canonical-wheel.v1',head=git('HEAD'),tree=git('HEAD^{tree}'),filename=w.name,
+                       bytes=w.stat().st_size,sha256=hashlib.sha256(w.read_bytes()).hexdigest(),
+                       pyproject_sha256=hashlib.sha256(pathlib.Path('pyproject.toml').read_bytes()).hexdigest(),
+                       source_date_epoch=os.environ['SOURCE_DATE_EPOCH'],python=sys.version.split()[0],
+                       platform=platform.platform(),image_os=os.environ.get('ImageOS'),image_version=os.environ.get('ImageVersion'),
+                       pip=importlib.metadata.version('pip'),setuptools=importlib.metadata.version('setuptools'),
+                       wheel=importlib.metadata.version('wheel'),run=os.environ['GITHUB_RUN_ID'],
+                       attempt=os.environ['GITHUB_RUN_ATTEMPT'],job=os.environ['GITHUB_JOB'],scope='BUILD_BYTES_ONLY')
+          (d/'terminan-wheel-receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n',encoding='utf-8')
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/python" -m pip install --no-deps --no-index "$RUNNER_TEMP"/terminan-wheel/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/clean/bin/python" -I -c "import importlib.metadata as m,pathlib,sysconfig,terminan;assert m.version('unified-terminan');assert pathlib.Path(terminan.__file__).resolve().is_relative_to(pathlib.Path(sysconfig.get_path('purelib')).resolve())"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: terminan-wheel-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/terminan-wheel/*.whl
+            ${{ runner.temp }}/terminan-wheel/terminan-wheel-receipt.json
+          if-no-files-found: error

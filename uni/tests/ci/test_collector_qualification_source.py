@@ -154,7 +154,7 @@ class CollectorQualificationSourceTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(raw).hexdigest(),Q.HELPER_SHA256)
 
     def test_canonical_workflow_is_readonly_two_sources_pinned_and_no_dispatch(self):
-        text=(ROOT/'.github/workflows/collector-offline-qualified.yml').read_text()
+        text=(ROOT.parent/'.github/workflows/uni-collector-offline-qualified.yml').read_text()
         self.assertIn('contents: read',text);self.assertIn('fail-fast: false',text)
         self.assertNotIn('workflow_dispatch:',text)
         self.assertEqual(text.count('persist-credentials: false'),2)

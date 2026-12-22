@@ -8,7 +8,9 @@ const git=(...args)=>execFileSync('git',['--no-replace-objects',...args],{maxBuf
 function entries(output,index=false){return output.toString('utf8').split('\0').filter(Boolean).map(record=>{const m=record.match(index?/^(\d+) ([0-9a-f]+) (\d)\t(.+)$/:/^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/);if(!m)throw Error('SQL_CHECKOUT_INVALID_GIT_ENTRY');return index?{mode:m[1],oid:m[2],kind:m[3]==='0'?'blob':'unmerged',path:m[4]}:{mode:m[1],kind:m[2],oid:m[3],path:m[4]};}).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);}
 function validate(set,label){if(set.length!==expected.length||set.some((e,i)=>e.path!==expected[i]||e.mode!=='100644'||e.kind!=='blob'))throw Error(`SQL_CHECKOUT_${label}_SET_OR_MODE_MISMATCH`);}
 try{
- const root=git('rev-parse','--show-toplevel').toString('utf8').trim();process.chdir(root);
+ // Source root: the repository root, or exactly its math/ folder in the trade monorepo.
+ const prefix=git('rev-parse','--show-prefix').toString('utf8').trim();if(prefix!==''&&prefix!=='math/')throw Error('SQL_CHECKOUT_ROOT_MISMATCH');
+ const root=resolve(git('rev-parse','--show-toplevel').toString('utf8').trim(),prefix);process.chdir(root);
  const commit=git('rev-parse','HEAD').toString('ascii').trim();
  const tree=entries(git('ls-tree','-r','-z',commit,'--','sql'));validate(tree,'HEAD');
  const index=entries(git('ls-files','--stage','-z','--','sql'),true);validate(index,'INDEX');

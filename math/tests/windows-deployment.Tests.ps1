@@ -400,7 +400,7 @@ Describe 'Release artifact provenance contracts' {
 
 Describe 'Windows SQL checkout gate' {
     It 'stops the actual workflow block after a failing native verifier before running the unit command' {
-        $workflow=Get-Content (Join-Path $repository '.github/workflows/windows-deployment.yml') -Raw
+        $workflow=Get-Content (Join-Path $repository '../.github/workflows/math-windows-deployment.yml') -Raw
         $match=[regex]::Match($workflow,'(?m)^      - name: Verify committed SQL checkout bytes and checkout policy\r?\n        run: \|\r?\n(?<body>(?:          [^\r\n]*\r?\n)+)')
         $match.Success | Should Be $true
         $block=[regex]::Replace($match.Groups['body'].Value,'(?m)^          ','')

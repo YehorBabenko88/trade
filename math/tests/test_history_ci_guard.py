@@ -47,5 +47,5 @@ class QualificationGuard(unittest.TestCase):
         self.git('config', 'core.autocrlf', 'true')
         r = self.run_ci(); self.assertEqual(r.returncode, 0, r.stderr.decode())
         receipt = json.loads((self.root / '.history-evidence/receipt.json').read_text())
-        blob = subprocess.check_output(['git', '-C', str(self.root), 'show', 'HEAD:src/engine.mjs'])
+        blob = subprocess.check_output(['git', '-C', str(self.root), 'show', 'HEAD:./src/engine.mjs'])
         self.assertEqual(receipt['sources']['src/engine.mjs']['git_blob_sha256'], hashlib.sha256(blob).hexdigest())

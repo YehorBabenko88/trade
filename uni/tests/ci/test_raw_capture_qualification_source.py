@@ -110,7 +110,7 @@ class SourceQualificationGuards(unittest.TestCase):
         self.assertFalse(child.stdout.closed)
 
     def test_workflow_has_readonly_pins_and_consumer_step_context(self):
-        text = (ROOT / '.github/workflows/raw-capture-offline-qualified.yml').read_text()
+        text = (ROOT.parent/'.github/workflows/uni-raw-capture-offline-qualified.yml').read_text()
         self.assertIn('contents: read', text)
         self.assertIn('fail-fast: false', text)
         self.assertNotIn('workflow_dispatch:', text)

@@ -1,0 +1,153 @@
+# Converted from math/.github/workflows/python-backtest-ci.yml for the trade monorepo.
+name: 'math: Math Python Backtest CI'
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/math
+defaults:
+  run:
+    working-directory: math
+jobs:
+  postgres:
+    if: ${{ github.head_ref != 'fix/walk-forward-forecast-guard' && github.ref != 'refs/heads/fix/walk-forward-forecast-guard' }}
+    name: CPython 3.13 / PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: math_test
+          POSTGRES_PASSWORD: math_test_ci_only
+          POSTGRES_DB: math_universe_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U math_test -d math_universe_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install locked CI dependencies and the candidate wheel
+        id: wheel
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/math-python-ci-requirements.txt
+          python -m build --wheel --no-isolation
+          python scripts/install-ci-wheel.py | tee math-wheel-install.log
+      - name: Verify installed scientific wheel against committed bytes
+        shell: bash
+        run: python scripts/verify-scientific-wheel.py . "$GITHUB_SHA" | tee math-scientific-wheel.json
+      - name: Prove installed scientific wheel verifier rejects tampered bytes
+        shell: bash
+        run: python scripts/check-scientific-wheel-inverse.py . "$GITHUB_SHA" | tee math-scientific-inverse.log
+      - name: Run installed Math tests with PostgreSQL
+        env:
+          MATH_BACKTEST_TEST_POSTGRES_DSN: postgresql://math_test:math_test_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/math_universe_test
+        shell: bash
+        run: python -I -m pytest -ra -o verbosity_subtests=1 --junitxml=math-pytest.xml | tee math-pytest.log
+      - name: Run explicit installed CLI admission cases
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        shell: bash
+        run: |
+          cli_blob="$(git rev-parse --verify HEAD:./python/math_backtest/__main__.py)"
+          math_python="$(python -I -c 'import sys; print(sys.executable)')"
+          export MATH_R_EXPECTED_CLI_BLOB="$cli_blob"
+          export MATH_T_E2E_MATH_PYTHON="$math_python"
+          python -I -m pytest -v -ra --junitxml=math-cli-admission.xml tests/backtest/installed_cli_admission_cases.py | tee math-cli-admission.log
+      - name: Audit wheel custody and raw test report counts
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        shell: bash
+        run: python scripts/audit-python-ci-evidence.py "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: math-python-pg-${{ matrix.postgres }}-${{ github.sha }}
+          path: |
+            math/math-pytest.xml
+            math/math-cli-admission.xml
+            math/math-pytest.log
+            math/math-cli-admission.log
+            math/math-wheel-install.log
+            math/math-scientific-wheel.json
+            math/math-scientific-inverse.log
+            math/math-ci-evidence.json
+            math/dist/math_sdk-*.whl
+          if-no-files-found: error
+
+  windows:
+    if: ${{ github.head_ref != 'fix/walk-forward-forecast-guard' && github.ref != 'refs/heads/fix/walk-forward-forecast-guard' }}
+    name: CPython 3.13 / Windows offline
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install locked CI dependencies and the candidate wheel
+        id: wheel
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/math-python-ci-requirements.txt
+          python -m build --wheel --no-isolation
+          python scripts/install-ci-wheel.py | tee math-wheel-install.log
+      - name: Verify installed scientific wheel against committed bytes
+        shell: bash
+        run: python scripts/verify-scientific-wheel.py . "$GITHUB_SHA" | tee math-scientific-wheel.json
+      - name: Prove installed scientific wheel verifier rejects tampered bytes
+        shell: bash
+        run: python scripts/check-scientific-wheel-inverse.py . "$GITHUB_SHA" | tee math-scientific-inverse.log
+      - name: Run installed Math tests on Windows
+        shell: bash
+        run: python -I -m pytest -ra -o verbosity_subtests=1 --junitxml=math-pytest.xml | tee math-pytest.log
+      - name: Run explicit installed CLI admission cases
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        shell: bash
+        run: |
+          cli_blob="$(git rev-parse --verify HEAD:./python/math_backtest/__main__.py)"
+          math_python="$(python -I -c 'import sys; print(sys.executable)')"
+          export MATH_R_EXPECTED_CLI_BLOB="$cli_blob"
+          export MATH_T_E2E_MATH_PYTHON="$math_python"
+          python -I -m pytest -v -ra --junitxml=math-cli-admission.xml tests/backtest/installed_cli_admission_cases.py | tee math-cli-admission.log
+      - name: Audit wheel custody and raw test report counts
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        shell: bash
+        run: python scripts/audit-python-ci-evidence.py "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: math-python-windows-${{ github.sha }}
+          path: |
+            math/math-pytest.xml
+            math/math-cli-admission.xml
+            math/math-pytest.log
+            math/math-cli-admission.log
+            math/math-wheel-install.log
+            math/math-scientific-wheel.json
+            math/math-scientific-inverse.log
+            math/math-ci-evidence.json
+            math/dist/math_sdk-*.whl
+          if-no-files-found: error

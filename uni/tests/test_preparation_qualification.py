@@ -21,7 +21,7 @@ if DRIVER.exists():spec.loader.exec_module(module)
 
 class PreparationQualificationControls(unittest.TestCase):
     def test_runner_temp_is_bound_at_step_time_not_job_env(self):
-        workflow=(DRIVER.parents[2]/'.github/workflows/preparation-integrity.yml').read_text()
+        workflow=(DRIVER.parents[3]/'.github/workflows/uni-preparation-integrity.yml').read_text()
         job_env=workflow.split('    env:',1)[1].split('    steps:',1)[0]
         self.assertNotIn('${{ runner.',job_env)
         self.assertIn("os.environ['RUNNER_TEMP']",workflow)
@@ -99,7 +99,7 @@ class PreparationQualificationControls(unittest.TestCase):
             with self.assertRaises(ValueError):module.approved_git(root,external)
 
     def test_windows_git_selector_is_fixed_bin_without_fallback(self):
-        workflow=(DRIVER.parents[2]/'.github/workflows/preparation-integrity.yml').read_text()
+        workflow=(DRIVER.parents[3]/'.github/workflows/uni-preparation-integrity.yml').read_text()
         self.assertNotIn('C:/Program Files/Git/cmd/git.exe',workflow)
         self.assertEqual(workflow.count('C:/Program Files/Git/bin/git.exe'),2)
         self.assertEqual(module.selected_git_path('nt'),'C:/Program Files/Git/bin/git.exe')

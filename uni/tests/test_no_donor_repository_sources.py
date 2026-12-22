@@ -16,7 +16,7 @@ DONORS=('YehorBabenko88/strattester','YehorBabenko88/meta_analyse')
 class NoDonorRepositorySources(unittest.TestCase):
     def test_workflows_do_not_check_out_donor_repositories(self):
         offenders=[]
-        for path in sorted((ROOT/'.github'/'workflows').glob('*.y*ml')):
+        for path in sorted((ROOT.parent/'.github'/'workflows').glob('uni-*.y*ml')):
             for line in path.read_text(encoding='utf-8').splitlines():
                 m=re.match(r'\s*repository:\s*([^\s#]+)',line)
                 if m and m.group(1).strip('\'"') in DONORS:offenders.append(path.name)

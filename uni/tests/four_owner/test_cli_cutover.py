@@ -21,6 +21,6 @@ class CanonicalCliTests(unittest.TestCase):
  def test_no_old_entrypoint_remains_and_every_consumer_uses_canonical_suite(self):
   for name in ('verify_five_boundary.py','verify_three_module_chain.py','verify_handoff_roundtrip.py','verify_provenance_handoff.py'):self.assertFalse((ROOT/'scripts'/name).exists())
   for file,suite in (('market-analysis-chain.yml','chain'),('result-handoff.yml','handoff'),('result-provenance.yml','provenance')):
-   text=(ROOT/'.github/workflows'/file).read_text();self.assertIn('uses: ./.github/workflows/owner-source-suite.yml',text);self.assertIn('suite: '+suite,text);self.assertNotIn('upstream',text)
-  self.assertIn('verify_owner_boundary.py',(ROOT/'.github/workflows/owner-boundary.yml').read_text())
+   text=(ROOT.parent/'.github/workflows'/('uni-'+file)).read_text();self.assertIn('uses: ./.github/workflows/uni-owner-source-suite.yml',text);self.assertIn('suite: '+suite,text);self.assertNotIn('upstream',text)
+  self.assertIn('verify_owner_boundary.py',(ROOT.parent/'.github/workflows/uni-owner-boundary.yml').read_text())
 if __name__=='__main__':unittest.main()

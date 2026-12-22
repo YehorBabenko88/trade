@@ -1,0 +1,3 @@
+# Build output of installing a module from its folder (pip install ./<module>).
+build/
+*.egg-info/

@@ -1,0 +1,33 @@
+# Converted from uni/.github/workflows/cross-repo-smoke.yml for the trade monorepo.
+name: 'uni: Pinned source code contract smoke'
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MODULE_WORKSPACE: ${{ github.workspace }}/uni
+defaults:
+  run:
+    working-directory: uni
+jobs:
+  source-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout Grid exact source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: bf9f108b6777085d6725675eac778d61ec55f42b
+          path: uni/upstream/grid
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pinned source revisions
+        shell: bash
+        run: |
+          test "$(git -C upstream/grid rev-parse HEAD)" = "bf9f108b6777085d6725675eac778d61ec55f42b"
+      - name: Run actual source contract smoke
+        run: python -m scripts.verify_cross_repo upstream

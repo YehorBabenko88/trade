@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 META_SHA = "9d0fb5c79a5da13b23f8daa066035b09f676a6fc"
 MATH_SHA = os.environ.get("PARITY_MATH_SHA", "")
 META_ROOT = ROOT / "upstream" / "meta"
-MATH_ROOT = ROOT / "upstream" / "math"
+# In the trade monorepo Math is the sibling math/ folder of the same commit
+# (PARITY_MATH_ROOT=../math, PARITY_MATH_SHA = that commit).
+MATH_ROOT = (ROOT / os.environ["PARITY_MATH_ROOT"]).resolve() if os.environ.get("PARITY_MATH_ROOT") else ROOT / "upstream" / "math"
 
 
 def pinned_head(path, expected):

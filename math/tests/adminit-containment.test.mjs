@@ -31,7 +31,7 @@ test('native report validation is explicitly limited to hosted synthetic evidenc
 });
 
 test('PowerShell watchdog refuses unconfirmed kill and does not equate root exit with descendant drain',()=>{
- const workflow=read('.github/workflows/adminit-synthetic-containment.yml');
+ const workflow=read('../.github/workflows/math-adminit-synthetic-containment.yml');
  assert.match(workflow,/if \(-not \$owner\.WaitForExit\(5000\) -or -not \$owner\.HasExited\)/);
  assert.match(workflow,/independent watchdog cleanup unconfirmed: BLOCKED/);
  assert.match(workflow,/descendant status unknown/);
@@ -52,7 +52,7 @@ test('native wait wrapper preserves raw Win32 wait status for fail-closed caller
 });
 
 test('watchdog reports unconfirmed cleanup without claiming descendants are drained',()=>{
- const workflow=read('.github/workflows/adminit-synthetic-containment.yml');
+ const workflow=read('../.github/workflows/math-adminit-synthetic-containment.yml');
  assert.match(workflow,/descendant status unknown/);
  assert.match(workflow,/if \(-not \$owner\.WaitForExit\(5000\) -or -not \$owner\.HasExited\)/);
  const source=read('tests/fixtures/adminit-containment/HostedMediumLauncher.cs');
@@ -63,7 +63,7 @@ test('watchdog reports unconfirmed cleanup without claiming descendants are drai
 test('ADMINIT physical execution guard remains closed despite watchdog changes',()=>{
  const guard=read('scripts/adminit-containment/verify-adminit.ps1');
  assert.match(guard,/if\(\$Execute\)\{throw 'ADMINIT isolation criteria not integrated: BLOCKED; no local process may launch'\}/);
- const workflow=read('.github/workflows/adminit-synthetic-containment.yml');
+ const workflow=read('../.github/workflows/math-adminit-synthetic-containment.yml');
  assert.match(workflow,/independent whole-fixture watchdog expired: BLOCKED, never PASS/);
  assert.doesNotMatch(workflow,/verify-adminit\.ps1[^\n]*-Execute/);
 });

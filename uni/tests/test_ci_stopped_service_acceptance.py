@@ -241,7 +241,7 @@ class HostedStoppedServiceTests(unittest.TestCase):
             child.assert_not_called()
 
     def test_workflow_scopes_disposable_matrix_and_report_artifact(self):
-        text=(ROOT/'.github/workflows/lab-stopped-service.yml').read_text()
+        text=(ROOT.parent/'.github/workflows/uni-lab-stopped-service.yml').read_text()
         self.assertIn('os: [windows-2022, windows-2025]',text)
         self.assertIn('timeout-minutes: 15',text)
         self.assertIn('persist-credentials: false',text)
