@@ -12,6 +12,13 @@ own folder, its own packaging and tests, and its full Git history.
 
 The former repositories are kept read-only for reference. Development happens here.
 
+## Running on several PCs
+
+[docs/CLUSTER.md](docs/CLUSTER.md) (in Russian) covers the multi-PC setup:
+- one coordinator PC and any number of worker PCs, managed over SSH with `uni/scripts/cluster.py` (`check`, `deploy`, `start`, `status`, `stop`);
+- downloads, live collection and Math jobs are distributed by each PC's measured capacity;
+- Terminan is reachable from every PC with an access token and shows the whole cluster.
+
 ## History
 
 Each module was imported with a subtree merge whose second parent is the former

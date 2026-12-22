@@ -1,0 +1,14 @@
+{
+  "repo": "C:/trade",
+  "coordinator": "pc1",
+  "coordinator_port": 8765,
+  "terminan_port": 8770,
+  "hosts": [
+    {"name": "pc1", "ssh": "trader@192.168.1.11", "os": "windows", "roles": ["control", "worker", "archive", "terminan"]},
+    {"name": "pc2", "ssh": "trader@192.168.1.12", "os": "windows", "roles": ["worker", "archive"]},
+    {"name": "pc3", "ssh": "trader@192.168.1.13", "os": "windows", "roles": ["worker", "archive"]},
+    {"name": "pc4", "ssh": "trader@192.168.1.14", "os": "windows", "roles": ["worker", "archive"]},
+    {"name": "pc5", "ssh": "trader@192.168.1.15", "os": "windows", "roles": ["worker", "archive"]},
+    {"name": "pc6", "ssh": "trader@192.168.1.16", "os": "windows", "roles": ["worker", "archive"]}
+  ]
+}
