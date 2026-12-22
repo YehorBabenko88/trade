@@ -14,7 +14,7 @@ def main():
  git=Path('C:/Program Files/Git/cmd/git.exe' if sys.platform=='win32' else '/usr/bin/git')
  def read(*arguments):return subprocess.check_output([str(git),'--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',str(root),*arguments],timeout=30)
  if read('rev-parse','HEAD').decode().strip()!=args.expected_head:raise ValueError('HEAD_MISMATCH')
- committed=read('show',args.expected_head+':docs/intelligence/native-negative/canonical-v2-20261120/source_harness.py')
+ committed=read('show',args.expected_head+':./docs/intelligence/native-negative/canonical-v2-20261120/source_harness.py')
  if helper.read_bytes()!=committed:raise ValueError('HARNESS_SOURCE_MISMATCH')
  module=types.ModuleType('root_source_harness');module.__file__=str(helper)
  exec(compile(committed,str(helper),'exec'),module.__dict__)
