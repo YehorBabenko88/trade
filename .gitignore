@@ -1,3 +1,6 @@
 # Build output of installing a module from its folder (pip install ./<module>).
 build/
 *.egg-info/
+
+# Per-site PC inventory for uni/scripts/cluster.py (addresses, user names)
+/cluster.json
