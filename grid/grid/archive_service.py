@@ -7,6 +7,8 @@ from .market_backfill import seed_backfill,run_backfill_worker
 from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
+from .download_lanes import download_lanes
+from . import resources
 
 log=logging.getLogger("archive_service")
 
@@ -27,10 +29,17 @@ async def service_loop(stop_event=None):
             await seed_backfill(db.pool,xs)
             await derivatives_backfill.seed(db.pool,xs)
             ticks={x["symbol"]:x["tick_size"] for x in xs}
+            lanes=max(1,download_lanes(resources.snapshot(),max_lanes=settings.archive_max_lanes,
+                                       cpu_limit=settings.resource_cpu_limit,
+                                       ram_limit=settings.resource_ram_limit,
+                                       min_disk_gb=settings.resource_disk_free_gb,
+                                       reserve_cores=settings.resource_reserve_cores))
+            log.info("archive download lanes",extra={"event":"archive_lanes","component":str(lanes)})
             await asyncio.gather(
                 run_discovery_worker(db.pool,settings.bybit_archive_base_url,
                                      settings.archive_probe_days,stop_event),
-                run_archive_worker(db.pool,settings.archive_root,ticks,5,stop_event),
+                *(run_archive_worker(db.pool,settings.archive_root,ticks,5,stop_event)
+                  for _ in range(lanes)),
                 run_backfill_worker(db.pool,settings.bybit_rest_url,stop_event,max_pages=50),
                 derivatives_backfill.run_worker(db.pool,settings.bybit_rest_url,stop_event,max_pages=50),
             )

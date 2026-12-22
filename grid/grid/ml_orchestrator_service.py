@@ -12,7 +12,11 @@ class MLOrchestratorService:
         self.pool=pool; self.dispatcher=dispatcher; self.health_reader=health_reader
         self.interval=float(interval); self.owner=f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
         self.state=STARTING; self.stop_event=asyncio.Event()
-        self.concurrency=AdaptiveConcurrency(min_workers=0,max_workers=4)
+        # Fleet-wide cap on running ML/Math jobs; each job is still placed only
+        # on a PC with enough measured headroom (ml_resource_scheduler).
+        from .config import settings
+        limit=max(1,int(settings.compute_max_concurrent_jobs))
+        self.concurrency=AdaptiveConcurrency(min_workers=0,max_workers=limit,step=max(1,limit//8))
 
     async def recover(self):
         self.state=RECOVERING

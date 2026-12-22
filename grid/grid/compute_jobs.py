@@ -22,6 +22,11 @@ Exit 0 (``COMPLETED``) or 2 (``FAILED``, input refused) produce
 finalized; any other exit is a crash and is retried by lease expiry. Nothing
 here imports Math code.
 
+Batches: ``POST /compute/batches`` takes the same request and creates one job
+per symbol, so the dispatcher places the parts of one large backtest on
+different PCs by capacity; ``GET /compute/batches/{batch_id}`` reports every
+part, the PC that ran it, and the batch state.
+
 Terminan-facing HTTP (shared ``x-grid-token``): ``GET/POST /compute/jobs``,
 ``GET /compute/jobs/{job_id}``, ``POST /compute/jobs/{job_id}/cancel``,
 ``GET /compute/jobs/{job_id}/result``. Job status values are the existing
@@ -268,6 +273,51 @@ async def submit_job(pool, body, priority=100):
       VALUES($1,$2,$3::jsonb,'queued',$4,$5)""", job_id, JOB_TYPE, json.dumps(payload),
                        int(priority), MAX_ATTEMPTS)
     return await get_job(pool, job_id)
+
+
+def batch_state(statuses):
+    """One state for a batch from its parts' ``ml_jobs`` states."""
+    if not statuses:
+        return "unknown"
+    if any(s in ACTIVE_STATES for s in statuses):
+        return "running" if any(s != "queued" for s in statuses) else "queued"
+    return "done" if all(s == "done" for s in statuses) else "failed"
+
+
+async def submit_batch(pool, body, priority=100):
+    """One job per symbol of ``body``, all in one transaction; returns the batch."""
+    validate_submission(body)
+    batch_id = uuid.uuid4()
+    symbols = list(body["symbols"])
+    async with pool.acquire() as c:
+        async with c.transaction():
+            for index, symbol in enumerate(symbols):
+                job_id = uuid.uuid4()
+                request = build_request(job_id, dict(body, symbols=[symbol]))
+                payload = dict(WORKLOAD, request=request,
+                               batch={"id": str(batch_id), "index": index, "size": len(symbols)})
+                await c.execute("""INSERT INTO ml_jobs(id,job_type,payload,status,priority,max_attempts)
+                  VALUES($1,$2,$3::jsonb,'queued',$4,$5)""", job_id, JOB_TYPE,
+                                json.dumps(payload), int(priority), MAX_ATTEMPTS)
+    return await get_batch(pool, batch_id)
+
+
+async def get_batch(pool, batch_id):
+    bid = _uuid(batch_id)
+    if bid is None:
+        return None
+    rows = await pool.fetch(f"""SELECT {_JOB_COLUMNS},{_HAS_RESULT} FROM ml_jobs j
+      WHERE job_type=ANY($1::text[]) AND payload->'batch'->>'id'=$2
+      ORDER BY (payload->'batch'->>'index')::int""", list(COMPUTE_JOB_TYPES), str(bid))
+    if not rows:
+        return None
+    jobs = [public_job(r, r["has_result"]) for r in rows]
+    counts = {}
+    for job in jobs:
+        counts[job["status"]] = counts.get(job["status"], 0) + 1
+    nodes = sorted({j["node_id"] for j in jobs if j["node_id"]})
+    return {"batch_id": str(bid), "state": batch_state([j["status"] for j in jobs]),
+            "size": len(jobs), "counts": counts, "nodes": nodes, "jobs": jobs}
 
 
 async def list_jobs(pool, limit=50):
@@ -749,6 +799,26 @@ def build_router(pool_getter, auth, node_auth, store_factory):
             raise refused(exc)
         job = await submit_job(pool_getter(), body)
         return {"job_id": job["job_id"], "status": job["status"], "job": job}
+
+    @router.post("/compute/batches")
+    async def create_compute_batch(request: Request, x_grid_token: str = Header(default="")):
+        auth(x_grid_token)
+        try:
+            body = json.loads(await request.body())
+        except (TypeError, ValueError) as exc:
+            raise refused(ComputeJobError("INVALID_JSON", "body is not JSON")) from exc
+        try:
+            return await submit_batch(pool_getter(), body)
+        except ComputeJobError as exc:
+            raise refused(exc)
+
+    @router.get("/compute/batches/{batch_id}")
+    async def compute_batch(batch_id: str, x_grid_token: str = Header(default="")):
+        auth(x_grid_token)
+        batch = await get_batch(pool_getter(), batch_id)
+        if batch is None:
+            raise HTTPException(404, "unknown compute batch")
+        return batch
 
     @router.get("/compute/jobs/{job_id}")
     async def compute_job(job_id: str, x_grid_token: str = Header(default="")):

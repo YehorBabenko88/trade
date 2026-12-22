@@ -475,3 +475,41 @@ def test_finalize_refuses_when_lease_expires_during_verification(tmp_path, monke
                                                up["artifact_id"])
             assert final["status"] == "done"
     _run(scenario())
+
+
+def test_batch_spreads_symbols_over_pcs_by_capacity(tmp_path):
+    """One request for many symbols becomes one job per symbol; the dispatcher
+    gives a stronger PC more parts and a weak PC at least what it can carry."""
+    async def scenario():
+        import grid.compute_jobs as cj
+        symbols = [f"S{i}USDT" for i in range(8)]
+        async with Grid(tmp_path) as g:
+            g.alive = {"pc-big": dict(NODE, cpu_count=8, cpu_pct=5.0),
+                       "pc-mid": dict(NODE, cpu_count=6, cpu_pct=5.0),
+                       "pc-small": dict(NODE, cpu_count=4, cpu_pct=5.0)}
+            async with g.http() as http:
+                r = await http.post("/compute/batches", json=request_body(symbols=symbols))
+                assert r.status_code == 200, r.text
+                batch = r.json()
+                assert batch["size"] == 8 and batch["state"] == "queued"
+                assert [j["request"]["symbols"] for j in batch["jobs"]] == [[s] for s in symbols]
+                from grid.ml_concurrency import acquire_service_lease
+                from grid.ml_dispatcher import MLDispatcher
+                from grid.ml_orchestrator_service import MLOrchestratorService
+                svc = MLOrchestratorService(g.pool, None, None)
+                assert await acquire_service_lease(g.pool, "ml-orchestrator-leader", svc.owner, 30)
+                placed = await MLDispatcher(g.pool, g.nodes)(8, leader_owner=svc.owner)
+                per = {}
+                for d in placed:
+                    per[d["node_id"]] = per.get(d["node_id"], 0) + 1
+                assert set(per) == {"pc-big", "pc-mid", "pc-small"}
+                assert per["pc-big"] >= per["pc-mid"] >= per["pc-small"] >= 1
+                state = (await http.get(f"/compute/batches/{batch['batch_id']}")).json()
+                assert state["state"] == "running" and state["nodes"] == sorted(per)
+                assert (await http.get(f"/compute/batches/{uuid.uuid4()}")).status_code == 404
+                bad = dict(request_body(), symbols=[])
+                assert (await http.post("/compute/batches", json=bad)).status_code == 400
+            assert cj.batch_state(["done", "done"]) == "done"
+            assert cj.batch_state(["done", "failed"]) == "failed"
+            assert cj.batch_state(["queued"]) == "queued"
+    _run(scenario())

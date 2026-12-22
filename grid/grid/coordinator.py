@@ -791,6 +791,23 @@ async def status(x_grid_token:str=Header(default="")):
     auth(x_grid_token)
     return {"nodes":nodes,"assignments":assignments,"instrument_count":len(instruments)}
 
+@app.get("/cluster/summary")
+async def cluster_summary(x_grid_token:str=Header(default="")):
+    """PCs, total capacity and load, storage and work queues (for Terminan)."""
+    auth(x_grid_token)
+    from .cluster_summary import summarize,queue_stats
+    out=summarize(nodes,assignments,settings.heartbeat_seconds,
+                  capacity=lambda hb:capacity_score(hb,settings.resource_cpu_limit,
+                                                    settings.resource_ram_limit,
+                                                    settings.resource_disk_free_gb,
+                                                    settings.resource_reserve_cores))
+    out["instrument_count"]=len(instruments)
+    try:
+        out["queues"]=await queue_stats(db.pool)
+    except Exception:
+        out["queues"]=None
+    return out
+
 @app.get("/scientific/status")
 async def scientific_status(x_grid_token:str=Header(default="")):
     auth(x_grid_token)

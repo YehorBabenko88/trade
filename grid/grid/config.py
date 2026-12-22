@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     bybit_archive_base_url: str = "https://public.bybit.com/trading"
     archive_root: str = "C:/ProgramData/BybitClusterGrid/archive-cache"
     archive_probe_days: int = 30
+    # Parallel archive downloads on one PC scale with its measured capacity
+    # (grid.download_lanes); this caps them. REST backfill stays one lane per PC.
+    archive_max_lanes: int = 6  # the service pool has 10 connections
+    # Jobs running at once across all PCs (Math backtests, ML). The old fixed
+    # limit was 4, which left most of a six-PC fleet idle.
+    compute_max_concurrent_jobs: int = 24
     resource_cpu_limit: float = 75
     resource_ram_limit: float = 78
     resource_disk_free_gb: float = 25
