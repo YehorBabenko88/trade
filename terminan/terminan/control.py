@@ -45,7 +45,11 @@ MAX_BODY_BYTES = 16 * 1024
 GRID_CONTROL_MAX_BYTES = 64 * 1024
 AUDIT_FILE = "control-audit.jsonl"
 NODE_ACTIONS = ("pause", "resume", "restart")
-ACTIONS = tuple(f"node.{a}" for a in NODE_ACTIONS) + ("job.submit", "job.cancel")
+FLEET_ACTIONS = ("pause", "resume")
+ACTIONS = (tuple(f"node.{a}" for a in NODE_ACTIONS) + ("job.submit", "job.cancel")
+           + tuple(f"fleet.{a}" for a in FLEET_ACTIONS))
+FLEET_STATES = ("INFRA_ONLY", "START_REQUESTED", "ACTIVE", "PAUSED", "STOPPING",
+                "STOPPED", "RESUMING", "DELETING")
 JOB_REQUEST_SCHEMA = "math.backtest.job.v1"
 _JOB_KEYS = {"schema", "strategy", "symbols", "start_ms", "end_ms", "timeframe",
              "initial_capital", "options"}
@@ -175,6 +179,10 @@ def route(path):
     if len(parts) == 6 and parts[:4] == ["", "api", "control", "nodes"]:
         if parts[5] in NODE_ACTIONS and valid_id(parts[4]):
             return "node." + parts[5], parts[4]
+    elif (len(parts) == 5 and parts[:4] == ["", "api", "control", "fleet"]
+          and parts[4] in FLEET_ACTIONS):
+        # The whole system: every PC's downloads, live collection and Math jobs.
+        return "fleet." + parts[4], None
     elif len(parts) == 4 and parts == ["", "api", "control", "jobs"]:
         return "job.submit", None
     elif (len(parts) == 6 and parts[:4] == ["", "api", "control", "jobs"]
@@ -245,6 +253,14 @@ def _forward(action, target, body):
             raise data.GridUnavailable("command answer")
         return {"node_id": target, "action": verb, "command_id": str(command_id)[:128],
                 "status": answer["status"][:64]}
+    if action.startswith("fleet."):
+        if body:
+            raise ControlRefused(400, "UNEXPECTED_FIELDS")
+        verb = action.split(".", 1)[1]
+        answer = _grid_post("/fleet/" + verb, {"by": "terminan"})
+        if answer.get("state") not in FLEET_STATES:
+            raise data.GridUnavailable("fleet answer")
+        return {"action": verb, "fleet_state": answer["state"]}
     if action == "job.submit":
         answer = _grid_post("/compute/jobs", body)
     else:

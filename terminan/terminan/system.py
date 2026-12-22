@@ -160,6 +160,10 @@ def _counts(value):
     return out
 
 
+_FLEET_STATES = ("INFRA_ONLY", "START_REQUESTED", "ACTIVE", "PAUSED", "STOPPING",
+                 "STOPPED", "RESUMING", "DELETING")
+
+
 def cluster():
     """Whole-cluster diagnostics from Grid's ``/cluster/summary``: PCs online,
     cores, RAM, disk, load, each PC's capacity share, database size, queues."""
@@ -169,6 +173,8 @@ def cluster():
         if type(nodes) is not list or len(nodes) > 1000:
             raise ContractError("cluster nodes")
         out = {k: _number(body.get(k)) for k in _CLUSTER_TOTALS}
+        state = body.get("runtime_state")
+        out["runtime_state"] = state if state in _FLEET_STATES else None
         out["nodes"] = []
         for row in nodes:
             if type(row) is not dict or not valid_id(row.get("node_id")):

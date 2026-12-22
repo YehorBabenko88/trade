@@ -13,7 +13,7 @@ def _from_cluster(view):
            for n in d["nodes"]]
     queues=d.get("queues") or {}
     size=queues.get("database_bytes")
-    return dict(source='grid:/cluster/summary',nodes=nodes,online=d["nodes_online"],total=d["nodes_total"],
+    return dict(source='grid:/cluster/summary',runtime_state=d.get("runtime_state"),nodes=nodes,online=d["nodes_online"],total=d["nodes_total"],
                 totals={k:d.get(k) for k in ("cpu_count","cpu_pct","ram_total_bytes","ram_used_bytes","ram_pct",
                                              "disk_total_bytes","disk_free_bytes","local_data_bytes",
                                              "assigned_symbols","instrument_count")},

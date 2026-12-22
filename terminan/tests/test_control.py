@@ -64,6 +64,10 @@ class FakeGrid:
             return 200, {"job_id": "job-2", "status": "queued"}
         if path == "/compute/jobs/job-1/cancel":
             return 200, {"job_id": "job-1", "status": "cancelled"}
+        if path == "/fleet/pause":
+            return 200, {"state": "STOPPING", "reason": "global STOP fanout"}
+        if path == "/fleet/resume":
+            return 200, {"state": "RESUMING", "reason": "global RESUME fanout"}
         if path.startswith("/nodes/") and path.endswith("/commands"):
             return 200, {"command_id": "c-9", "status": "queued"}
         return 404, {"detail": "no"}
@@ -324,6 +328,31 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual((status_code, body), (403, {"error": "CONTROL_DISABLED"}))
                 self.assertEqual(audit_lines(audit), [])
         self.assertEqual(self.posts(grid), [])
+
+    def test_fleet_pause_and_resume_reach_grid_and_are_audited(self):
+        grid = FakeGrid()
+        with grid.serve(), terminan() as (client, audit):
+            self.assertEqual(client.control("/api/control/fleet/pause")[:2],
+                             (200, {"action": "pause", "fleet_state": "STOPPING"}))
+            self.assertEqual(client.control("/api/control/fleet/resume")[:2],
+                             (200, {"action": "resume", "fleet_state": "RESUMING"}))
+            self.assertEqual(client.control("/api/control/fleet/pause", {"x": 1})[:2],
+                             (400, {"error": "UNEXPECTED_FIELDS"}))
+            self.assertEqual(client.control("/api/control/fleet/delete")[0], 404)
+            self.assertEqual(client.control(
+                "/api/control/fleet/pause", **{"X-Terminan-Operator-Token": "wrong"})[0], 401)
+            events = [(x.get("action"), x["event"]) for x in audit_lines(audit)]
+        self.assertEqual(self.posts(grid), [("/fleet/pause", {"by": "terminan"}),
+                                            ("/fleet/resume", {"by": "terminan"})])
+        self.assertIn(("fleet.pause", "ACCEPTED"), events)
+        self.assertIn(("fleet.resume", "ACCEPTED"), events)
+
+    def test_fleet_answer_with_unknown_state_is_not_passed_on(self):
+        grid = FakeGrid()
+        grid.overrides[("POST", "/fleet/pause")] = (200, {"state": "<b>x</b>"})
+        with grid.serve(), terminan() as (client, _):
+            self.assertEqual(client.control("/api/control/fleet/pause")[:2],
+                             (503, {"error": "Grid unavailable"}))
 
     def test_node_actions_forward_allowlisted_command_and_audit(self):
         grid = FakeGrid()

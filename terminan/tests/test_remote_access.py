@@ -17,7 +17,7 @@ from terminan import access, server  # noqa: E402
 
 TOKEN = "t" * 30
 GB = 1024 ** 3
-SUMMARY = {
+SUMMARY = {"runtime_state": "STOPPED", 
     "nodes": [{"node_id": "pc-1", "hostname": "pc-1", "online": True, "cpu_count": 16, "cpu_pct": 20.0,
                "ram_total": 64 * GB, "ram_available": 40 * GB, "ram_pct": 37.5, "disk_free": 500 * GB,
                "assigned_symbols": 3, "capacity_share": 0.7, "math_ready": True, "node_role": "CONTROL",
@@ -124,6 +124,7 @@ class ClusterViewTests(unittest.TestCase):
         self.assertEqual(mon["database_sizes"], {"state": "OK", "database_bytes": 123456})
         self.assertEqual(mon["queues"]["compute_jobs"], {"running": 2, "queued": 5})
         self.assertEqual(mon["nodes"][0]["capacity_share"], 0.7)
+        self.assertEqual(mon["runtime_state"], "STOPPED")
         self.assertEqual(cluster["state"], "OK")
         self.assertNotIn("node_credential", cluster["data"]["nodes"][0])
 
