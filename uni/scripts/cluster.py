@@ -445,6 +445,12 @@ def db_settings(inv):
         raise InventoryError("database port must be a port number")
     if type(db["allow"]) is not list or not all(type(c) is str and CIDR.fullmatch(c) for c in db["allow"]):
         raise InventoryError("database allow must be a list of networks like 100.64.0.0/10")
+    # Only for a PostgreSQL that is not a Windows service (automatic mode finds the service).
+    if "hba_file" in db and (type(db["hba_file"]) is not str or not REPO.fullmatch(db["hba_file"])):
+        raise InventoryError("database hba_file must be a path")
+    if "reload_command" in db and (type(db["reload_command"]) is not list or not db["reload_command"]
+                                   or not all(type(a) is str for a in db["reload_command"])):
+        raise InventoryError("database reload_command must be a list of strings")
     return db
 
 
@@ -572,6 +578,73 @@ out["ok"] = True
 done()
 '''
 
+# Automatic mode: no superuser password. An administrator on the coordinator PC
+# lets the superuser log in from 127.0.0.1 without a password for the time the db
+# stage needs, then removes exactly that line again. Only the marked line is
+# added and removed; the rest of pg_hba.conf, including the lines the db stage
+# adds for the system's role, stays as it is. A copy is kept as .trade-backup.
+TRUST_SCRIPT = r'''
+import os, re, shutil, socket, subprocess, sys, time
+MARK = b"# trade-cluster-temporary"
+out = {"ok": False}
+def done():
+    print(json.dumps(out)); sys.exit(0)
+hba, reload = P.get("hba_file"), P.get("reload_command")
+if not hba:
+    if os.name != "nt":
+        out["error"] = ("automatic mode finds PostgreSQL as a Windows service; elsewhere set "
+                        "database.hba_file and database.reload_command"); done()
+    ps = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                         "Get-CimInstance Win32_Service | Where-Object Name -like 'postgresql*' | "
+                         "ForEach-Object { $_.Name + '|' + $_.PathName }"],
+                        capture_output=True, text=True, timeout=120)
+    rows = [l.strip() for l in ps.stdout.splitlines() if "|" in l]
+    if len(rows) != 1:
+        out["error"] = "expected one PostgreSQL service, found %d" % len(rows); done()
+    name, path = rows[0].split("|", 1)
+    data = re.search(r'-D\s+"([^"]+)"', path) or re.search(r"-D\s+(\S+)", path)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not data:
+        out["error"] = "cannot read the PostgreSQL service: " + rows[0][:200]; done()
+    hba = os.path.join(data.group(1), "pg_hba.conf")
+    reload = ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Restart-Service -Name " + name]
+    out["service"] = name
+out["hba_file"] = hba
+try:
+    with open(hba, "rb") as f:
+        lines = f.read().splitlines(keepends=True)
+    kept = [l for l in lines if MARK not in l]
+    if P["action"] == "open":
+        if not os.path.exists(hba + ".trade-backup"):
+            shutil.copy2(hba, hba + ".trade-backup")
+        eol = b"\r\n" if lines and lines[0].endswith(b"\r\n") else b"\n"
+        new = [b"host all " + P["admin"].encode() + b" 127.0.0.1/32 trust " + MARK + eol] + kept
+    else:
+        new = kept
+    # Rewritten in place: owner and permissions (the PostgreSQL service account's
+    # access on Windows) stay exactly as they were.
+    with open(hba, "r+b") as f:
+        f.seek(0)
+        f.writelines(new)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+except OSError as exc:
+    out["error"] = "cannot change %s: %s (the SSH user must be an administrator)" % (hba, exc); done()
+done_reload = subprocess.run(reload, capture_output=True, text=True, timeout=180)
+if done_reload.returncode != 0:
+    out["error"] = "reload failed: " + (done_reload.stderr or done_reload.stdout).strip()[-300:]; done()
+deadline = time.time() + 60
+while time.time() < deadline:
+    try:
+        socket.create_connection(("127.0.0.1", P["port"]), timeout=2).close(); break
+    except OSError:
+        time.sleep(1)
+time.sleep(2)
+out["ok"] = True
+done()
+'''
+
+
 CONFIG_SCRIPT = r'''
 import os, subprocess, sys
 out = {"ok": True, "files": []}
@@ -673,12 +746,37 @@ def stage_db(inv, args, out):
     admin_password = os.environ.get("PGPASSWORD")
     if admin_password is None and not args.dry_run:
         admin_password = getpass.getpass(
-            f"PostgreSQL password of '{db['admin']}' on {inv['coordinator']} (not stored): ")
+            f"PostgreSQL password of '{db['admin']}' on {inv['coordinator']} "
+            "(Enter = automatic, without it; not stored): ")
     host = coordinator(inv)
     params = {**{k: db[k] for k in ("name", "role", "port", "admin", "allow")},
               "admin_password": admin_password or "", "password": sec["db_password"],
               "host": host["name"]}
-    res = parse_result(*run_python(args, inv, host, DB_SCRIPT, params, max(args.timeout, 120)))
+    timeout = max(args.timeout, 300)
+    if admin_password:
+        res = parse_result(*run_python(args, inv, host, DB_SCRIPT, params, timeout))
+    else:
+        trust = {k: db[k] for k in ("admin", "port", "hba_file", "reload_command") if k in db}
+        say(out, f"{host['name']:12} ..    automatic mode: {db['admin']} may log in from 127.0.0.1 "
+                 "without a password for this stage only")
+        opened = parse_result(*run_python(args, inv, host, TRUST_SCRIPT, {**trust, "action": "open"}, timeout))
+        if not opened.get("ok"):
+            say(out, f"{host['name']:12} FAIL  {opened.get('error')}")
+            if opened.get("hba_file"):
+                # It may have been changed before the failure: take the line out again.
+                run_python(args, inv, host, TRUST_SCRIPT, {**trust, "action": "close"}, timeout)
+            return 1
+        try:
+            res = parse_result(*run_python(args, inv, host, DB_SCRIPT, params, timeout))
+        finally:
+            closed = parse_result(*run_python(args, inv, host, TRUST_SCRIPT, {**trust, "action": "close"},
+                                              timeout))
+        if not closed.get("ok"):
+            say(out, f"{host['name']:12} FAIL  could not remove the temporary login line from "
+                     f"{closed.get('hba_file') or 'pg_hba.conf'}: {closed.get('error')}. Remove the line "
+                     "ending with '# trade-cluster-temporary' by hand and restart PostgreSQL.")
+            return 1
+        say(out, f"{host['name']:12} ok    temporary login removed again ({closed.get('hba_file')})")
     if not res.get("ok"):
         say(out, f"{host['name']:12} FAIL  {res.get('error')}")
         return 1

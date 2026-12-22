@@ -207,6 +207,34 @@ class InstallStageTests(unittest.TestCase):
         for f in (control, archive, worker):
             self.assertIn("GRID_SHARED_TOKEN=GRID_TOKEN", f[f"{self.repo}/grid/.env"])
 
+    def run_trust(self, hba, action, reload=("true",)):
+        import subprocess
+        script = cluster.with_params(cluster.TRUST_SCRIPT, {
+            "admin": "postgres", "port": 1, "hba_file": str(hba), "reload_command": list(reload),
+            "action": action})
+        done = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, timeout=120)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    @POSIX
+    def test_automatic_mode_adds_one_temporary_line_and_removes_only_it(self):
+        hba = self.tmp / "pg_hba.conf"
+        original = "local all all peer\r\nhost all all 127.0.0.1/32 scram-sha-256\r\n"
+        hba.write_bytes(original.encode())
+        hba.chmod(0o600)
+        self.assertTrue(self.run_trust(hba, "open")["ok"])
+        lines = hba.read_bytes().decode().splitlines()
+        self.assertEqual(lines[0], "host all postgres 127.0.0.1/32 trust # trade-cluster-temporary")
+        self.assertEqual((self.tmp / "pg_hba.conf.trade-backup").read_bytes(), original.encode())
+        with open(hba, "a", newline="") as f:              # what the db stage appends meanwhile
+            f.write("host trade_test trade_grid 100.64.0.0/10 scram-sha-256\r\n")
+        self.assertTrue(self.run_trust(hba, "close")["ok"])
+        self.assertEqual(hba.read_bytes().decode(),
+                         original + "host trade_test trade_grid 100.64.0.0/10 scram-sha-256\r\n")
+        self.assertEqual(stat.S_IMODE(hba.stat().st_mode), 0o600)
+        failed = self.run_trust(hba, "open", reload=("false",))
+        self.assertFalse(failed["ok"])
+        self.assertIn("reload failed", failed["error"])
+
     def test_bad_database_settings_are_refused(self):
         for db in ({"name": "x; drop"}, {"port": 0}, {"allow": ["0.0.0.0/0 trust"]}, {"role": "A"}):
             code, _ = self.run_tool("--dry-run", "install", "--from", "db", "--to", "db",
