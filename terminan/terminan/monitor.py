@@ -2,7 +2,35 @@
 from datetime import datetime, timezone
 from . import data
 
+def _from_cluster(view):
+    d=view["data"]
+    nodes=[dict(node_id=n.get("node_id"),hostname=n.get("hostname"),online=bool(n.get("online")),
+                age_seconds=n.get("age_seconds"),last_seen=None,cpu_pct=n.get("cpu_pct"),
+                ram_pct=n.get("ram_pct"),disk_free_bytes=n.get("disk_free"),
+                assigned_symbols=int(n.get("assigned_symbols") or 0),cpu_count=n.get("cpu_count"),
+                ram_total_bytes=n.get("ram_total"),capacity_share=n.get("capacity_share"),
+                math_ready=n.get("math_ready"),role=n.get("node_role"))
+           for n in d["nodes"]]
+    queues=d.get("queues") or {}
+    size=queues.get("database_bytes")
+    return dict(source='grid:/cluster/summary',nodes=nodes,online=d["nodes_online"],total=d["nodes_total"],
+                totals={k:d.get(k) for k in ("cpu_count","cpu_pct","ram_total_bytes","ram_used_bytes","ram_pct",
+                                             "disk_total_bytes","disk_free_bytes","local_data_bytes",
+                                             "assigned_symbols","instrument_count")},
+                queues={k:v for k,v in queues.items() if k!="database_bytes"} or None,
+                database_sizes=dict(state='OK',database_bytes=size) if size is not None else dict(state='NOT_EXPOSED_BY_SOURCE'),
+                auxiliary_services=dict(state='NOT_EXPOSED_BY_SOURCE'))
+
 def fleet_snapshot():
+    """Prefer the coordinator's whole-cluster summary; else the node list of
+    Grid's read API (older Grid without ``/cluster/summary``)."""
+    from . import system
+    try:
+        view=system.cluster()
+    except system.NotFound:
+        view=None
+    if view and view.get("state")=="OK":
+        return _from_cluster(view)
     rows=data.nodes()
     now=datetime.now(timezone.utc)
     nodes=[]

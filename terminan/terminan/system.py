@@ -135,6 +135,57 @@ def grid_status():
     return _view("grid:/status", read)
 
 
+_CLUSTER_TOTALS = ("nodes_total", "nodes_online", "cpu_count", "cpu_pct", "ram_total_bytes",
+                   "ram_used_bytes", "ram_pct", "disk_total_bytes", "disk_free_bytes",
+                   "local_data_bytes", "assigned_symbols", "instrument_count")
+_QUEUES = ("compute_jobs", "archive_days", "ohlcv_backfill", "compute_by_node")
+
+
+def _number(value):
+    if value is None or (type(value) in (int, float) and math.isfinite(value)):
+        return value
+    raise ContractError("number expected")
+
+
+def _counts(value):
+    if value is None:
+        return None
+    if type(value) is not dict or len(value) > 1000:
+        raise ContractError("counts")
+    out = {}
+    for key, count in value.items():
+        if type(key) is not str or type(count) is not int:
+            raise ContractError("count")
+        out[key[:128]] = count
+    return out
+
+
+def cluster():
+    """Whole-cluster diagnostics from Grid's ``/cluster/summary``: PCs online,
+    cores, RAM, disk, load, each PC's capacity share, database size, queues."""
+    def read():
+        body = _get("/cluster/summary")
+        nodes = body.get("nodes")
+        if type(nodes) is not list or len(nodes) > 1000:
+            raise ContractError("cluster nodes")
+        out = {k: _number(body.get(k)) for k in _CLUSTER_TOTALS}
+        out["nodes"] = []
+        for row in nodes:
+            if type(row) is not dict or not valid_id(row.get("node_id")):
+                raise ContractError("cluster node")
+            out["nodes"].append(_public_scalars(row))
+        queues = body.get("queues")
+        if queues is None:
+            out["queues"] = None
+        elif type(queues) is dict:
+            out["queues"] = {k: _counts(queues.get(k)) for k in _QUEUES}
+            out["queues"]["database_bytes"] = _number(queues.get("database_bytes"))
+        else:
+            raise ContractError("cluster queues")
+        return out
+    return _view("grid:/cluster/summary", read)
+
+
 def lifecycle():
     def read():
         body = _get("/lifecycle")

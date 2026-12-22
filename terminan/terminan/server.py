@@ -8,7 +8,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
-from . import control, data, math_client, paper, system
+from . import access, control, data, math_client, paper, system
 from .monitor import fleet_snapshot
 
 _JSON_HEADERS = (
@@ -26,9 +26,53 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _remote_refused(self):
+        """True (and answered) when a request from another PC lacks the token.
+        Without TERMINAN_ACCESS_TOKEN Terminan listens on loopback only and the
+        per-route loopback checks below answer as before."""
+        if not access.remote_enabled() or access.allowed(self.headers, self.client_address[0]):
+            return False
+        if urlsplit(self.path).path.startswith("/api/"):
+            self._send_json(401, {"error": "ACCESS_TOKEN_REQUIRED"})
+        else:
+            self.send_response(303); self.send_header("Location", "/login")
+            self.send_header("Content-Length", "0"); self.end_headers()
+        return True
+
+    def _login_page(self, status=200, note=""):
+        body = (access.LOGIN_PAGE % note).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def _login(self):
+        import hmac
+        from urllib.parse import parse_qs as _qs
+        if not access.remote_enabled():
+            return self.send_error(404)
+        self.connection.settimeout(3)
+        length = self.headers.get("Content-Length", "")
+        raw = self.rfile.read(int(length)) if length.isdecimal() and int(length) <= 4096 else b""
+        given = (_qs(raw.decode("utf-8", "replace")).get("token") or [""])[0]
+        if not hmac.compare_digest(given.encode(), access.token().encode()):
+            return self._login_page(401, "<p>Неверный токен</p>")
+        self.send_response(303); self.send_header("Location", "/")
+        self.send_header("Set-Cookie", access.login_cookie())
+        self.send_header("Content-Length", "0"); self.end_headers()
+
     def do_POST(self):
         """Offline paper replay and allowlisted operator control. No order routes."""
         url = urlsplit(self.path)
+        if url.path == "/login":
+            return self._login()
+        if url.path.startswith("/api/control/") or url.path == "/api/control":
+            # Control stays on the Terminan PC itself (loopback, see access.py).
+            if access.remote_enabled() and not access.local_request(self.headers, self.client_address[0]):
+                return self._send_json(403, {"error": "CONTROL_LOCAL_ONLY"})
+        elif self._remote_refused():
+            return
         if url.path.startswith("/api/control/") or url.path == "/api/control":
             if url.query:
                 return self._send_json(404, {"error": "UNKNOWN_CONTROL_ACTION"})
@@ -48,8 +92,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(3)
             host = self.headers.get("Host", "")
-            if (not (host.startswith("127.0.0.1:") or
-                     host.startswith("localhost:")) or
+            local = (host.startswith("127.0.0.1:") or host.startswith("localhost:"))
+            # From another PC the token was already checked in do_POST.
+            if (not (local or access.token_ok(self.headers)) or
                     not host.rsplit(":", 1)[-1].isdigit() or
                     self.headers.get("Origin") not in
                     (None, "http://" + host) or
@@ -79,11 +124,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/login":
+            return self._login_page() if access.remote_enabled() else self.send_error(404)
+        if self._remote_refused():
+            return
         if url.path in ("/", "/monitor"):
             body = files("terminan").joinpath("monitor.html" if url.path == "/monitor" else "index.html").read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
         elif url.path.startswith("/api/"):
-            if not control._loopback_host(self.headers.get("Host", "")):
+            if not (control._loopback_host(self.headers.get("Host", ""))
+                    or access.token_ok(self.headers)):
                 # DNS-rebinding defence: only loopback Host names are served.
                 return self._send_json(403, {"error": "HOST_NOT_LOOPBACK"})
             q = parse_qs(url.query)
@@ -91,6 +141,7 @@ class Handler(BaseHTTPRequestHandler):
             timeframe = q.get("timeframe",["1m"])[0]
             try:
                 if url.path == "/api/monitor": result = fleet_snapshot()
+                elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()
                 elif url.path == "/api/candles": result = data.candles(symbol,timeframe)
                 elif url.path == "/api/research": result = data.research(symbol)
@@ -171,8 +222,9 @@ def levels_for(symbol, now_ms=None):
 
 def run():
     host=os.environ.get("TERMINAN_HOST","127.0.0.1")
-    if host not in ("127.0.0.1","localhost","::1"):
-        raise SystemExit("Remote binding disabled until authentication is implemented")
+    if host not in ("127.0.0.1","localhost","::1") and not access.remote_enabled():
+        raise SystemExit("Remote binding needs TERMINAN_ACCESS_TOKEN "
+                         f"(at least {access.MIN_TOKEN} characters)")
     raw_port = os.environ.get("TERMINAN_PORT", "8765")
     # Separate port so Terminan and a Grid coordinator (also 8765 by default)
     # can run on one test computer.
@@ -181,5 +233,6 @@ def run():
     port = int(raw_port)
     server=ThreadingHTTPServer((host,port),Handler)
     mode = "control enabled" if control.enabled() else "read-only"
-    print(f"Terminan ({mode}): http://127.0.0.1:{port}", flush=True)
+    where = "any PC of the network, token required" if host not in ("127.0.0.1","localhost","::1") else "this PC only"
+    print(f"Terminan ({mode}; {where}): http://127.0.0.1:{port}", flush=True)
     server.serve_forever()
