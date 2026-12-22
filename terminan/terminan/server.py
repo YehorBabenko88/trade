@@ -5,6 +5,8 @@ Write routes: ``/api/paper/replay`` (offline) and ``/api/control/*`` (see
 """
 import json
 import os
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +18,26 @@ _JSON_HEADERS = (
     ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"))
 
 class Handler(BaseHTTPRequestHandler):
+    def finish(self):
+        # A refusal may leave POST bytes in flight. Closing immediately can
+        # reset TCP on Windows and discard the response before the peer reads
+        # it. Half-close first, then discard a bounded amount until EOF.
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 0.2
+            remaining = 1024 * 1024
+            while remaining and time.monotonic() < deadline:
+                self.connection.settimeout(max(0.001, deadline - time.monotonic()))
+                chunk = self.connection.recv(min(8192, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            super().finish()
+
     def _send_json(self, status, result):
         body = json.dumps(result, allow_nan=False).encode("utf-8")
         self.send_response(status)

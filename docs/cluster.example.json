@@ -3,6 +3,7 @@
   "coordinator": "pc1",
   "coordinator_port": 8765,
   "terminan_port": 8770,
+  "math_service_port": 18780,
   "database": {"name": "trade_test", "role": "trade_grid", "port": 5432,
                "allow": ["100.64.0.0/10", "192.168.0.0/16"]},
   "hosts": [

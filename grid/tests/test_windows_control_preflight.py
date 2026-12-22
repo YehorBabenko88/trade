@@ -5,7 +5,7 @@ def test_control_port_is_consistent_everywhere():
     run=Path("run_coordinator.py").read_text(encoding="utf-8")
     launcher=Path("installer/coordinator-launcher.ps1").read_text(encoding="utf-8")
     assert '127.0.0.1:8765' in config
-    assert "port=8765" in run
+    assert 'os.environ.get("COORDINATOR_PORT", "8765")' in run
     assert "--port 8765" in launcher
 
 def test_windows_preflight_checks_role_entrypoint():

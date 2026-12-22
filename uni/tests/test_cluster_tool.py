@@ -115,9 +115,10 @@ class ClusterToolTests(unittest.TestCase):
         for line in out.splitlines():
             encoded = line.rsplit("-EncodedCommand ", 1)[1]
             scripts.append(base64.b64decode(encoded).decode("utf-16-le"))
-        self.assertEqual(len(scripts), 2)  # worker, terminan; not the coordinator on pc1
+        self.assertEqual(len(scripts), 3)  # worker, local Math service, Terminan
+        self.assertIn("math_service", scripts[1])
         terminan = [s for s in scripts if "'terminan'" in s]
-        self.assertTrue(any("Start-Process" in s and "run_worker.py" in s for s in scripts))
+        self.assertTrue(any("subprocess.Popen" in s and "run_worker.py" in s for s in scripts))
         self.assertTrue(terminan and "TERMINAN_HOST='0.0.0.0'" in terminan[0])
         self.assertIn("TERMINAN_GRID_URL='http://pc1:9'", terminan[0])
 

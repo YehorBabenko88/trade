@@ -26,6 +26,7 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -288,6 +289,25 @@ def _log(event, **fields):
 class Handler(BaseHTTPRequestHandler):
     server_version = "math-service"
     sys_version = ""
+
+    def finish(self):
+        # Refused POST bodies can still be in flight. Give the peer EOF on
+        # our response before closing with unread bytes (TCP RST on Windows).
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 0.2
+            remaining = max(LIMITS.values()) + 8192
+            while remaining and time.monotonic() < deadline:
+                self.connection.settimeout(max(0.001, deadline - time.monotonic()))
+                chunk = self.connection.recv(min(8192, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            super().finish()
 
     def log_message(self, format, *args):  # request lines are not logged
         return

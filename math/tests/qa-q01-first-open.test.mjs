@@ -57,6 +57,8 @@ test('QA Q01: concurrent first-open creators never both fail or acquire duplicat
         return response.lease;
       }).filter(Boolean);
       assert.equal(leases.length,1,`Q01 lease uniqueness at round ${round}`);
-    } finally {rmSync(directory,{recursive:true,force:true});}
+    // Windows may release the exited children's file handles slightly after
+    // their close events. Retry cleanup only; never retry the diagnostic round.
+    } finally {rmSync(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
   }
 });

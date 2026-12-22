@@ -28,6 +28,7 @@ BANNED = ('sqlite3', 'psycopg', 'socket', 'requests', 'urllib.request', 'http.cl
 # state-store Protocol, migrate_state, cluster_recovery, lifecycle,
 # work_schedule) import none of BANNED and therefore stay in pure scope.
 IO_MODULES = {
+    'math_service.py': 'loopback HTTP adapter: accepts requests and invokes the pure SDK kernels',
     'math_backtest/__main__.py': 'CLI: reads request/history files, writes the result file, runs the worker',
     'math_backtest/service.py': 'wires the worker to SQLite/PostgreSQL state, result store and history files',
     'math_backtest/persistence/legacy_jobs.py': 'read-only copy of legacy PostgreSQL tables (SQL on a connection)',
@@ -122,6 +123,7 @@ class PurityScopeTest(unittest.TestCase):
             self.assertTrue(rel.startswith(('math_backtest/persistence/', 'math_backtest/runtime/'))
                             or rel in ('math_backtest/__main__.py', 'math_backtest/service.py',
                                        'math_research/meta_profiles_ingest.py',
+                                       'math_service.py',
                                        'history_scientific_worker.py'), rel)
 
     def test_scanner_detects_every_import_form(self):

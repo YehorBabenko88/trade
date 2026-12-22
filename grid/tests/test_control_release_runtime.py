@@ -20,5 +20,5 @@ def test_control_rollback_accepts_coordinator_release(tmp_path):
 def test_coordinator_port_is_consistent():
     py=Path("run_coordinator.py").read_text(encoding="utf-8")
     ps=Path("installer/coordinator-launcher.ps1").read_text(encoding="utf-8")
-    assert "port=8765" in py
+    assert 'os.environ.get("COORDINATOR_PORT", "8765")' in py
     assert "--port 8765" in ps

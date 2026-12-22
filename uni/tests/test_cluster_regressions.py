@@ -1,0 +1,135 @@
+"""Cluster integration regressions; no SSH or installed services are touched."""
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("cluster_review", Path(__file__).resolve().parents[1] / "scripts/cluster.py")
+cluster = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cluster)
+
+
+class ClusterRegressions(unittest.TestCase):
+    def test_dry_run_does_not_create_credentials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            args = type('Args', (), {'inventory': str(Path(temp) / 'cluster.json'), 'dry_run': True})()
+            secrets = cluster.load_secrets(args, create=True)
+            self.assertEqual(set(secrets), set(cluster.SECRET_KEYS))
+            self.assertFalse(cluster.secrets_path(args).exists())
+
+    def test_old_secrets_gain_only_a_new_math_token(self):
+        with tempfile.TemporaryDirectory() as temp:
+            args = type('Args', (), {'inventory': str(Path(temp) / 'cluster.json')})()
+            existing = {k: 'x' * 40 for k in cluster.SECRET_KEYS if k != 'math_service_token'}
+            cluster.secrets_path(args).write_text(json.dumps(existing))
+            upgraded = cluster.load_secrets(args)
+            self.assertEqual({k: upgraded[k] for k in existing}, existing)
+            self.assertGreaterEqual(len(upgraded['math_service_token']), 32)
+            self.assertEqual(cluster.load_secrets(args), upgraded)
+
+    def inventory(self):
+        return {"repo": "C:/trade", "coordinator": "pc1", "coordinator_port": 19001,
+                "terminan_port": 19002, "math_service_port": 19003,
+                "hosts": [{"name": "pc1", "ssh": "u@pc1", "roles": ["control"]},
+                          {"name": "pc2", "ssh": "u@pc2", "roles": ["terminan"]}]}
+
+    def test_terminal_gets_local_math_service_and_matching_credentials(self):
+        inv = self.inventory()
+        sec = {key: key + "x" * 40 for key in (*cluster.SECRET_KEYS, "math_service_token")}
+        files, _ = cluster.env_files(inv, inv["hosts"][1], sec, cluster.db_settings(inv))
+        self.assertIn("C:/trade/math/.env", files)
+        self.assertIn("MATH_SERVICE_HOST=127.0.0.1\n", files["C:/trade/math/.env"])
+        self.assertIn("MATH_SERVICE_PORT=19003\n", files["C:/trade/math/.env"])
+        self.assertIn("MATH_SERVICE_TOKEN=" + sec["math_service_token"], files["C:/trade/math/.env"])
+        self.assertIn("TERMINAN_MATH_URL=http://127.0.0.1:19003\n", files["C:/trade/terminan/.env"])
+        self.assertIn("TERMINAN_MATH_TOKEN=" + sec["math_service_token"], files["C:/trade/terminan/.env"])
+        roles = cluster.roles_in_order(inv["hosts"][1])
+        self.assertLess(roles.index("math"), roles.index("terminan"))
+        self.assertEqual(cluster.roles_in_order(inv["hosts"][1], reverse=True), list(reversed(roles)))
+
+    def test_coordinator_receives_configured_port(self):
+        inv = self.inventory()
+        files, _ = cluster.env_files(inv, inv["hosts"][0],
+                                    {k: "x" * 40 for k in cluster.SECRET_KEYS}, cluster.db_settings(inv))
+        self.assertIn("COORDINATOR_PORT=19001\n", files["C:/trade/grid/.env"])
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell required")
+    def test_native_command_failure_stops_remote_deploy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "should-not-exist"
+            command = cluster.remote_script({"os": "windows"}, [
+                "& " + cluster.ps_quote(sys.executable) + " -c 'raise SystemExit(7)'",
+                "Set-Content -LiteralPath " + cluster.ps_quote(str(marker)) + " -Value continued"])
+            encoded = command.split("-EncodedCommand ", 1)[1]
+            # Exercise the actual Windows PowerShell 5.1 exit semantics.
+            result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive",
+                                     "-EncodedCommand", encoded], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists(), base64.b64decode(encoded).decode("utf-16-le"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL handling")
+    def test_config_acl_failure_preserves_existing_settings(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / '.env'
+            path.write_text('old-private-settings')
+
+            def denied(*args, **kwargs):
+                if kwargs.get('check'):
+                    raise subprocess.CalledProcessError(1, args[0])
+                return subprocess.CompletedProcess(args[0], 1, stdout=b'', stderr=b'')
+
+            with mock.patch('subprocess.run', side_effect=denied):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(cluster.CONFIG_SCRIPT, {'P': {'files': {str(path): 'new-secret'}, 'dsn': None},
+                                                  'json': __import__('json')})
+            self.assertEqual(path.read_text(), 'old-private-settings')
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows launcher required")
+    def test_windows_launcher_releases_ssh_pipes_before_child_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'math').mkdir()
+            release = root / 'release'
+            (root / 'math/wait.py').write_text(
+                "import pathlib,time\n"
+                f"release=pathlib.Path({str(release)!r})\n"
+                "deadline=time.monotonic()+10\n"
+                "while not release.exists() and time.monotonic()<deadline: time.sleep(.05)\n")
+            host = {'os': 'windows'}
+            with mock.patch.object(cluster, 'venv_python', return_value=sys.executable), \
+                    mock.patch.dict(cluster.ROLE_COMMANDS, {'math': ('math', ['wait.py'], 'wait.py')}):
+                command = cluster.remote_script(host, cluster.start_lines({'repo': temp}, host, 'math'))
+            process = subprocess.Popen(command.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            child_pid = None
+            try:
+                try:
+                    stdout, _ = process.communicate(timeout=3)
+                    child_pid = int(stdout.strip().splitlines()[-1])
+                except subprocess.TimeoutExpired:
+                    self.fail('launcher kept SSH output pipes open until the service exited')
+                self.assertEqual(process.returncode, 0)
+            finally:
+                release.touch()
+                process.communicate(timeout=15)
+                if child_pid is not None:
+                    # The SSH pipe must close first, but the fixture's child
+                    # must exit before TemporaryDirectory removes its logs.
+                    import ctypes
+                    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                    kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+                    kernel.OpenProcess.restype = ctypes.c_void_p
+                    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+                    handle = kernel.OpenProcess(0x100000, 0, child_pid)
+                    if handle:
+                        try:
+                            self.assertEqual(kernel.WaitForSingleObject(handle, 5000), 0)
+                        finally:
+                            kernel.CloseHandle(handle)

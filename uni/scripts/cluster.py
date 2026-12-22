@@ -74,6 +74,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 
 ROLES = ("control", "worker", "archive", "terminan")
@@ -185,7 +186,7 @@ def load_inventory(path):
     controls = [h["name"] for h in inv["hosts"] if "control" in h.get("roles", [])]
     if controls != [inv["coordinator"]]:
         raise InventoryError("exactly the coordinator host must have the control role")
-    for key, default in (("coordinator_port", 8765), ("terminan_port", 8770)):
+    for key, default in (("coordinator_port", 8765), ("terminan_port", 8770), ("math_service_port", 18780)):
         value = inv.setdefault(key, default)
         if type(value) is not int or not 1 <= value <= 65535:
             raise InventoryError(f"{key} must be a port number")
@@ -230,6 +231,7 @@ ROLE_COMMANDS = {
     "control": ("grid", ["run_coordinator.py"], "run_coordinator.py"),
     "worker": ("grid", ["run_worker.py"], "run_worker.py"),
     "archive": ("grid", ["-m", "grid.archive_service"], "grid.archive_service"),
+    "math": ("math", ["-m", "math_service"], "-m math_service"),
     "terminan": ("terminan", ["-m", "terminan"], "-m terminan"),
 }
 
@@ -238,7 +240,11 @@ def remote_script(host, lines):
     """One remote command string for the PC's shell."""
     if host.get("os", "windows") == "windows":
         # -EncodedCommand survives whatever shell OpenSSH starts (cmd.exe by default).
-        body = "$ErrorActionPreference='Stop'; " + "; ".join(lines)
+        # Windows PowerShell 5.1 does not turn a nonzero native exit into a
+        # terminating error. Check each command before the next stage runs.
+        body = "$ErrorActionPreference='Stop'; " + "; ".join(
+            "$global:LASTEXITCODE=0; " + line + "; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+            for line in lines)
         encoded = base64.b64encode(body.encode("utf-16-le")).decode("ascii")
         return "powershell -NoProfile -NonInteractive -EncodedCommand " + encoded
     return "set -e; " + "; ".join(lines)
@@ -256,11 +262,15 @@ def start_lines(inv, host, role):
         if role == "terminan":
             env += (f"$env:TERMINAN_HOST='0.0.0.0'; $env:TERMINAN_PORT='{inv['terminan_port']}'; "
                     f"$env:TERMINAN_GRID_URL='http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']}'; ")
-        arglist = ",".join(ps_quote(a) for a in args)
+        # Start-Process redirection can keep SSH's output handles alive until
+        # the service exits. Python passes only the explicit log handles and
+        # detaches stdin, so the remote command returns after spawning.
+        launch = (f"import subprocess; out=open({log!r},'ab'); err=open({log + '.err'!r},'ab'); "
+                  f"p=subprocess.Popen({[py, *args]!r},cwd={cwd!r},stdin=subprocess.DEVNULL,"
+                  "stdout=out,stderr=err,close_fds=True,"
+                  "creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP); print(p.pid)")
         return [f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
-                env + f"Start-Process -FilePath {ps_quote(py)} -ArgumentList {arglist} "
-                f"-WorkingDirectory {ps_quote(cwd)} -WindowStyle Hidden "
-                f"-RedirectStandardOutput {ps_quote(log)} -RedirectStandardError {ps_quote(log + '.err')}"]
+                env + f"& {ps_quote(py)} -c {ps_quote(launch)}"]
     env = ""
     if role == "terminan":
         env = (f"TERMINAN_HOST=0.0.0.0 TERMINAN_PORT={inv['terminan_port']} "
@@ -425,6 +435,8 @@ def run_each(inv, args, out, lines_for, timeout):
 
 def roles_in_order(host, reverse=False):
     roles = [r for r in ROLES if r in host.get("roles", ["worker"])]
+    if "terminan" in roles:
+        roles.insert(roles.index("terminan"), "math")
     return list(reversed(roles)) if reverse else roles
 
 
@@ -459,13 +471,35 @@ def secrets_path(args):
     return path.with_name(path.stem + ".secrets.json")
 
 
-SECRET_KEYS = ("db_password", "grid_token", "terminan_access_token", "terminan_operator_token")
+SECRET_KEYS = ("db_password", "grid_token", "terminan_access_token", "terminan_operator_token", "math_service_token")
+
+
+def protect_file(path):
+    """Restrict secrets before writing them; a failed ACL command is fatal."""
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+        return
+    try:
+        user = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
+                              text=True, check=True, timeout=15)
+        sid = re.search(r'"(S-1-[0-9-]+)"', user.stdout)
+        if not sid:
+            raise InventoryError("cannot determine the current user's SID")
+        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", "*" + sid[1] + ":F",
+                        "/grant:r", "*S-1-5-18:F", "/grant:r", "*S-1-5-32-544:F"],
+                       capture_output=True, check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        raise InventoryError(f"cannot restrict permissions of {path}") from None
 
 
 def load_secrets(args, create=False):
     """The generated passwords and tokens, kept next to the inventory and reused."""
+    if getattr(args, "dry_run", False):
+        return {key: "dry-run-" + "x" * 32 for key in SECRET_KEYS}
     path = secrets_path(args)
     try:
+        if path.exists():
+            protect_file(path)
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         data = None
@@ -481,16 +515,24 @@ def load_secrets(args, create=False):
     for key in SECRET_KEYS:
         value = data.get(key)
         if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value):
-            if not create:
+            # Add the new service token to an otherwise valid old inventory
+            # without changing its database password or existing tokens.
+            if not create and not (key == "math_service_token" and value is None):
                 raise InventoryError(f"{path}: {key} is missing or invalid")
             data[key] = secrets.token_urlsafe(32)   # URL-, shell- and .env-safe characters
             changed = True
     if changed:
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, path)
+        fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+        tmp = pathlib.Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                protect_file(tmp)
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
     return data
 
 
@@ -646,21 +688,31 @@ done()
 
 
 CONFIG_SCRIPT = r'''
-import os, subprocess, sys
+import os, re, subprocess, sys, tempfile
 out = {"ok": True, "files": []}
 for path, content in P["files"].items():
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    if os.name == "nt":
-        # Owner, SYSTEM and Administrators only.
-        subprocess.run(["icacls", tmp, "/inheritance:r", "/grant:r",
-                        os.environ.get("USERNAME", "") + ":F", "/grant:r", "*S-1-5-18:F",
-                        "/grant:r", "*S-1-5-32-544:F"], capture_output=True)
-    else:
-        os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            if os.name == "nt":
+                user = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
+                                      text=True, check=True, timeout=15)
+                sid = re.search(r'"(S-1-[0-9-]+)"', user.stdout)
+                if not sid:
+                    raise RuntimeError("cannot determine current user SID")
+                subprocess.run(["icacls", tmp, "/inheritance:r", "/grant:r", "*" + sid[1] + ":F",
+                                "/grant:r", "*S-1-5-18:F", "/grant:r", "*S-1-5-32-544:F"],
+                               capture_output=True, check=True, timeout=15)
+            else:
+                os.chmod(tmp, 0o600)
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     out["files"].append(path)
 if P.get("dsn"):
     try:
@@ -703,6 +755,7 @@ def env_files(inv, host, sec, db):
     is_control = host["name"] == inv["coordinator"]
     lines = [f"NODE_ID={host['name']}",
              f"NODE_ROLE={'CONTROL' if is_control else 'WORKER'}",
+             f"COORDINATOR_PORT={inv['coordinator_port']}",
              f"COORDINATOR_URL=http://{coord}:{inv['coordinator_port']}",
              f"GRID_SHARED_TOKEN={sec['grid_token']}"]
     dsn = None
@@ -713,7 +766,14 @@ def env_files(inv, host, sec, db):
         lines.append(f"POSTGRES_DSN={dsn}")
     files = {repo + "/grid/.env": "\n".join(lines) + "\n"}
     if "terminan" in roles:
+        math_port = inv.get("math_service_port", 18780)
+        files[repo + "/math/.env"] = (
+            "MATH_SERVICE_HOST=127.0.0.1\n"
+            f"MATH_SERVICE_PORT={math_port}\n"
+            f"MATH_SERVICE_TOKEN={sec['math_service_token']}\n")
         files[repo + "/terminan/.env"] = (
+            f"TERMINAN_MATH_URL=http://127.0.0.1:{math_port}\n"
+            f"TERMINAN_MATH_TOKEN={sec['math_service_token']}\n"
             f"TERMINAN_GRID_TOKEN={sec['grid_token']}\n"
             f"TERMINAN_ACCESS_TOKEN={sec['terminan_access_token']}\n"
             f"TERMINAN_CONTROL_TOKEN={sec['terminan_operator_token']}\n")
@@ -839,7 +899,7 @@ def wait_for(fn, seconds, every=3.0):
 def start_roles(inv, args, out, hosts, roles):
     keep = args.hosts
     try:
-        args.hosts = ",".join(h["name"] for h in hosts if any(r in h.get("roles", []) for r in roles))
+        args.hosts = ",".join(h["name"] for h in hosts if any(r in roles_in_order(h) for r in roles))
         if not args.hosts:
             return 0
         return run_each(inv, args, out, lambda h: [start_lines(inv, h, r)
@@ -907,9 +967,30 @@ except Exception as exc:
     print(json.dumps({"ok": False, "error": str(exc)[-200:]}))
 '''
 
+MATH_PROBE = r'''
+import urllib.request
+try:
+    with urllib.request.urlopen(P["url"], timeout=5) as response:
+        body = json.loads(response.read(65537))
+    print(json.dumps({"ok": body.get("api") == "math.service.v1" and body.get("ready") is True
+                      and body.get("execution_authority") is False
+                      and body.get("trading_authorized") is False}))
+except Exception:
+    print(json.dumps({"ok": False}))
+'''
+
 
 def stage_terminan(inv, args, out):
     hosts = [h for h in inv["hosts"] if "terminan" in h.get("roles", [])]
+    if start_roles(inv, args, out, hosts, ("math",)):
+        return 1
+    if not args.dry_run:
+        for host in hosts:
+            url = f"http://127.0.0.1:{inv.get('math_service_port', 18780)}/math/v1/health"
+            if not wait_for(lambda: parse_result(*run_python(
+                    args, inv, host, MATH_PROBE, {"url": url}, args.timeout)).get("ok"), args.wait):
+                say(out, f"{host['name']:12} FAIL  Math does not answer: see logs/math.log.err")
+                return 1
     if start_roles(inv, args, out, hosts, ("terminan",)):
         return 1
     if args.dry_run:
@@ -1030,7 +1111,7 @@ def main(argv=None, out=sys.stdout):
             # The coordinator first, so workers find it when they start.
             hosts = selected(inv, args)
             failed = start_roles(inv, args, out, hosts, ("control",))
-            return failed or start_roles(inv, args, out, hosts, ("worker", "archive", "terminan"))
+            return failed or start_roles(inv, args, out, hosts, ("worker", "archive", "math", "terminan"))
         if args.command in ("stop", "status"):
             return run_each(inv, args, out,
                             lambda h: [[line for r in roles_in_order(h, args.command == "stop")
