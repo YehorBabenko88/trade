@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=75,<83", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unified-terminan"
+version = "0.1.0"
+description = "Independent read-only research terminal and offline paper strategy executor"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+# Terminan has no Math dependency: it calls the Math service over HTTP
+# (TERMINAN_MATH_URL / TERMINAN_MATH_TOKEN, see terminan/math_client.py).
+
+[project.optional-dependencies]
+# MetaScalp desktop companion (formerly the separate meta_analyse repository).
+# It reads market data from Grid's /market/v1 API and live relay only.
+companion = ["PySide6>=6.8,<7", "httpx>=0.27,<1", "websockets>=13,<16"]
+companion-test = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "hypothesis>=6.100,<7"]
+
+[project.scripts]
+terminan = "terminan.server:run"
+
+[project.gui-scripts]
+terminan-companion = "terminan.companion.desktop:main"
+
+[tool.setuptools]
+packages = ["terminan", "terminan.companion"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+terminan = ["*.html", "*.md"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning", "error::pytest.PytestUnhandledThreadExceptionWarning"]

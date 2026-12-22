@@ -1,0 +1,85 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Terminan · Система</title><style>body{margin:0;background:#0c121b;color:#dbe6f1;font:14px Segoe UI,Arial}header{padding:18px 24px;background:#14202e;display:flex;justify-content:space-between}a{color:#80c6ed}main{padding:20px;max-width:1450px;margin:auto}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.card,section{background:#162434;border:1px solid #31455b;border-radius:9px;padding:18px}h1{font-size:20px;margin:0}h2{font-size:16px;color:#a6c0d6}strong{font-size:27px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:10px;border-bottom:1px solid #324354;text-align:left;vertical-align:top}th{color:#94a9be}.ok{color:#59cda7}.bad{color:#f48b92}.muted{color:#9db0c3}.bar{height:7px;background:#30445a;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#61b6df}section{margin-top:14px;overflow:auto}button{background:#284a63;color:white;border:0;border-radius:5px;padding:8px 12px;cursor:pointer;margin:2px}button.danger{background:#6a2d38}button:disabled{opacity:.4;cursor:default}input,textarea{background:#1e3042;color:#dce9f4;border:1px solid #38516a;padding:7px;border-radius:4px}dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0}dt{color:#94a9be}</style>
+<header><h1>TERMINAN / Система: мониторинг и управление</h1><div><a href="/">← Терминал</a> &nbsp; <button id="reload">Обновить</button></div></header>
+<main>
+<p class="muted">Данные Grid без подстановки фиктивных значений. Управление отправляет только разрешённые команды в Grid и записывается в локальный журнал аудита.</p>
+<div class="cards"><div class="card"><h2>Компьютеры онлайн</h2><strong id="online">—</strong></div><div class="card"><h2>Всего узлов</h2><strong id="total">—</strong></div><div class="card"><h2>Распределено инструментов</h2><strong id="symbols">—</strong></div><div class="card"><h2>Источник</h2><div id="source">—</div></div><div class="card"><h2>Управление</h2><div id="controlstate">—</div></div></div>
+<section id="operator"><h2>Оператор</h2><p class="muted" id="controlhelp">Управление выключено. Задайте TERMINAN_CONTROL_TOKEN при запуске Terminan, чтобы включить.</p><label>Токен оператора <input id="optoken" type="password" autocomplete="off" size="40"></label> <span class="muted">хранится только в памяти этой вкладки</span><p id="controlmsg" role="status" aria-live="polite"></p></section>
+<section><h2>Состояние компьютеров</h2><table><thead><tr><th>Узел</th><th>Состояние</th><th>CPU</th><th>RAM</th><th>Свободный диск</th><th>Инструменты</th><th>Последний сигнал</th><th>Управление</th></tr></thead><tbody id="nodes"></tbody></table></section>
+<section><h2>Система Grid</h2><div class="cards"><div class="card"><h2>Health</h2><dl id="health"></dl></div><div class="card"><h2>Lifecycle</h2><dl id="lifecycle"></dl></div><div class="card"><h2>Обновление CONTROL</h2><dl id="update"></dl></div><div class="card"><h2>Coordinator /status</h2><dl id="gridstatus"></dl></div></div></section>
+<section><h2>Вычислительные задачи (Grid → Math)</h2><table><thead><tr><th>Задача</th><th>Статус</th><th>Стратегия</th><th>Инструменты</th><th>Узел</th><th>Попытки</th><th>Обновлено</th><th></th></tr></thead><tbody id="jobs"></tbody></table><p id="jobsmsg" class="muted"></p>
+<h2>Результат задачи</h2><div id="result" class="muted">Выберите задачу</div>
+<h2>Новый бэктест (math.backtest.job.v1)</h2><p class="muted">Grid назначает job_id и распределяет задачу; вычисляет Math.</p><textarea id="jobrequest" rows="8" style="width:100%;font:12px Consolas,monospace">{"schema":"math.backtest.job.v1","strategy":{"id":"example","version":"1","parameters":{}},"symbols":["BTCUSDT"],"start_ms":0,"end_ms":86400000,"timeframe":"1m"}</textarea><p><button id="jobsubmit" class="ctl">Отправить задачу</button></p></section>
+<section><h2>Размеры баз данных</h2><p id="db" class="muted">Источник не предоставляет метрику размера БД по узлам</p><h2>Вспомогательные сервисы</h2><p id="services" class="muted">Требуется интеграция с существующими health-check сервисов</p></section>
+<p id="error" class="bad"></p></main>
+<script>
+const e=id=>document.getElementById(id);
+let controlEnabled=false;
+function td(row,text){const cell=document.createElement('td');cell.textContent=text==null?'—':String(text);row.append(cell);return cell}
+function pct(v){return v===null?'нет данных':v.toFixed(1)+'%'}
+function meter(cell,v){if(v===null)return;const b=document.createElement('div');b.className='bar';const i=document.createElement('i');i.style.width=Math.max(0,Math.min(100,v))+'%';b.append(i);cell.append(b)}
+function dl(id,pairs){const box=e(id);box.replaceChildren();pairs.forEach(([k,v])=>{const dt=document.createElement('dt');dt.textContent=k;const dd=document.createElement('dd');dd.textContent=v==null?'—':(typeof v==='object'?JSON.stringify(v):String(v));box.append(dt,dd)})}
+function stateText(view){return view.state==='NOT_CONFIGURED'?'Grid не настроен':'Источник недоступен'}
+async function getJSON(path){const r=await fetch(path,{cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Источник недоступен');return d}
+async function control(path,body,{raw=false}={}){
+  const token=e('optoken').value;
+  if(!controlEnabled)throw Error('Управление выключено');
+  if(!token)throw Error('Введите токен оператора');
+  const r=await fetch(path,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Terminan-Control':'1','X-Terminan-Operator-Token':token},body:raw?body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw Error(d.error||('HTTP '+r.status));return d}
+async function nodeAction(id,action){
+  const msg=e('controlmsg');
+  if(action==='restart'&&!confirm('Перезапустить сервис узла '+id+'?'))return;
+  try{const d=await control('/api/control/nodes/'+encodeURIComponent(id)+'/'+action,action==='restart'?{confirm:'restart'}:{});msg.className='ok';msg.textContent='Команда '+d.action+' для '+d.node_id+': '+d.status+' ('+d.command_id+')'}
+  catch(err){msg.className='bad';msg.textContent='Команда не выполнена: '+err.message}}
+async function cancelJob(id){
+  const msg=e('controlmsg');
+  if(!confirm('Отменить задачу '+id+'?'))return;
+  try{const d=await control('/api/control/jobs/'+encodeURIComponent(id)+'/cancel',{});msg.className='ok';msg.textContent='Задача '+d.job_id+': '+d.status;refreshJobs()}
+  catch(err){msg.className='bad';msg.textContent='Отмена не выполнена: '+err.message}}
+function ctlButton(cell,label,handler,danger){const b=document.createElement('button');b.textContent=label;b.className='ctl'+(danger?' danger':'');b.disabled=!controlEnabled;b.onclick=handler;cell.append(b)}
+let jobsEpoch=0,resultEpoch=0,selectedResultId=null;
+function invalidateResult(message){++resultEpoch;selectedResultId=null;e('result').textContent=message}
+async function showResult(id){
+  const epoch=++resultEpoch;selectedResultId=id;
+  const out=e('result');out.textContent='Загрузка…';
+  try{const v=await getJSON('/api/compute/jobs/'+encodeURIComponent(id)+'/result');
+    if(epoch!==resultEpoch)return;
+    if(v.state!=='OK'){out.textContent='Результат недоступен: '+stateText(v);return}
+    const d=v.data;if(d.job_id!==id)throw Error('Несовпадение идентификатора задачи');out.replaceChildren();const t=document.createElement('table');
+    [['Задача',d.job_id],['Статус',d.status],['Ошибка',d.error],['Сделок',d.trades],['Версия Math',d.math_version],['request_sha256',d.request_sha256]].concat(Object.entries(d.metrics).filter(([k])=>k!=='per_symbol').map(([k,v])=>['метрика: '+k,v])).forEach(([k,v])=>{const tr=document.createElement('tr');td(tr,k);td(tr,v);t.append(tr)});
+    out.append(t);
+    const symbols=d.metrics.per_symbol;
+    if(symbols){for(const [symbol,entry] of Object.entries(symbols)){
+      const heading=document.createElement('h3');heading.textContent=symbol;out.append(heading);
+      const table=document.createElement('table');
+      for(const [key,value] of Object.entries(entry)){if(key==='variants')continue;const row=document.createElement('tr');td(row,key);td(row,value);table.append(row)}
+      for(const [name,metrics] of Object.entries(entry.variants||{})){
+        for(const [key,value] of Object.entries(metrics)){const row=document.createElement('tr');td(row,name+' / '+key);td(row,value);table.append(row)}
+      }
+      out.append(table);
+    }}
+    const equity=document.createElement('p');equity.className='muted';equity.textContent='Equity: недоступно (Math v1 не предоставляет временной ряд).';out.append(equity)}
+  catch(err){if(epoch===resultEpoch)out.textContent='Результат недоступен: '+err.message}}
+async function refreshJobs(){
+  const epoch=++jobsEpoch;e('jobs').replaceChildren();e('jobsmsg').textContent='Загрузка…';
+  try{const v=await getJSON('/api/compute/jobs?limit=50');if(epoch!==jobsEpoch)return;e('jobs').replaceChildren();
+    if(v.state!=='OK'){e('jobsmsg').textContent=stateText(v);invalidateResult('Результат недоступен: '+stateText(v));return}
+    if(selectedResultId!==null&&!v.data.some(j=>j.job_id===selectedResultId&&j.result_available===true))invalidateResult('Результат больше не доступен');
+    e('jobsmsg').textContent=v.data.length?'':'Задач нет';
+    v.data.forEach(j=>{const row=document.createElement('tr');td(row,j.job_id);td(row,j.status);const rq=j.request||{};td(row,rq.strategy_id?rq.strategy_id+' '+(rq.strategy_version||''):null);td(row,rq.symbols?rq.symbols.join(', '):null);td(row,j.node_id);td(row,j.attempts);td(row,j.updated_at||j.created_at);const act=td(row,'');act.textContent='';const rb=document.createElement('button');rb.textContent='Результат';rb.disabled=j.result_available!==true;rb.title=j.result_available===false?'Результат ещё недоступен':j.result_available===true?'':'Доступность результата неизвестна';rb.onclick=()=>{if(epoch===jobsEpoch&&j.result_available===true)showResult(j.job_id)};act.append(rb);ctlButton(act,'Отменить',()=>{if(epoch===jobsEpoch)cancelJob(j.job_id)},true);e('jobs').append(row)})}
+  catch(err){if(epoch!==jobsEpoch)return;e('jobs').replaceChildren();e('jobsmsg').textContent='Задачи недоступны: '+err.message;invalidateResult('Результат недоступен')}}
+async function refreshSystem(){
+  const views=[['health','/api/grid/health',d=>[['ok',d.ok],['service',d.service],['runtime_state',d.runtime_state]]],
+    ['lifecycle','/api/grid/lifecycle',d=>[['phase',d.phase],['completed',d.completed.join(', ')],['capabilities',Object.entries(d.capabilities).map(([k,v])=>k+'='+v).join(', ')],['updated_at',d.updated_at]]],
+    ['update','/api/grid/update/status',d=>Object.entries(d).filter(([,v])=>v!==null&&v!=='')],
+    ['gridstatus','/api/grid/status',d=>[['узлов',Object.keys(d.nodes).length],['назначений',Object.keys(d.assignments).length],['инструментов',d.instrument_count]]]];
+  for(const [id,path,fmt] of views){try{const v=await getJSON(path);dl(id,v.state==='OK'?fmt(v.data):[['состояние',stateText(v)]])}catch(err){dl(id,[['ошибка',err.message]])}}}
+async function refreshControl(){
+  try{const s=await getJSON('/api/status');controlEnabled=!!s.control_enabled;e('controlstate').textContent=controlEnabled?'Включено':(s.control_state==='TOKEN_TOO_SHORT'?'Выключено (короткий токен)':'Выключено (только просмотр)');e('controlstate').className=controlEnabled?'ok':'muted';e('controlhelp').textContent=controlEnabled?'Разрешено: '+s.control_actions.join(', ')+'. Каждое действие записывается в журнал аудита.':'Управление выключено. Задайте TERMINAN_CONTROL_TOKEN (не короче 16 символов) при запуске Terminan.'}
+  catch{controlEnabled=false;e('controlstate').textContent='Неизвестно'}
+  document.querySelectorAll('button.ctl').forEach(b=>b.disabled=!controlEnabled)}
+async function refreshNodes(){try{const d=await getJSON('/api/monitor');e('error').textContent='';e('online').textContent=d.online;e('total').textContent=d.total;e('symbols').textContent=d.nodes.reduce((s,n)=>s+n.assigned_symbols,0);e('source').textContent=d.source;e('nodes').replaceChildren();d.nodes.forEach(n=>{const row=document.createElement('tr');td(row,n.hostname||n.node_id);const status=td(row,n.online?'Онлайн':'Нет сигнала');status.className=n.online?'ok':'bad';meter(td(row,pct(n.cpu_pct)),n.cpu_pct);meter(td(row,pct(n.ram_pct)),n.ram_pct);td(row,n.disk_free_bytes===null?'нет данных':(n.disk_free_bytes/1073741824).toFixed(1)+' GiB');td(row,String(n.assigned_symbols));td(row,n.age_seconds===null?'нет данных':n.age_seconds+' с назад');const act=td(row,'');act.textContent='';ctlButton(act,'Пауза',()=>nodeAction(n.node_id,'pause'));ctlButton(act,'Продолжить',()=>nodeAction(n.node_id,'resume'));ctlButton(act,'Перезапуск',()=>nodeAction(n.node_id,'restart'),true);e('nodes').append(row)});if(!d.nodes.length)e('error').textContent='В Grid пока нет записей об узлах'}catch(err){e('error').textContent='Мониторинг недоступен: '+err.message;e('online').textContent='—';e('total').textContent='—';e('symbols').textContent='—';e('nodes').replaceChildren()}}
+e('jobsubmit').onclick=async()=>{const msg=e('controlmsg');try{const body=e('jobrequest').value;const d=await control('/api/control/jobs',body,{raw:true});msg.className='ok';msg.textContent='Задача поставлена: '+d.job_id+' ('+d.status+')';refreshJobs()}catch(err){msg.className='bad';msg.textContent='Задача не отправлена: '+err.message}};
+async function refresh(){await refreshControl();await refreshNodes();await refreshSystem();await refreshJobs()}
+e('reload').onclick=refresh;refresh();setInterval(refresh,15000)
+</script></html>

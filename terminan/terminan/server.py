@@ -1,0 +1,185 @@
+"""Loopback-only static UI, bounded JSON views and the operator control MVP.
+
+Write routes: ``/api/paper/replay`` (offline) and ``/api/control/*`` (see
+:mod:`terminan.control`; disabled unless ``TERMINAN_CONTROL_TOKEN`` is set).
+"""
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from urllib.parse import parse_qs, urlsplit
+from . import control, data, math_client, paper, system
+from .monitor import fleet_snapshot
+
+_JSON_HEADERS = (
+    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+    ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"))
+
+class Handler(BaseHTTPRequestHandler):
+    def _send_json(self, status, result):
+        body = json.dumps(result, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        for name, value in _JSON_HEADERS:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        """Offline paper replay and allowlisted operator control. No order routes."""
+        url = urlsplit(self.path)
+        if url.path.startswith("/api/control/") or url.path == "/api/control":
+            if url.query:
+                return self._send_json(404, {"error": "UNKNOWN_CONTROL_ACTION"})
+            self.connection.settimeout(3)
+            try:
+                status, result = control.handle(url.path, self.headers, self.rfile,
+                                                 self.client_address[0])
+            except Exception:
+                status, result = 503, {"error": "CONTROL_UNAVAILABLE"}
+            return self._send_json(status, result)
+        return self._paper_replay(url)
+
+    def _paper_replay(self, url):
+        if url.path != "/api/paper/replay" or url.query:
+            return self.send_error(404)
+        status, result = 400, {"error": "INVALID_OFFLINE_REPLAY"}
+        try:
+            self.connection.settimeout(3)
+            host = self.headers.get("Host", "")
+            if (not (host.startswith("127.0.0.1:") or
+                     host.startswith("localhost:")) or
+                    not host.rsplit(":", 1)[-1].isdigit() or
+                    self.headers.get("Origin") not in
+                    (None, "http://" + host) or
+                    self.headers.get("Transfer-Encoding") or
+                    self.headers.get("Content-Encoding") or
+                    (self.headers.get("Content-Type") or "").split(";", 1)[0]
+                    .strip().lower() != "application/json"):
+                raise ValueError("invalid request provenance")
+            length = self.headers.get("Content-Length", "")
+            if not length.isdecimal() or not 0 < int(length) <= 262144:
+                raise ValueError("bounded offline request required")
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                raise ValueError("incomplete offline request")
+            request = data._decode_response(raw)
+            if type(request) is not dict:
+                raise ValueError("JSON object required")
+            result = paper.replay_paper(request)
+            status = 200
+        except math_client.MathUnavailable:
+            status, result = 503, {"error": "MATH_SERVICE_UNAVAILABLE"}
+        except (ValueError, UnicodeError, RecursionError):
+            pass  # Never leak input or internal errors.
+        except Exception:
+            status, result = 503, {"error": "OFFLINE_REPLAY_UNAVAILABLE"}
+        self._send_json(status, result)
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path in ("/", "/monitor"):
+            body = files("terminan").joinpath("monitor.html" if url.path == "/monitor" else "index.html").read_bytes()
+            self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
+        elif url.path.startswith("/api/"):
+            if not control._loopback_host(self.headers.get("Host", "")):
+                # DNS-rebinding defence: only loopback Host names are served.
+                return self._send_json(403, {"error": "HOST_NOT_LOOPBACK"})
+            q = parse_qs(url.query)
+            symbol = q.get("symbol",["BTCUSDT"])[0]
+            timeframe = q.get("timeframe",["1m"])[0]
+            try:
+                if url.path == "/api/monitor": result = fleet_snapshot()
+                elif url.path == "/api/instruments": result = data.instruments()
+                elif url.path == "/api/candles": result = data.candles(symbol,timeframe)
+                elif url.path == "/api/research": result = data.research(symbol)
+                elif url.path == "/api/levels": result = levels_for(symbol)
+                elif url.path == "/api/logs":
+                    data.validate(symbol)
+                    result={"symbol":symbol,"events":[],"state":"SOURCE_ADAPTER_NOT_CONNECTED"}
+                elif url.path == "/api/grid/footprint": result = data.footprint(symbol)
+                elif url.path == "/api/grid/source": result = data.grid_source_status()
+                elif url.path == "/api/status":
+                    ctl = control.status()
+                    result = {"mode": "CONTROL_ENABLED" if ctl["control_enabled"] else "READ_ONLY",
+                              **ctl, "grid_source": data.grid_source_status()}
+                elif url.path == "/api/levels/meta": result = system.meta_levels(symbol)
+                else:
+                    result = system_view(url.path, q)
+                    if result is None: return self.send_error(404)
+                body = json.dumps(result,allow_nan=False,default=str).encode()
+                self.send_response(200); self.send_header("Content-Type","application/json; charset=utf-8")
+                if url.path in ("/api/instruments", "/api/candles"):
+                    self.send_header("X-Terminan-Data-Status", data.GRID_API)
+            except system.NotFound:
+                body = b'{"error":"not found"}'; self.send_response(404); self.send_header("Content-Type","application/json")
+            except data.GridUnavailable:
+                body = b'{"error":"Grid unavailable"}'; self.send_response(503); self.send_header("Content-Type","application/json")
+            except math_client.MathUnavailable:
+                body = b'{"error":"Math unavailable"}'; self.send_response(503); self.send_header("Content-Type","application/json")
+            except ValueError as exc:
+                body = json.dumps({"error":str(exc)}).encode(); self.send_response(400); self.send_header("Content-Type","application/json")
+            except Exception:
+                body = b'{"error":"source unavailable"}'; self.send_response(503); self.send_header("Content-Type","application/json")
+        else:
+            return self.send_error(404)
+        self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Security-Policy","default-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+
+LEVEL_TIMEFRAMES = ("1h", "4h", "1d")
+
+_SYSTEM_VIEWS = {
+    "/api/grid/health": system.health,
+    "/api/grid/status": system.grid_status,
+    "/api/grid/lifecycle": system.lifecycle,
+    "/api/grid/update/status": system.update_status,
+}
+
+
+def system_view(path, query):
+    """Grid system views and compute jobs; None for an unknown route."""
+    if path in _SYSTEM_VIEWS:
+        return _SYSTEM_VIEWS[path]()
+    if path == "/api/compute/jobs":
+        raw = query.get("limit", ["50"])[0]
+        if not raw.isdecimal() or len(raw) > 4:
+            raise ValueError("invalid limit")
+        return system.jobs(int(raw))
+    parts = path.split("/")
+    if len(parts) in (5, 6) and parts[:4] == ["", "api", "compute", "jobs"]:
+        if not system.valid_id(parts[4]):
+            raise ValueError("invalid job id")
+        if len(parts) == 5:
+            return system.job(parts[4])
+        if parts[5] == "result":
+            return system.job_result(parts[4])
+    return None
+
+
+def levels_for(symbol, now_ms=None):
+    """Untouched H1/H4/D1 levels from Grid candles, computed by Math."""
+    import time
+    from .levels import merge_levels
+    data.validate(symbol)
+    if data.grid_endpoint() is None:
+        return []
+    series = {tf: data.candles(symbol, tf, 1000) for tf in LEVEL_TIMEFRAMES}
+    as_of = int(time.time() * 1000) if now_ms is None else now_ms
+    return merge_levels(series, as_of, tick_size=data.tick_size(symbol))
+
+
+def run():
+    host=os.environ.get("TERMINAN_HOST","127.0.0.1")
+    if host not in ("127.0.0.1","localhost","::1"):
+        raise SystemExit("Remote binding disabled until authentication is implemented")
+    raw_port = os.environ.get("TERMINAN_PORT", "8765")
+    # Separate port so Terminan and a Grid coordinator (also 8765 by default)
+    # can run on one test computer.
+    if not (raw_port.isascii() and raw_port.isdigit() and 1 <= int(raw_port) <= 65535):
+        raise SystemExit("TERMINAN_PORT must be an integer 1..65535")
+    port = int(raw_port)
+    server=ThreadingHTTPServer((host,port),Handler)
+    mode = "control enabled" if control.enabled() else "read-only"
+    print(f"Terminan ({mode}): http://127.0.0.1:{port}", flush=True)
+    server.serve_forever()
