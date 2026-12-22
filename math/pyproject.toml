@@ -1,0 +1,79 @@
+[build-system]
+requires = ["setuptools==82.0.1", "wheel==0.46.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "math-sdk"
+version = "0.1.2"
+description = "Math numerical SDK (REVIEW candidate)"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[project.optional-dependencies]
+research-oracles = ["numpy>=2,<3", "torch>=2,<3"]
+# Backtest job state in PostgreSQL (math_backtest.persistence.postgres_state_store).
+backtest-postgres = ["psycopg>=3.1,<4"]
+# Host resource sampling for the backtest worker (math_backtest.runtime.system_resources).
+backtest-worker = ["psutil>=6,<8"]
+
+[project.scripts]
+math-service = "math_service:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+packages = ["math_backtest", "math_backtest.engine", "math_backtest.persistence", "math_backtest.research", "math_backtest.runtime", "math_backtest.strategies", "math_backtest.strategies.builtin", "math_paper", "math_research", "math_research.alphafold_training", "math_research.mwi_offline", "math_research.oracles"]
+include-package-data = false
+py-modules = [
+  "financial_structure",
+  "full_operation_v16",
+  "funding_oracles",
+  "history_causal",
+  "history_contract",
+  "history_graph_core",
+  "history_metric_core",
+  "history_nonlinear",
+  "history_pearson",
+  "history_scientific_worker",
+  "history_spherical",
+  "history_statistics",
+  "history_stochastic",
+  "history_timed_worker",
+  "history_timeseries",
+  "history_topology",
+  "history_worker",
+  "market_compute_api",
+  "math_service",
+  "market_math",
+  "market_profile_math",
+  "market_math_crossing",
+  "market_math_l2_absorption",
+  "market_math_wall_tracker",
+  "math_resource_budget",
+  "math_universe_diagnostics",
+  "math_universe_research_engine",
+  "math_universe_research_kernel",
+  "meta_admission_v18",
+  "numerical_sdk",
+  "orderflow_metrics",
+  "research_ml",
+  "research_ml_market_features",
+  "structural_diagnostics",
+]
+
+# Install one exact JS import closure from the canonical Math source tree.
+# No runtime peer checkout, npm dependency, or second implementation.
+[tool.setuptools.data-files]
+"share/math-sdk/scripts/history" = ["scripts/history/scientific-stdio.mjs"]
+"share/math-sdk/src" = [
+  "src/scientific-engine.mjs",
+  "src/scientific-data.mjs",
+  "src/scientific-operations.mjs",
+  "src/scientific-unit-api.mjs",
+  "src/scientific-units.mjs",
+  "src/experiment-graph.mjs",
+  "src/expression.mjs",
+  "src/math.mjs",
+  "src/si-dimensions.mjs",
+  "src/knowledge.mjs",
+]
+"share/math-sdk/src/book-ingestion" = ["src/book-ingestion/knowledge-boundary.mjs"]

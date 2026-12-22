@@ -1,0 +1,295 @@
+{
+  "authority": "Final normalized records; see provenance.json for full scope.",
+  "files": [
+    {
+      "path": "python/math_research/alphafold_training/evaluation.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/evaluation.py",
+      "source_blob": "99daba35514f30f1c9a750726dafbf1a11cdbcda",
+      "source_sha256": "e4efa9c2e005b8290f182f0d6a0112556b163dd139976a5de4da93254a305b9e",
+      "target_sha256": "997004bf12d92bf835256b62fc75850a3e5d50a24a7969a8d7f70d51bb366a85",
+      "exact_original_test": false,
+      "adaptations": [
+        "Require nonnegative exact-integer sample clocks and split/embargo bounds",
+        "Reject nonfinite combined cost and net-return intermediates"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/baselines.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/baselines.py",
+      "source_blob": "ad65b249555d26128addbdeb2fdb1dab2c28afb2",
+      "source_sha256": "39ff942e2a107c9c12265e519365e251b3c6776f563a96880c5257e561c6a1aa",
+      "target_sha256": "536aa2c7074a23e8b00becf47efbe26fff40cdebffa948608c8dff09d701e6f6",
+      "exact_original_test": false,
+      "adaptations": [
+        "Reject boolean/non-numeric targets; compute mean without overflowing finite equal targets; reject nonfinite mean",
+        "Reject boolean ridge configuration; reject nonfinite fitted centers/scales and prediction terms/results with ValueError"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/gates.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/gates.py",
+      "source_blob": "be69607128f8ce345c5c9195759e97664dd06b34",
+      "source_sha256": "d350f769d0bb7266ad4f8fd3d999558501ad6f3ea19dea22ae340a3edfcc5fd4",
+      "target_sha256": "d350f769d0bb7266ad4f8fd3d999558501ad6f3ea19dea22ae340a3edfcc5fd4",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/alphafold_training/runner.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/runner.py",
+      "source_blob": "563ff39d9f46bf0bfa435bd67818827acb816c35",
+      "source_sha256": "89ff4d37da4a5a58a1af7dfac458e88647aa5f83e20dac55168816725d2ab68b",
+      "target_sha256": "19304b684c85cf50beadd0f228bc804cafa992e4ca4cff2dfef352dc27e3fbb7",
+      "exact_original_test": false,
+      "adaptations": [
+        "namespace research.alphafold_training -> math_research.alphafold_training"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/independent_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/independent_oracles.py",
+      "source_blob": "1d5f7e85a9f084ebab98244861f2da546294cc45",
+      "source_sha256": "12fbb28d48205677ed8e9c9db4a5d7aa4f433c08cff59160626075fa360a159c",
+      "target_sha256": "12fbb28d48205677ed8e9c9db4a5d7aa4f433c08cff59160626075fa360a159c",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/alphafold_training/comparison.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/comparison.py",
+      "source_blob": "0e13641dd147767f78a1472dbbd6b286b1b8b5e6",
+      "source_sha256": "05aa96767c76438e7c4728867796369d404f0a66f7f05f5a3627910582ca7c57",
+      "target_sha256": "a1ffbe73989d4bf0370436af6f4258cdd2469fd77208b4819854615ac67f99f6",
+      "exact_original_test": false,
+      "adaptations": [
+        "namespace research.alphafold_training -> math_research.alphafold_training"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/walkforward.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/walkforward.py",
+      "source_blob": "603a88250efcee80eb0afecdd6c653badce8734a",
+      "source_sha256": "bffb7c678e69f8153187b1286a3249e465e7218fb30ee911b30fb103f1322b5b",
+      "target_sha256": "d456b4ecd1a3296b19b01e48cc0631fb9083d36d64212baf0208854b3303323f",
+      "exact_original_test": false,
+      "adaptations": [
+        "namespace research.alphafold_training -> math_research.alphafold_training"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/cost_sensitivity.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/alphafold_training/cost_sensitivity.py",
+      "source_blob": "f2ed54424e4bbd54df85d4ad501a41b504971535",
+      "source_sha256": "d015f9a3511a4734ec4d9138d6dddb609decca74e2038b0dbc31a417fe8880d1",
+      "target_sha256": "9b65c46a63c5d4c6d5b336d025625aa64764beba592aefb9c675c459c6118163",
+      "exact_original_test": false,
+      "adaptations": [
+        "namespace research.alphafold_training -> math_research.alphafold_training"
+      ]
+    },
+    {
+      "path": "python/math_research/alphafold_training/system_audit_calibration.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "research/alphafold_training/system_audit_calibration.py",
+      "source_blob": "42310010bc8e6635fccaa80d7ec61462e78e7b51",
+      "source_sha256": "27db7fc68b6288bf3e85d8c601c3c035760bf7a30d1da0fd679113465581b4f6",
+      "target_sha256": "27db7fc68b6288bf3e85d8c601c3c035760bf7a30d1da0fd679113465581b4f6",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/alphafold_training/temporal_fold_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "research/alphafold_training/temporal_fold_oracle.py",
+      "source_blob": "f4e89243d8330df6ee7b504c7769dc406e970d0a",
+      "source_sha256": "d4260efb25b00398dfe0f40ef585d0854161e5e12bbc45b5c646b26a90edfcc8",
+      "target_sha256": "d4260efb25b00398dfe0f40ef585d0854161e5e12bbc45b5c646b26a90edfcc8",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/alphafold_training/temporal_provenance_audit.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "research/alphafold_training/temporal_provenance_audit.py",
+      "source_blob": "03618a010bc68a8c3778420b7cdfe0a3e560048b",
+      "source_sha256": "24a1d8d03e109db04a056c0c732abfe1d131ef9b2f9eb7767ce7ee0418e9dd7c",
+      "target_sha256": "24a1d8d03e109db04a056c0c732abfe1d131ef9b2f9eb7767ce7ee0418e9dd7c",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_baselines.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_baselines.py",
+      "source_blob": "f00e9203b0c50c70fc6f8ff38b5fd6dfbfd178b8",
+      "source_sha256": "b65744c576b30555a96619c2d9ab0fdd1ebcbad9c5dc5931e0bcfbfd420f9a56",
+      "target_sha256": "b65744c576b30555a96619c2d9ab0fdd1ebcbad9c5dc5931e0bcfbfd420f9a56",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_comparison.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_comparison.py",
+      "source_blob": "9ff27645e904309d0efa923529a2d668917d8671",
+      "source_sha256": "cd3fc6a012f74c86ef0a70b4bb197a43c3a9e628de07b154e4fa3070c5825a19",
+      "target_sha256": "cd3fc6a012f74c86ef0a70b4bb197a43c3a9e628de07b154e4fa3070c5825a19",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_cost_sensitivity.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_cost_sensitivity.py",
+      "source_blob": "59d665acc8c909a0b8ff06e83d502c9919ae3272",
+      "source_sha256": "50f1345ea79a6294fa95103c48af85ec79892a695fe34264182e1d38a42f3fc0",
+      "target_sha256": "50f1345ea79a6294fa95103c48af85ec79892a695fe34264182e1d38a42f3fc0",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_evaluation.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_evaluation.py",
+      "source_blob": "5122ed47d197a4157fe52e658507c66a6e6653aa",
+      "source_sha256": "fdd4bd59dd589b9c8b65c9aa97e69dad8f39e7f9f337a945a4a80c12f8da52c5",
+      "target_sha256": "fdd4bd59dd589b9c8b65c9aa97e69dad8f39e7f9f337a945a4a80c12f8da52c5",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_gates.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_gates.py",
+      "source_blob": "2fb07de4bd0c7556ee277702873e0815be4487ba",
+      "source_sha256": "0bb08985653089e0b66189226533630c0030c623c06b8aba112b44d75b6b41e0",
+      "target_sha256": "0bb08985653089e0b66189226533630c0030c623c06b8aba112b44d75b6b41e0",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_independent_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_independent_oracles.py",
+      "source_blob": "39844acfa41bc5b3064256c9e59beea557e8b2a9",
+      "source_sha256": "f6126b86946bafcd4bc5ac6f433603a2da97601a2b14f10deff26529b2ea1050",
+      "target_sha256": "f6126b86946bafcd4bc5ac6f433603a2da97601a2b14f10deff26529b2ea1050",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_runner.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_runner.py",
+      "source_blob": "436da7d9bd45814787250b9b05a3bd8cc1c10bb2",
+      "source_sha256": "2bbe23b15ba90180f7c20642231dd91629058b821a67928dfd798b4ae3b64c4c",
+      "target_sha256": "2bbe23b15ba90180f7c20642231dd91629058b821a67928dfd798b4ae3b64c4c",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_strict_inputs.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_strict_inputs.py",
+      "source_blob": "7cc838f09faa15f878a7980529396c658f4b402e",
+      "source_sha256": "ec33f0cf8528db6bc11704104637910b6fac4f4787cb6b841ec80403108d7dcb",
+      "target_sha256": "ec33f0cf8528db6bc11704104637910b6fac4f4787cb6b841ec80403108d7dcb",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_alphafold_training_walkforward.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "tests/test_alphafold_training_walkforward.py",
+      "source_blob": "2a30641757e4173b0f2632acca371aa785a2de88",
+      "source_sha256": "86e10de70d2d9ede58879c6c02563743994d67931a3eea86e7a818aae5904772",
+      "target_sha256": "86e10de70d2d9ede58879c6c02563743994d67931a3eea86e7a818aae5904772",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_temporal_fold_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "tests/research/test_temporal_fold_oracle.py",
+      "source_blob": "03107f4493c59604515dac9287ba5c904a8f1f7d",
+      "source_sha256": "d0b14a66140d327d4d442bae27b97f04e9448426d2811c5c4a3d6fe9b1388fe9",
+      "target_sha256": "d0b14a66140d327d4d442bae27b97f04e9448426d2811c5c4a3d6fe9b1388fe9",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/test_temporal_provenance_audit.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "tests/research/test_temporal_provenance_audit.py",
+      "source_blob": "3894349c7a2a95ae8f5bbb77d20fb58f9d481d4e",
+      "source_sha256": "be0f9329250b9aebeb9befe3444af5dad58f7d1fa3bf1fd52165a6e85613e138",
+      "target_sha256": "be0f9329250b9aebeb9befe3444af5dad58f7d1fa3bf1fd52165a6e85613e138",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/alpha/original/external_dependency/test_system_audit_calibration.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-training-backtest-audit-4f3a4bb",
+      "source_commit": "bb9489e7592152a255655e4c9d37e1c7f78bc223",
+      "source_path": "tests/research/test_system_audit_calibration.py",
+      "source_blob": "1834efdeda124fb8b5f2788fa9c45475b8be7332",
+      "source_sha256": "e08f81056d1d6db506797801f042d798af2fdf7b41bd7f84b0f2350aa72c9ad7",
+      "target_sha256": "e08f81056d1d6db506797801f042d798af2fdf7b41bd7f84b0f2350aa72c9ad7",
+      "exact_original_test": true,
+      "adaptations": []
+    }
+  ]
+}

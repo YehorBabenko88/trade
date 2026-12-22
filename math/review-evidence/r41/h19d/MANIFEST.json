@@ -1,0 +1,33 @@
+{
+  "scope": "exact original donor source delivery only; no runtime imports; no approved ABI",
+  "donor": "YehorBabenko88/strattester",
+  "ref": "d21e7b9c6b4475317fb9f9919df97223a36066c0",
+  "receiving_parent": "0b3089b08579ee733f9b2fb99c3baaa8aee7f692",
+  "receiving_tree": "f61fb06927143fead3e8947dfb2427c9ae72c9d2",
+  "files": [
+    {
+      "path": "strattester/research/validation.py",
+      "blob": "c105e9a1263879b71c0e372a5b670a8ede793ddb",
+      "delivery": "review-evidence/r41/h19d/donor/strattester/research/validation.py.txt"
+    },
+    {
+      "path": "strattester/research/reporting.py",
+      "blob": "a03b5e159a40ecc90a323866a1fa34f56f2ffd12",
+      "delivery": "review-evidence/r41/h19d/donor/strattester/research/reporting.py.txt"
+    },
+    {
+      "path": "tests/research/test_statistics_reporting.py",
+      "blob": "7548936243b2e32c94ff0ddb35d022afe71d1a61",
+      "delivery": "review-evidence/r41/h19d/donor/tests/research/test_statistics_reporting.py.txt"
+    },
+    {
+      "path": "tests/research/test_validation_resampling.py",
+      "blob": "03b8ceac2018580db4c1bc52ef457ad46f60e661",
+      "delivery": "review-evidence/r41/h19d/donor/tests/research/test_validation_resampling.py.txt"
+    }
+  ],
+  "local_h19c_tests": "29/29 previously executed; not product tests",
+  "owner_ack": "PENDING",
+  "rollback": "no runtime mutation; preserve evidence",
+  "preservation": "REVIEW ONLY; no canonical merge, force-push, deploy, deletion; RELEASE HOLD"
+}

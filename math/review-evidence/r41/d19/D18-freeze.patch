@@ -1,0 +1,27 @@
+--- a/validation.py
++++ b/validation.py
+@@ -32,5 +32,23 @@
+         start+=step
+     return tuple(out)
+ 
++def _freeze_value(value, active):
++    if type(value) in (str, int, float, bool, bytes, type(None)):
++        return value
++    identity = id(value)
++    if identity in active:
++        raise ValueError('cyclic parameter value')
++    active.add(identity)
++    try:
++        if type(value) is dict or type(value) is MappingProxyType:
++            if any(type(key) is not str for key in value):
++                raise TypeError('parameter keys must be strings')
++            return MappingProxyType({key: _freeze_value(item, active) for key, item in value.items()})
++        if type(value) in (list, tuple):
++            return tuple(_freeze_value(item, active) for item in value)
++        raise TypeError('unsupported parameter value')
++    finally:
++        active.remove(identity)
++
+ def freeze_parameters(values,*,selected_through:int)->FrozenParameters:
+-    return FrozenParameters(MappingProxyType(dict(values)),selected_through)
++    return FrozenParameters(_freeze_value(dict(values), set()),selected_through)

@@ -1,0 +1,327 @@
+{
+  "authority": "Final normalized records; see provenance.json for full scope.",
+  "files": [
+    {
+      "path": "python/math_research/oracles/math_contract_reference.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/math_contract_reference.py",
+      "source_blob": "ce14ddff7bbce725bc61c4e962babfcb681569d0",
+      "source_sha256": "92e15ca3dcb3880c4836b5431c68850685e0864ba45dd1956b879cb2762dd1b4",
+      "target_sha256": "92e15ca3dcb3880c4836b5431c68850685e0864ba45dd1956b879cb2762dd1b4",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_time_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_time_oracles.py",
+      "source_blob": "398730a3415036819295b8601f0d0efa853b2242",
+      "source_sha256": "f98d2c2fa8e332c1fa89a9c42b23ee89e427eca406113bce8ac9ff457d3a33ca",
+      "target_sha256": "f98d2c2fa8e332c1fa89a9c42b23ee89e427eca406113bce8ac9ff457d3a33ca",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_decimal_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_decimal_oracles.py",
+      "source_blob": "8c17fc574ea885bcd4b8b858e51b95f9f0a3444b",
+      "source_sha256": "e0f9bc307881eddb9611d384fd05f557b98c2d58a0a18bc4fe465e2ed557fe36",
+      "target_sha256": "e0f9bc307881eddb9611d384fd05f557b98c2d58a0a18bc4fe465e2ed557fe36",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/upstream_mechanism_reference.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "audit/alphafold-upstream-mechanism-20261024",
+      "source_commit": "bea8f3009a21b4db1b222b03e7769a185ae11e86",
+      "source_path": "research/upstream_mechanism_reference.py",
+      "source_blob": "62ba98dff671be26b3723d69e39239b3bb246a8c",
+      "source_sha256": "bf348e40c3592f5092e22d368f402ea48a32a460188d772bd6e259acbe4d370a",
+      "target_sha256": "4e3c017fb34dc6db85258bee129ce7c56620cd52683ed69a2b83b12affbbccb4",
+      "exact_original_test": false,
+      "adaptations": [
+        "CPU finite floating tensors, boolean masks, shape/compute budget and finite-result guards."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_candle_boundaries.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_candle_boundaries.py",
+      "source_blob": "a2404c8378800d0f752455b51b9ef30273b348d9",
+      "source_sha256": "d7d585e4fc28b6243f4e13c1917d5e8173faab5021df0f9ae548c6f8f7ee9b8f",
+      "target_sha256": "9fb59017ae6d4f90b1cc65020feb5e44a01d2ceb189db53b90405b42cc72de3b",
+      "exact_original_test": false,
+      "adaptations": [
+        "Rewrite internal timestamp oracle import to relative Math package import; equations unchanged."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_gradient_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_gradient_oracles.py",
+      "source_blob": "1c79c2a1ca2dfc068f0457310cd9f7e6d8b348d8",
+      "source_sha256": "40c7094ac0f600b8575bd0bc2b20e43d4ccd61e7d01cb42a0d0a53c140831364",
+      "target_sha256": "dce9f72b6604136303bd727bbf68d4c6d2c4e2faecf787a95431dbe4985ea868",
+      "exact_original_test": false,
+      "adaptations": [
+        "Strict scalar/index types and finite gradient/derivative result guards."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_numpy_oracles.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_numpy_oracles.py",
+      "source_blob": "23e7b6fa741b2b2d350dfba776ee9ccebd35e11e",
+      "source_sha256": "7ff3da5943413e38ad80a23180a3b76c89944fc2578b0f98bc7816f7d867656f",
+      "target_sha256": "37cc5f2550bc4bc9fe871bf1a677fd5ed77dbb1d3dbfa96115979cac1d809e07",
+      "exact_original_test": false,
+      "adaptations": [
+        "Finite-intermediate overflow checks with typed ValueError; no NaN/inf results."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_precision_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_precision_oracle.py",
+      "source_blob": "2c183c2b0f676019bf47854eb2d06da4fea1739e",
+      "source_sha256": "99d8f6e41ff258e99ce61d40bb7e42ce7f0848c8923909f9dbca9b7408edbe92",
+      "target_sha256": "99d8f6e41ff258e99ce61d40bb7e42ce7f0848c8923909f9dbca9b7408edbe92",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_watermark_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_watermark_oracle.py",
+      "source_blob": "f67ef6454cfaae047e4d3c3e062c49b17f204251",
+      "source_sha256": "c7f194fc749e76d63816e9ad087cc25041bbdd9170236b746429d3964b0adc1a",
+      "target_sha256": "c7f194fc749e76d63816e9ad087cc25041bbdd9170236b746429d3964b0adc1a",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_asof_revisions.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_asof_revisions.py",
+      "source_blob": "838c9e68ac7139d24611eb351c71112da769b2ee",
+      "source_sha256": "5f893d377c026ddc77c2933ec365ba2b12a6ecbfcc672f66a9413a43b81abece",
+      "target_sha256": "5f893d377c026ddc77c2933ec365ba2b12a6ecbfcc672f66a9413a43b81abece",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_dependency_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_dependency_oracle.py",
+      "source_blob": "868091ee183de638486128bc98e0974f9abb1521",
+      "source_sha256": "656d2bb26a43b6f95c3ca01dab0a02785892fc9a82ed5edc03565366698d33de",
+      "target_sha256": "656d2bb26a43b6f95c3ca01dab0a02785892fc9a82ed5edc03565366698d33de",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_event_clock.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_event_clock.py",
+      "source_blob": "a7d6104074978728649477d066af1fa2a12d6d5e",
+      "source_sha256": "16825f04b402922f97174f8adab0606d12989e7c6db4f22e6206430c0c7f981b",
+      "target_sha256": "16825f04b402922f97174f8adab0606d12989e7c6db4f22e6206430c0c7f981b",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_gaussian_stability.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_gaussian_stability.py",
+      "source_blob": "cfd2d545a5a3d61be06c8ffba9d5915e4acfa6f5",
+      "source_sha256": "a414bc1ed2337a2e0c62fda2e7c1273fb3139be5b097b83af759ae2bffe1b5b8",
+      "target_sha256": "a414bc1ed2337a2e0c62fda2e7c1273fb3139be5b097b83af759ae2bffe1b5b8",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_horizon_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_horizon_oracle.py",
+      "source_blob": "9595f7f2f7f6c04b531e42662983f3026af2cfe5",
+      "source_sha256": "962064df168fc498b529f3077365e1c081e6c4dee653ccb76a32c21d6557de20",
+      "target_sha256": "962064df168fc498b529f3077365e1c081e6c4dee653ccb76a32c21d6557de20",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_ledger_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_ledger_oracle.py",
+      "source_blob": "156e353cfe4ea8caebe343b374a87b2384f40d39",
+      "source_sha256": "9a277fe99a87cca464b7b16beba066fb17a0b98f81beae287d55cdef819b800e",
+      "target_sha256": "9a277fe99a87cca464b7b16beba066fb17a0b98f81beae287d55cdef819b800e",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_normalization_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_normalization_oracle.py",
+      "source_blob": "c4e14279ebed031419187b685b6f5a36480a35ac",
+      "source_sha256": "a12f48a917bb13388c6eb422a9f120a1b829ad9b369aa315249160343bfac01e",
+      "target_sha256": "a12f48a917bb13388c6eb422a9f120a1b829ad9b369aa315249160343bfac01e",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_provenance_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_provenance_oracle.py",
+      "source_blob": "ada872e791b9f605808ef21bb03889f2fd56a35c",
+      "source_sha256": "3f11d7f9ed5b85c628da65974a27c80b184bef21961789a684d316dde955750a",
+      "target_sha256": "3f11d7f9ed5b85c628da65974a27c80b184bef21961789a684d316dde955750a",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_purge_oracle.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_purge_oracle.py",
+      "source_blob": "b9c5b187130e5d20a6abfdf965623fb8e030329d",
+      "source_sha256": "d6d089b08b10d20f9c8c1f616889ee7b6202990998f54ec962ea92a3b5e9579f",
+      "target_sha256": "d6d089b08b10d20f9c8c1f616889ee7b6202990998f54ec962ea92a3b5e9579f",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_series_identity.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_series_identity.py",
+      "source_blob": "fdf00d20e7735fd4d4eaafcde09c75ed65c79e81",
+      "source_sha256": "bbf87caa3f122ac110c1e7b9e2bdfebf5c86515014cd7244cb4f297cc0120dcd",
+      "target_sha256": "bbf87caa3f122ac110c1e7b9e2bdfebf5c86515014cd7244cb4f297cc0120dcd",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_snapshot_integrity.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_snapshot_integrity.py",
+      "source_blob": "99922e248564f8086c6577bcd10f561c216be9bd",
+      "source_sha256": "93cfe6fd26b86d82d729fd0d808bdd3dfce7328bdc41029ca8ff650d7c13b282",
+      "target_sha256": "93cfe6fd26b86d82d729fd0d808bdd3dfce7328bdc41029ca8ff650d7c13b282",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_timestamp_units.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "agent7/financial-calculation-boundary-20261107",
+      "source_commit": "072d22214136148b47e82d21fec9e269bd7468ac",
+      "source_path": "research/independent_timestamp_units.py",
+      "source_blob": "7190338e2ae9682c8337d65d142c456b45126735",
+      "source_sha256": "aa0aae32c00ab53b78fdd60b5a336b534c72b93b954806250a3861688b092c74",
+      "target_sha256": "aa0aae32c00ab53b78fdd60b5a336b534c72b93b954806250a3861688b092c74",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "python/math_research/oracles/independent_resampling_oracle_20261026.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-grid-math-independent-20261026",
+      "source_commit": "b96ff8c18bc4e7209adb2ab69f62cd766f0f0430",
+      "source_path": "research/independent_resampling_oracle_20261026.py",
+      "source_blob": "c7a50e6b99b5fd4472a113775a7f8f970e435d70",
+      "source_sha256": "ffe4925dd2455fdf9f3ad1f51499196cc028cb11b48510cca4585ff78f871762",
+      "target_sha256": "ffe4925dd2455fdf9f3ad1f51499196cc028cb11b48510cca4585ff78f871762",
+      "exact_original_test": false,
+      "adaptations": [
+        "Exact donor bytes; namespace moved only."
+      ]
+    },
+    {
+      "path": "tests/donor_research/oracles/original/test_independent_resampling_oracle_20261026.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "parallel/alphafold-grid-math-independent-20261026",
+      "source_commit": "b96ff8c18bc4e7209adb2ab69f62cd766f0f0430",
+      "source_path": "research/test_independent_resampling_oracle_20261026.py",
+      "source_blob": "4a47e1095b0469341c26578a364179698fa15d9c",
+      "source_sha256": "bae186c8c1eaab76dbbf65b894bf6c9d80fea4c5c56972110a3544b537d4bc59",
+      "target_sha256": "bae186c8c1eaab76dbbf65b894bf6c9d80fea4c5c56972110a3544b537d4bc59",
+      "exact_original_test": true,
+      "adaptations": [
+        "Exact donor bytes; test runtime must alias research module to math_research.oracles."
+      ]
+    }
+  ]
+}

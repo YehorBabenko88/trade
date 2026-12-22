@@ -1,0 +1,28 @@
+--- a/src/meta_analyse/orderflow_metrics.py
++++ b/src/meta_analyse/orderflow_metrics.py
+@@ -4,7 +4,7 @@
+ from dataclasses import dataclass
+ from decimal import Decimal
+ from typing import Iterable
+-from market_profile_math import orderflow_volume_metrics
++from market_profile_math import MAX_ORDERFLOW_BATCH, orderflow_volume_metrics
+ 
+ 
+ @dataclass(frozen=True)
+@@ -30,7 +30,15 @@
+     """Imbalance=(buy-sell)/(buy+sell); None when no classified volume exists."""
+     if not isinstance(initial_delta, Decimal) or not initial_delta.is_finite():
+         raise ValueError("initial_delta must be a finite Decimal")
+-    records = [(trade.price, trade.volume, trade.side) for trade in trades]
++    # Retain no more than the existing Math batch limit. One additional
++    # iterator read is needed to distinguish exact-limit from excess.
++    if type(trades) in (list, tuple) and len(trades) > MAX_ORDERFLOW_BATCH:
++        raise ValueError("invalid trade batch")
++    records = []
++    for trade in trades:
++        if len(records) >= MAX_ORDERFLOW_BATCH:
++            raise ValueError("invalid trade batch")
++        records.append((trade.price, trade.volume, trade.side))
+     metrics = orderflow_volume_metrics(records, initial_delta)
+     return FlowMetrics(
+         metrics["buy_volume"], metrics["sell_volume"], metrics["unknown_volume"],

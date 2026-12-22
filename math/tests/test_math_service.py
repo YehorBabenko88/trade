@@ -1,0 +1,252 @@
+"""math_service over real loopback HTTP: auth, limits, codec and parity with direct calls."""
+import http.client
+import json
+import threading
+import unittest
+from decimal import Decimal as D
+
+import math_service
+import market_compute_api
+import market_profile_math
+
+TOKEN = "t" * 40
+
+
+class _Server:
+    def __enter__(self):
+        self.server = math_service.make_server(TOKEN, "127.0.0.1", 0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(5)
+
+    def request(self, method, path, body=None, token=TOKEN, raw=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Content-Type": "application/json", **(headers or {})}
+        if token is not None:
+            h["x-math-token"] = token
+        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        conn.request(method, path, body=data, headers=h)
+        response = conn.getresponse()
+        payload = json.loads(response.read() or b"null")
+        conn.close()
+        return response.status, payload
+
+
+def kernel(name, *args, **kwargs):
+    return {"schema": math_service.KERNEL_CALL, "kernel": name,
+            "args": [math_service.encode(a) for a in args],
+            "kwargs": {k: math_service.encode(v) for k, v in kwargs.items()}}
+
+
+class CodecTests(unittest.TestCase):
+    def test_round_trip_keeps_decimal_tuple_and_map_keys(self):
+        value = {D("100.10"): (D("1"), 2, "buy", None, [True, 1.5]), 60: {"x": D("-0")}}
+        again = math_service.decode(json.loads(json.dumps(math_service.encode(value))))
+        self.assertEqual(again, value)
+        self.assertEqual(str(next(iter(again))), "100.10")
+        self.assertIsInstance(again[D("100.10")], tuple)
+
+    def test_refuses_unknown_tags_nonfinite_and_depth(self):
+        for bad in ({"$x": 1}, {"$d": 1}, {"$m": [[1]]}, {"$m": [[1, 2], [1, 3]]}, {"a": 1, "b": 2}):
+            with self.assertRaises(ValueError):
+                math_service.decode(bad)
+        with self.assertRaises(ValueError):
+            math_service.encode(float("nan"))
+        deep = []
+        for _ in range(40):
+            deep = [deep]
+        with self.assertRaises(ValueError):
+            math_service.decode(deep)
+        with self.assertRaises(ValueError):
+            math_service.encode(object())
+
+
+class ServiceTests(unittest.TestCase):
+    def test_health_is_public_and_declares_no_authority(self):
+        with _Server() as s:
+            status, body = s.request("GET", "/math/v1/health", token=None)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["api"], "math.service.v1")
+        self.assertFalse(body["execution_authority"])
+        self.assertFalse(body["trading_authorized"])
+        self.assertIn("volume_profile_poc", body["kernels"])
+
+    def test_token_required_and_compared_exactly(self):
+        call = kernel("price_bucket", D("100.37"), D("0.1"))
+        with _Server() as s:
+            for token in (None, "", TOKEN + "x", TOKEN[:-1]):
+                self.assertEqual(s.request("POST", "/math/v1/kernel", call, token=token)[0], 401)
+            self.assertEqual(s.request("POST", "/math/v1/kernel", call)[0], 200)
+
+    def test_kernel_results_equal_direct_calls(self):
+        trades = [(1000, D("100"), D("2"), "buy"), (2000, D("101"), D("1"), "sell"),
+                  (2500, D("100.5"), D("3"), "buy")]
+        cases = [
+            ("price_bucket", (D("100.37"), D("0.1")), {}),
+            ("volume_profile_poc", ({D("100"): D("5"), D("101"): D("5"), D("99"): D("1")},), {"close": D("101")}),
+            ("executed_volume_delta", (D("3"), D("1.5")), {}),
+            ("wall_notional", (D("100"), D("2.5")), {}),
+            ("untouched_decimal_levels", ([(0, D("10"), D("9")), (60000, D("11"), D("9.5")),
+                                           (120000, D("10.5"), D("9.7"))],), {}),
+            ("flow_window_metrics", ([(t, q, side) for t, _, q, side in trades], 3000, 60), {}),
+            ("orderflow_volume_metrics", ([(p, q, side) for _, p, q, side in trades], D("0")), {}),
+            ("untouched_timeframe_levels", ([{"t": 0, "h": 10.0, "l": 9.0},
+                                             {"t": 3600000, "h": 11.0, "l": 9.5}], "1h", 10_000_000), {}),
+            ("aggregate_orderflow_stream", (trades,), {"mode": "time", "interval_ms": 1000}),
+        ]
+        with _Server() as s:
+            for name, args, kwargs in cases:
+                status, body = s.request("POST", "/math/v1/kernel", kernel(name, *args, **kwargs))
+                self.assertEqual(status, 200, (name, body))
+                direct = math_service.KERNELS[name](*args, **kwargs)
+                if not isinstance(direct, (list, tuple, dict, D, int, str, type(None))):
+                    direct = tuple(direct)
+                remote = math_service.decode(body["value"])
+                self.assertEqual(remote, direct if not isinstance(direct, list) or isinstance(remote, list)
+                                 else tuple(direct), name)
+                self.assertFalse(body["execution_authority"])
+
+    def test_compute_batch_route_matches_library(self):
+        request = {"schema": "math.market.compute.v1", "execution_authority": False,
+                   "source": {"snapshot_sha256": "a" * 64, "as_of_ms": 1,
+                              "units": {"price": "quote/base", "volume": "base"}},
+                   "operations": [{"operation": "volume_profile_poc",
+                                   "input": {"profile": [{"price": "100", "volume": "3"},
+                                                         {"price": "101", "volume": "1"}],
+                                             "close": None}}]}
+        with _Server() as s:
+            status, body = s.request("POST", "/math/v1/compute", request)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, market_compute_api.compute_batch(request))
+
+    def test_paper_replay_route_runs_math_engine(self):
+        start = 1_800_000_000_000 - 1_800_000_000_000 % 60000
+        request = {"schema": "terminan.paper.replay.v2", "run_id": "svc-001",
+                   "source": {"snapshot_sha256": "b" * 64, "as_of_ms": start + 62000,
+                              "units": {"price": "quote/base", "volume": "base"}},
+                   "parameters": {},
+                   "events": [
+                       {"kind": "closed_minute", "event_ms": start + 60000, "symbol": "BTCUSDT",
+                        "profile": [{"price": "100", "volume": "1"}], "close": "100"},
+                       {"kind": "trade", "event_ms": start + 61000, "symbol": "BTCUSDT", "price": "102"},
+                       {"kind": "trade", "event_ms": start + 62000, "symbol": "BTCUSDT", "price": "100"}]}
+        with _Server() as s:
+            status, body = s.request("POST", "/math/v1/paper/replay", request)
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body["trading_authorized"])
+        self.assertFalse(body["execution_authority"])
+        self.assertEqual([f["reason"] for f in body["fills"]], ["target"])
+
+    def test_live_paper_session_matches_local_math_engine(self):
+        from datetime import datetime, timezone
+        from math_paper.paper import ClosedMinute, ExecutionTrade, PaperEngine
+        start = 1_800_000_000_000 - 1_800_000_000_000 % 60000
+        events = [{"kind": "closed_minute", "symbol": "BTCUSDT", "start_ms": start, "poc": "100", "complete": True},
+                  {"kind": "trade", "symbol": "BTCUSDT", "time_ms": start + 61000, "price": "102"},
+                  {"kind": "trade", "symbol": "BTCUSDT", "time_ms": start + 62000, "price": "100"}]
+        local = PaperEngine()
+        local.enabled = True
+        at = lambda ms: datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+        local.on_closed_minute("BTCUSDT", ClosedMinute(at(start), D("100"), True))
+        expected = [f for f in (local.on_trade(ExecutionTrade("BTCUSDT", at(e["time_ms"]), D(e["price"])))
+                                for e in events[1:]) if f is not None]
+        session = {"schema": math_service.SESSION_SCHEMA}
+        with _Server() as s:
+            status, created = s.request("POST", "/math/v1/paper/session",
+                                        {**session, "action": "create", "parameters": {}})
+            self.assertEqual(status, 200)
+            sid = created["session_id"]
+            fills, sides = [], []
+            for event in events:  # one event per call, as the companion sends them
+                status, body = s.request("POST", "/math/v1/paper/session",
+                                         {**session, "action": "events", "session_id": sid,
+                                          "enabled": True, "events": [event]})
+                self.assertEqual(status, 200, body)
+                fills += body["fills"]
+                sides.append(body["position_sides"])
+            self.assertEqual(sides, [{}, {"BTCUSDT": "short"}, {}])
+            self.assertEqual([(f["side"], f["entry"], f["exit"], f["reason"], f["net"]) for f in fills],
+                             [(f.side, str(f.entry), str(f.exit), f.reason, str(f.net)) for f in expected])
+            self.assertEqual(fills[0]["exit_time_ms"], start + 62000)
+            # disabled sessions never open positions
+            status, body = s.request("POST", "/math/v1/paper/session",
+                                     {**session, "action": "events", "session_id": sid, "enabled": False,
+                                      "events": [{"kind": "gap", "symbol": "BTCUSDT"}]})
+            self.assertEqual((status, body["open_positions"]), (200, 0))
+            self.assertEqual(s.request("POST", "/math/v1/paper/session",
+                                       {**session, "action": "close", "session_id": sid})[0], 200)
+            self.assertEqual(s.request("POST", "/math/v1/paper/session",
+                                       {**session, "action": "events", "session_id": sid, "enabled": True,
+                                        "events": []})[0], 400)
+
+    def test_paper_session_refusals_and_limit(self):
+        session = {"schema": math_service.SESSION_SCHEMA}
+        with _Server() as s:
+            for bad in ({**session, "action": "create", "parameters": {"leverage": "10"}},
+                        {**session, "action": "create", "parameters": {"notional": 100}},
+                        {**session, "action": "order"},
+                        {"schema": "x", "action": "create", "parameters": {}}):
+                self.assertEqual(s.request("POST", "/math/v1/paper/session", bad)[0], 400, bad)
+            sid = s.request("POST", "/math/v1/paper/session",
+                            {**session, "action": "create", "parameters": {}})[1]["session_id"]
+            for event in ({"kind": "order", "symbol": "BTCUSDT"},
+                          {"kind": "trade", "symbol": "BTCUSDT", "time_ms": 1.5, "price": "1"},
+                          {"kind": "trade", "symbol": "BTCUSDT", "time_ms": 1, "price": "NaN"}):
+                self.assertEqual(s.request("POST", "/math/v1/paper/session",
+                                           {**session, "action": "events", "session_id": sid,
+                                            "enabled": True, "events": [event]})[0], 400, event)
+            for params in ({"notional": "5"}, {}, {"threshold": "-1"}, {"fee_rate": "1"},
+                           {"threshold": "NaN"}, {"stop_pct": 1}):
+                self.assertEqual(s.request("POST", "/math/v1/paper/session",
+                                           {**session, "action": "configure", "session_id": sid,
+                                            "parameters": params})[0], 400, params)
+            status, body = s.request("POST", "/math/v1/paper/session",
+                                     {**session, "action": "configure", "session_id": sid,
+                                      "parameters": {"threshold": "0.02", "fee_rate": "0.001"}})
+            self.assertEqual((status, body["configured"]), (200, ["fee_rate", "threshold"]))
+            with math_service._SESSIONS_LOCK:
+                engine = math_service._SESSIONS[sid]["engine"]
+            self.assertEqual((engine.threshold, engine.fee_rate), (D("0.02"), D("0.001")))
+            with math_service._SESSIONS_LOCK:
+                math_service._SESSIONS.clear()
+            for _ in range(math_service.MAX_SESSIONS):
+                self.assertEqual(s.request("POST", "/math/v1/paper/session",
+                                           {**session, "action": "create", "parameters": {}})[0], 200)
+            status, body = s.request("POST", "/math/v1/paper/session",
+                                     {**session, "action": "create", "parameters": {}})
+            self.assertEqual((status, body["reason"]), (400, "SESSION_LIMIT"))
+            with math_service._SESSIONS_LOCK:
+                math_service._SESSIONS.clear()
+
+    def test_refusals(self):
+        with _Server() as s:
+            self.assertEqual(s.request("POST", "/math/v1/kernel",
+                                       {**kernel("price_bucket"), "kernel": "eval"})[0], 400)
+            self.assertEqual(s.request("POST", "/math/v1/kernel", kernel("price_bucket", "x", "y"))[0], 400)
+            self.assertEqual(s.request("POST", "/math/v1/kernel",
+                                       raw=b'{"schema":1,"schema":2}')[0], 400)
+            self.assertEqual(s.request("POST", "/math/v1/kernel", raw=b'{"a":NaN}')[0], 400)
+            self.assertEqual(s.request("POST", "/math/v1/kernel", kernel("price_bucket", D(1), D(1)),
+                                       headers={"Content-Type": "text/plain"})[0], 400)
+            self.assertEqual(s.request("POST", "/math/v1/compute", raw=b"{" + b" " * 262144 + b"}")[0], 413)
+            self.assertEqual(s.request("POST", "/math/v1/orders", {"x": 1})[0], 404)
+            self.assertEqual(s.request("GET", "/math/v1/kernel")[0], 404)
+            # still serving after refusals
+            self.assertEqual(s.request("GET", "/math/v1/health")[0], 200)
+
+    def test_configuration_refusals(self):
+        with self.assertRaises(ValueError):
+            math_service.make_server(TOKEN, "0.0.0.0", 0)
+        for token in ("", "short", "x" * 257, "ä" * 40, "\n" * 40):
+            with self.assertRaises(ValueError):
+                math_service.make_server(token, "127.0.0.1", 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

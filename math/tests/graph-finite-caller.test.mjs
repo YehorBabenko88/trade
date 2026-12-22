@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluateResearchGraph} from '../src/math-graph-api.mjs';
+const source=(id,values)=>({id,kind:'source',values});
+const op=(id,adapter,inputs,parameters={})=>({id,kind:'transform',adapter,inputs,parameters});
+const doc=(nodes)=>({schema:'math.graph.execute.v1',mode:'HISTORICAL_RESEARCH',execution_authority:false,nodes});
+const difference=(a,b)=>[source('a',a),source('b',b),op('d','series-difference',['a','b'])];
+const energy=(a)=>doc([...difference(a,a.map(()=>0)),op('e','comparison-energy',['d'])]);
+const error=/Nonfinite scientific graph output/;
+test('actual API refuses difference overflow',()=>assert.throws(()=>evaluateResearchGraph(doc(difference([Number.MAX_VALUE,1],[-Number.MAX_VALUE,0]))),error));
+test('actual API refuses average overflow',()=>assert.throws(()=>evaluateResearchGraph(doc([source('a',[Number.MAX_VALUE,1]),op('avg','series-average',['a','a'],{unitsA:'x',unitsB:'x'})])),error));
+test('actual API refuses energy square overflow',()=>assert.throws(()=>evaluateResearchGraph(energy([1e200,0])),error));
+test('actual API refuses energy accumulation overflow',()=>assert.throws(()=>evaluateResearchGraph(energy([1e154,1e154])),error));
+test('actual API finite result and trace preserve no-authority envelope',()=>{const r=evaluateResearchGraph(energy([1,3]));assert.equal(r.output.values,5);assert.deepEqual(r.trace.map(x=>x.id),['a','b','d','e']);assert.equal(r.trading_authorized,false);assert.equal(r.training_authorized,false);assert.equal(r.execution_authority,false)});

@@ -1,0 +1,42 @@
+{
+  "status": "SOURCE_DELIVERED_NOT_PRODUCT_INTEGRATION",
+  "donor": "YehorBabenko88/strattester",
+  "ref": "37ff7e9d12a4d2dccd788fc493c28557dbe8bcea",
+  "receiving_parent": "89630e6909c90fb0f2519d6253a7a4f62b505c69",
+  "receiving_tree": "ab22d464418c7627a3430d337cb5e3a39e0d0563",
+  "files": [
+    {
+      "path": "strattester/research/execution.py",
+      "git_blob": "da3d4f66d8debcd770392ab36c4e123f310fc2db"
+    },
+    {
+      "path": "strattester/research/pattern_evaluation.py",
+      "git_blob": "118eedbe15c3ad01fc0ff618431fd8d72b50332b"
+    },
+    {
+      "path": "strattester/research/portfolio.py",
+      "git_blob": "39dc834c6c753344a96ffc18ce76fc9e2ee91115"
+    },
+    {
+      "path": "strattester/strategies/base.py",
+      "git_blob": "8fcd6f979a10d218f0ff4ce91b90f1ef72b646d5"
+    },
+    {
+      "path": "strattester/strategies/registry.py",
+      "git_blob": "b9c7849c0de48c81f2d81f205179441dbd59b42b"
+    },
+    {
+      "path": "tests/research/test_portfolio.py",
+      "git_blob": "761637867d48028964e7c8d6c6834c5bb7c983f3"
+    },
+    {
+      "path": "tests/research/test_same_bar_execution.py",
+      "git_blob": "be0dbfa157819f6fad2eb8679e254e1e9dba1f63"
+    },
+    {
+      "path": "tests/research/test_scale_execution.py",
+      "git_blob": "543490e6731208ab0aa8b003c3c1cc3fd981b86a"
+    }
+  ],
+  "restrictions": "Historical evidence only; .py.txt files not importable; do not activate donor engine or registry. T08/T36 immutable. Owner B/A batch ACK required."
+}

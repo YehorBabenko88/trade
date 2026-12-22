@@ -1,0 +1,1073 @@
+{
+ "schema": "math.backtest.relocation-provenance.v1",
+ "grid_repository": "bybit-cluster-grid",
+ "grid_ref": "origin/main",
+ "grid_commit": "85697845d4bd634d3b6c99ef0036390d19f0cf85",
+ "rewrite_rule": "regex \\bgrid\\.backtest\\b -> math_backtest (imports, module-path strings)",
+ "status_counts": {
+  "byte_identical": 77,
+  "modified": 11,
+  "identical_except_import_rewrite": 83,
+  "new": 4
+ },
+ "grid_sources_not_ported": [],
+ "files": [
+  {
+   "target": "docs/backtest-strategy-development.md",
+   "grid_source": "docs/backtest-strategy-development.md",
+   "grid_blob_sha": "c73bd4c428e2415f6206110cfa57caca4ec9b129",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/__init__.py",
+   "grid_source": "grid/backtest/__init__.py",
+   "grid_blob_sha": "c31617393ce4ecc9e2adb25a8ef7f7098f6e3bb0",
+   "status": "modified",
+   "note": "docstring rewritten for the Math location (no code)"
+  },
+  {
+   "target": "python/math_backtest/__main__.py",
+   "grid_source": "grid/backtest/__main__.py",
+   "grid_blob_sha": "f6c76ed0fbd6d81d4693ea01e653912086154da6",
+   "status": "modified",
+   "note": "CLI prog name and env vars renamed GRID_BACKTEST_*/GRID_NODE_ID/POSTGRES_DSN -> MATH_BACKTEST_*; worker no longer requires a DSN (history comes from market-history documents, state may be SQLite)"
+  },
+  {
+   "target": "python/math_backtest/coverage.py",
+   "grid_source": "grid/backtest/coverage.py",
+   "grid_blob_sha": "106ac64ad39e16ec9be5c87e3cd802a15cad2fd9",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/datasets.py",
+   "grid_source": "grid/backtest/datasets.py",
+   "grid_blob_sha": "08e60077cdd42dc2073871a49a697f880e3cde60",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/engine/__init__.py",
+   "grid_source": "grid/backtest/engine/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/engine/checkpoints.py",
+   "grid_source": "grid/backtest/engine/checkpoints.py",
+   "grid_blob_sha": "c79d93d3efd8eb94694bc88b6d810ecae79ea0ce",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/engine/distribution.py",
+   "grid_source": "grid/backtest/engine/distribution.py",
+   "grid_blob_sha": "f02c0269352ee5ef9544af4de860b4bfabe4f8ef",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/engine/executor.py",
+   "grid_source": "grid/backtest/engine/executor.py",
+   "grid_blob_sha": "3a018d8bbd7b2ed619f4604d5ee6d144890143e0",
+   "status": "modified",
+   "note": "own StrategyResult dataclass replaced by the identical math_paper.research_execution.StrategyResult"
+  },
+  {
+   "target": "python/math_backtest/engine/jobs.py",
+   "grid_source": "grid/backtest/engine/jobs.py",
+   "grid_blob_sha": "f80b80d4ea8f93e39c07a1590ac1b5cdf5bd227c",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/engine/resource_manager.py",
+   "grid_source": "grid/backtest/engine/resource_manager.py",
+   "grid_blob_sha": "ccaed677457f2928a10429708cbfc69260736ec3",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/engine/scheduler.py",
+   "grid_source": "grid/backtest/engine/scheduler.py",
+   "grid_blob_sha": "608726f2742906716d59d4af245dd0cb52a385a2",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/market_store.py",
+   "grid_source": "grid/backtest/market_store.py",
+   "grid_blob_sha": "63d8f74ada911eca81d3cff2f32fb5ecf8763ae0",
+   "status": "modified",
+   "note": "Grid-table reader load_from_grid (asyncpg SQL on ohlcv_1m/candles_1m/derivatives_metrics) replaced by load_market_history over math.backtest.market-history.v1 records (same per-row conversion, fail-closed validation); MemoryMarketStore/Candle/roll_up unchanged"
+  },
+  {
+   "target": "python/math_backtest/persistence/__init__.py",
+   "grid_source": "grid/backtest/persistence/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/persistence/legacy_jobs.py",
+   "status": "new",
+   "note": "new: one-way read-only idempotent copy strattester_jobs -> math_backtest_jobs"
+  },
+  {
+   "target": "python/math_backtest/persistence/migrate_state.py",
+   "grid_source": "grid/backtest/persistence/migrate_state.py",
+   "grid_blob_sha": "50e3e84e311359ef8331acd92081efe66d1fb319",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/persistence/postgres_state_store.py",
+   "grid_source": "grid/backtest/persistence/postgres_state_store.py",
+   "grid_blob_sha": "0efec1833720bc86b5d989c2314dcf8720501dd9",
+   "status": "modified",
+   "note": "table strattester_jobs renamed math_backtest_jobs; migrate_legacy_jobs() method added (delegates to persistence/legacy_jobs.py)"
+  },
+  {
+   "target": "python/math_backtest/persistence/result_store.py",
+   "grid_source": "grid/backtest/persistence/result_store.py",
+   "grid_blob_sha": "58955c83156674703c097e29ae9e1401a099a1d9",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/persistence/sqlite_state_store.py",
+   "grid_source": "grid/backtest/persistence/sqlite_state_store.py",
+   "grid_blob_sha": "8e5c203eaaf80278e48590387e7e0a5a2238a571",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/persistence/state_store.py",
+   "grid_source": "grid/backtest/persistence/state_store.py",
+   "grid_blob_sha": "5167b2f0a6da13f2d8c1e17b850a16e88a13ba57",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/__init__.py",
+   "grid_source": "grid/backtest/research/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/absorption.py",
+   "grid_source": "grid/backtest/research/absorption.py",
+   "grid_blob_sha": "6c9f6502ad00b3bdd65d7608f3203608c1f446b4",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/adaptive_role_allocator.py",
+   "grid_source": "grid/backtest/research/adaptive_role_allocator.py",
+   "grid_blob_sha": "1fb5bdaf60910605fb35008994b1dd634d607aa6",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/agent_communication.py",
+   "grid_source": "grid/backtest/research/agent_communication.py",
+   "grid_blob_sha": "ab551e3ee37377d54742b541f957bc0648199c25",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/brain_quorum.py",
+   "grid_source": "grid/backtest/research/brain_quorum.py",
+   "grid_blob_sha": "4a93d0b64ed10d251b75b217d976f2b008a573e8",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/causal.py",
+   "grid_source": "grid/backtest/research/causal.py",
+   "grid_blob_sha": "b157076bf8c6b260a16a0b63e292176bde38f24c",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/credit_assignment.py",
+   "grid_source": "grid/backtest/research/credit_assignment.py",
+   "grid_blob_sha": "950763a633f588b2c45d6529a0159146311a5319",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/decision_memory.py",
+   "grid_source": "grid/backtest/research/decision_memory.py",
+   "grid_blob_sha": "f3b551cdd7ebb52df4e96e62d556e6910846e3c8",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/durable_learning_log.py",
+   "grid_source": "grid/backtest/research/durable_learning_log.py",
+   "grid_blob_sha": "4c59545b959e9b4cced1531482828e8d63147beb",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/entry_screening.py",
+   "grid_source": "grid/backtest/research/entry_screening.py",
+   "grid_blob_sha": "540971e96734b928b145456f85f5e4e0787974b5",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/execution.py",
+   "grid_source": "grid/backtest/research/execution.py",
+   "grid_blob_sha": "da3d4f66d8debcd770392ab36c4e123f310fc2db",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/homeostasis.py",
+   "grid_source": "grid/backtest/research/homeostasis.py",
+   "grid_blob_sha": "1d81c11245f9b2fb174519f963a7130bd8c4be59",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/hypotheses.py",
+   "grid_source": "grid/backtest/research/hypotheses.py",
+   "grid_blob_sha": "869a6d509d738db10911f7adb90ef89cc24827a6",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/journal.py",
+   "grid_source": "grid/backtest/research/journal.py",
+   "grid_blob_sha": "14abc71411e8ae90ac3bbe87f310b97c729e4f25",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/learning_event_log.py",
+   "grid_source": "grid/backtest/research/learning_event_log.py",
+   "grid_blob_sha": "01b2c5540df8cdb0f3477e706c5cc4ab34c6b018",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/learning_journal.py",
+   "grid_source": "grid/backtest/research/learning_journal.py",
+   "grid_blob_sha": "5895450ba74e565db39651ba7bfedf9e2bff2548",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/learning_replay.py",
+   "grid_source": "grid/backtest/research/learning_replay.py",
+   "grid_blob_sha": "a909fe3af0d7d62bd48a9c9b344a19af915613ad",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/levels.py",
+   "grid_source": "grid/backtest/research/levels.py",
+   "grid_blob_sha": "f0b6fa48578151d91dee22a67712de6db2c4f0fe",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/microstructure.py",
+   "grid_source": "grid/backtest/research/microstructure.py",
+   "grid_blob_sha": "32bb26b29ac09b04b2a37e0d472d796a128b1fac",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/neuro_controller.py",
+   "grid_source": "grid/backtest/research/neuro_controller.py",
+   "grid_blob_sha": "42c8b4217dc948666fbc94be15bc0b189420bc0e",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/offline_consolidation.py",
+   "grid_source": "grid/backtest/research/offline_consolidation.py",
+   "grid_blob_sha": "41410294e86d8d1c345196815079f1c0be6ecb0c",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/orderflow.py",
+   "grid_source": "grid/backtest/research/orderflow.py",
+   "grid_blob_sha": "bccf0462642f01f413e18c242d080dbb25f9f040",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/organism_checkpoint.py",
+   "grid_source": "grid/backtest/research/organism_checkpoint.py",
+   "grid_blob_sha": "fa1724c8c529d6b2c6c2108cf0e47ed31bea9e92",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/organism_controller.py",
+   "grid_source": "grid/backtest/research/organism_controller.py",
+   "grid_blob_sha": "f5ab364a81bd73f0b2f962f26e75464bda7acedc",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/pattern_evaluation.py",
+   "grid_source": "grid/backtest/research/pattern_evaluation.py",
+   "grid_blob_sha": "118eedbe15c3ad01fc0ff618431fd8d72b50332b",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/population_guard.py",
+   "grid_source": "grid/backtest/research/population_guard.py",
+   "grid_blob_sha": "4acd51f4fdc6894fd05d2108d7055df1951cc6e1",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/portfolio.py",
+   "grid_source": "grid/backtest/research/portfolio.py",
+   "grid_blob_sha": "39dc834c6c753344a96ffc18ce76fc9e2ee91115",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/predictive_communication.py",
+   "grid_source": "grid/backtest/research/predictive_communication.py",
+   "grid_blob_sha": "e1639bfbc24d4d5a1c5c13ae584f0e7fef0b1eb1",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/reporting.py",
+   "grid_source": "grid/backtest/research/reporting.py",
+   "grid_blob_sha": "a03b5e159a40ecc90a323866a1fa34f56f2ffd12",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/resampling.py",
+   "grid_source": "grid/backtest/research/resampling.py",
+   "grid_blob_sha": "3858a98a6bd4272a9632ca74e6fed2dab2838400",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/result_persistence.py",
+   "grid_source": "grid/backtest/research/result_persistence.py",
+   "grid_blob_sha": "2b77c53bfc23486c8c9dc9927ba493dd38d84f8b",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/runner.py",
+   "grid_source": "grid/backtest/research/runner.py",
+   "grid_blob_sha": "035fd22a41f35d835e9b491ccd869127660c535f",
+   "status": "modified",
+   "note": "ResearchRunner(con=None,*,load=None) -> ResearchRunner(*,load): default Grid-PostgreSQL loader removed"
+  },
+  {
+   "target": "python/math_backtest/research/scalp_bootstrap.py",
+   "grid_source": "grid/backtest/research/scalp_bootstrap.py",
+   "grid_blob_sha": "f51f42d88845f95c90adec41aed7fb8ca51bd9ba",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/scalp_entries.py",
+   "grid_source": "grid/backtest/research/scalp_entries.py",
+   "grid_blob_sha": "533904ce3b28f5d9d69f5bfc72efda168f6674ee",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/scientific_bootstrap.py",
+   "grid_source": "grid/backtest/research/scientific_bootstrap.py",
+   "grid_blob_sha": "84f60b064f5353332d7ff5f205f1568891b7e9a8",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/scientific_fleet.py",
+   "grid_source": "grid/backtest/research/scientific_fleet.py",
+   "grid_blob_sha": "e385ea5a073c5e0675cb4d6e86258fe4ba67428e",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/scientific_graph.py",
+   "grid_source": "grid/backtest/research/scientific_graph.py",
+   "grid_blob_sha": "39a86ae9fe47c7fddfcb7e295754b15a66f764b0",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/smc.py",
+   "grid_source": "grid/backtest/research/smc.py",
+   "grid_blob_sha": "d4ad5325c5fc074ce51b35733891ac01b995a299",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/stability_landscape.py",
+   "grid_source": "grid/backtest/research/stability_landscape.py",
+   "grid_blob_sha": "31bd0c1eb1c342abb4ce70dea414aa159dcd648f",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/statistics.py",
+   "grid_source": "grid/backtest/research/statistics.py",
+   "grid_blob_sha": "fab928cde9976cf3fd9c9d2811e6b1b29e26cff2",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/structural_mathematics.py",
+   "grid_source": "grid/backtest/research/structural_mathematics.py",
+   "grid_blob_sha": "4970c47e1fff54e106606e8a285f081f0d919f30",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/structural_memory.py",
+   "grid_source": "grid/backtest/research/structural_memory.py",
+   "grid_blob_sha": "0ccc114f73d50340e53f3fc24e1a3f260719a8f9",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/structural_state_graph.py",
+   "grid_source": "grid/backtest/research/structural_state_graph.py",
+   "grid_blob_sha": "d4cc74a2239339efaddb271083f044565bbc25c0",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/timescale_memory.py",
+   "grid_source": "grid/backtest/research/timescale_memory.py",
+   "grid_blob_sha": "ad2ea3238c54f12fd7833ae9c6b7fd04c08ed18d",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/topology_recovery.py",
+   "grid_source": "grid/backtest/research/topology_recovery.py",
+   "grid_blob_sha": "54f2c6c52e1465c3b2b3615b5400aa28c2665567",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/trade_context.py",
+   "grid_source": "grid/backtest/research/trade_context.py",
+   "grid_blob_sha": "88b7ea6fd32d5ab4f6e9d6a63dc09e88a067964e",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/validation.py",
+   "grid_source": "grid/backtest/research/validation.py",
+   "grid_blob_sha": "c105e9a1263879b71c0e372a5b670a8ede793ddb",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/volatility.py",
+   "grid_source": "grid/backtest/research/volatility.py",
+   "grid_blob_sha": "673e6121b47d1bc558a50e98d268a473bf886e43",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/research/volume_profile.py",
+   "grid_source": "grid/backtest/research/volume_profile.py",
+   "grid_blob_sha": "6d74dd706c720c3f801bb88ff886ca9be97235e2",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/runtime/__init__.py",
+   "grid_source": "grid/backtest/runtime/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/runtime/cluster_recovery.py",
+   "grid_source": "grid/backtest/runtime/cluster_recovery.py",
+   "grid_blob_sha": "4b4dc36e1498649dd36bd6417ef065c6468100b4",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/runtime/housekeeping.py",
+   "grid_source": "grid/backtest/runtime/housekeeping.py",
+   "grid_blob_sha": "077908847d6520528c5d163cbe8b50d43db72a6c",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/runtime/lifecycle.py",
+   "grid_source": "grid/backtest/runtime/lifecycle.py",
+   "grid_blob_sha": "9e64ece6b414342010f2c20d7d878b07b8e48f07",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/runtime/logging.py",
+   "grid_source": "grid/backtest/runtime/logging.py",
+   "grid_blob_sha": "395c4d7462047cbba019f696bbcfd9dce81636b6",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/runtime/system_resources.py",
+   "grid_source": "grid/backtest/runtime/system_resources.py",
+   "grid_blob_sha": "0174ea87b724fbc7ffa724121e8146f1a6355d9e",
+   "status": "modified",
+   "note": "psutil imported lazily inside snapshot() (optional extra backtest-worker) so the package imports without it"
+  },
+  {
+   "target": "python/math_backtest/runtime/work_schedule.py",
+   "grid_source": "grid/backtest/runtime/work_schedule.py",
+   "grid_blob_sha": "1c4105c54059919c2df316d7d0e0c19698c1738d",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/runtime/worker.py",
+   "grid_source": "grid/backtest/runtime/worker.py",
+   "grid_blob_sha": "a78f732f772f2c5dd0a531906c828d64922d129d",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/service.py",
+   "grid_source": "grid/backtest/service.py",
+   "grid_blob_sha": "9a6478884410a0b653a2deffaa6c6e322da04262",
+   "status": "modified",
+   "note": "GridBacktestExecutor(dsn,...) -> BacktestExecutor(history_dir,...) loading <SYMBOL>.json market-history documents (alias GridBacktestExecutor kept); env vars renamed to MATH_BACKTEST_*; logger name math_backtest.worker"
+  },
+  {
+   "target": "python/math_backtest/strategies/__init__.py",
+   "grid_source": "grid/backtest/strategies/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/base.py",
+   "grid_source": "grid/backtest/strategies/base.py",
+   "grid_blob_sha": "dbe7036f6920f515161692e79b0816070a41382b",
+   "status": "modified",
+   "note": "own DataRequirement/StrategyDefinition/strategy_fingerprint/Strategy replaced by re-export of the existing math_paper.contracts implementation (duplicate); DatasetKind re-exported"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/__init__.py",
+   "grid_source": "grid/backtest/strategies/builtin/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/legacy_grid.py",
+   "grid_source": "grid/backtest/strategies/builtin/legacy_grid.py",
+   "grid_blob_sha": "42515790ec60f403c07179ced901ba4a4b26d4fb",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_common.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_common.py",
+   "grid_blob_sha": "27665b18590ef56d31e680d43d0bac9b318a8e03",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_levels.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_levels.py",
+   "grid_blob_sha": "ba5a60c867fc0fc6f715a966b1a6ccfbb2ed19d5",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_poc.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_poc.py",
+   "grid_blob_sha": "e1ceb266f1c342504e21a87bad0b267127f63e90",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_scalp.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_scalp.py",
+   "grid_blob_sha": "7ad7b6ee9e6107fef4c818aaeb15924d0beccd26",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_smc.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_smc.py",
+   "grid_blob_sha": "ddaa04c19a3e4aa703fdb8fafc6ef8034d199ac2",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/builtin/research_volatility.py",
+   "grid_source": "grid/backtest/strategies/builtin/research_volatility.py",
+   "grid_blob_sha": "f28ef49806456f6e79481559b1a70c74f08d41d8",
+   "status": "byte_identical"
+  },
+  {
+   "target": "python/math_backtest/strategies/registry.py",
+   "grid_source": "grid/backtest/strategies/registry.py",
+   "grid_blob_sha": "b9c7849c0de48c81f2d81f205179441dbd59b42b",
+   "status": "modified",
+   "note": "own StrategyRegistry replaced by re-export of math_paper.contracts.StrategyRegistry (duplicate)"
+  },
+  {
+   "target": "tests/backtest/__init__.py",
+   "grid_source": "tests/backtest/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/engine/__init__.py",
+   "grid_source": "tests/backtest/engine/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/engine/test_checkpoints.py",
+   "grid_source": "tests/backtest/engine/test_checkpoints.py",
+   "grid_blob_sha": "1714a9417069489130002ddca963dda959684944",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_distribution.py",
+   "grid_source": "tests/backtest/engine/test_distribution.py",
+   "grid_blob_sha": "2601e3167ea80327b45122b5f5c273b72c37ed03",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_executor.py",
+   "grid_source": "tests/backtest/engine/test_executor.py",
+   "grid_blob_sha": "fefd8d711ef85edc9216285d91af3a8e65805156",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_jobs.py",
+   "grid_source": "tests/backtest/engine/test_jobs.py",
+   "grid_blob_sha": "3dc155a54373578a4802a62e8c1b179cbb5790f7",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_resource_manager.py",
+   "grid_source": "tests/backtest/engine/test_resource_manager.py",
+   "grid_blob_sha": "160d7cc8e4207c72282c698500a8af68e3f594ed",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_scheduler.py",
+   "grid_source": "tests/backtest/engine/test_scheduler.py",
+   "grid_blob_sha": "520c140e49caadd3ce2018378a9eeb64e75fd31f",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/engine/test_scheduler_cluster.py",
+   "grid_source": "tests/backtest/engine/test_scheduler_cluster.py",
+   "grid_blob_sha": "edb152db42ff2954eb9a8257e952d3ae671824ab",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/persistence/__init__.py",
+   "grid_source": "tests/backtest/persistence/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/persistence/test_legacy_jobs_migration.py",
+   "status": "new",
+   "note": "new: migration helper tests (fake connection + real PostgreSQL when MATH_BACKTEST_TEST_POSTGRES_DSN is set)"
+  },
+  {
+   "target": "tests/backtest/persistence/test_postgres_brain_state.py",
+   "grid_source": "tests/backtest/persistence/test_postgres_brain_state.py",
+   "grid_blob_sha": "17557214487c0ba433166e5f0d0bbebb587ab6d6",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/persistence/test_postgres_optional.py",
+   "grid_source": "tests/backtest/persistence/test_postgres_optional.py",
+   "grid_blob_sha": "cc3fbf387799c06dde97f3bfe414bb53f1b8af0c",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/persistence/test_result_store.py",
+   "grid_source": "tests/backtest/persistence/test_result_store.py",
+   "grid_blob_sha": "8087066017362b2a995ca5a48b57d2bfd993c218",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/persistence/test_result_store_recovery.py",
+   "grid_source": "tests/backtest/persistence/test_result_store_recovery.py",
+   "grid_blob_sha": "0bdc497a063b80998218536685193bbcdd1d8738",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/persistence/test_state_contract.py",
+   "grid_source": "tests/backtest/persistence/test_state_contract.py",
+   "grid_blob_sha": "4f6b89e2788dc2662995b3322e7f1262f0428bae",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/regression/__init__.py",
+   "grid_source": "tests/backtest/regression/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/regression/test_legacy_28_catalog.py",
+   "grid_source": "tests/backtest/regression/test_legacy_28_catalog.py",
+   "grid_blob_sha": "6de409fa6a433be8ab704b748a19dedd496fa882",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/regression/test_legacy_engine.py",
+   "grid_source": "tests/backtest/regression/test_legacy_engine.py",
+   "grid_blob_sha": "5e0ff809514d1c8ac541bd41bf8fe8d778defde2",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/regression/test_legacy_grid.py",
+   "grid_source": "tests/backtest/regression/test_legacy_grid.py",
+   "grid_blob_sha": "9ff9ce55762c28fdad268890657b33a17c93395d",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/regression/test_legacy_suite_runner.py",
+   "grid_source": "tests/backtest/regression/test_legacy_suite_runner.py",
+   "grid_blob_sha": "55f53c6c0092371d5bbaad92d5d36c349f5f76e9",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/__init__.py",
+   "grid_source": "tests/backtest/research/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/research/test_absorption.py",
+   "grid_source": "tests/backtest/research/test_absorption.py",
+   "grid_blob_sha": "3c8da93cca202286e447b394d62cd21f427ab142",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_adaptive_role_allocator.py",
+   "grid_source": "tests/backtest/research/test_adaptive_role_allocator.py",
+   "grid_blob_sha": "668edc34893a732f595dd9fb5993db120dcc9db6",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_agent_communication.py",
+   "grid_source": "tests/backtest/research/test_agent_communication.py",
+   "grid_blob_sha": "e46c98ec9f8f63cbf793e3c440be6205d4d40a51",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_brain_quorum.py",
+   "grid_source": "tests/backtest/research/test_brain_quorum.py",
+   "grid_blob_sha": "a35c48f0fe0a69dbe1c84e99f041ac2266fe54c0",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_causal.py",
+   "grid_source": "tests/backtest/research/test_causal.py",
+   "grid_blob_sha": "e137a2fc985a70a1e05ba19b6c045df486c1261e",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_credit_assignment.py",
+   "grid_source": "tests/backtest/research/test_credit_assignment.py",
+   "grid_blob_sha": "fd351ef87e90bf427e90ce9ecee9c43158ef0f83",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_decision_memory.py",
+   "grid_source": "tests/backtest/research/test_decision_memory.py",
+   "grid_blob_sha": "f85ac5895ad172adf64cf56f5305d0939eb74a97",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_durable_learning_log.py",
+   "grid_source": "tests/backtest/research/test_durable_learning_log.py",
+   "grid_blob_sha": "26ee54f57be838e0f314a2eb155e902fbbcfff63",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_entry_screening.py",
+   "grid_source": "tests/backtest/research/test_entry_screening.py",
+   "grid_blob_sha": "4f69a170546f70bc129368ab23526da08798447c",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_execution_journal.py",
+   "grid_source": "tests/backtest/research/test_execution_journal.py",
+   "grid_blob_sha": "f9bd5db2919f7bdbb5560bc287e02dee2be69198",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_homeostasis.py",
+   "grid_source": "tests/backtest/research/test_homeostasis.py",
+   "grid_blob_sha": "b5d48fd648917254bc89b849ae673a6821d96a67",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_hypotheses.py",
+   "grid_source": "tests/backtest/research/test_hypotheses.py",
+   "grid_blob_sha": "df975eb3e057c9c583e49d19962f6d2c1c34dde8",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_learning_event_log.py",
+   "grid_source": "tests/backtest/research/test_learning_event_log.py",
+   "grid_blob_sha": "83027d06212028817d06ba106fb07a227dd3517a",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_learning_replay.py",
+   "grid_source": "tests/backtest/research/test_learning_replay.py",
+   "grid_blob_sha": "cb86dbd860688d426e8f4aceeb904793524d7d13",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_levels_smc.py",
+   "grid_source": "tests/backtest/research/test_levels_smc.py",
+   "grid_blob_sha": "660a702c88ae48e45f502a440b0ced51a2429de9",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_microstructure_setups.py",
+   "grid_source": "tests/backtest/research/test_microstructure_setups.py",
+   "grid_blob_sha": "3fdb3fba0fc361317917ed2ec6fd9cea8b2925e1",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_neuro_controller.py",
+   "grid_source": "tests/backtest/research/test_neuro_controller.py",
+   "grid_blob_sha": "dafaee0048727f34759a55c96d8683aed906f3dc",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_offline_consolidation.py",
+   "grid_source": "tests/backtest/research/test_offline_consolidation.py",
+   "grid_blob_sha": "9bf6d67a572e4c3642b306b1a8c9d6edd157229b",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_orderflow.py",
+   "grid_source": "tests/backtest/research/test_orderflow.py",
+   "grid_blob_sha": "1641f6d977635114783be4766b40dda08c9e4dfa",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_checkpoint.py",
+   "grid_source": "tests/backtest/research/test_organism_checkpoint.py",
+   "grid_blob_sha": "cfd8a149dd8236190183f59150e59da9949e77b5",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_controller.py",
+   "grid_source": "tests/backtest/research/test_organism_controller.py",
+   "grid_blob_sha": "101658e05ffc022b15d5dc0a3ce2bc85614dd135",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_learning.py",
+   "grid_source": "tests/backtest/research/test_organism_learning.py",
+   "grid_blob_sha": "114dd564d1220bdfb8111bdbd66954f1f126ff1d",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_network_gates.py",
+   "grid_source": "tests/backtest/research/test_organism_network_gates.py",
+   "grid_blob_sha": "044f4dd7c1fd0f4d4123aa2d6ecd9e4328f99c61",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_quorum.py",
+   "grid_source": "tests/backtest/research/test_organism_quorum.py",
+   "grid_blob_sha": "4b4176095e245fbc2bbcb5f54394805c340e7ddb",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_organism_recovery.py",
+   "grid_source": "tests/backtest/research/test_organism_recovery.py",
+   "grid_blob_sha": "8ca1b1f5f6fd6f326068f46759ddbd294cdb8ad3",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_pattern_evaluation.py",
+   "grid_source": "tests/backtest/research/test_pattern_evaluation.py",
+   "grid_blob_sha": "c6a42e95260625a4297b5c37adbfd5a7872f3d5e",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_population_guard.py",
+   "grid_source": "tests/backtest/research/test_population_guard.py",
+   "grid_blob_sha": "ce21594691d46502ed9774332aa29fce22472ff0",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_portfolio.py",
+   "grid_source": "tests/backtest/research/test_portfolio.py",
+   "grid_blob_sha": "0a0d6dcd2d34116a3224ddcb91dfe22f12d8cf56",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_predictive_communication.py",
+   "grid_source": "tests/backtest/research/test_predictive_communication.py",
+   "grid_blob_sha": "1a8076d19ba9cfb1358d884c5e304bf733f16276",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_result_persistence.py",
+   "grid_source": "tests/backtest/research/test_result_persistence.py",
+   "grid_blob_sha": "7dea4a5cbab7b5eddd9800ff8d07c43883a19623",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_runner.py",
+   "grid_source": "tests/backtest/research/test_runner.py",
+   "grid_blob_sha": "001ffe1f3229582a057d866ffd36bd59ed06177e",
+   "status": "modified",
+   "note": "tests test_runner_loads_window_from_grid_and_runs and test_runner_starts_at_instrument_launch_and_rejects_empty_window (and their FakeGridDb/ts helpers, asyncio/datetime/load_from_grid/ResearchRunner imports) removed: they exercised the Grid-table SQL loader; equivalents over market-history records are in tests/backtest/test_market_history.py"
+  },
+  {
+   "target": "tests/backtest/research/test_same_bar_execution.py",
+   "grid_source": "tests/backtest/research/test_same_bar_execution.py",
+   "grid_blob_sha": "0dafaf9afc9a2d0852f35d6ca68191a11b0685ae",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_scale_execution.py",
+   "grid_source": "tests/backtest/research/test_scale_execution.py",
+   "grid_blob_sha": "5d3c26933246a3a53ee1136326706114a78b0fee",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_scalp_bootstrap.py",
+   "grid_source": "tests/backtest/research/test_scalp_bootstrap.py",
+   "grid_blob_sha": "baa5c5ce0bf9dbffb0cae9eb31ce10fc2ba8faa3",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_scalp_entries.py",
+   "grid_source": "tests/backtest/research/test_scalp_entries.py",
+   "grid_blob_sha": "ece859326916825263b5f8d4b53aca6d6ed5e40d",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_scientific_fleet.py",
+   "grid_source": "tests/backtest/research/test_scientific_fleet.py",
+   "grid_blob_sha": "c06f76a5da627e17b8449a809e8cfe5891bd58bd",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_scientific_graph.py",
+   "grid_source": "tests/backtest/research/test_scientific_graph.py",
+   "grid_blob_sha": "861a83cf0a16c6e050cde96446d67e90edd2ee80",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_smc_hypotheses.py",
+   "grid_source": "tests/backtest/research/test_smc_hypotheses.py",
+   "grid_blob_sha": "71cceb7217b3926245fd5ff06b62b635cf3c078c",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_smc_structure.py",
+   "grid_source": "tests/backtest/research/test_smc_structure.py",
+   "grid_blob_sha": "365651fec799666dfcbb91c57352be1336d80e44",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_smc_timeframes.py",
+   "grid_source": "tests/backtest/research/test_smc_timeframes.py",
+   "grid_blob_sha": "29aca15019139c1464970a3d4f3b11926a778b87",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_stability_landscape.py",
+   "grid_source": "tests/backtest/research/test_stability_landscape.py",
+   "grid_blob_sha": "1f0cdf598ff221452c9625bbadd39b2236344536",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_statistics_reporting.py",
+   "grid_source": "tests/backtest/research/test_statistics_reporting.py",
+   "grid_blob_sha": "4ff8f65c88fa8835db1b3fdb214611756d0adc3f",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_structural_mathematics.py",
+   "grid_source": "tests/backtest/research/test_structural_mathematics.py",
+   "grid_blob_sha": "5cb3ee9739bc0b42fae64fb1aeddf5233a9f2531",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_structural_memory.py",
+   "grid_source": "tests/backtest/research/test_structural_memory.py",
+   "grid_blob_sha": "759990e00c9e2d19c029bd7e463f55e34e1a581f",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_structural_organism.py",
+   "grid_source": "tests/backtest/research/test_structural_organism.py",
+   "grid_blob_sha": "293aa14d87e545ea056b7fabd4296fe29a85a5d9",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_structural_state_graph.py",
+   "grid_source": "tests/backtest/research/test_structural_state_graph.py",
+   "grid_blob_sha": "fa7cdaf6108852839254ab1c80ea902277813fa4",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_timescale_memory.py",
+   "grid_source": "tests/backtest/research/test_timescale_memory.py",
+   "grid_blob_sha": "b16e9eaece205464ac96d7e664257d585fa41c0d",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_topology_recovery.py",
+   "grid_source": "tests/backtest/research/test_topology_recovery.py",
+   "grid_blob_sha": "d7f60c491881aa49dcd9f35e0f1ea24b058a8a88",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_trade_context.py",
+   "grid_source": "tests/backtest/research/test_trade_context.py",
+   "grid_blob_sha": "9106583b2ec723c835ca85a6a0bcb7f3342fbe9b",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_validation_resampling.py",
+   "grid_source": "tests/backtest/research/test_validation_resampling.py",
+   "grid_blob_sha": "ffa719822c026e4528cb704eea3fe844512c5a06",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_volatility.py",
+   "grid_source": "tests/backtest/research/test_volatility.py",
+   "grid_blob_sha": "19d264cff35d11f98d9f58b07b55a9517213ab86",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/research/test_volume_profile.py",
+   "grid_source": "tests/backtest/research/test_volume_profile.py",
+   "grid_blob_sha": "2ed3d6a72da20d317246d23df270d7cfab49b4d0",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/strategies/__init__.py",
+   "grid_source": "tests/backtest/strategies/__init__.py",
+   "grid_blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "status": "byte_identical"
+  },
+  {
+   "target": "tests/backtest/strategies/test_fingerprint.py",
+   "grid_source": "tests/backtest/strategies/test_fingerprint.py",
+   "grid_blob_sha": "6e3c6a57120a0dfdeb06328685a77420f7bfebd5",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/strategies/test_registry.py",
+   "grid_source": "tests/backtest/strategies/test_registry.py",
+   "grid_blob_sha": "7479f69b502610d97be33af18625c839d05b6da1",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_market_history.py",
+   "status": "new",
+   "note": "new: market-history boundary tests incl. the two adapted test_runner tests"
+  },
+  {
+   "target": "tests/backtest/test_package_boundary.py",
+   "status": "new",
+   "note": "new: no grid/market_data imports; imports without psycopg/psutil/asyncpg/numpy"
+  },
+  {
+   "target": "tests/backtest/test_runtime_cluster_recovery.py",
+   "grid_source": "tests/backtest/test_runtime_cluster_recovery.py",
+   "grid_blob_sha": "5cff13f5508656a0e7597f0860cb0d120a944432",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_runtime_concurrency_isolation.py",
+   "grid_source": "tests/backtest/test_runtime_concurrency_isolation.py",
+   "grid_blob_sha": "6b84d07b03e1f7ea98ce8dfb99168a1c1943f4f0",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_runtime_housekeeping.py",
+   "grid_source": "tests/backtest/test_runtime_housekeeping.py",
+   "grid_blob_sha": "825db4cb63b2383b7aa6e801ae58b5149d7cd34c",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_runtime_logging.py",
+   "grid_source": "tests/backtest/test_runtime_logging.py",
+   "grid_blob_sha": "c8059f707082da904cbe4374ba23661628587d2c",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_runtime_worker.py",
+   "grid_source": "tests/backtest/test_runtime_worker.py",
+   "grid_blob_sha": "ce10ffb6cc740da2cae80cd3a8ed57b4012e51d5",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_service.py",
+   "grid_source": "tests/backtest/test_service.py",
+   "grid_blob_sha": "b57deda3222076b3e474b0542be651d0920a2029",
+   "status": "identical_except_import_rewrite"
+  },
+  {
+   "target": "tests/backtest/test_work_schedule.py",
+   "grid_source": "tests/backtest/test_work_schedule.py",
+   "grid_blob_sha": "4531873a9e4bdd9b16a04f3a88d4b8ff7a6a11a8",
+   "status": "identical_except_import_rewrite"
+  }
+ ]
+}

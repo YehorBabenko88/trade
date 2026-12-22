@@ -1,0 +1,82 @@
+{
+  "authority": "Final normalized records; see provenance.json for full scope.",
+  "files": [
+    {
+      "path": "python/math_research/mwi_offline/__init__.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/mwi_offline/__init__.py",
+      "source_blob": "e8b7a6ca1206fc320df9a8619a5c541852c424a0",
+      "source_sha256": "06c3a7c3aa1bb7835ecd704121be8842d2b98ab03524d34cd98b1a7dd6f59744",
+      "target_sha256": "06c3a7c3aa1bb7835ecd704121be8842d2b98ab03524d34cd98b1a7dd6f59744",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/mwi_offline/evaluation.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/mwi_offline/evaluation.py",
+      "source_blob": "5c93d46caa3c7c8946982da67579d4100f647576",
+      "source_sha256": "52644ba05bfb7ef8593eb44d5259ae2a81c50107aca50a189b218d2a2d214e4f",
+      "target_sha256": "6655420a95f1ec2e2b5ee0451308ca7f07de4b019c2a934c662437dc2e2cd2cd",
+      "exact_original_test": false,
+      "adaptations": [
+        "Reject nonfinite/bool calibration temperature",
+        "Reject invalid/nonfinite/oversized bootstrap inputs",
+        "Bound fit/predict numbers to absolute 1e100 and temperature to [1e-100,1e100]; validate finite bounded model and logits before softmax, preventing fabricated uniform output from overflow",
+        "Reject noninteger/bool/negative split clocks, invalid label end/availability ordering, all-unavailable labels before split computation"
+      ]
+    },
+    {
+      "path": "python/math_research/mwi_offline/features.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/mwi_offline/features.py",
+      "source_blob": "d93bdfabe480676472153643fa22716fda0e9e33",
+      "source_sha256": "95d89a0b5e54b229e09a8a53eb663b1936c9f39d315e3c2e9121d846ad98be74",
+      "target_sha256": "95d89a0b5e54b229e09a8a53eb663b1936c9f39d315e3c2e9121d846ad98be74",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "python/math_research/mwi_offline/synthetic.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/mwi_offline/synthetic.py",
+      "source_blob": "4282b26210a71c200e2f3f433bb02f2649d5b8a5",
+      "source_sha256": "82ae9ddf833f742e55fdb3f4375220423b31e34582c96fd1d6ea2f6e4397e95d",
+      "target_sha256": "82ae9ddf833f742e55fdb3f4375220423b31e34582c96fd1d6ea2f6e4397e95d",
+      "exact_original_test": false,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/mwi/original/test_evaluation.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/tests/test_evaluation.py",
+      "source_blob": "1310d9151d5c3cb7c93767ac8d7768396454de1f",
+      "source_sha256": "bf7cf10c7699f7f782fb6441d8dcdc7b30c5f43282c7638c90ba573d5961ffd3",
+      "target_sha256": "bf7cf10c7699f7f782fb6441d8dcdc7b30c5f43282c7638c90ba573d5961ffd3",
+      "exact_original_test": true,
+      "adaptations": []
+    },
+    {
+      "path": "tests/donor_research/mwi/original/test_features.py",
+      "source_repository": "YehorBabenko88/strattester",
+      "source_branch": "codex/mwi-cross-repository-stage3-20261112",
+      "source_commit": "d6293f75db7fcc8eed0900521a1ba6bd46b3468e",
+      "source_path": "research/mwi_offline/tests/test_features.py",
+      "source_blob": "94e0ce72b2ababa1d6e22273fc038c3df0e04680",
+      "source_sha256": "0ac73d1aed12257db098c055c1d226a60f6fd7ce6a1e37d7072145f23e07e592",
+      "target_sha256": "0ac73d1aed12257db098c055c1d226a60f6fd7ce6a1e37d7072145f23e07e592",
+      "exact_original_test": true,
+      "adaptations": []
+    }
+  ]
+}

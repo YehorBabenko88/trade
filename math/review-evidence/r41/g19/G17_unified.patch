@@ -1,0 +1,244 @@
+--- a/research_graph.py
++++ b/research_graph.py
+@@ -52,7 +52,7 @@
+                 evidence_status='UNVERIFIED',causality_status='UNVERIFIED',qualified=False,execution_authority=False,trading_authorized=False)
+ 
+ 
+-# Schema 2 proposal for the same registered graph method and existing journal.
++# Schema 3 review proposal for the same registered graph method and existing journal.
+ from datetime import datetime, timedelta, timezone
+ import hashlib
+ import json
+@@ -60,7 +60,7 @@
+ 
+ _GRAPH_METHOD = 'research_graph.observe_state'
+ _GRAPH_EVENT = 'structural_state_observation'
+-_GRAPH_SCHEMA = 2
++_GRAPH_SCHEMA = 3
+ _MAX_CLOCK = 253402300799999
+ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+ _LABELS = ('source', 'symbol', 'instrument_id', 'setup_type')
+@@ -75,7 +75,7 @@
+     return type(value) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}', value) is not None
+ 
+ 
+-def _state_payload(row):
++def _schema2_payload(row):
+     if type(row) is not dict or set(row) != _FIELDS:
+         raise ValueError('GRAPH_OBSERVATION_FIELDS')
+     if not all(_label(row[k]) for k in _LABELS):
+@@ -100,22 +100,51 @@
+     return dict(row)
+ 
+ 
++# Explicit new schema: old label digest remains unchanged.
++_STRUCTURAL = ('declared_input_sha256', 'input_tensor_sha256',
++               'model_parameters_sha256', 'learned_state_sha256',
++               'structural_output_sha256', 'geometry_state_binding_sha256')
++_EXTRA = frozenset((*_STRUCTURAL, 'commitments_sha256', 'source_event_kind'))
++
++def _state_payload(row):
++    if type(row) is not dict or set(row) != _FIELDS | _EXTRA:
++        raise ValueError('GRAPH_V3_FIELDS')
++    _schema2_payload({k: row[k] for k in _FIELDS})
++    if not _label(row['source_event_kind']):
++        raise ValueError('GRAPH_SOURCE_EVENT_KIND')
++    commitments = {k: row[k] for k in _STRUCTURAL}
++    if any(type(v) is not str or re.fullmatch(r'[0-9a-f]{64}', v) is None for v in commitments.values()):
++        raise ValueError('GRAPH_STRUCTURAL_DIGEST')
++    if hashlib.sha256(json.dumps(dict(schema='D_STRUCTURAL_COMMITMENTS_REVIEW_V1', commitments=commitments), sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')).hexdigest() != row['commitments_sha256']:
++        raise ValueError('GRAPH_STRUCTURAL_BINDING')
++    return dict(row)
++
++
++def _identity(row):
++    return (_GRAPH_METHOD, _GRAPH_SCHEMA, _GRAPH_EVENT, *(row[k] for k in (
++        'source', 'instrument_id', 'revision', 'epoch', 'source_event_kind',
++        'source_event_id', 'setup_type', 'decision_lower_ms', 'decision_upper_ms')))
++
++
+ def _event_time(row):
+     return _EPOCH + timedelta(milliseconds=row['event_ts_ms'])
+ 
+ 
+-def _owner_binding(row, resolve_owner_observation):
++def _owner_binding(row, resolve_owner_observation, resolve_owner_identity):
+     # The protected host must provide independently authenticated complete roster,
+     # exact committed values and its globally scoped journal key. The adapter checks
+     # the binding; it does not mint IDs or make caller declarations authoritative.
+     expected = resolve_owner_observation(row['journal_event_id'])
+     if expected is None or _state_payload(expected) != row:
+         raise ValueError('GRAPH_OWNER_BINDING')
++    inverse = resolve_owner_identity(_identity(row))
++    if type(inverse) is not int or inverse != row['journal_event_id']:
++        raise ValueError('GRAPH_OWNER_INVERSE')
+     return row
+ 
+ 
+ def _stored_state(record):
+-    if record['event_type'] != _GRAPH_EVENT or record['schema_version'] != _GRAPH_SCHEMA:
++    if record['event_type'] != _GRAPH_EVENT or type(record['schema_version']) is not int or record['schema_version'] != _GRAPH_SCHEMA:
+         raise ValueError('GRAPH_JOURNAL_IDENTITY')
+     payload = record['payload']
+     row = _state_payload(json.loads(payload) if type(payload) is str else payload)
+@@ -126,9 +155,9 @@
+     return row
+ 
+ 
+-def register_graph_observation(registry, scientific_method_type, *, resolve_owner_observation):
++def register_graph_observation(registry, scientific_method_type, *, resolve_owner_observation, resolve_owner_identity):
+     """Bind the existing host resolver at registration. Require explicit schema upgrade."""
+-    if not callable(resolve_owner_observation):
++    if not callable(resolve_owner_observation) or not callable(resolve_owner_identity):
+         raise TypeError('GRAPH_OWNER_RESOLVER_REQUIRED')
+ 
+     def handler(event):
+@@ -140,28 +169,43 @@
+             raise ValueError('GRAPH_REGISTERED_EVENT_IDENTITY')
+         if event['event_ts'] != _event_time(row):
+             raise ValueError('GRAPH_REGISTERED_EVENT_TIME')
+-        return _owner_binding(row, resolve_owner_observation)
++        return _owner_binding(row, resolve_owner_observation, resolve_owner_identity)
+ 
+     registry.register(scientific_method_type(
+-        key=_GRAPH_METHOD, version='2.0-review', schema_version=_GRAPH_SCHEMA,
++        key=_GRAPH_METHOD, version='3.0-review', schema_version=_GRAPH_SCHEMA,
+         handler=handler,
+         capabilities={'explicit_observation': True, 'research_only': True, 'live_orders': False}))
+ 
+ 
+ async def observe_state(pool, row, *, registry):
+-    """Send one schema-2 observation through the existing registered writer."""
++    """Send one schema-3 observation through the existing registered writer."""
+     payload = _state_payload(row)
+     event = {'event_ts': _event_time(payload), 'event_type': _GRAPH_EVENT,
+              'source_event_id': payload['journal_event_id'], 'payload': payload}
+     status = await registry.dispatch_registered_observation(pool, _GRAPH_METHOD, event)
+-    return {'status': status, 'source_event_id': payload['source_event_id'],
++    # Separate acquisition after the writer transaction exits; not a claim of
++    # a distinct physical connection or authenticated terminal receipt.
++    readback = 'UNKNOWN'
++    try:
++        async with pool.acquire() as conn:
++            stored = await conn.fetchrow('''SELECT source_event_id,event_ts,event_type,payload,schema_version
++                FROM scientific_method_events WHERE method_key=$1 AND source_event_id=$2''',
++                _GRAPH_METHOD, payload['journal_event_id'])
++            if stored is not None and _stored_state(stored) == payload:
++                readback = 'MATCHED_POST_TRANSACTION'
++    except Exception:
++        pass  # no retry or inference of rollback
++    return {'status': status if readback == 'MATCHED_POST_TRANSACTION' else 'UNKNOWN',
++            'writer_status': status, 'readback_status': readback,
++            'durable_receipt': 'NOT_ATTESTED', 'source_event_id': payload['source_event_id'],
+             'journal_event_id': payload['journal_event_id'],
+             'evidence_admission': 'BLOCKED', 'causality_status': 'UNVERIFIED',
+             'qualified': False, 'execution_authority': False, 'trading_authorized': False}
+ 
+ 
+ async def read_observed_states(pool, *, source, symbol, instrument_id, setup_type, epoch, revision,
+-                               decision_lower_ms, decision_upper_ms, resolve_owner_observation):
++                               decision_lower_ms, decision_upper_ms, resolve_owner_observation,
++                               resolve_owner_identity, resolve_owner_roster):
+     """Read exactly one owner-bound window from the existing journal."""
+     labels = (source, symbol, instrument_id, setup_type)
+     if not all(_label(v) for v in labels):
+@@ -171,8 +215,24 @@
+     if (type(decision_lower_ms) is not int or type(decision_upper_ms) is not int
+             or not 0 < decision_lower_ms <= decision_upper_ms <= _MAX_CLOCK):
+         raise ValueError('GRAPH_OBSERVATION_CLOCK')
+-    if not callable(resolve_owner_observation):
++    if not callable(resolve_owner_observation) or not callable(resolve_owner_identity):
+         raise TypeError('GRAPH_OWNER_RESOLVER_REQUIRED')
++    if not callable(resolve_owner_roster):
++        raise TypeError('GRAPH_OWNER_ROSTER_REQUIRED')
++    scope = (*labels, epoch, revision, decision_lower_ms, decision_upper_ms)
++    scope_fields = (*_LABELS, 'epoch', 'revision', 'decision_lower_ms', 'decision_upper_ms')
++    expected_rows = resolve_owner_roster(scope)
++    if type(expected_rows) is not tuple or len(expected_rows) > 4096:
++        raise ValueError('GRAPH_OWNER_ROSTER_REQUIRED')
++    expected = {}
++    identities = set()
++    for item in expected_rows:
++        row = _owner_binding(_state_payload(item), resolve_owner_observation, resolve_owner_identity)
++        key = _identity(row)
++        if tuple(row[k] for k in scope_fields) != scope or key in identities or row['journal_event_id'] in expected:
++            raise ValueError('GRAPH_OWNER_ROSTER_AMBIGUITY')
++        identities.add(key)
++        expected[row['journal_event_id']] = row
+     rows = await pool.fetch('''SELECT source_event_id,event_ts,event_type,payload,schema_version
+         FROM scientific_method_events WHERE method_key=$1 AND schema_version=$2
+         AND payload->>'source'=$3 AND payload->>'symbol'=$4 AND payload->>'instrument_id'=$5
+@@ -186,16 +246,68 @@
+     scope = (*labels, epoch, revision, decision_lower_ms, decision_upper_ms)
+     scope_fields = (*_LABELS, 'epoch', 'revision', 'decision_lower_ms', 'decision_upper_ms')
+     result = []
+-    ids, clocks = set(), set()
++    ids, identities = set(), set()
+     for record in rows:
+-        row = _owner_binding(_stored_state(record), resolve_owner_observation)
++        row = _owner_binding(_stored_state(record), resolve_owner_observation, resolve_owner_identity)
+         if tuple(row[k] for k in scope_fields) != scope:
+             raise ValueError('GRAPH_JOURNAL_SCOPE')
+-        if row['source_event_id'] in ids or row['event_ts_ms'] in clocks:
++        identity = _identity(row)
++        if row['journal_event_id'] in ids or identity in identities:
+             raise ValueError('GRAPH_JOURNAL_AMBIGUITY')
+-        ids.add(row['source_event_id'])
+-        clocks.add(row['event_ts_ms'])
++        ids.add(row['journal_event_id'])
++        identities.add(identity)
+         result.append(row)
++    if {r['journal_event_id']: r for r in result} != expected:
++        raise ValueError('GRAPH_ROSTER_INCOMPLETE_OR_CONFLICT')
+     return {'observations': tuple(result), 'evidence_admission': 'BLOCKED',
+             'causality_status': 'UNVERIFIED', 'qualified': False,
+             'execution_authority': False, 'trading_authorized': False}
++
++
++def _schema1_payload(row):
++    fields = {'source_event_id', 'source', 'symbol', 'setup_type', 'epoch',
++              'revision', 'event_ts_ms', 'availability_upper_ms', 'state'}
++    if type(row) is not dict or set(row) != fields:
++        raise ValueError('GRAPH_OBSERVATION_FIELDS')
++    for key in ('source', 'symbol', 'setup_type', 'state'):
++        value = row[key]
++        if (type(value) is not str or not 1 <= len(value) <= 128
++                or any(ord(c) == 0 or 0xD800 <= ord(c) <= 0xDFFF for c in value)):
++            raise ValueError('GRAPH_OBSERVATION_LABEL')
++    for key in ('source_event_id', 'epoch', 'revision', 'event_ts_ms', 'availability_upper_ms'):
++        if type(row[key]) is not int or not 0 <= row[key] < 2**53:
++            raise ValueError('GRAPH_OBSERVATION_INTEGER')
++    if not row['source_event_id'] or not row['event_ts_ms'] <= row['availability_upper_ms'] <= 253402300799999:
++        raise ValueError('GRAPH_OBSERVATION_CLOCK')
++    return dict(row)
++
++
++def _schema1_record(record):
++    import json
++    payload = record['payload']
++    if type(payload) is str:
++        payload = json.loads(payload)
++    row = _schema1_payload(payload)
++    if (type(record['source_event_id']) is not int or record['source_event_id'] != row['source_event_id']
++            or record['event_type'] != _GRAPH_EVENT or record['schema_version'] != 1):
++        raise ValueError('GRAPH_JOURNAL_IDENTITY')
++    from datetime import datetime, timezone, timedelta
++    if record['event_ts'] != datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=row['event_ts_ms']):
++        raise ValueError('GRAPH_JOURNAL_TIME')
++    return row
++
++
++
++def decode_historical_record(record, *, schema_version):
++    """Explicit historical decode only; no migration or authority."""
++    if type(schema_version) is not int or schema_version not in (1, 2) or type(record['schema_version']) is not int or record['schema_version'] != schema_version:
++        raise ValueError('GRAPH_HISTORICAL_SCHEMA')
++    if schema_version == 1:
++        row = _schema1_record(record)
++    else:
++        payload = record['payload']
++        row = _schema2_payload(json.loads(payload) if type(payload) is str else payload)
++        if record['event_type'] != _GRAPH_EVENT or type(record['source_event_id']) is not int or record['source_event_id'] != row['journal_event_id'] or record['event_ts'] != _event_time(row):
++            raise ValueError('GRAPH_JOURNAL_IDENTITY')
++    return {'observation': row, 'schema_version': schema_version, 'qualified': False,
++            'execution_authority': False, 'evidence_admission': 'BLOCKED'}

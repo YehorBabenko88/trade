@@ -1,0 +1,74 @@
+{
+  "scope": "evidence only; no runtime imports; historical B14 is not accepted B21/F39 foundation",
+  "files": [
+    {
+      "repo": "YehorBabenko88/strattester",
+      "ref": "d21e7b9c6b4475317fb9f9919df97223a36066c0",
+      "path": "strattester/research/execution.py",
+      "group": "donor",
+      "blob": "da3d4f66d8debcd770392ab36c4e123f310fc2db",
+      "delivery": "review-evidence/r41/f19/donor/strattester/research/execution.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/strattester",
+      "ref": "d21e7b9c6b4475317fb9f9919df97223a36066c0",
+      "path": "tests/research/test_same_bar_execution.py",
+      "group": "donor",
+      "blob": "be0dbfa157819f6fad2eb8679e254e1e9dba1f63",
+      "delivery": "review-evidence/r41/f19/donor/tests/research/test_same_bar_execution.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/strattester",
+      "ref": "d21e7b9c6b4475317fb9f9919df97223a36066c0",
+      "path": "tests/research/test_scale_execution.py",
+      "group": "donor",
+      "blob": "543490e6731208ab0aa8b003c3c1cc3fd981b86a",
+      "delivery": "review-evidence/r41/f19/donor/tests/research/test_scale_execution.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/strattester",
+      "ref": "d21e7b9c6b4475317fb9f9919df97223a36066c0",
+      "path": "tests/research/test_execution_journal.py",
+      "group": "donor",
+      "blob": "494f8408eaed87a81edbe353ee5b1ef7e675f6b2",
+      "delivery": "review-evidence/r41/f19/donor/tests/research/test_execution_journal.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/math",
+      "ref": "4ac76cdd1c1e7fb1c9f520beb3a6de77ce60c450",
+      "path": "python/math_research_paper.py",
+      "group": "historical-math",
+      "blob": "4d8496c3ecf1850903a4eca0880d577f9cb00773",
+      "delivery": "review-evidence/r41/f19/historical-math/python/math_research_paper.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/math",
+      "ref": "4ac76cdd1c1e7fb1c9f520beb3a6de77ce60c450",
+      "path": "tests/test_math_research_paper.py",
+      "group": "historical-math",
+      "blob": "00b5cf5267b0ecb0f8d54813aa70c761dbeef042",
+      "delivery": "review-evidence/r41/f19/historical-math/tests/test_math_research_paper.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/math",
+      "ref": "4ac76cdd1c1e7fb1c9f520beb3a6de77ce60c450",
+      "path": "tests/test_paper_scale_accounting.py",
+      "group": "historical-math",
+      "blob": "316a4606b49e0f2ac0a3ac8a86f40a2f98eb156a",
+      "delivery": "review-evidence/r41/f19/historical-math/tests/test_paper_scale_accounting.py.txt"
+    },
+    {
+      "repo": "YehorBabenko88/math",
+      "ref": "4ac76cdd1c1e7fb1c9f520beb3a6de77ce60c450",
+      "path": "tests/test_paper_quote_funding_domain.py",
+      "group": "historical-math",
+      "blob": "457ba14e1d18d050fbeed546e1541a3ca05be8ce",
+      "delivery": "review-evidence/r41/f19/historical-math/tests/test_paper_quote_funding_domain.py.txt"
+    }
+  ],
+  "receiving_parent": "4edd5f6602f77f683d7568f502f55abb68a827c1",
+  "receiving_tree": "ab18b4af540cebc9ad92e8d8f28eea28972c4cec",
+  "owner_ack": "pending",
+  "tests": "NOT_RUN",
+  "rollback": "no runtime change; preserve evidence; product rollback NOT_RUN"
+}
