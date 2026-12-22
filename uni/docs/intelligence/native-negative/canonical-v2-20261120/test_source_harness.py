@@ -53,7 +53,9 @@ class SourceHarnessCalibrationTests(unittest.TestCase):
  def test_active_workflows_have_no_retired_checkout_and_keep_native_jobs(self):
   repo=ROOT.parents[3]
   for file in ('gateway-native-negative.yml','gateway-research-identity.yml'):
-   text=(repo/'.github/workflows'/file).read_text()
+   # Trade monorepo: UNI workflows live at the repository root as uni-<name>.
+   path=repo/'.github/workflows'/file if (repo/'.github/workflows'/file).exists() else repo.parent/'.github/workflows'/('uni-'+file)
+   text=path.read_text()
    self.assertNotIn('bybit-cluster-grid',text);self.assertNotIn('--grid-',text)
    self.assertIn('windows-latest',text);self.assertIn('ubuntu-24.04',text)
    self.assertIn('fetch_consul.py',text);self.assertIn('--consul-binary',text)
