@@ -1,0 +1,12 @@
+aiohttp>=3.10
+websockets>=15,<16
+asyncpg>=0.30
+psutil>=6.0
+pydantic>=2.8
+pydantic-settings>=2.4
+fastapi>=0.115
+uvicorn[standard]>=0.30
+httpx>=0.27
+python-dotenv>=1.0
+# Read-only Terminan gateway and sealed PostgreSQL history export.
+psycopg[binary]==3.3.6

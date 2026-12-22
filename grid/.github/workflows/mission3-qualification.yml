@@ -1,0 +1,269 @@
+name: Mission3 disposable source qualification
+on:
+  push:
+    branches: ['mission3/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mission3-qualification-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-postgres18:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.1
+        env:
+          POSTGRES_USER: grid
+          POSTGRES_PASSWORD: grid
+          POSTGRES_DB: grid
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U grid -d grid"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      GRID_SHARED_TOKEN: disposable-ci-only
+      POSTGRES_DSN: postgresql://grid:grid@127.0.0.1:5432/grid
+      HISTORY_DISPOSABLE_DSN: postgresql://grid:grid@127.0.0.1:5432/grid
+      TERMINAN_DISPOSABLE_PG18_DSN: postgresql://grid:grid@127.0.0.1:5432/grid
+      MISSION3_TEST_DATABASE_URL: postgresql://grid:grid@127.0.0.1:5432/grid
+      UNIFIED_SOURCE_ROOT: ${{ github.workspace }}/upstream/unified-system
+      EXPECTED_GRID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      MATH_SOURCE_SHA: 537e6079b91ecb377f6c00dbd31215a1d10491e1
+      GRID_REQUIRE_REAL_MATH: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: YehorBabenko88/unified-system
+          ref: 0866742548218cfe9ade1307d98619b5f7066089
+          path: upstream/unified-system
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: YehorBabenko88/math
+          ref: 537e6079b91ecb377f6c00dbd31215a1d10491e1
+          path: upstream/math
+          persist-credentials: false
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Install declared math-sdk dependency from the pinned Math commit
+        run: |
+          test "$(git -C upstream/math rev-parse HEAD)" = "$MATH_SOURCE_SHA"
+          export SOURCE_DATE_EPOCH=315532800
+          python -m pip wheel --no-deps -w "$RUNNER_TEMP/math-wheel" ./upstream/math
+          test "$(git rev-parse HEAD)" = "$EXPECTED_GRID_SHA"
+          python -m pip wheel --no-deps -w "$RUNNER_TEMP/grid-wheel" .
+          python - <<'PY'
+          import hashlib,importlib.metadata,json,os,pathlib,platform,subprocess,sys,tomllib
+          def record(owner,root,expected,filename):
+              wheel_dir=pathlib.Path(os.environ['RUNNER_TEMP'])/(owner+'-wheel')
+              wheel=wheel_dir/filename
+              def git(arg):return subprocess.check_output(['git','-C',str(root),'rev-parse',arg],text=True).strip()
+              head=git('HEAD')
+              assert head==expected, 'SOURCE_SHA_MISMATCH:'+owner
+              assert wheel.is_file() and wheel.stat().st_size>0, 'WHEEL_MISSING:'+owner
+              raw=(root/'pyproject.toml').read_bytes()
+              receipt=dict(schema='grid.mission3.'+owner+'-wheel.v1',head=head,tree=git('HEAD^{tree}'),filename=wheel.name,bytes=wheel.stat().st_size,sha256=hashlib.sha256(wheel.read_bytes()).hexdigest(),run=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],job=os.environ['GITHUB_JOB'],runner_os=os.environ['RUNNER_OS'],platform=platform.platform(),python=sys.version,pip=importlib.metadata.version('pip'),source_date_epoch=os.environ['SOURCE_DATE_EPOCH'],pyproject_sha256=hashlib.sha256(raw).hexdigest(),build_requires=tomllib.loads(raw.decode('utf-8'))['build-system']['requires'],scope='SDK_BUILD_BYTES_ONLY')
+              (wheel_dir/(owner+'-wheel-receipt.json')).write_text(json.dumps(receipt,sort_keys=True)+'\n',encoding='utf-8')
+          record('math',pathlib.Path('upstream/math'),os.environ['MATH_SOURCE_SHA'],'math_sdk-0.1.2-py3-none-any.whl')
+          record('grid',pathlib.Path('.'),os.environ['EXPECTED_GRID_SHA'],'market_data-0.1.0-py3-none-any.whl')
+          PY
+          python -m pip install --no-deps "$RUNNER_TEMP"/math-wheel/math_sdk-0.1.2-py3-none-any.whl
+          cd "$RUNNER_TEMP" && python -I -c "import importlib.metadata as m,market_math,sysconfig,pathlib;assert m.version('math-sdk')=='0.1.2';assert pathlib.Path(market_math.__file__).resolve().is_relative_to(pathlib.Path(sysconfig.get_path('purelib')).resolve())"
+      - name: Verify exact source and disposable PostgreSQL18
+        run: |
+          python - <<'PY'
+          import os,subprocess,asyncio,asyncpg
+          def git(root,arg):return subprocess.check_output(['git','-C',root,'rev-parse',arg],text=True).strip()
+          assert git('.','HEAD')==os.environ['EXPECTED_GRID_SHA']
+          assert git(os.environ['UNIFIED_SOURCE_ROOT'],'HEAD')=='0866742548218cfe9ade1307d98619b5f7066089'
+          async def verify():
+              con=await asyncpg.connect(os.environ['POSTGRES_DSN'])
+              try:assert 180000<=int(await con.fetchval('SHOW server_version_num'))<190000
+              finally:await con.close()
+          asyncio.run(verify())
+          PY
+      - name: Full suite with real disposable database
+        id: tests
+        run: python -m pytest -q --ignore=upstream --junitxml=mission3-tests.xml
+      - name: Verify preserved Math and Grid wheel bytes
+        if: always()
+        shell: python
+        run: |
+          import hashlib,json,os,pathlib,subprocess
+          def verify(owner,root,expected,filename):
+              wheel_dir=pathlib.Path(os.environ['RUNNER_TEMP'])/(owner+'-wheel')
+              receipt=json.loads((wheel_dir/(owner+'-wheel-receipt.json')).read_text(encoding='utf-8'))
+              wheel=wheel_dir/filename
+              def git(arg):return subprocess.check_output(['git','-C',str(root),'rev-parse',arg],text=True).strip()
+              assert receipt['schema']=='grid.mission3.'+owner+'-wheel.v1'
+              assert receipt['head']==git('HEAD')==expected, 'SOURCE_SHA_MISMATCH:'+owner
+              assert receipt['tree']==git('HEAD^{tree}'), 'SOURCE_TREE_MISMATCH:'+owner
+              assert (receipt['run'],receipt['attempt'],receipt['job'])==(os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],os.environ['GITHUB_JOB']), 'WHEEL_RUN_MISMATCH:'+owner
+              assert receipt['runner_os']==os.environ['RUNNER_OS']=='Linux' and receipt['source_date_epoch']=='315532800', 'BUILD_PROFILE_MISMATCH:'+owner
+              assert receipt['pyproject_sha256']==hashlib.sha256((root/'pyproject.toml').read_bytes()).hexdigest(), 'BUILD_INPUT_MISMATCH:'+owner
+              assert receipt['filename']==wheel.name and receipt['bytes']==wheel.stat().st_size and receipt['sha256']==hashlib.sha256(wheel.read_bytes()).hexdigest(), 'WHEEL_DIGEST_MISMATCH:'+owner
+          verify('math',pathlib.Path('upstream/math'),os.environ['MATH_SOURCE_SHA'],'math_sdk-0.1.2-py3-none-any.whl')
+          verify('grid',pathlib.Path('.'),os.environ['EXPECTED_GRID_SHA'],'market_data-0.1.0-py3-none-any.whl')
+      - name: Record exact source evidence
+        if: always()
+        shell: python
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          import json,os,pathlib,subprocess,hashlib,sys
+          def git(root,arg):return subprocess.check_output(['git','-C',root,'rev-parse',arg],text=True).strip()
+          def source(root):return dict(head=git(root,'HEAD'),tree=git(root,'HEAD^{tree}'),tracked_clean=not bool(subprocess.check_output(['git','-C',root,'status','--porcelain','--untracked-files=no'])))
+          p=pathlib.Path('mission3-tests.xml')
+          if p.exists():subprocess.run([sys.executable,'scripts/annotate_test_failures.py',str(p)],check=False)
+          report=dict(schema='grid.mission3.qualification.v1',grid=source('.'),unified=source(os.environ['UNIFIED_SOURCE_ROOT']),expected_grid_sha=os.environ['EXPECTED_GRID_SHA'],baseline_unified_sha='0866742548218cfe9ade1307d98619b5f7066089',run=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],job=os.environ['GITHUB_JOB'],tests=os.environ['TEST_OUTCOME'],junit_sha256=hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None,scope='DISPOSABLE_CLOUD_POSTGRES18',physical='NOT_RUN',external_host_execution=False,service_installation='NOT_RUN',multi_node_ha='NOT_QUALIFIED')
+          pathlib.Path('mission3-source.json').write_text(json.dumps(report,sort_keys=True)+'\n')
+          assert report['grid']['head']==report['expected_grid_sha'] and report['unified']['head']==report['baseline_unified_sha']
+          assert report['grid']['tracked_clean'] and report['unified']['tracked_clean']
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mission3-linux-pg18-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            mission3-source.json
+            mission3-tests.xml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mission3-math-wheel-${{ env.MATH_SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/math-wheel/math_sdk-0.1.2-py3-none-any.whl
+            ${{ runner.temp }}/math-wheel/math-wheel-receipt.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mission3-grid-wheel-${{ env.EXPECTED_GRID_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/grid-wheel/market_data-0.1.0-py3-none-any.whl
+            ${{ runner.temp }}/grid-wheel/grid-wheel-receipt.json
+          if-no-files-found: error
+  windows-contracts:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    env:
+      UNIFIED_SOURCE_ROOT: ${{ github.workspace }}/upstream/unified-system
+      EXPECTED_GRID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: YehorBabenko88/unified-system
+          ref: cce6164953ec18c2ac74bc684fe54b81dbd129b3
+          path: upstream/unified-system
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Exact Grid and Unified checkout fence
+        shell: python
+        run: |
+          import os,subprocess
+          def git(root):return subprocess.check_output(['git','-C',root,'rev-parse','HEAD'],text=True).strip()
+          assert git('.')==os.environ['EXPECTED_GRID_SHA']
+          assert git(os.environ['UNIFIED_SOURCE_ROOT'])=='cce6164953ec18c2ac74bc684fe54b81dbd129b3'
+      - name: Disposable deployment-agent source tests (powershell)
+        id: tests_powershell
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          python -m pytest -q tests/test_deployment_agent.py --junitxml=mission3-tests.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Deployment agent tests failed' }
+      - name: Disposable deployment-agent source tests (pwsh)
+        id: tests_pwsh
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: |
+          python -m pytest -q tests/test_deployment_agent.py --junitxml=mission3-tests.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Deployment agent tests failed' }
+      - name: Actual PowerShell parser and CMS contracts only (powershell)
+        id: native_powershell
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)" | Tee-Object -FilePath mission3-native.txt
+          try {
+            & ./installer/mission3-contract.tests.ps1 -UnifiedRoot $env:UNIFIED_SOURCE_ROOT | Tee-Object -FilePath mission3-native.txt -Append
+            if (-not $?) { throw 'Native parser/CMS contracts failed' }
+          } catch {
+            # Fixed public source locations and error IDs only; no exception
+            # message, arguments, inventory, environment or private file paths.
+            $file=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
+            if ($file -notin @('mission3-contract.tests.ps1','mission3-preflight.tests.ps1','mission3-path-security.tests.ps1','mission3-install.ps1','SecurityPackage.psm1','Test-SecurityPackage.ps1')) {$file='UNKNOWN'}
+            $line=[int]$_.InvocationInfo.ScriptLineNumber
+            $errorId=[string]$_.FullyQualifiedErrorId
+            if ($errorId.Length -gt 96 -or $errorId -cnotmatch '^[A-Za-z0-9_.:,-]+$') {$errorId='REDACTED'}
+            Write-Output "::error title=Native contract boundary::file=$file line=$line id=$errorId"
+            throw
+          }
+      - name: Actual PowerShell parser and CMS contracts only (pwsh)
+        id: native_pwsh
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)" | Tee-Object -FilePath mission3-native.txt
+          try {
+            & ./installer/mission3-contract.tests.ps1 -UnifiedRoot $env:UNIFIED_SOURCE_ROOT | Tee-Object -FilePath mission3-native.txt -Append
+            if (-not $?) { throw 'Native parser/CMS contracts failed' }
+          } catch {
+            # Fixed public source locations and error IDs only; no exception
+            # message, arguments, inventory, environment or private file paths.
+            $file=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
+            if ($file -notin @('mission3-contract.tests.ps1','mission3-preflight.tests.ps1','mission3-path-security.tests.ps1','mission3-install.ps1','SecurityPackage.psm1','Test-SecurityPackage.ps1')) {$file='UNKNOWN'}
+            $line=[int]$_.InvocationInfo.ScriptLineNumber
+            $errorId=[string]$_.FullyQualifiedErrorId
+            if ($errorId.Length -gt 96 -or $errorId -cnotmatch '^[A-Za-z0-9_.:,-]+$') {$errorId='REDACTED'}
+            Write-Output "::error title=Native contract boundary::file=$file line=$line id=$errorId"
+            throw
+          }
+      - name: Record exact source evidence
+        if: always()
+        shell: python
+        env:
+          TEST_OUTCOME: ${{ matrix.shell == 'powershell' && steps.tests_powershell.outcome || steps.tests_pwsh.outcome }}
+          NATIVE_OUTCOME: ${{ matrix.shell == 'powershell' && steps.native_powershell.outcome || steps.native_pwsh.outcome }}
+          TEST_SHELL: ${{ matrix.shell }}
+        run: |
+          import json,os,pathlib,subprocess,hashlib,sys
+          def git(root,arg):return subprocess.check_output(['git','-C',root,'rev-parse',arg],text=True).strip()
+          def source(root):return dict(head=git(root,'HEAD'),tree=git(root,'HEAD^{tree}'),tracked_clean=not bool(subprocess.check_output(['git','-C',root,'status','--porcelain','--untracked-files=no'])))
+          p=pathlib.Path('mission3-tests.xml')
+          if p.exists():subprocess.run([sys.executable,'scripts/annotate_test_failures.py',str(p)],check=False)
+          report=dict(schema='grid.mission3.qualification.v1',grid=source('.'),unified=source(os.environ['UNIFIED_SOURCE_ROOT']),expected_grid_sha=os.environ['EXPECTED_GRID_SHA'],baseline_unified_sha='cce6164953ec18c2ac74bc684fe54b81dbd129b3',run=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],job=os.environ['GITHUB_JOB'],shell=os.environ['TEST_SHELL'],tests=os.environ['TEST_OUTCOME'],native_parser_cms=os.environ['NATIVE_OUTCOME'],junit_sha256=hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None,scope='GITHUB_HOSTED_WINDOWS_CONTRACTS',physical='NOT_RUN',external_host_execution=False,service_installation='NOT_RUN',multi_node_ha='NOT_QUALIFIED')
+          pathlib.Path('mission3-source.json').write_text(json.dumps(report,sort_keys=True)+'\n')
+          assert report['grid']['head']==report['expected_grid_sha'] and report['unified']['head']==report['baseline_unified_sha']
+          assert report['grid']['tracked_clean'] and report['unified']['tracked_clean']
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mission3-windows-${{ matrix.shell }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            mission3-source.json
+            mission3-tests.xml
+            mission3-native.txt
+          if-no-files-found: error

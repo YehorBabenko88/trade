@@ -1,0 +1,12 @@
+# SQL qualification compares committed raw bytes on every platform.
+*.sql -text
+
+# Preserve exact PostgreSQL configuration example bytes on Windows.
+*.conf.example -text
+
+# Externally pinned native SDK inputs require exact Git blob bytes.
+.gitattributes -text
+installer/PortableRuntime.psm1 -text
+installer/NativeJobProcess.cs -text
+installer/PinnedVendorDownload.psm1 -text
+installer/pinned-vendor-download.tests.ps1 -text

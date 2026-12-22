@@ -1,0 +1,257 @@
+import asyncio
+import os
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI, HTTPException
+
+from grid import market_api
+
+T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def row(bucket, o, h, l, c, buy, sell, minutes, poc=None, last=None):
+    return {"bucket": bucket, "open": Decimal(o), "high": Decimal(h), "low": Decimal(l),
+            "close": Decimal(c), "buy_volume": Decimal(buy), "sell_volume": Decimal(sell),
+            "delta": Decimal(buy) - Decimal(sell), "trade_count": 3, "minutes": minutes,
+            "first_poc": None if poc is None else Decimal(poc),
+            "last_ts": bucket + timedelta(minutes=minutes - 1) if last is None else last}
+
+
+def test_one_minute_candle_keeps_stored_poc_and_sums_volume():
+    [c] = market_api.shape_candles([row(T0, "10", "12", "9", "11", "2", "3", 1, poc="10.5")], 1)
+    assert c == {"t": int(T0.timestamp() * 1000), "o": "10", "h": "12", "l": "9", "c": "11",
+                 "v": "5", "buy_v": "2", "sell_v": "3", "delta": "-1", "trades": 3,
+                 "poc": "10.5", "minutes": 1, "complete": True}
+
+
+def test_rolled_up_candle_poc_comes_from_summed_footprint_and_flags_open_bucket():
+    profiles = market_api.group_profiles([
+        {"bucket": T0, "price": Decimal("10"), "volume": Decimal("4")},
+        {"bucket": T0, "price": Decimal("11"), "volume": Decimal("3")},
+        {"bucket": T0, "price": Decimal("11"), "volume": Decimal("2")},  # 11 totals 5
+        {"bucket": T0, "price": Decimal("12"), "volume": None},
+    ])
+    [c] = market_api.shape_candles([row(T0, "10", "12", "9", "11", "2", "3", 4)], 5, profiles)
+    assert c["poc"] == "11"
+    assert c["complete"] is False  # last stored minute is 00:03 of a 00:00-00:05 bucket
+    # A minute without trades inside a closed bucket does not make it incomplete.
+    gap = row(T0, "1", "1", "1", "1", "1", "1", 4, last=T0 + timedelta(minutes=4))
+    later = row(T0 + timedelta(minutes=5), "1", "1", "1", "1", "1", "1", 1)
+    a, b = market_api.shape_candles([gap, later], 5)
+    assert (a["complete"], a["minutes"], b["complete"]) == (True, 4, False)
+
+
+def test_equal_volume_poc_uses_lowest_price_and_missing_footprint_gives_null():
+    profiles = market_api.group_profiles([
+        {"bucket": T0, "price": Decimal("12"), "volume": Decimal("5")},
+        {"bucket": T0, "price": Decimal("10"), "volume": Decimal("5")},
+    ])
+    later = T0 + timedelta(minutes=5)
+    a, b = market_api.shape_candles([row(T0, "1", "1", "1", "1", "1", "1", 5),
+                                     row(later, "1", "1", "1", "1", "1", "1", 5)], 5, profiles)
+    assert a["poc"] == "10" and b["poc"] is None
+
+
+@pytest.mark.parametrize("symbol", ["btcusdt", "BTC-USDT", "", "A" * 31])
+def test_invalid_symbol_rejected(symbol):
+    with pytest.raises(HTTPException):
+        market_api.validate_symbol(symbol)
+
+
+def test_timeframe_and_limit_bounds():
+    assert market_api.validate_timeframe("4h") == 240
+    for bad in ("2m", "1w", None):
+        with pytest.raises(HTTPException):
+            market_api.validate_timeframe(bad)
+    for bad in (0, 1001, "x"):
+        with pytest.raises(HTTPException):
+            market_api.bounded(bad, 1000)
+
+
+@pytest.mark.skipif(not os.environ.get("POSTGRES_DSN"), reason="needs POSTGRES_DSN")
+def test_endpoints_against_postgres():
+    import asyncpg
+    from fastapi.testclient import TestClient
+
+    schema = "market_api_" + uuid.uuid4().hex[:8]
+    dsn = os.environ["POSTGRES_DSN"]
+    state = {}
+
+    async def setup():
+        con = await asyncpg.connect(dsn)
+        await con.execute(f"""
+          CREATE SCHEMA {schema};
+          CREATE TABLE {schema}.candles_1m(symbol text, ts timestamptz, open numeric, high numeric,
+            low numeric, close numeric, buy_volume numeric, sell_volume numeric, delta numeric,
+            trade_count integer, poc_price numeric, PRIMARY KEY(symbol, ts));
+          CREATE TABLE {schema}.footprint_1m(symbol text, ts timestamptz, price numeric,
+            buy_volume numeric, sell_volume numeric, delta numeric, volume numeric,
+            buy_count integer, sell_count integer, PRIMARY KEY(symbol, ts, price));
+          CREATE TABLE {schema}.instruments(symbol text PRIMARY KEY, status text, tick_size numeric);
+          INSERT INTO {schema}.instruments VALUES ('BTCUSDT','ACTIVE',0.1);
+          CREATE TABLE {schema}.nodes(node_id text PRIMARY KEY, hostname text, last_seen timestamptz,
+            cpu_pct double precision, ram_pct double precision, disk_free bigint, assigned_symbols integer);
+          INSERT INTO {schema}.nodes VALUES ('n1','h',now(),1.5,2.5,100,4);
+          CREATE TABLE {schema}.ohlcv_1m(symbol text, ts timestamptz, open numeric, high numeric, low numeric,
+            close numeric, volume numeric, turnover numeric, PRIMARY KEY(symbol, ts));
+          INSERT INTO {schema}.ohlcv_1m VALUES ('BTCUSDT','2026-01-01 00:00+00',1,1,1,100,1,10),
+            ('BTCUSDT','2026-01-02 00:00+00',1,1,1,110,1,5),('BTCUSDT','2026-01-02 00:01+00',1,1,1,121,1,7);
+          CREATE TABLE {schema}.derivatives_metrics(symbol text, ts timestamptz, open_interest numeric,
+            funding_rate numeric, mark_price numeric, index_price numeric, basis numeric,
+            extra jsonb NOT NULL DEFAULT '{{}}', PRIMARY KEY(symbol, ts));
+          INSERT INTO {schema}.derivatives_metrics VALUES
+            ('BTCUSDT','2026-01-02 00:00+00',50,0.0001,120,119,NULL,'{{"premium_index":"0.001"}}');
+        """)
+        # 11 minutes 00:00..00:10; minute i trades at 100+i, footprint at 100+i.
+        for i in range(11):
+            ts = T0 + timedelta(minutes=i)
+            await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,$2,$3,$4,$5,1,2,-1,3,$2)",
+                              ts, 100 + i, 101 + i, 99 + i, 100.5 + i)
+            await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,$2,1,2,-1,$3,1,1)",
+                              ts, 100 + i, 3 if i != 2 else 30)
+        await con.close()
+
+    async def teardown():
+        con = await asyncpg.connect(dsn)
+        await con.execute(f"DROP SCHEMA {schema} CASCADE")
+        await con.close()
+
+    asyncio.run(setup())
+    try:
+        @asynccontextmanager
+        async def lifespan(_app):
+            state["pool"] = await asyncpg.create_pool(dsn, server_settings={"search_path": schema})
+            yield
+            await state["pool"].close()
+
+        def authenticate(token):
+            if token != "t":
+                raise HTTPException(401, "bad token")
+
+        app = FastAPI(lifespan=lifespan)
+        app.include_router(market_api.build_router(lambda: state["pool"], authenticate))
+        with TestClient(app) as client:
+            assert client.get("/market/v1/instruments").status_code == 401
+            h = {"x-grid-token": "t"}
+            assert client.get("/market/v1/instruments", headers=h).json()["instruments"] == [
+                {"symbol": "BTCUSDT", "status": "ACTIVE", "tick_size": "0.1"}]
+            body = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 3},
+                              headers=h).json()
+            c = body["candles"]
+            assert [x["t"] for x in c] == [int((T0 + timedelta(minutes=m)).timestamp() * 1000) for m in (0, 5, 10)]
+            assert [x["complete"] for x in c] == [True, True, False]
+            assert (c[0]["o"], c[0]["h"], c[0]["l"], c[0]["c"]) == ("100", "105", "99", "104.5")
+            assert c[0]["v"] == "15" and c[0]["delta"] == "-5"
+            assert c[0]["poc"] == "102"  # 30 volume at minute 2
+            assert c[1]["poc"] == "105"  # equal volumes: lowest price
+            last2 = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 2},
+                               headers=h).json()["candles"]
+            assert [x["t"] for x in last2] == [x["t"] for x in c[1:]]
+            one = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "limit": 2}, headers=h).json()
+            assert [x["o"] for x in one["candles"]] == ["109", "110"]
+            fp = client.get("/market/v1/footprint", params={"symbol": "BTCUSDT", "minutes": 2}, headers=h).json()
+            assert [r["price"] for r in fp["rows"]] == ["109", "110"]
+            assert client.get("/market/v1/candles", params={"symbol": "x"}, headers=h).status_code == 400
+            empty = client.get("/market/v1/candles", params={"symbol": "ETHUSDT"}, headers=h).json()
+            assert empty["candles"] == []
+            window = client.get("/market/v1/footprint", params={"symbol": "BTCUSDT",
+                                "start_ms": int(T0.timestamp() * 1000), "end_ms": int(T0.timestamp() * 1000) + 120_000},
+                                headers=h).json()["rows"]
+            assert [r["price"] for r in window] == ["100", "101"]
+            assert client.get("/market/v1/footprint", params={"symbol": "BTCUSDT", "start_ms": 5, "end_ms": 4},
+                              headers=h).status_code == 400
+            d = client.get("/market/v1/derivatives", params={"symbol": "BTCUSDT"}, headers=h).json()["rows"]
+            assert (d[0]["oi"], d[0]["mark"], d[0]["premium"]) == ("50", "120", "0.001")
+            ov = client.get("/market/v1/overview", params={"symbols": "BTCUSDT,ETHUSDT"}, headers=h).json()["symbols"]
+            btc = next(o for o in ov if o["symbol"] == "BTCUSDT")
+            assert (btc["last"], btc["change_24h"], btc["turnover_24h"], btc["oi"]) == ("121", "0.21", "12", "50")  # 121 vs 100 at 24h earlier
+            assert next(o for o in ov if o["symbol"] == "ETHUSDT")["last"] is None
+            nodes = client.get("/market/v1/nodes", headers=h).json()["nodes"]
+            assert [n["node_id"] for n in nodes] == ["n1"] and nodes[0]["assigned_symbols"] == 4
+    finally:
+        asyncio.run(teardown())
+
+
+def test_research_results_read_only(tmp_path):
+    import sqlite3
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "research_results.sqlite3"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE research_results(run_id TEXT, symbol TEXT, strategy_id TEXT,"
+                " strategy_version TEXT, created_at REAL, metrics TEXT)")
+    con.executemany("INSERT INTO research_results VALUES(?,?,?,?,?,?)", [
+        ("r1", "BTCUSDT", "s", "1", 1.0, '{"sharpe": 1.5}'),
+        ("r2", "BTCUSDT", "s", "1", 2.0, "not json"),
+        ("r3", "ETHUSDT", "s", "1", 3.0, "{}")])
+    con.commit(); con.close()
+
+    def authenticate(token):
+        if token != "t":
+            raise HTTPException(401, "bad token")
+
+    app = FastAPI()
+    app.include_router(market_api.build_router(lambda: None, authenticate, results_path=str(db)))
+    client = TestClient(app)
+    h = {"x-grid-token": "t"}
+    assert client.get("/market/v1/research", params={"symbol": "BTCUSDT"}).status_code == 401
+    rows = client.get("/market/v1/research", params={"symbol": "BTCUSDT"}, headers=h).json()["results"]
+    assert [r["run_id"] for r in rows] == ["r2", "r1"]
+    assert rows[0]["metrics"] is None and rows[1]["metrics"] == {"sharpe": 1.5}
+    assert client.get("/market/v1/research", params={"symbol": "BTCUSDT", "limit": 1},
+                      headers=h).json()["results"][0]["run_id"] == "r2"
+    missing = FastAPI()
+    missing.include_router(market_api.build_router(lambda: None, authenticate,
+                                                   results_path=str(tmp_path / "none.sqlite3")))
+    assert TestClient(missing).get("/market/v1/research", params={"symbol": "BTCUSDT"},
+                                   headers=h).json()["results"] == []
+    assert not (tmp_path / "none.sqlite3").exists()
+
+
+def test_research_store_comes_only_from_explicit_configuration(tmp_path, monkeypatch):
+    """Backtests belong to Math: Grid never imports a backtest engine to locate
+    results; it serves only an explicitly configured read-only store."""
+    import sqlite3
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "configured.sqlite3"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE research_results(run_id TEXT, symbol TEXT, strategy_id TEXT,"
+                " strategy_version TEXT, created_at REAL, metrics TEXT)")
+    con.execute("INSERT INTO research_results VALUES('m1','BTCUSDT','s','1',1.0,'{}')")
+    con.commit(); con.close()
+
+    app = FastAPI()
+    app.include_router(market_api.build_router(lambda: None, lambda token: None))
+    client = TestClient(app)
+    monkeypatch.delenv(market_api.RESULTS_PATH_ENV, raising=False)
+    assert client.get("/market/v1/research", params={"symbol": "BTCUSDT"}).json()["results"] == []
+    monkeypatch.setenv(market_api.RESULTS_PATH_ENV, str(db))
+    assert [r["run_id"] for r in client.get("/market/v1/research",
+                                            params={"symbol": "BTCUSDT"}).json()["results"]] == ["m1"]
+    assert "backtest" not in market_api.build_router.__code__.co_names
+
+
+def test_live_route_without_hub_refuses():
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    app = FastAPI()
+    app.include_router(market_api.build_router(lambda: None, lambda token: None))
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/market/v1/live?symbols=BTCUSDT") as ws:
+                ws.receive_json()
+    assert exc.value.code == 4503
+
+
+def test_coordinator_serves_market_api_routes():
+    from grid.coordinator import app
+
+    paths = set(app.openapi()["paths"])
+    for name in ("instruments", "candles", "footprint", "derivatives", "overview", "nodes", "research"):
+        assert "/market/v1/" + name in paths

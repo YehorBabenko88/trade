@@ -1,0 +1,373 @@
+"""Read-only market data API: the only way other modules read Grid's data.
+
+Terminan consumes these endpoints instead of opening Grid's PostgreSQL or a
+result store directly. Besides market data the router serves fleet nodes, an
+explicitly configured read-only research result store
+(``GRID_RESEARCH_RESULTS_DB``), derivatives metrics, a market overview and,
+when a live hub is supplied, the live trade/order-book WebSocket. Higher timeframes are rolled up from the stored
+1m candles; the POC of a rolled-up candle comes from the summed footprint
+through Math's ``volume_profile_poc`` (footprint tie policy: lowest price).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sqlite3
+from datetime import timedelta
+from decimal import Decimal
+
+from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
+
+API_VERSION = "grid.market.v1"
+SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
+TIMEFRAMES = {
+    "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30,
+    "1h": 60, "4h": 240, "1d": 1440,
+}
+MAX_CANDLES = 1000
+MAX_FOOTPRINT_MINUTES = 240
+# Footprint rows are summed per (bucket, price) to find rolled-up POCs. Cap the
+# span so one request cannot scan months of footprint data.
+MAX_POC_MINUTES = 7 * 1440
+
+CANDLES_SQL = """
+WITH latest AS (SELECT max(ts) AS ts FROM candles_1m WHERE symbol=$1),
+rows AS (
+  SELECT date_bin($2::interval, c.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+         c.ts, c.open, c.high, c.low, c.close, c.buy_volume, c.sell_volume,
+         c.delta, c.trade_count, c.poc_price
+  FROM candles_1m c, latest
+  WHERE c.symbol=$1 AND latest.ts IS NOT NULL
+    AND c.ts >= date_bin($2::interval, latest.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') - $2::interval * ($3::int - 1)
+)
+SELECT bucket,
+       (array_agg(open ORDER BY ts))[1] AS open,
+       max(high) AS high, min(low) AS low,
+       (array_agg(close ORDER BY ts DESC))[1] AS close,
+       sum(buy_volume) AS buy_volume, sum(sell_volume) AS sell_volume,
+       sum(delta) AS delta, sum(trade_count) AS trade_count,
+       count(*) AS minutes, max(ts) AS last_ts,
+       (array_agg(poc_price ORDER BY ts))[1] AS first_poc
+FROM rows GROUP BY bucket ORDER BY bucket
+"""
+
+FOOTPRINT_PROFILE_SQL = """
+SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+       price, sum(volume) AS volume
+FROM footprint_1m
+WHERE symbol=$1 AND ts >= $3 AND ts < $4
+GROUP BY bucket, price
+"""
+
+FOOTPRINT_SQL = """
+SELECT ts, price, buy_volume, sell_volume, delta, volume, buy_count, sell_count
+FROM footprint_1m
+WHERE symbol=$1 AND ts > (SELECT max(ts) FROM footprint_1m WHERE symbol=$1) - $2::interval
+ORDER BY ts, price
+"""
+
+NODES_SQL = """
+SELECT node_id, hostname, last_seen, cpu_pct, ram_pct, disk_free, assigned_symbols
+FROM nodes ORDER BY node_id LIMIT 200
+"""
+
+RESULTS_SQL = """
+SELECT run_id, symbol, strategy_id, strategy_version, created_at, metrics
+FROM research_results WHERE symbol=? ORDER BY created_at DESC LIMIT ?
+"""
+MAX_RESULTS = 200
+RESULTS_PATH_ENV = "GRID_RESEARCH_RESULTS_DB"
+
+FOOTPRINT_WINDOW_SQL = """
+SELECT ts, price, buy_volume, sell_volume, delta, volume, buy_count, sell_count
+FROM footprint_1m
+WHERE symbol=$1 AND ts >= $2 AND ts < $3
+ORDER BY ts, price
+"""
+
+DERIVATIVES_SQL = """
+SELECT ts, mark_price, index_price, open_interest, funding_rate, extra FROM (
+  SELECT * FROM derivatives_metrics WHERE symbol=$1 ORDER BY ts DESC LIMIT $2) d
+ORDER BY ts
+"""
+
+OVERVIEW_SQL = """
+SELECT s.symbol, last.ts, last.close, prev.close AS close_24h, vol.turnover, oi.open_interest
+FROM unnest($1::text[]) AS s(symbol)
+LEFT JOIN LATERAL (SELECT ts, close FROM ohlcv_1m o WHERE o.symbol=s.symbol ORDER BY ts DESC LIMIT 1) last ON true
+LEFT JOIN LATERAL (SELECT close FROM ohlcv_1m o WHERE o.symbol=s.symbol AND o.ts <= last.ts - interval '24 hours'
+                   ORDER BY ts DESC LIMIT 1) prev ON true
+LEFT JOIN LATERAL (SELECT sum(turnover) AS turnover FROM ohlcv_1m o
+                   WHERE o.symbol=s.symbol AND o.ts > last.ts - interval '24 hours') vol ON true
+LEFT JOIN LATERAL (SELECT open_interest FROM derivatives_metrics d WHERE d.symbol=s.symbol
+                   AND d.open_interest IS NOT NULL ORDER BY ts DESC LIMIT 1) oi ON true
+"""
+MAX_OVERVIEW_SYMBOLS = 500
+MAX_LIVE_SYMBOLS = 20
+
+INSTRUMENTS_SQL = """
+SELECT symbol, status, tick_size FROM instruments ORDER BY symbol LIMIT 5000
+"""
+
+
+def validate_symbol(symbol):
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        raise HTTPException(400, "invalid symbol")
+    return symbol
+
+
+def validate_timeframe(timeframe):
+    if timeframe not in TIMEFRAMES:
+        raise HTTPException(400, "unsupported timeframe")
+    return TIMEFRAMES[timeframe]
+
+
+def bounded(value, upper):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "invalid limit") from None
+    if not 1 <= number <= upper:
+        raise HTTPException(400, f"limit must be 1..{upper}")
+    return number
+
+
+def _ts(ms):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+
+
+def _num(value):
+    return None if value is None else str(value)
+
+
+def shape_candles(rows, minutes, profiles=None):
+    """Turn aggregated rows into API candles.
+
+    ``complete`` means the bucket is closed in the stored data: a later
+    bucket exists, or the bucket's last minute is stored. Minutes without
+    trades have no 1m row, so ``minutes`` (rows stored) may be below the
+    timeframe length even for a complete candle.
+    For 1m the stored POC is used; for rolled-up buckets the POC comes from
+    ``profiles`` ({bucket: {price: volume}}) via Math, or is null when the
+    footprint is missing.
+    """
+    from market_profile_math import volume_profile_poc
+
+    out = []
+    last_minute = timedelta(minutes=minutes - 1)
+    for index, row in enumerate(rows):
+        if index < len(rows) - 1:
+            complete = True
+        else:
+            last_ts = row["last_ts"]
+            complete = last_ts is not None and last_ts >= row["bucket"] + last_minute
+        buy = row["buy_volume"]
+        sell = row["sell_volume"]
+        volume = None if buy is None and sell is None else (buy or Decimal(0)) + (sell or Decimal(0))
+        if minutes == 1:
+            poc = row["first_poc"]
+        else:
+            profile = (profiles or {}).get(row["bucket"])
+            poc = volume_profile_poc(profile) if profile else None
+        out.append({
+            "t": int(row["bucket"].timestamp() * 1000),
+            "o": _num(row["open"]), "h": _num(row["high"]),
+            "l": _num(row["low"]), "c": _num(row["close"]),
+            "v": _num(volume), "buy_v": _num(buy), "sell_v": _num(sell),
+            "delta": _num(row["delta"]), "trades": row["trade_count"],
+            "poc": _num(poc),
+            "minutes": int(row["minutes"]),
+            "complete": complete,
+        })
+    return out
+
+
+def group_profiles(rows):
+    profiles = {}
+    for row in rows:
+        volume = row["volume"]
+        if volume is None or volume < 0 or row["price"] is None or row["price"] <= 0:
+            continue
+        profile = profiles.setdefault(row["bucket"], {})
+        profile[row["price"]] = profile.get(row["price"], Decimal(0)) + volume
+    return profiles
+
+
+def read_results(path, symbol, limit):
+    """Read a research result store read-only. Missing store -> []."""
+    if not path or not os.path.isfile(path):
+        return []
+    con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, timeout=5)
+    try:
+        rows = con.execute(RESULTS_SQL, (symbol, limit)).fetchall()
+    finally:
+        con.close()
+    out = []
+    for run_id, sym, strategy_id, version, created_at, metrics in rows:
+        try:
+            metrics = json.loads(metrics)
+        except (TypeError, ValueError):
+            metrics = None
+        out.append({"run_id": run_id, "symbol": sym, "strategy_id": strategy_id,
+                    "strategy_version": version, "created_at": created_at, "metrics": metrics})
+    return out
+
+
+def _footprint_rows(rows):
+    return [{"t": int(r["ts"].timestamp() * 1000), "price": _num(r["price"]),
+             "buy_v": _num(r["buy_volume"]), "sell_v": _num(r["sell_volume"]),
+             "delta": _num(r["delta"]), "v": _num(r["volume"]),
+             "buy_n": r["buy_count"], "sell_n": r["sell_count"]} for r in rows]
+
+
+def _symbols(text, upper):
+    symbols = [validate_symbol(s) for s in (text or "").split(",") if s]
+    if not 1 <= len(symbols) <= upper:
+        raise HTTPException(400, f"1..{upper} symbols required")
+    return list(dict.fromkeys(symbols))
+
+
+def build_router(get_pool, authenticate, results_path=None, live_hub=None):
+    """Routes under /market/v1. ``authenticate(token)`` raises on failure."""
+    router = APIRouter(prefix="/market/v1")
+
+    @router.get("/instruments")
+    async def instruments(x_grid_token: str = Header(default="")):
+        authenticate(x_grid_token)
+        async with get_pool().acquire() as con:
+            rows = await con.fetch(INSTRUMENTS_SQL)
+        return {"api": API_VERSION, "instruments": [
+            {"symbol": r["symbol"], "status": r["status"], "tick_size": _num(r["tick_size"])}
+            for r in rows]}
+
+    @router.get("/candles")
+    async def candles(symbol: str, timeframe: str = "1m", limit: int = 300,
+                      x_grid_token: str = Header(default="")):
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        minutes = validate_timeframe(timeframe)
+        count = bounded(limit, MAX_CANDLES)
+        step = timedelta(minutes=minutes)
+        async with get_pool().acquire() as con:
+            rows = await con.fetch(CANDLES_SQL, symbol, step, count)
+            profiles = None
+            if minutes > 1 and rows and len(rows) * minutes <= MAX_POC_MINUTES:
+                start = rows[0]["bucket"]
+                end = rows[-1]["bucket"] + step
+                profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
+        return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
+                "candles": shape_candles(rows[-count:], minutes, profiles)}
+
+    @router.get("/footprint")
+    async def footprint(symbol: str, minutes: int = 60, start_ms: int | None = None,
+                        end_ms: int | None = None, x_grid_token: str = Header(default="")):
+        """Latest ``minutes``, or the window [start_ms, end_ms) of at most 24h."""
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        async with get_pool().acquire() as con:
+            if start_ms is None and end_ms is None:
+                span = bounded(minutes, MAX_FOOTPRINT_MINUTES)
+                rows = await con.fetch(FOOTPRINT_SQL, symbol, timedelta(minutes=span))
+            else:
+                if start_ms is None or end_ms is None or not 0 <= start_ms < end_ms <= start_ms + 86_400_000:
+                    raise HTTPException(400, "start_ms < end_ms within 24h required")
+                rows = await con.fetch(FOOTPRINT_WINDOW_SQL, symbol, _ts(start_ms), _ts(end_ms))
+        return {"api": API_VERSION, "symbol": symbol, "rows": _footprint_rows(rows)}
+
+    @router.get("/derivatives")
+    async def derivatives(symbol: str, limit: int = 300, x_grid_token: str = Header(default="")):
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        count = bounded(limit, MAX_CANDLES)
+        async with get_pool().acquire() as con:
+            rows = await con.fetch(DERIVATIVES_SQL, symbol, count)
+        out = []
+        for r in rows:
+            extra = r["extra"] if isinstance(r["extra"], dict) else json.loads(r["extra"] or "{}")
+            out.append({"t": int(r["ts"].timestamp() * 1000), "mark": _num(r["mark_price"]),
+                        "index": _num(r["index_price"]), "oi": _num(r["open_interest"]),
+                        "funding": _num(r["funding_rate"]), "premium": extra.get("premium_index"),
+                        "ls_buy": extra.get("long_short_buy_ratio"),
+                        "ls_sell": extra.get("long_short_sell_ratio")})
+        return {"api": API_VERSION, "symbol": symbol, "rows": out}
+
+    @router.get("/overview")
+    async def overview(symbols: str = "", x_grid_token: str = Header(default="")):
+        """Last price, 24h change and turnover, open interest per symbol.
+
+        Without ``symbols``: every instrument with status Trading.
+        """
+        authenticate(x_grid_token)
+        async with get_pool().acquire() as con:
+            if symbols:
+                names = _symbols(symbols, MAX_OVERVIEW_SYMBOLS)
+            else:
+                names = [r["symbol"] for r in await con.fetch(
+                    "SELECT symbol FROM instruments WHERE status='Trading' ORDER BY symbol LIMIT $1",
+                    MAX_OVERVIEW_SYMBOLS)]
+            rows = await con.fetch(OVERVIEW_SQL, names) if names else []
+        out = []
+        for r in rows:
+            close, prev = r["close"], r["close_24h"]
+            change = (close - prev) / prev if close is not None and prev else None
+            out.append({"symbol": r["symbol"], "t": int(r["ts"].timestamp() * 1000) if r["ts"] else None,
+                        "last": _num(close), "change_24h": _num(change), "turnover_24h": _num(r["turnover"]),
+                        "oi": _num(r["open_interest"])})
+        return {"api": API_VERSION, "symbols": out}
+
+    @router.websocket("/live")
+    async def live(websocket: WebSocket, symbols: str = ""):
+        """Live trades and order book; see grid.live_feed for the event format."""
+        try:
+            authenticate(websocket.headers.get("x-grid-token", ""))
+            names = _symbols(symbols, MAX_LIVE_SYMBOLS)
+        except HTTPException as exc:
+            await websocket.close(code=4401 if exc.status_code == 401 else 4400)
+            return
+        if live_hub is None:
+            await websocket.close(code=4503)
+            return
+        try:
+            sub = live_hub.subscribe(names)
+        except OverflowError:
+            await websocket.close(code=4429)
+            return
+        await websocket.accept()
+        try:
+            while True:
+                await websocket.send_json(await sub.queue.get())
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            await live_hub.unsubscribe(sub)
+
+    @router.get("/nodes")
+    async def nodes(x_grid_token: str = Header(default="")):
+        authenticate(x_grid_token)
+        async with get_pool().acquire() as con:
+            rows = await con.fetch(NODES_SQL)
+        return {"api": API_VERSION, "nodes": [
+            {"node_id": r["node_id"], "hostname": r["hostname"],
+             "last_seen": r["last_seen"].isoformat() if r["last_seen"] else None,
+             "cpu_pct": r["cpu_pct"], "ram_pct": r["ram_pct"],
+             "disk_free_bytes": r["disk_free"], "assigned_symbols": r["assigned_symbols"] or 0}
+            for r in rows]}
+
+    @router.get("/research")
+    async def research(symbol: str, limit: int = 50, x_grid_token: str = Header(default="")):
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        count = bounded(limit, MAX_RESULTS)
+        # Backtests are computed by Math (scheduled through grid.compute_jobs);
+        # Grid only serves an explicitly configured read-only result store.
+        path = results_path if results_path is not None else os.environ.get(RESULTS_PATH_ENV, "")
+        try:
+            rows = await asyncio.to_thread(read_results, path, symbol, count)
+        except sqlite3.Error:
+            raise HTTPException(503, "research result store unavailable") from None
+        return {"api": API_VERSION, "symbol": symbol, "results": rows}
+
+    return router

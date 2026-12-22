@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools==82.0.1", "wheel==0.46.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "market-data"
+version = "0.1.0"
+description = "Canonical bounded public market acquisition and read-only historical data service"
+requires-python = ">=3.13,<3.14"
+dependencies = ["aiohttp>=3.10,<4", "psycopg[binary]>=3.2,<4", "websockets>=15,<16", "math-sdk==0.1.2"]
+
+[project.optional-dependencies]
+ingestion = ["asyncpg>=0.29,<1"]
+test = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2"]
+
+[project.scripts]
+market-data = "market_data.cli:main"
+
+[tool.setuptools]
+packages = ["market_data"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+market_data = ["schema.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
