@@ -15,7 +15,7 @@
 
 ## Подготовка (один раз)
 
-1. **На каждом компьютере** нужны: Windows 10/11 (или Linux), Python 3.13, Git и OpenSSH Server. На Windows его включают так: Параметры → Приложения → Дополнительные компоненты → OpenSSH Server, затем выполнить `Start-Service sshd`.
+1. **На каждом компьютере** нужны: Windows 10/11 (или Linux), Python 3.13, Git и OpenSSH Server. Python нужен именно 3.13 (Grid и Math на других версиях не ставятся), при этом он может стоять рядом с любым другим: `deploy` создаёт окружение через `py -3.13`. Поставить его на все компьютеры можно одной командой: `python uni/scripts/cluster.py --inventory cluster.json run -- winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements`. Отдельному компьютеру можно задать свою команду в поле `"python"` описания. На Windows его включают так: Параметры → Приложения → Дополнительные компоненты → OpenSSH Server, затем выполнить `Start-Service sshd`.
 2. **Вход по ключу без пароля.** С компьютера, откуда вы управляете, создайте ключ `ssh-keygen -t ed25519` и добавьте открытый ключ на каждый компьютер в `C:\Users\<user>\.ssh\authorized_keys`. Если пользователь — администратор, ключ кладётся в `C:\ProgramData\ssh\administrators_authorized_keys`. Инструмент никогда не спрашивает и не хранит пароли.
 3. **PostgreSQL** ставится на управляющий компьютер и должен быть открыт для рабочих компьютеров из локальной сети (`listen_addresses`, `pg_hba.conf`).
 4. **Описание компьютеров:** скопируйте `docs/cluster.example.json` в `cluster.json` и впишите адреса.

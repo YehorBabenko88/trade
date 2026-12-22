@@ -142,6 +142,17 @@ class ClusterToolTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         script = base64.b64decode(out.split("-EncodedCommand ", 1)[1].split()[0]).decode("utf-16-le")
         self.assertIn("'C:/Users/RUNNER~1/My Trade/.venv/Scripts/python.exe'", script)
+        self.assertIn("py -3.13 -m venv", script)  # Grid and Math need exactly 3.13
+
+    def test_python_override_and_validation(self):
+        hosts = [{"name": "pc1", "ssh": "u@pc1", "os": "linux", "roles": ["control"],
+                  "python": "/opt/py313/bin/python3.13"}]
+        code, out = self.run_tool("--dry-run", "deploy", inventory=self.inventory(hosts=hosts))
+        self.assertEqual(code, 0, out)
+        self.assertIn("/opt/py313/bin/python3.13 -m venv", out)
+        hosts[0]["python"] = "python; rm -rf /"
+        code, _ = self.run_tool("--dry-run", "deploy", inventory=self.inventory(hosts=hosts))
+        self.assertEqual(code, 2)
 
     def test_capacity_matches_grid_formula(self):
         gb = 1024 ** 3

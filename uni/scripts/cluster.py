@@ -101,6 +101,12 @@ try:
 except OSError:
     pass
 try:
+    launcher = ["py", "-3.13", "--version"] if sys.platform == "win32" else ["python3.13", "--version"]
+    out["python313"] = subprocess.run(launcher, capture_output=True, text=True,
+                                      timeout=10).returncode == 0
+except (OSError, subprocess.TimeoutExpired):
+    out["python313"] = False
+try:
     out["commit"] = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True,
                                    text=True, timeout=10).stdout.strip() or None
 except (OSError, subprocess.TimeoutExpired):
@@ -136,6 +142,9 @@ def load_inventory(path):
         names.add(h["name"])
         if type(h.get("ssh")) is not str or not SSH_TARGET.fullmatch(h["ssh"]) or h["ssh"].startswith("-"):
             raise InventoryError(f"{h['name']}: ssh must be user@host")
+        if "python" in h and (type(h["python"]) is not str
+                              or not re.fullmatch(r"[A-Za-z0-9:/\\._ -]{1,200}", h["python"])):
+            raise InventoryError(f"{h['name']}: bad python command")
         if h.get("os", "windows") not in ("windows", "linux"):
             raise InventoryError(f"{h['name']}: os must be windows or linux")
         roles = h.get("roles", ["worker"])
@@ -170,7 +179,17 @@ def ps_quote(text):
 
 
 def python_cmd(host):
+    """Any Python, for the probe."""
     return "python" if host.get("os", "windows") == "windows" else "python3"
+
+
+# Grid and Math support exactly Python 3.13; the venv is built with it whatever
+# Python is first in PATH (on Windows through the py launcher).
+VENV_PYTHON = {"windows": "py -3.13", "linux": "python3.13"}
+
+
+def venv_creator(host):
+    return host.get("python") or VENV_PYTHON[host.get("os", "windows")]
 
 
 def venv_python(inv, host):
@@ -244,7 +263,7 @@ def match_lines(host, role, action):
 
 def deploy_lines(inv, host):
     repo = repo_of(inv, host)
-    py = python_cmd(host)
+    py = venv_creator(host)
     vpy = venv_python(inv, host)
     if host.get("os", "windows") == "windows":
         return [f"if (!(Test-Path {ps_quote(repo + '/.git')})) {{ git clone https://github.com/YehorBabenko88/trade.git {ps_quote(repo)} }}",
@@ -335,9 +354,10 @@ def cmd_check(inv, args, out):
         print(f"{name:12} ok    cores={row.get('cpu_count')} "
               f"cpu={row.get('cpu_pct', '?')}% ram={'?' if ram is None else round(ram / 1024 ** 3, 1)}GiB "
               f"disk_free={round(row.get('disk_free', 0) / 1024 ** 3, 1)}GiB python={row.get('python')} "
+              f"py3.13={'yes' if row.get('python313') else 'NO'} "
               f"commit={(row.get('commit') or 'none')[:8]} coordinator={'yes' if row.get('coordinator_reachable') else 'NO'} "
               f"share={share:.1f}%", file=out)
-        if not row.get("coordinator_reachable") or not row.get("commit"):
+        if not row.get("coordinator_reachable") or not row.get("commit") or not row.get("python313"):
             failed += 1
     if args.json:
         print(json.dumps({"hosts": rows, "capacity_share": {n: (s / total if total else 0.0)
