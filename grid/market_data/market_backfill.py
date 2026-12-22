@@ -267,12 +267,22 @@ async def recover_stale_backfill_jobs(pool,stale_minutes=30,max_attempts=5):
       stale_minutes,max_attempts)
 
 
-async def run_backfill_worker(pool,base_url,stop_event=None,max_pages=50):
+async def run_backfill_worker(pool,base_url,stop_event=None,max_pages=50,max_chunks=None):
+    """Claim and run backfill chunks until none is claimable.
+
+    A chunk that does not reach the launch bound is queued again, so the service
+    worker continues history over later chunks. max_chunks bounds one bounded
+    command run (attempted chunks, failed ones included); None keeps the
+    service behaviour.
+    """
     from .data_capabilities import set_capability
+    if max_chunks is not None and (type(max_chunks) is not int or max_chunks<1):
+        raise ValueError("invalid backfill chunk bound")
     stop_event=stop_event or asyncio.Event();done=chunks=failed=0
     if not stop_event.is_set():
         await recover_stale_backfill_jobs(pool)
     while not stop_event.is_set():
+        if max_chunks is not None and chunks+failed>=max_chunks:break
         state=await claim_backfill(pool)
         if not state:break
         try:

@@ -40,8 +40,12 @@ async def _backfill(args):
             try:
                 # Existing reviewed schema must be provisioned by Unified;
                 # this command never bootstraps or migrates an arbitrary DB.
-                await seed_backfill(pool, args.symbols.split(','))
-                return await run_backfill_worker(pool, 'https://api.bybit.com', max_pages=args.max_pages)
+                symbols = args.symbols.split(',')
+                await seed_backfill(pool, symbols)
+                # A bounded command: one chunk (at most --max-pages pages) per
+                # requested symbol; later runs continue from the stored cursor.
+                return await run_backfill_worker(pool, 'https://api.bybit.com', max_pages=args.max_pages,
+                                                 max_chunks=len(symbols))
             finally:
                 await guard.fetchval('SELECT pg_advisory_unlock($1)', _WRITER_LOCK)
     finally:
