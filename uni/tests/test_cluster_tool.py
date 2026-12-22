@@ -163,5 +163,123 @@ class ClusterToolTests(unittest.TestCase):
         self.assertEqual(cluster.capacity({}), 0.0)
 
 
+class InstallStageTests(unittest.TestCase):
+    """install stages, generated secrets, pause/resume (fake ssh, no network)."""
+
+    setUp = ClusterToolTests.setUp
+    inventory = ClusterToolTests.inventory
+    run_tool = ClusterToolTests.run_tool
+    calls = ClusterToolTests.calls
+
+    def venv(self, repo):
+        py = pathlib.Path(repo) / ".venv" / "bin" / "python"
+        py.parent.mkdir(parents=True, exist_ok=True)
+        py.symlink_to(sys.executable)
+
+    def test_secrets_are_generated_once_kept_private_and_reused(self):
+        inv = self.inventory()
+        args = type("A", (), {"inventory": inv})()
+        with self.assertRaises(cluster.InventoryError):
+            cluster.load_secrets(args)                      # config before db: refused
+        first = cluster.load_secrets(args, create=True)
+        self.assertEqual(set(first), set(cluster.SECRET_KEYS))
+        self.assertTrue(all(len(v) >= 32 for v in first.values()))
+        self.assertEqual(cluster.load_secrets(args), first)  # reused, not regenerated
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(cluster.secrets_path(args).stat().st_mode), 0o600)
+
+    def test_database_address_only_on_coordinator_and_archive_pcs(self):
+        inv = cluster.load_inventory(self.inventory())
+        db = cluster.db_settings(inv)
+        sec = {k: k.upper() + "x" * 32 for k in cluster.SECRET_KEYS}
+        files = {h["name"]: cluster.env_files(inv, h, sec, db) for h in inv["hosts"]}
+        control, dsn1 = files["pc1"]
+        self.assertIn("NODE_ROLE=CONTROL", control[f"{self.repo}/grid/.env"])
+        self.assertTrue(dsn1.startswith("postgresql://trade_grid:DB_PASSWORD"))
+        self.assertIn("@127.0.0.1:5432/trade_test", dsn1)
+        archive, dsn2 = files["pc2"]
+        self.assertIn("@pc1:5432/trade_test", dsn2)          # the coordinator PC's address
+        worker, dsn3 = files["pc3"]
+        self.assertIsNone(dsn3)
+        self.assertNotIn("POSTGRES_DSN", worker[f"{self.repo}/grid/.env"])
+        self.assertIn("TERMINAN_CONTROL_TOKEN=TERMINAN_OPERATOR_TOKEN", worker[f"{self.repo}/terminan/.env"])
+        self.assertNotIn(f"{self.repo}/terminan/.env", control)
+        for f in (control, archive, worker):
+            self.assertIn("GRID_SHARED_TOKEN=GRID_TOKEN", f[f"{self.repo}/grid/.env"])
+
+    def test_bad_database_settings_are_refused(self):
+        for db in ({"name": "x; drop"}, {"port": 0}, {"allow": ["0.0.0.0/0 trust"]}, {"role": "A"}):
+            code, _ = self.run_tool("--dry-run", "install", "--from", "db", "--to", "db",
+                                    inventory=self.inventory(database=db))
+            self.assertEqual(code, 2, db)
+
+    @POSIX
+    def test_config_writes_private_files_and_keeps_secrets_off_command_lines(self):
+        hosts = [{"name": "pc1", "ssh": "u@pc1", "os": "linux", "roles": ["control"]},
+                 {"name": "pc4", "ssh": "u@pc4", "os": "linux", "roles": ["worker", "terminan"],
+                  "repo": str(self.tmp / "pc4")}]
+        inv = self.inventory(hosts=hosts)
+        self.venv(self.tmp / "pc4")
+        sec = cluster.load_secrets(type("A", (), {"inventory": inv})(), create=True)
+        code, out = self.run_tool("--hosts", "pc4", "install", "--from", "config", "--to", "config",
+                                  inventory=inv)
+        self.assertEqual(code, 0, out)
+        env = (self.tmp / "pc4" / "grid" / ".env").read_text()
+        self.assertIn("NODE_ID=pc4\n", env)
+        self.assertIn("COORDINATOR_URL=http://pc1:9\n", env)
+        self.assertIn(f"GRID_SHARED_TOKEN={sec['grid_token']}", env)
+        self.assertNotIn("POSTGRES_DSN", env)
+        term = (self.tmp / "pc4" / "terminan" / ".env").read_text()
+        self.assertIn(f"TERMINAN_ACCESS_TOKEN={sec['terminan_access_token']}", term)
+        self.assertEqual(stat.S_IMODE((self.tmp / "pc4" / "grid" / ".env").stat().st_mode), 0o600)
+        argv = self.log.read_text()
+        for value in sec.values():
+            self.assertNotIn(value, argv)                    # only stdin carried them
+
+    def test_install_runs_stages_in_order_coordinator_first(self):
+        code, out = self.run_tool("--dry-run", "install", "--from", "control", "--to", "verify")
+        self.assertEqual(code, 0, out)
+        heads = [line.split()[3].rstrip(":") for line in out.splitlines() if line.startswith("== stage")]
+        self.assertEqual(heads, ["control", "workers", "terminan", "verify"])
+        starts = [line for line in out.splitlines() if "nohup" in line or "EncodedCommand" in line]
+        self.assertIn("run_coordinator.py", starts[0])
+        code, out = self.run_tool("install", "--from", "nope")
+        self.assertEqual(code, 2)
+
+    @POSIX
+    def test_pause_resume_and_state_reach_the_coordinator_with_its_token(self):
+        import http.server, threading
+        seen = []
+
+        class Grid(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def reply(self):
+                seen.append((self.command, self.path, self.headers.get("x-grid-token")))
+                ok = self.headers.get("x-grid-token") == "T" * 40
+                body = json.dumps({"state": {"/fleet/pause": "STOPPING", "/fleet/resume": "RESUMING"}
+                                   .get(self.path, "STOPPED"), "operation": None}).encode()
+                self.send_response(200 if ok else 401); self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            do_GET = do_POST = reply
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Grid)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.venv(self.repo)
+            (self.repo / "grid" / ".env").write_text("NODE_ID=pc1\nGRID_SHARED_TOKEN=" + "T" * 40 + "\n")
+            inv = self.inventory(coordinator_port=server.server_port)
+            for verb, state in (("pause", "STOPPING"), ("resume", "RESUMING"), ("state", "STOPPED")):
+                code, out = self.run_tool(verb, inventory=inv)
+                self.assertEqual(code, 0, out)
+                self.assertIn("system state: " + state, out)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual([(m, p) for m, p, _ in seen],
+                         [("POST", "/fleet/pause"), ("POST", "/fleet/resume"), ("GET", "/fleet/state")])
+        self.assertEqual({t for _, _, t in seen}, {"T" * 40})
+        self.assertEqual({c["target"] for c in self.calls()}, {"u@pc1"})   # only the coordinator PC
+
+
 if __name__ == "__main__":
     unittest.main()

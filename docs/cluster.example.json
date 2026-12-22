@@ -3,6 +3,8 @@
   "coordinator": "pc1",
   "coordinator_port": 8765,
   "terminan_port": 8770,
+  "database": {"name": "trade_test", "role": "trade_grid", "port": 5432,
+               "allow": ["100.64.0.0/10", "192.168.0.0/16"]},
   "hosts": [
     {"name": "pc1", "ssh": "trader@192.168.1.11", "os": "windows", "roles": ["control", "worker", "archive", "terminan"]},
     {"name": "pc2", "ssh": "trader@192.168.1.12", "os": "windows", "roles": ["worker", "archive"]},

@@ -27,12 +27,36 @@ Roles and what ``start`` runs on the PC (from ``<repo>/grid``, with the PC's own
   PC's environment or in ``~/.terminan/access-token`` on that PC.
 
 Every PC needs an OpenSSH server and key login (``ssh-copy-id`` or the key in
-``authorized_keys``); the tool never asks for or stores passwords. Commands::
+``authorized_keys``). Commands::
 
+    python uni/scripts/cluster.py --inventory cluster.json install      # all stages, in order
+    python uni/scripts/cluster.py --inventory cluster.json install --from db --to config
+    python uni/scripts/cluster.py --inventory cluster.json resume|pause|state
     python uni/scripts/cluster.py --inventory cluster.json check
     python uni/scripts/cluster.py --inventory cluster.json deploy [--dry-run]
     python uni/scripts/cluster.py --inventory cluster.json start|stop|status [--hosts pc2,pc3]
     python uni/scripts/cluster.py --inventory cluster.json run -- git -C C:/trade log -1
+
+``install`` stages: check, deploy, db, config, control, workers, terminan, verify.
+It stops at the first failed stage and says how to continue from it.
+
+* ``db`` creates the system's PostgreSQL role and database on the coordinator PC
+  with a generated password (the PostgreSQL superuser password is asked once, or
+  taken from ``PGPASSWORD``, and never stored), allows the role in ``pg_hba.conf``
+  from Tailscale (100.64.0.0/10) and the LAN, and writes and reads a test row.
+* ``config`` writes ``grid/.env`` on every PC (the database address only on the
+  PCs that need it: coordinator and archive), ``terminan/.env`` on the Terminan PC,
+  opens the coordinator and Terminan ports in the Windows firewall for Tailscale
+  and the LAN, and checks the database login from every archive PC.
+
+Generated secrets (database password, Grid token, Terminan access and operator
+tokens) are kept next to the inventory in ``<inventory>.secrets.json`` and reused
+on later runs; keep that file private. They travel to the PCs over SSH stdin, never
+on a command line.
+
+The system installs paused (INFRA_ONLY): nothing is downloaded or computed until
+``resume``. ``pause`` stops all new downloads, live collection and Math jobs on
+every PC at once; ``resume`` continues. Terminan has the same two buttons.
 
 ``check`` reports per PC: reachability, cores, RAM, free disk, Python, the trade
 commit, whether the PC reaches the coordinator port, and the PC's share of the
@@ -41,12 +65,16 @@ cluster capacity (the same formula the coordinator uses to place work).
 import argparse
 import base64
 import concurrent.futures
+import getpass
 import json
+import os
 import pathlib
 import re
+import secrets
 import shlex
 import subprocess
 import sys
+import time
 
 ROLES = ("control", "worker", "archive", "terminan")
 # A checkout path: no quotes, $, %, !, backticks or shell operators, so it is safe
@@ -221,11 +249,13 @@ def start_lines(inv, host, role):
     py = venv_python(inv, host)
     cwd = repo_of(inv, host).rstrip("/\\") + "/" + folder
     log = repo_of(inv, host).rstrip("/\\") + f"/logs/{role}.log"
+    envfile = cwd + "/.env"   # written by ``config``; loaded into the process environment
     if host.get("os", "windows") == "windows":
-        env = ""
+        env = (f"if (Test-Path {ps_quote(envfile)}) {{ Get-Content {ps_quote(envfile)} | ForEach-Object {{ "
+               "if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] } } }; ")
         if role == "terminan":
-            env = (f"$env:TERMINAN_HOST='0.0.0.0'; $env:TERMINAN_PORT='{inv['terminan_port']}'; "
-                   f"$env:TERMINAN_GRID_URL='http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']}'; ")
+            env += (f"$env:TERMINAN_HOST='0.0.0.0'; $env:TERMINAN_PORT='{inv['terminan_port']}'; "
+                    f"$env:TERMINAN_GRID_URL='http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']}'; ")
         arglist = ",".join(ps_quote(a) for a in args)
         return [f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
                 env + f"Start-Process -FilePath {ps_quote(py)} -ArgumentList {arglist} "
@@ -237,6 +267,7 @@ def start_lines(inv, host, role):
                f"TERMINAN_GRID_URL=http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']} ")
     return [f"mkdir -p {shlex.quote(repo_of(inv, host) + '/logs')}",
             f"cd {shlex.quote(cwd)}",
+            "if [ -f .env ]; then set -a; . ./.env; set +a; fi",
             f"{env}nohup {shlex.quote(py)} {' '.join(shlex.quote(a) for a in args)} "
             f">>{shlex.quote(log)} 2>&1 </dev/null &"]
 
@@ -324,7 +355,7 @@ def fan_out(hosts, fn):
         return dict(zip([h["name"] for h in hosts], pool.map(fn, hosts)))
 
 
-def cmd_check(inv, args, out):
+def cmd_check(inv, args, out, need_coordinator=True):
     coord = ssh_host(coordinator(inv)["ssh"])
 
     def probe(host):
@@ -357,7 +388,8 @@ def cmd_check(inv, args, out):
               f"py3.13={'yes' if row.get('python313') else 'NO'} "
               f"commit={(row.get('commit') or 'none')[:8]} coordinator={'yes' if row.get('coordinator_reachable') else 'NO'} "
               f"share={share:.1f}%", file=out)
-        if not row.get("coordinator_reachable") or not row.get("commit") or not row.get("python313"):
+        if (need_coordinator and not row.get("coordinator_reachable")) or not row.get("python313") \
+                or (need_coordinator and not row.get("commit")):
             failed += 1
     if args.json:
         print(json.dumps({"hosts": rows, "capacity_share": {n: (s / total if total else 0.0)
@@ -396,6 +428,478 @@ def roles_in_order(host, reverse=False):
     return list(reversed(roles)) if reverse else roles
 
 
+# ---------------------------------------------------------------- install stages
+
+DB_DEFAULTS = {"name": "trade_test", "role": "trade_grid", "port": 5432, "admin": "postgres",
+               "allow": ["100.64.0.0/10", "192.168.0.0/16"]}
+CIDR = re.compile(r"[0-9a-fA-F:.]{2,39}/[0-9]{1,3}")
+IDENT = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def db_settings(inv):
+    db = {**DB_DEFAULTS, **(inv.get("database") or {})}
+    if not (IDENT.fullmatch(str(db["name"])) and IDENT.fullmatch(str(db["role"]))
+            and IDENT.fullmatch(str(db["admin"]))):
+        raise InventoryError("database name, role and admin must be lower-case identifiers")
+    if type(db["port"]) is not int or not 1 <= db["port"] <= 65535:
+        raise InventoryError("database port must be a port number")
+    if type(db["allow"]) is not list or not all(type(c) is str and CIDR.fullmatch(c) for c in db["allow"]):
+        raise InventoryError("database allow must be a list of networks like 100.64.0.0/10")
+    return db
+
+
+def secrets_path(args):
+    path = pathlib.Path(args.inventory)
+    return path.with_name(path.stem + ".secrets.json")
+
+
+SECRET_KEYS = ("db_password", "grid_token", "terminan_access_token", "terminan_operator_token")
+
+
+def load_secrets(args, create=False):
+    """The generated passwords and tokens, kept next to the inventory and reused."""
+    path = secrets_path(args)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = None
+    except (OSError, ValueError) as exc:
+        raise InventoryError(f"cannot read {path}: {exc}") from None
+    if data is None:
+        if not create:
+            raise InventoryError(f"{path} is missing: run the db stage first")
+        data = {}
+    if type(data) is not dict:
+        raise InventoryError(f"{path} must be a JSON object")
+    changed = False
+    for key in SECRET_KEYS:
+        value = data.get(key)
+        if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value):
+            if not create:
+                raise InventoryError(f"{path}: {key} is missing or invalid")
+            data[key] = secrets.token_urlsafe(32)   # URL-, shell- and .env-safe characters
+            changed = True
+    if changed:
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    return data
+
+
+def with_params(script, params):
+    """Prefix a stdin script with its parameters; secrets stay off command lines."""
+    return "import json\nP = json.loads(" + repr(json.dumps(params)) + ")\n" + script
+
+
+def run_python(args, inv, host, script, params, timeout, venv=True):
+    py = venv_python(inv, host) if venv else python_cmd(host)
+    command = f'"{py}" -' if host.get("os", "windows") == "windows" else f"{shlex.quote(py)} -"
+    if args.dry_run:
+        return 0, json.dumps({"ok": True, "dry_run": True})
+    code, stdout, stderr = ssh(args, host, command, timeout, stdin_text=with_params(script, params))
+    return code, (stdout.strip().splitlines() or [""])[-1] if code == 0 else (stderr or stdout).strip()[-600:]
+
+
+def parse_result(code, text):
+    if code != 0:
+        return {"ok": False, "error": text or f"exit {code}"}
+    try:
+        out = json.loads(text)
+        return out if type(out) is dict else {"ok": False, "error": "unexpected output"}
+    except ValueError:
+        return {"ok": False, "error": "unexpected output: " + text[-300:]}
+
+
+DB_SCRIPT = r'''
+import sys
+try:
+    import psycopg
+    from psycopg import sql
+except ImportError:
+    print(json.dumps({"ok": False, "error": "psycopg missing: run the deploy stage first"})); sys.exit(0)
+out = {"ok": False}
+def done():
+    print(json.dumps(out, default=str)); sys.exit(0)
+try:
+    su = psycopg.connect(host="127.0.0.1", port=P["port"], user=P["admin"],
+                         password=P["admin_password"], dbname="postgres",
+                         autocommit=True, connect_timeout=10)
+except Exception as exc:
+    out["error"] = "superuser login failed: " + str(exc).strip()[-300:]; done()
+with su:
+    out["server_version"] = su.execute("SHOW server_version").fetchone()[0]
+    exists = su.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (P["role"],)).fetchone()
+    su.execute(sql.SQL(("ALTER" if exists else "CREATE") + " ROLE {} LOGIN PASSWORD {}").format(
+        sql.Identifier(P["role"]), sql.Literal(P["password"])))
+    out["role"] = "password updated" if exists else "created"
+    if su.execute("SELECT 1 FROM pg_database WHERE datname=%s", (P["name"],)).fetchone():
+        out["database"] = "exists"
+    else:
+        su.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
+            sql.Identifier(P["name"]), sql.Identifier(P["role"])))
+        out["database"] = "created"
+    out["listen_addresses"] = su.execute("SHOW listen_addresses").fetchone()[0]
+    hba = su.execute("SHOW hba_file").fetchone()[0]
+    want = ["host %s %s %s scram-sha-256" % (P["name"], P["role"], c) for c in P["allow"]]
+    try:
+        with open(hba, encoding="utf-8") as f:
+            text = f.read()
+        have = {" ".join(line.split()) for line in text.splitlines()}
+        missing = [w for w in want if w not in have]
+        if missing:
+            with open(hba, "a", encoding="utf-8") as f:
+                f.write(("" if text.endswith("\n") else "\n")
+                        + "# trade cluster: uni/scripts/cluster.py\n" + "\n".join(missing) + "\n")
+            su.execute("SELECT pg_reload_conf()")
+        out["pg_hba"] = "added %d line(s)" % len(missing) if missing else "already allowed"
+    except OSError as exc:
+        out["error"] = "cannot update %s: %s (run the db stage as an administrator)" % (hba, exc); done()
+try:
+    with psycopg.connect(host="127.0.0.1", port=P["port"], user=P["role"], password=P["password"],
+                         dbname=P["name"], autocommit=True, connect_timeout=10) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS install_check(id bigserial PRIMARY KEY, host text NOT NULL,"
+                  " at timestamptz NOT NULL DEFAULT now())")
+        c.execute("INSERT INTO install_check(host) VALUES (%s)", (P["host"],))
+        out["test_rows"] = c.execute("SELECT count(*) FROM install_check").fetchone()[0]
+except Exception as exc:
+    out["error"] = "login as %s failed: %s" % (P["role"], str(exc).strip()[-300:]); done()
+if out["listen_addresses"].strip() in ("localhost", "127.0.0.1", "::1", ""):
+    out["error"] = ("PostgreSQL listens only on %s: set listen_addresses = '*' in postgresql.conf "
+                    "and restart the PostgreSQL service" % out["listen_addresses"]); done()
+out["ok"] = True
+done()
+'''
+
+CONFIG_SCRIPT = r'''
+import os, subprocess, sys
+out = {"ok": True, "files": []}
+for path, content in P["files"].items():
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    if os.name == "nt":
+        # Owner, SYSTEM and Administrators only.
+        subprocess.run(["icacls", tmp, "/inheritance:r", "/grant:r",
+                        os.environ.get("USERNAME", "") + ":F", "/grant:r", "*S-1-5-18:F",
+                        "/grant:r", "*S-1-5-32-544:F"], capture_output=True)
+    else:
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    out["files"].append(path)
+if P.get("dsn"):
+    try:
+        import psycopg
+        with psycopg.connect(P["dsn"], connect_timeout=10, autocommit=True) as c:
+            c.execute("INSERT INTO install_check(host) VALUES (%s)", (P["host"],))
+        out["database"] = "login ok"
+    except Exception as exc:
+        out["ok"] = False
+        out["error"] = "database login failed: " + str(exc).strip()[-300:]
+print(json.dumps(out))
+'''
+
+HTTP_SCRIPT = r'''
+import os, urllib.request
+token = ""
+for line in open(P["envfile"], encoding="utf-8"):
+    if line.startswith("GRID_SHARED_TOKEN="):
+        token = line.split("=", 1)[1].strip()
+req = urllib.request.Request(P["url"], method=P["method"],
+                             data=b"{}" if P["method"] == "POST" else None,
+                             headers={"x-grid-token": token, "content-type": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=15) as r:
+        print(json.dumps({"ok": True, "status": r.status, "body": json.loads(r.read() or b"null")}))
+except Exception as exc:
+    print(json.dumps({"ok": False, "error": str(exc)[-300:]}))
+'''
+
+
+def coordinator_address(inv):
+    return ssh_host(coordinator(inv)["ssh"])
+
+
+def env_files(inv, host, sec, db):
+    """The files ``config`` writes on one PC."""
+    repo = repo_of(inv, host).rstrip("/\\")
+    roles = host.get("roles", ["worker"])
+    coord = coordinator_address(inv)
+    is_control = host["name"] == inv["coordinator"]
+    lines = [f"NODE_ID={host['name']}",
+             f"NODE_ROLE={'CONTROL' if is_control else 'WORKER'}",
+             f"COORDINATOR_URL=http://{coord}:{inv['coordinator_port']}",
+             f"GRID_SHARED_TOKEN={sec['grid_token']}"]
+    dsn = None
+    if is_control or "archive" in roles:
+        # Workers are database-less by design; only these PCs get the address.
+        dsn = (f"postgresql://{db['role']}:{sec['db_password']}@"
+               f"{'127.0.0.1' if is_control else coord}:{db['port']}/{db['name']}")
+        lines.append(f"POSTGRES_DSN={dsn}")
+    files = {repo + "/grid/.env": "\n".join(lines) + "\n"}
+    if "terminan" in roles:
+        files[repo + "/terminan/.env"] = (
+            f"TERMINAN_GRID_TOKEN={sec['grid_token']}\n"
+            f"TERMINAN_ACCESS_TOKEN={sec['terminan_access_token']}\n"
+            f"TERMINAN_CONTROL_TOKEN={sec['terminan_operator_token']}\n")
+    return files, dsn
+
+
+def firewall_lines(inv, host, db):
+    if host.get("os", "windows") != "windows":
+        return []
+    ports = []
+    if host["name"] == inv["coordinator"]:
+        ports += [("trade-grid-coordinator", inv["coordinator_port"]), ("trade-postgresql", db["port"])]
+    if "terminan" in host.get("roles", []):
+        ports.append(("trade-terminan", inv["terminan_port"]))
+    remote = ",".join(db["allow"] + ["LocalSubnet"])
+    return [f"if (!(Get-NetFirewallRule -DisplayName {ps_quote(name)} -ErrorAction SilentlyContinue)) {{ "
+            f"New-NetFirewallRule -DisplayName {ps_quote(name)} -Direction Inbound -Protocol TCP "
+            f"-LocalPort {port} -RemoteAddress {remote} -Action Allow | Out-Null }}; "
+            f"Write-Output 'firewall {name} {port} open'"
+            for name, port in ports]
+
+
+def say(out, text):
+    print(text, file=out, flush=True)
+
+
+def stage_db(inv, args, out):
+    db = db_settings(inv)
+    sec = load_secrets(args, create=True)
+    admin_password = os.environ.get("PGPASSWORD")
+    if admin_password is None and not args.dry_run:
+        admin_password = getpass.getpass(
+            f"PostgreSQL password of '{db['admin']}' on {inv['coordinator']} (not stored): ")
+    host = coordinator(inv)
+    params = {**{k: db[k] for k in ("name", "role", "port", "admin", "allow")},
+              "admin_password": admin_password or "", "password": sec["db_password"],
+              "host": host["name"]}
+    res = parse_result(*run_python(args, inv, host, DB_SCRIPT, params, max(args.timeout, 120)))
+    if not res.get("ok"):
+        say(out, f"{host['name']:12} FAIL  {res.get('error')}")
+        return 1
+    say(out, f"{host['name']:12} ok    PostgreSQL {res.get('server_version', '?')}: role {db['role']} "
+             f"{res.get('role', '?')}, database {db['name']} {res.get('database', '?')}, "
+             f"pg_hba {res.get('pg_hba', '?')}, test rows {res.get('test_rows', '?')}")
+    say(out, f"secrets: {secrets_path(args)} (keep it private)")
+    return 0
+
+
+def stage_config(inv, args, out):
+    db = db_settings(inv)
+    sec = load_secrets(args)
+
+    def go(host):
+        files, dsn = env_files(inv, host, sec, db)
+        res = parse_result(*run_python(args, inv, host, CONFIG_SCRIPT,
+                                       {"files": files, "dsn": dsn, "host": host["name"]},
+                                       args.timeout))
+        notes = []
+        for line in firewall_lines(inv, host, db):
+            if args.dry_run:
+                continue
+            code, stdout, stderr = ssh(args, host, remote_script(host, [line]), args.timeout)
+            if code != 0:
+                res = {"ok": False, "error": "firewall: " + (stderr or stdout).strip()[-300:]}
+                break
+            notes.append(stdout.strip())
+        res["notes"] = notes
+        return res
+
+    failed = 0
+    for name, res in fan_out(selected(inv, args), go).items():
+        if not res.get("ok"):
+            failed += 1
+            say(out, f"{name:12} FAIL  {res.get('error')}")
+        else:
+            say(out, f"{name:12} ok    {len(res.get('files', []))} file(s)"
+                     + (f", database {res['database']}" if res.get("database") else "")
+                     + "".join(f", {n}" for n in res.get("notes", []) if n))
+    return 1 if failed else 0
+
+
+def coordinator_call(inv, args, method, path):
+    host = coordinator(inv)
+    params = {"envfile": repo_of(inv, host).rstrip("/\\") + "/grid/.env", "method": method,
+              "url": f"http://127.0.0.1:{inv['coordinator_port']}{path}"}
+    return parse_result(*run_python(args, inv, host, HTTP_SCRIPT, params, args.timeout))
+
+
+def wait_for(fn, seconds, every=3.0):
+    deadline = time.monotonic() + seconds
+    while True:
+        result = fn()
+        if result or time.monotonic() >= deadline:
+            return result
+        time.sleep(every)
+
+
+def start_roles(inv, args, out, hosts, roles):
+    keep = args.hosts
+    try:
+        args.hosts = ",".join(h["name"] for h in hosts if any(r in h.get("roles", []) for r in roles))
+        if not args.hosts:
+            return 0
+        return run_each(inv, args, out, lambda h: [start_lines(inv, h, r)
+                                                   for r in roles_in_order(h) if r in roles],
+                        args.timeout)
+    finally:
+        args.hosts = keep
+
+
+def stage_control(inv, args, out):
+    if start_roles(inv, args, out, [coordinator(inv)], ("control",)):
+        return 1
+    if args.dry_run:
+        return 0
+    def answered():
+        res = coordinator_call(inv, args, "GET", "/fleet/state")
+        return res if res.get("ok") and res.get("status") == 200 else None
+    res = wait_for(answered, args.wait)
+    if not res:
+        say(out, f"coordinator did not answer within {args.wait}s: see logs/control.log.err on "
+                 f"{inv['coordinator']}")
+        return 1
+    say(out, f"coordinator answers, system state {res['body'].get('state')}")
+    return 0
+
+
+def summary(inv, args):
+    res = coordinator_call(inv, args, "GET", "/cluster/summary")
+    return res.get("body") if res.get("ok") and res.get("status") == 200 else None
+
+
+def stage_workers(inv, args, out):
+    if start_roles(inv, args, out, inv["hosts"], ("worker", "archive")):
+        return 1
+    if args.dry_run:
+        return 0
+    want = {h["name"] for h in inv["hosts"] if "worker" in h.get("roles", ["worker"])}
+
+    def online():
+        body = summary(inv, args)
+        seen = {n.get("node_id") for n in (body or {}).get("nodes", []) if n.get("online")}
+        return body if want <= seen else None
+    body = wait_for(online, args.wait)
+    if not body:
+        body = summary(inv, args) or {}
+        seen = {n.get("node_id") for n in body.get("nodes", []) if n.get("online")}
+        say(out, "no heartbeat from: " + ", ".join(sorted(want - seen))
+                 + " (see logs/worker.log.err on those PCs)")
+        return 1
+    for n in sorted(body["nodes"], key=lambda n: -(n.get("capacity_share") or 0)):
+        say(out, f"{n.get('node_id', '?'):12} online  cores={n.get('cpu_count')} "
+                 f"ram={round((n.get('ram_total') or 0) / 1024 ** 3, 1)}GiB "
+                 f"share={100 * (n.get('capacity_share') or 0):.1f}% math={'yes' if n.get('math_ready') else 'no'}")
+    return 0
+
+
+TERMINAN_PROBE = r'''
+import urllib.request, urllib.error
+try:
+    urllib.request.urlopen(P["url"], timeout=5)
+    print(json.dumps({"ok": True}))
+except urllib.error.HTTPError as exc:
+    print(json.dumps({"ok": exc.code in (401, 303), "status": exc.code}))
+except Exception as exc:
+    print(json.dumps({"ok": False, "error": str(exc)[-200:]}))
+'''
+
+
+def stage_terminan(inv, args, out):
+    hosts = [h for h in inv["hosts"] if "terminan" in h.get("roles", [])]
+    if start_roles(inv, args, out, hosts, ("terminan",)):
+        return 1
+    if args.dry_run:
+        return 0
+    failed = 0
+    for host in hosts:
+        url = f"http://127.0.0.1:{inv['terminan_port']}/api/status"
+        ok = wait_for(lambda: parse_result(*run_python(args, inv, host, TERMINAN_PROBE, {"url": url},
+                                                       args.timeout)).get("ok"), args.wait)
+        address = f"http://{ssh_host(host['ssh'])}:{inv['terminan_port']}/monitor"
+        say(out, f"{host['name']:12} {'ok    Terminan at ' + address if ok else 'FAIL  Terminan does not answer'}")
+        failed += not ok
+    if hosts and not failed:
+        say(out, f"Terminan access token: in {secrets_path(args)} (terminan_access_token); "
+                 "operator token for pause/resume buttons: terminan_operator_token")
+    return 1 if failed else 0
+
+
+def stage_verify(inv, args, out):
+    if args.dry_run:
+        return 0
+    body = summary(inv, args)
+    state = coordinator_call(inv, args, "GET", "/fleet/state")
+    if not body or not state.get("ok"):
+        say(out, "coordinator does not answer")
+        return 1
+    say(out, f"PCs online {body.get('nodes_online')}/{body.get('nodes_total')}, cores {body.get('cpu_count')}, "
+             f"RAM {round((body.get('ram_total_bytes') or 0) / 1024 ** 3, 1)} GiB, "
+             f"database {round(((body.get('queues') or {}).get('database_bytes') or 0) / 1024 ** 2, 1)} MiB, "
+             f"system state {state['body'].get('state')}")
+    if state["body"].get("state") != "ACTIVE":
+        say(out, "installed and paused: start the work with  ... resume  (pause any time with  ... pause)")
+    return 0
+
+
+def fleet_command(inv, args, out, verb):
+    res = coordinator_call(inv, args, "POST" if verb != "state" else "GET",
+                           "/fleet/state" if verb == "state" else f"/fleet/{verb}")
+    if not res.get("ok") or res.get("status") != 200:
+        say(out, f"FAIL  {res.get('error') or res}")
+        return 1
+    body = res["body"]
+    say(out, f"system state: {body.get('state')}"
+             + (f" (last {body['operation']['action']} {body['operation']['status']})"
+                if body.get("operation") else ""))
+    if verb == "resume" and body.get("state") == "RESUMING":
+        say(out, "waiting for every PC to confirm; check with  ... state")
+    return 0
+
+
+STAGES = (
+    ("check", "PCs reachable, Python 3.13, disk, capacity"),
+    ("deploy", "trade checkout and .venv on every PC"),
+    ("db", "PostgreSQL role and database with a generated password"),
+    ("config", "settings files, firewall ports, database login from archive PCs"),
+    ("control", "start the coordinator and wait for it"),
+    ("workers", "start workers and downloaders, wait for every heartbeat"),
+    ("terminan", "start Terminan and wait for it"),
+    ("verify", "whole-system summary"),
+)
+
+
+def cmd_install(inv, args, out):
+    names = [n for n, _ in STAGES]
+    for edge in (args.from_stage, args.to_stage):
+        if edge and edge not in names:
+            raise InventoryError("stages: " + ", ".join(names))
+    first = names.index(args.from_stage) if args.from_stage else 0
+    last = names.index(args.to_stage) if args.to_stage else len(names) - 1
+    run = {
+        "check": lambda: cmd_check(inv, args, out, need_coordinator=False),
+        "deploy": lambda: run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800)),
+        "db": lambda: stage_db(inv, args, out),
+        "config": lambda: stage_config(inv, args, out),
+        "control": lambda: stage_control(inv, args, out),
+        "workers": lambda: stage_workers(inv, args, out),
+        "terminan": lambda: stage_terminan(inv, args, out),
+        "verify": lambda: stage_verify(inv, args, out),
+    }
+    for i in range(first, last + 1):
+        name, what = STAGES[i]
+        say(out, f"== stage {i + 1}/{len(STAGES)} {name}: {what}")
+        if run[name]():
+            say(out, f"stage {name} failed; fix it and continue with  install --from {name}")
+            return 1
+    return 0
+
+
 def main(argv=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--inventory", required=True)
@@ -404,23 +908,31 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--dry-run", action="store_true", help="print the commands only")
     parser.add_argument("--json", action="store_true", help="check: also print JSON")
-    parser.add_argument("command", choices=("check", "deploy", "start", "stop", "status", "run"))
+    parser.add_argument("--from", dest="from_stage", help="install: first stage")
+    parser.add_argument("--to", dest="to_stage", help="install: last stage")
+    parser.add_argument("--wait", type=int, default=120,
+                        help="install: seconds to wait for the coordinator, heartbeats, Terminan")
+    parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status",
+                                            "run", "pause", "resume", "state"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     try:
         inv = load_inventory(args.inventory)
+        if args.command == "install":
+            return cmd_install(inv, args, out)
+        if args.command in ("pause", "resume", "state"):
+            return fleet_command(inv, args, out, args.command)
         if args.command == "check":
             return cmd_check(inv, args, out)
         if args.command == "deploy":
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
         if args.command == "start":
             # The coordinator first, so workers find it when they start.
-            order = sorted(selected(inv, args), key=lambda h: h["name"] != inv["coordinator"])
-            args.hosts = ",".join(h["name"] for h in order)
-            return run_each(inv, args, out, lambda h: [start_lines(inv, h, r) for r in roles_in_order(h)],
-                            args.timeout)
+            hosts = selected(inv, args)
+            failed = start_roles(inv, args, out, hosts, ("control",))
+            return failed or start_roles(inv, args, out, hosts, ("worker", "archive", "terminan"))
         if args.command in ("stop", "status"):
             return run_each(inv, args, out,
                             lambda h: [[line for r in roles_in_order(h, args.command == "stop")

@@ -4,3 +4,4 @@ build/
 
 # Per-site PC inventory for uni/scripts/cluster.py (addresses, user names)
 /cluster.json
+/cluster.secrets.json
