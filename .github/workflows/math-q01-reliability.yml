@@ -75,6 +75,10 @@ jobs:
           & powershell -NoProfile -Command "Import-Module '$env:RUNNER_TEMP/q01-pester/Pester/4.10.1/Pester.psd1' -ErrorAction Stop; Invoke-Pester -Script tests/windows-q01-lab.Tests.ps1 -EnableExit"
           exit $LASTEXITCODE
   q01-coverage:
+    defaults:
+      run:
+        # No checkout in this job: run in the empty workspace.
+        working-directory: .
     name: Q01 complete execution coverage
     if: ${{ (always()) && github.head_ref != 'fix/walk-forward-forecast-guard' && github.ref != 'refs/heads/fix/walk-forward-forecast-guard' }}
     needs: [laboratory, windows-guards]

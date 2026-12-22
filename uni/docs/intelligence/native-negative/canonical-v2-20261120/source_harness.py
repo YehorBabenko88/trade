@@ -75,13 +75,16 @@ def main(profile,script):
     if any(value and name.startswith(('BYBIT_','BINANCE_','TRADING_')) and ('KEY' in name or 'SECRET' in name) for name,value in os.environ.items()):raise ValueError('TRADING_CREDENTIAL_ENV_REJECTED')
     root=Path(script).absolute().parents[4];out=Path(args.evidence).absolute()
     ordinary(Path(script).absolute())
-    ordinary(root/'.git')
+    # Standalone UNI checkout, or exactly the uni/ folder of the trade monorepo.
+    monorepo=not os.path.lexists(root/'.git') and root.name=='uni'
+    ordinary(root.parent/'.git' if monorepo else root/'.git')
     if out.resolve().is_relative_to(root.resolve()):raise ValueError('EVIDENCE_INSIDE_SOURCE')
     out.mkdir(exist_ok=False);_OUT=out
     git_path=Path('C:/Program Files/Git/cmd/git.exe' if os.name=='nt' else '/usr/bin/git').resolve(strict=True)
     os.environ['PATH']=str(git_path.parent);os.environ['GIT_NO_LAZY_FETCH']='1';os.environ['PYTHONDONTWRITEBYTECODE']='1'
     def primary_git(*arguments,input=None):
         return subprocess.check_output([str(git_path),'--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',str(root),*arguments],input=input,timeout=30)
+    if primary_git('rev-parse','--show-prefix').decode().strip()!=('uni/' if monorepo else ''):raise ValueError('SOURCE_ROOT_MISMATCH')
     if primary_git('rev-parse','HEAD').decode().strip()!=args.expected_head:raise ValueError('HEAD_MISMATCH')
     tree=primary_git('rev-parse','HEAD^{tree}').decode().strip()
     helper=primary_git('show',BASE+':'+HELPER)

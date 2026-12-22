@@ -247,3 +247,35 @@ class SourceGuardTests(unittest.TestCase):
                 api.SourceFence(self.root).check()
             (self.root/'pkg/__init__.py').write_text('VALUE=1\n')
             self.git('update-index','--no-assume-unchanged','--no-skip-worktree','pkg/__init__.py')
+
+
+class MonorepoSourceGuardTests(unittest.TestCase):
+    """The trade monorepo keeps UNI in uni/; the fence covers exactly that folder."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.top=Path(self.temp.name).resolve()
+        self.git('init','-q')
+        for name,text in (('uni/pkg/__init__.py','VALUE=1\n'),('uni/README.md','uni\n'),('grid/other.py','OTHER=1\n'),('README.md','trade\n')):
+            path=self.top/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text)
+        self.git('add','.')
+        self.git('-c','user.name=Source Test','-c','user.email=source@example.invalid','commit','-qm','fixture')
+        self.head=self.git('rev-parse','HEAD')
+    def git(self,*args):
+        return subprocess.check_output(['git','-C',str(self.top),*args],text=True).strip()
+    def guard(self):
+        return importlib.import_module('integration.source_guard')
+    def test_uni_folder_fence_covers_exactly_that_tree(self):
+        api=self.guard()
+        with patch.dict(os.environ,{k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')},clear=True):
+            fence=api.SourceFence(self.top/'uni',self.head)
+            snapshot=fence.check()
+        self.assertEqual(snapshot['head'],self.head)
+        self.assertEqual(sorted(fence.files),['README.md','pkg/__init__.py'])
+    def test_other_subfolder_is_not_a_uni_root(self):
+        api=self.guard()
+        with patch.dict(os.environ,{k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')},clear=True):
+            with self.assertRaises((api.SourceQualificationError,OSError)):api.SourceFence(self.top/'grid',self.head).check()
+    def test_changed_uni_file_is_rejected(self):
+        api=self.guard();(self.top/'uni/pkg/__init__.py').write_text('VALUE=2\n')
+        with patch.dict(os.environ,{k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')},clear=True):
+            with self.assertRaisesRegex(api.SourceQualificationError,'TRACKED_BYTES_MISMATCH'):api.SourceFence(self.top/'uni',self.head).check()

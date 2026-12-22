@@ -60,7 +60,7 @@ jobs:
         run: |
           import hashlib,os,pathlib,shutil,subprocess,sys
           workspace=pathlib.Path(os.environ['MODULE_WORKSPACE'])
-          root=workspace/'sources/unified_system'
+          root=workspace/'sources/unified_system/uni'
           out=pathlib.Path(os.environ['RUNNER_TEMP'])/'canonical-target-evidence'
           git=pathlib.Path(shutil.which('git')).resolve(strict=True)
           runtime=pathlib.Path(sys.executable).resolve(strict=True)

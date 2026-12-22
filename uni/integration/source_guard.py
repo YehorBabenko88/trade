@@ -31,12 +31,22 @@ def _ordinary(raw):
     return Path(raw) if Path(raw).is_absolute() else path
 
 
+# In the trade monorepo UNI is the uni/ folder of the repository; the fence
+# then covers exactly that folder's tracked tree (Git metadata at the root).
+MONOREPO_FOLDER='uni'
+
+
 class SourceFence:
     GIT_SECONDS=15
     GIT_BYTES=256*1024*1024
     GIT_ERROR_BYTES=65536
     def __init__(self, root, expected_head=None, *, isolated_cache=None, git_executable=None, git_sha256=None, owner_admitted_root=None):
         self.root=_ordinary(root).resolve(strict=True)
+        standalone=os.path.lexists(self.root/'.git')
+        if not standalone and self.root.name==MONOREPO_FOLDER and os.path.lexists(self.root.parent/'.git'):
+            self.repository_root=self.root.parent;self.prefix=MONOREPO_FOLDER+'/'
+        else:
+            self.repository_root=self.root;self.prefix=''
         if (git_executable is None)!=(git_sha256 is None):raise SourceQualificationError("GIT_PIN_PAIR_REQUIRED")
         self.git_executable=git_executable;self.git_sha256=git_sha256
         self.expected_head=expected_head
@@ -100,7 +110,7 @@ class SourceFence:
         """
         overrides={'GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_CONFIG_PARAMETERS','GIT_CONFIG_COUNT','GIT_INDEX_FILE','GIT_REPLACE_REF_BASE'}
         if overrides.intersection(key.upper() for key in os.environ):raise SourceQualificationError('GIT_ENV_OVERRIDE')
-        gitdir=self.root/'.git'
+        gitdir=self.repository_root/'.git'
         _ordinary(gitdir)
         metadata_count=0
         for directory,dirs,names in os.walk(gitdir,followlinks=False):
@@ -133,7 +143,10 @@ class SourceFence:
         head=self.git('rev-parse','HEAD').decode().strip()
         if self.expected_head is not None and head!=self.expected_head:
             raise SourceQualificationError('SOURCE_PIN_MISMATCH')
-        records=self.git('ls-tree','-rz','--full-tree','HEAD').split(b'\0')
+        # The fence root must be the repository root, or exactly its uni/ folder.
+        if self.git('rev-parse','--show-prefix').decode().strip()!=self.prefix:raise SourceQualificationError('SOURCE_ROOT_MISMATCH')
+        # From the uni/ folder ls-tree lists exactly that folder, relative to it.
+        records=self.git('ls-tree','-rz',*(() if self.prefix else ('--full-tree',)),'HEAD').split(b'\0')
         files={}
         for record in records:
             if not record:continue

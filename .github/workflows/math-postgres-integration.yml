@@ -115,6 +115,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   full-ci-coverage:
+    defaults:
+      run:
+        # No checkout in this job: run in the empty workspace.
+        working-directory: .
     name: Full CI coverage
     if: ${{ (always()) && github.head_ref != 'fix/walk-forward-forecast-guard' && github.ref != 'refs/heads/fix/walk-forward-forecast-guard' }}
     needs: [postgres-integration, windows-native]

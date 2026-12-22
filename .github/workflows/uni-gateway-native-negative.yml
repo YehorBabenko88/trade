@@ -46,21 +46,21 @@ jobs:
       - name: Install only hash-pinned test dependencies
         shell: bash
         run: |
-          python -m pip install --only-binary=:all: --require-hashes -r unified/docs/intelligence/research-identity/requirements-${{ matrix.lock }}.lock
+          python -m pip install --only-binary=:all: --require-hashes -r unified/uni/docs/intelligence/research-identity/requirements-${{ matrix.lock }}.lock
       - name: Pure canonical harness refusal calibrations
         shell: bash
-        run: python -I -B unified/docs/intelligence/native-negative/canonical-v2-20261120/test_source_harness.py
+        run: python -I -B unified/uni/docs/intelligence/native-negative/canonical-v2-20261120/test_source_harness.py
       - name: Prepare one pinned owned Consul test binary outside checkout
         shell: bash
         run: |
-          python -I -B unified/docs/intelligence/research-identity/fetch_consul.py --directory "$RUNNER_TEMP/native-negative-consul"
+          python -I -B unified/uni/docs/intelligence/research-identity/fetch_consul.py --directory "$RUNNER_TEMP/native-negative-consul"
       - name: Actual internal negative composition and exact primary source guards
         shell: bash
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           CONSUL_BINARY: ${{ runner.temp }}/native-negative-consul/${{ matrix.binary }}
         run: |
-          python -I -B unified/docs/intelligence/native-negative/canonical-v2-20261120/run_qualification.py --expected-head "$EXPECTED_HEAD" --consul-binary "$CONSUL_BINARY" --evidence "$RUNNER_TEMP/native-negative-evidence"
+          python -I -B unified/uni/docs/intelligence/native-negative/canonical-v2-20261120/run_qualification.py --expected-head "$EXPECTED_HEAD" --consul-binary "$CONSUL_BINARY" --evidence "$RUNNER_TEMP/native-negative-evidence"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

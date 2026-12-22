@@ -63,7 +63,7 @@ jobs:
         env:
           QUALIFICATION_OUT: ${{ runner.temp }}/raw-capture-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
         run: |
-          python -I -S -B -X "pycache_prefix=$QUALIFICATION_OUT/parent-cache" "$MODULE_WORKSPACE/qualification-source/tools/raw_capture/qualify.py" --parent "$MODULE_WORKSPACE/qualification-source" "$MODULE_WORKSPACE/grid-source" "$MODULE_WORKSPACE/storage-source" "$QUALIFICATION_OUT"
+          python -I -S -B -X "pycache_prefix=$QUALIFICATION_OUT/parent-cache" "$MODULE_WORKSPACE/qualification-source/uni/tools/raw_capture/qualify.py" --parent "$MODULE_WORKSPACE/qualification-source/uni" "$MODULE_WORKSPACE/grid-source" "$MODULE_WORKSPACE/storage-source" "$QUALIFICATION_OUT"
       - name: Retain original logs, exact IDs, raw source maps and owned synthetic state
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

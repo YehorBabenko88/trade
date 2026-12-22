@@ -41,6 +41,10 @@ jobs:
           & '${{ matrix.shell }}' -NoProfile -File tests/windows-job-containment.mock.ps1
           exit $LASTEXITCODE
   preparation-coverage:
+    defaults:
+      run:
+        # No checkout in this job: run in the empty workspace.
+        working-directory: .
     name: Require all native-free preparation contracts
     if: ${{ (always()) && github.head_ref != 'fix/walk-forward-forecast-guard' && github.ref != 'refs/heads/fix/walk-forward-forecast-guard' }}
     needs: [native-free-contracts]

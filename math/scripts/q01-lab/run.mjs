@@ -30,7 +30,7 @@ export function executionPolicy(options,env=process.env){
   // Direct invocation cannot supply a verified inherited Job Object yet.
   throw Error('LAB_WINDOWS_CONTAINMENT_UNAVAILABLE');
  }
- if(env.GITHUB_ACTIONS!=='true'||env.GITHUB_REPOSITORY!=='YehorBabenko88/math'||!env.RUNNER_TEMP)throw Error('LAB_NOT_AUTHORIZED');
+ if(env.GITHUB_ACTIONS!=='true'||!['YehorBabenko88/math','YehorBabenko88/trade'].includes(env.GITHUB_REPOSITORY)||!env.RUNNER_TEMP)throw Error('LAB_NOT_AUTHORIZED');
  const root=join(resolve(env.RUNNER_TEMP),'MathUniverseQ01');if(!within(root,output)||output===root)throw Error('LAB_ROOT');
  noLinks(source);noLinks(output);if(existsSync(output))throw Error('LAB_REUSE');
  if(!['22','24'].includes(process.versions.node.split('.')[0]))throw Error('LAB_NODE');

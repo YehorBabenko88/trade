@@ -69,7 +69,7 @@ jobs:
         env:
           COLLECTOR_OUT: ${{ runner.temp }}/collector-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ matrix.python }}
         run: |
-          python -I -S -B -X "pycache_prefix=$COLLECTOR_OUT/cache" "$MODULE_WORKSPACE/root-source/tools/collector/qualify_canonical.py" --root "$MODULE_WORKSPACE/root-source" --root-head "$EXPECTED_HEAD" --data "$MODULE_WORKSPACE/data-source" --data-head ecc2c5d95997bfb68dd2242bca4146184e0485f3 --out "$COLLECTOR_OUT"
+          python -I -S -B -X "pycache_prefix=$COLLECTOR_OUT/cache" "$MODULE_WORKSPACE/root-source/uni/tools/collector/qualify_canonical.py" --root "$MODULE_WORKSPACE/root-source/uni" --root-head "$EXPECTED_HEAD" --data "$MODULE_WORKSPACE/data-source" --data-head ecc2c5d95997bfb68dd2242bca4146184e0485f3 --out "$COLLECTOR_OUT"
       - name: Original evidence and NEW synthetic state, not staged source copies
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

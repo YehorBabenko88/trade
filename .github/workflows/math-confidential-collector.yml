@@ -16,6 +16,10 @@ defaults:
     working-directory: math
 jobs:
   collector:
+    defaults:
+      run:
+        # No checkout in this job: run in the empty workspace.
+        working-directory: .
     if: github.repository == 'YehorBabenko88/math' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 8
