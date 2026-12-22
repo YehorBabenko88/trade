@@ -37,6 +37,9 @@ sys.exit(subprocess.run(["sh", "-c", command], input=stdin, text=True).returncod
 '''
 
 
+POSIX = unittest.skipUnless(os.name == "posix", "the fake ssh runs remote commands with POSIX sh")
+
+
 class ClusterToolTests(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
@@ -71,7 +74,7 @@ class ClusterToolTests(unittest.TestCase):
         bad = [{"hosts": []}, {"coordinator": "nope"},
                {"hosts": [{"name": "pc1", "ssh": "-oProxyCommand=x", "os": "linux", "roles": ["control"]}]},
                {"hosts": [{"name": "pc1", "ssh": "u@pc1", "roles": ["miner", "control"]}]},
-               {"repo": "C:/trade; rm -rf /"},
+               {"repo": "C:/trade; rm -rf /"}, {"repo": 'C:/a" & calc'}, {"repo": "C:/$(x)"},
                {"hosts": [{"name": "pc1", "ssh": "u@pc1", "roles": ["control"]},
                           {"name": "pc2", "ssh": "u@pc2", "roles": ["control"]}]}]
         for overrides in bad:
@@ -79,6 +82,7 @@ class ClusterToolTests(unittest.TestCase):
             self.assertEqual(code, 2, overrides)
         self.assertEqual(self.calls(), [])
 
+    @POSIX
     def test_check_reports_capacity_share_and_failures(self):
         inv = self.inventory(hosts=[
             {"name": "pc1", "ssh": "u@pc1", "os": "linux", "roles": ["control"]},
@@ -117,6 +121,7 @@ class ClusterToolTests(unittest.TestCase):
         self.assertTrue(terminan and "TERMINAN_HOST='0.0.0.0'" in terminan[0])
         self.assertIn("TERMINAN_GRID_URL='http://pc1:9'", terminan[0])
 
+    @POSIX
     def test_status_and_stop_run_on_linux_hosts(self):
         code, out = self.run_tool("status", "--hosts", "pc1,pc2")
         self.assertEqual(code, 0, out)
@@ -125,10 +130,18 @@ class ClusterToolTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("archive stopped: 0", out)
 
+    @POSIX
     def test_run_reports_remote_failure(self):
         code, out = self.run_tool("run", "--hosts", "pc1", "--", "exit", "3")
         self.assertEqual(code, 1)
         self.assertIn("pc1          FAIL", out)
+
+    def test_windows_paths_with_spaces_are_accepted(self):
+        code, out = self.run_tool("--dry-run", "deploy", "--hosts", "pc3",
+                                  inventory=self.inventory(repo="C:/Users/RUNNER~1/My Trade"))
+        self.assertEqual(code, 0, out)
+        script = base64.b64decode(out.split("-EncodedCommand ", 1)[1].split()[0]).decode("utf-16-le")
+        self.assertIn("'C:/Users/RUNNER~1/My Trade/.venv/Scripts/python.exe'", script)
 
     def test_capacity_matches_grid_formula(self):
         gb = 1024 ** 3

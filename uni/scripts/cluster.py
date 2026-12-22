@@ -49,7 +49,9 @@ import subprocess
 import sys
 
 ROLES = ("control", "worker", "archive", "terminan")
-REPO = re.compile(r"[A-Za-z0-9:/\\._-]{1,200}")
+# A checkout path: no quotes, $, %, !, backticks or shell operators, so it is safe
+# inside double quotes for cmd.exe and sh (spaces and ~ are fine there).
+REPO = re.compile(r"[A-Za-z0-9:/\\._~ -]{1,200}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SSH_TARGET = re.compile(r"(?:[A-Za-z0-9._-]{1,64}@)?[A-Za-z0-9.:_\[\]-]{1,255}")
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
