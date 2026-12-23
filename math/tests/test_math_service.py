@@ -58,6 +58,17 @@ class CodecTests(unittest.TestCase):
             code,report=server.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
             self.assertEqual(code,200)
             self.assertTrue(all(s['ready'] for s in report['strategies']))
+            # diagnostics: expected/count/missing per requirement row
+            history.update(end_ms=180000, candles_1m=[
+                {'open_time':t,'open':'100','high':'101','low':'99','close':'100','volume':'1'} for t in (0, 120000)])
+            code,report=server.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
+            self.assertEqual(code,200)
+            self.assertTrue(all(not s['ready'] for s in report['strategies']))
+            rows=[r for s in report['strategies'] for r in s['requirements'] if r['dataset']=='candles']
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual((row['expected'],row['count'],row['missing'],row['missing_count']),
+                                 (4,2,[60000,180000],2))
 
     def test_round_trip_keeps_decimal_tuple_and_map_keys(self):
         value = {D("100.10"): (D("1"), 2, "buy", None, [True, 1.5]), 60: {"x": D("-0")}}
@@ -237,6 +248,78 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual((status, body["reason"]), (400, "SESSION_LIMIT"))
             with math_service._SESSIONS_LOCK:
                 math_service._SESSIONS.clear()
+
+    def test_paper_session_event_batch_is_atomic(self):
+        session = {"schema": math_service.SESSION_SCHEMA}
+        start = 1_700_000_040_000 // 60000 * 60000
+        good = [{"kind": "closed_minute", "symbol": "X", "start_ms": start, "poc": "100", "complete": True},
+                {"kind": "trade", "symbol": "X", "time_ms": start + 60000, "price": "99"},
+                {"kind": "trade", "symbol": "X", "time_ms": start + 61000, "price": "100.5"}]
+        with _Server() as s:
+            sid = s.request("POST", "/math/v1/paper/session",
+                            {**session, "action": "create", "parameters": {"threshold": "0.001"}})[1]["session_id"]
+            with math_service._SESSIONS_LOCK:
+                before = math_service._SESSIONS[sid]["engine"]
+            # an out-of-order trade after a fill, and a malformed event after a fill
+            for tail in ({"kind": "trade", "symbol": "X", "time_ms": start + 1000, "price": "100"},
+                         {"kind": "trade", "symbol": "X", "time_ms": start + 62000, "price": "NaN"},
+                         {"kind": "order", "symbol": "X"}):
+                status, body = s.request("POST", "/math/v1/paper/session",
+                                         {**session, "action": "events", "session_id": sid,
+                                          "enabled": True, "events": good + [tail]})
+                self.assertEqual(status, 400, body)
+                with math_service._SESSIONS_LOCK:
+                    engine = math_service._SESSIONS[sid]["engine"]
+                self.assertIs(engine, before)
+                self.assertEqual((engine.enabled, engine.fills, engine.positions, engine.reference,
+                                  engine.last_trade_time), (False, [], {}, {}, {}))
+            status, body = s.request("POST", "/math/v1/paper/session",
+                                     {**session, "action": "events", "session_id": sid,
+                                      "enabled": True, "events": good})
+            self.assertEqual(status, 200, body)
+            self.assertEqual([(f["side"], f["reason"]) for f in body["fills"]], [("long", "target")])
+            with math_service._SESSIONS_LOCK:
+                engine = math_service._SESSIONS[sid]["engine"]
+                del math_service._SESSIONS[sid]
+            self.assertEqual((engine.enabled, len(engine.fills), engine.positions), (True, 1, {}))
+
+    def test_paper_session_configure_requires_stop_below_one(self):
+        session = {"schema": math_service.SESSION_SCHEMA}
+        with _Server() as s:
+            sid = s.request("POST", "/math/v1/paper/session",
+                            {**session, "action": "create", "parameters": {}})[1]["session_id"]
+            with math_service._SESSIONS_LOCK:
+                engine = math_service._SESSIONS[sid]["engine"]
+            stop = engine.stop_pct
+            for value in ("1", "1.5", "-0.1"):
+                status, body = s.request("POST", "/math/v1/paper/session",
+                                         {**session, "action": "configure", "session_id": sid,
+                                          "parameters": {"stop_pct": value, "threshold": "0.5"}})
+                self.assertEqual(status, 400, (value, body))
+            self.assertEqual(engine.stop_pct, stop)
+            status, body = s.request("POST", "/math/v1/paper/session",
+                                     {**session, "action": "configure", "session_id": sid,
+                                      "parameters": {"stop_pct": "0.5"}})
+            self.assertEqual((status, engine.stop_pct), (200, D("0.5")))
+            with math_service._SESSIONS_LOCK:
+                del math_service._SESSIONS[sid]
+
+    def test_heavy_routes_are_bounded(self):
+        slots, wait = math_service._HEAVY_SLOTS, math_service.HEAVY_WAIT_SECONDS
+        math_service._HEAVY_SLOTS = threading.BoundedSemaphore(1)
+        math_service.HEAVY_WAIT_SECONDS = 0.05
+        try:
+            with _Server() as s:
+                self.assertTrue(math_service._HEAVY_SLOTS.acquire(timeout=1))
+                status, body = s.request("POST", "/math/v1/kernel", kernel("price_bucket", D("10.4"), D("1")))
+                self.assertEqual((status, body["reason"]), (503, "MATH_BUSY"))
+                # light routes are not gated
+                self.assertEqual(s.request("GET", "/math/v1/health")[0], 200)
+                math_service._HEAVY_SLOTS.release()
+                self.assertEqual(s.request("POST", "/math/v1/kernel",
+                                           kernel("price_bucket", D("10.4"), D("1")))[0], 200)
+        finally:
+            math_service._HEAVY_SLOTS, math_service.HEAVY_WAIT_SECONDS = slots, wait
 
     def test_refusals(self):
         with _Server() as s:

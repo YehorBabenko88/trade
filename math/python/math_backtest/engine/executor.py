@@ -21,23 +21,59 @@ class StrategyContext:
             self.symbol,getattr(dataset,'value',dataset),timeframe,
             start_ms=self.start_ms,end_ms=self.end_ms)
 
-def _coverage_ready(store,symbol,dataset,timeframe,start_ms,end_ms):
+MISSING_TIMES_LIMIT=50
+
+def _missing_ranges(cov,start_ms,end_ms,step):
+    """Inclusive [first, last] runs of absent bars, in time order."""
+    if cov.count==0:
+        return [] if start_ms is None or end_ms is None else [(int(start_ms),int(end_ms))]
+    runs=[]
+    if start_ms is not None and int(start_ms)<cov.earliest:
+        runs.append((int(start_ms),cov.earliest-step))
+    runs.extend((gap.start,gap.end) for gap in cov.gaps)
+    if end_ms is not None and int(end_ms)>cov.latest:
+        runs.append((cov.latest+step,int(end_ms)))
+    return [(a,b) for a,b in runs if b>=a]
+
+def _coverage_detail(store,symbol,dataset,timeframe,start_ms,end_ms):
+    """Readiness verdict plus diagnostics: expected and present bar counts and
+    the absent bar open times (first MISSING_TIMES_LIMIT). Diagnostics never
+    change the verdict."""
+    detail={'expected':None,'count':None,'missing_count':None,'missing':[],'missing_truncated':False}
     # Event arrival density cannot attest a continuous capture interval.
     if dataset in ('public_trades', 'orderbook_l2', 'liquidations'):
-        return False
+        return False,{**detail,'detail':'EVENT_DATASET_NOT_ATTESTABLE'}
     try:
         step=_step_ms(timeframe)
     except ValueError:
-        return False
+        return False,{**detail,'detail':'INVALID_TIMEFRAME'}
     cov=store.coverage(symbol,dataset,timeframe,step_ms=step,start_ms=start_ms,end_ms=end_ms)
+    detail['count']=cov.count
+    if start_ms is not None and end_ms is not None:
+        if end_ms < start_ms:
+            return False,{**detail,'detail':'INVALID_WINDOW'}
+        detail['expected']=((int(end_ms)-int(start_ms))//step)+1
+    elif cov.count:
+        detail['expected']=((cov.latest-cov.earliest)//step)+1
+    runs=_missing_ranges(cov,start_ms,end_ms,step)
+    missing=[]
+    for a,b in runs:
+        t=a
+        while t<=b and len(missing)<MISSING_TIMES_LIMIT:
+            missing.append(t); t+=step
+        if len(missing)>=MISSING_TIMES_LIMIT:
+            break
+    total=sum((b-a)//step+1 for a,b in runs)
+    detail.update(missing=missing,missing_count=total,missing_truncated=total>len(missing))
     if cov.count==0 or cov.gaps:
-        return False
+        return False,{**detail,'detail':'NO_DATA' if cov.count==0 else 'GAPS'}
     if start_ms is None or end_ms is None:
-        return True
-    if end_ms < start_ms:
-        return False
-    expected=((int(end_ms)-int(start_ms))//step)+1
-    return cov.count>=expected and cov.earliest is not None and cov.latest is not None
+        return True,{**detail,'detail':None}
+    ready=cov.count>=detail['expected'] and cov.earliest is not None and cov.latest is not None
+    return ready,{**detail,'detail':None if ready else 'INCOMPLETE_WINDOW'}
+
+def _coverage_ready(store,symbol,dataset,timeframe,start_ms,end_ms):
+    return _coverage_detail(store,symbol,dataset,timeframe,start_ms,end_ms)[0]
 
 def requirements_ready(definition,store,symbol,start_ms=None,end_ms=None):
     return requirements_report(definition,store,symbol,start_ms,end_ms)['ready']
@@ -48,9 +84,9 @@ def requirements_report(definition,store,symbol,start_ms=None,end_ms=None):
         dataset=getattr(req.dataset,'value',req.dataset)
         timeframes=req.timeframes or ('1m',)
         for tf in timeframes:
-            ready=_coverage_ready(store,symbol,dataset,tf,start_ms,end_ms)
+            ready,detail=_coverage_detail(store,symbol,dataset,tf,start_ms,end_ms)
             rows.append({'dataset':dataset,'timeframe':tf,'required':req.required,'ready':ready,
-                         'reason':None if ready else 'MISSING_OR_INCOMPLETE_DATA'})
+                         'reason':None if ready else 'MISSING_OR_INCOMPLETE_DATA',**detail})
     return {'strategy_id':definition.id,'symbol':symbol,'requirements':rows,
             'ready':all(r['ready'] for r in rows if r['required'])}
 

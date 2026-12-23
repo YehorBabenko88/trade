@@ -172,7 +172,10 @@ class BacktestEngine:
             t=self.open_positions.get(lid)
             if t:
                 sl_hit=c.low<=t.stop_loss if t.direction=='LONG' else c.high>=t.stop_loss
-                tp_hit=c.high>=t.take_profit if t.direction=='LONG' else c.low<=t.take_profit
+                # An intrabar fill happens somewhere inside the bar, so the bar's
+                # high/low may precede it: a same-bar TP would be look-ahead.
+                # Conservatively keep the adverse SL; TP starts with the next bar.
+                tp_hit=not t.entry_was_intrabar and (c.high>=t.take_profit if t.direction=='LONG' else c.low<=t.take_profit)
                 if sl_hit:self._close_trade(t,c.ts,t.stop_loss,'SL')
                 elif tp_hit:self._close_trade(t,c.ts,t.take_profit,'TP')
         while self._low_entry_heap and -self._low_entry_heap[0][0]>=c.low:
@@ -184,7 +187,10 @@ class BacktestEngine:
             t=self.open_positions.get(lid)
             if t:
                 sl_hit=c.low<=t.stop_loss if t.direction=='LONG' else c.high>=t.stop_loss
-                tp_hit=c.high>=t.take_profit if t.direction=='LONG' else c.low<=t.take_profit
+                # An intrabar fill happens somewhere inside the bar, so the bar's
+                # high/low may precede it: a same-bar TP would be look-ahead.
+                # Conservatively keep the adverse SL; TP starts with the next bar.
+                tp_hit=not t.entry_was_intrabar and (c.high>=t.take_profit if t.direction=='LONG' else c.low<=t.take_profit)
                 if sl_hit:self._close_trade(t,c.ts,t.stop_loss,'SL')
                 elif tp_hit:self._close_trade(t,c.ts,t.take_profit,'TP')
 

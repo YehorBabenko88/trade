@@ -139,3 +139,31 @@ def test_required_timeframe_never_defaults_to_minute(timeframe):
     assert not requirements_ready(d,s,'BTCUSDT')
     with pytest.raises(RuntimeError,match='requirements are not ready'):
         execute_strategy(d,s,'BTCUSDT')
+
+
+def test_requirements_report_lists_expected_count_and_missing_minutes():
+    from math_backtest.engine.executor import requirements_report, MISSING_TIMES_LIMIT
+    s=MemoryMarketStore()
+    present=[m for m in range(1,10) if m not in (4,5)]
+    s.add_candles([Candle('BTCUSDT','1m',m*60_000,1,1,1,1,1) for m in present])
+    row=requirements_report(definition(),s,'BTCUSDT',0,10*60_000)['requirements'][0]
+    assert (row['ready'],row['reason'],row['expected'],row['count']) == (False,'MISSING_OR_INCOMPLETE_DATA',11,7)
+    # leading minute, the internal gap and the trailing minute
+    assert row['missing']==[0,4*60_000,5*60_000,10*60_000]
+    assert (row['missing_count'],row['missing_truncated'],row['detail'])==(4,False,'GAPS')
+    # complete window: verdict unchanged, nothing missing
+    full=MemoryMarketStore()
+    full.add_candles([Candle('BTCUSDT','1m',m*60_000,1,1,1,1,1) for m in range(11)])
+    report=requirements_report(definition(),full,'BTCUSDT',0,10*60_000)
+    assert report['ready'] is True
+    row=report['requirements'][0]
+    assert (row['expected'],row['count'],row['missing'],row['missing_count'],row['detail'])==(11,11,[],0,None)
+    # empty history over a long window: the list is capped, the count is exact
+    row=requirements_report(definition(),MemoryMarketStore(),'BTCUSDT',0,999*60_000)['requirements'][0]
+    assert (row['expected'],row['count'],row['missing_count'],row['missing_truncated'])==(1000,0,1000,True)
+    assert row['missing']==[m*60_000 for m in range(MISSING_TIMES_LIMIT)]
+    # only the trailing minute absent
+    tail=MemoryMarketStore()
+    tail.add_candles([Candle('BTCUSDT','1m',m*60_000,1,1,1,1,1) for m in range(10)])
+    row=requirements_report(definition(),tail,'BTCUSDT',0,10*60_000)['requirements'][0]
+    assert (row['ready'],row['missing'],row['detail'])==(False,[10*60_000],'INCOMPLETE_WINDOW')

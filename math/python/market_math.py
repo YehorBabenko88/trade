@@ -6,6 +6,7 @@ Does not ingest market data, run strategies, or assign trading authority.
 from collections.abc import Mapping
 from decimal import Context, Decimal, Inexact, InvalidOperation, MAX_EMAX, MIN_EMIN, ROUND_HALF_EVEN
 from math import isfinite
+import heapq
 import math
 
 
@@ -428,18 +429,42 @@ def untouched_decimal_levels(closed_candles):
 
 
 def _untouched_price_sweep(candles, tick_size=None):
+    """Untouched high/low levels in first-insertion order, O(n log n).
+
+    A high level is touched when ``high >= price - tick`` and a low level when
+    ``low <= price + tick``. Both boundaries are monotone in ``price`` (also
+    under rounding), so the touched highs are always the cheapest active highs
+    and the touched lows the dearest active lows: each candle pops a prefix of
+    a heap instead of rescanning every active level. ``active`` keeps the
+    original dict semantics (re-assigning a surviving key keeps its position
+    and refreshes its start), which fixes the output order.
+    """
     active = {}
+    highs = []  # min-heap of active high prices
+    lows = []   # max-heap of active low prices, as exact negations
+    def negate(value):
+        # Decimal unary minus rounds to the context; copy_negate is exact.
+        return value.copy_negate() if isinstance(value, Decimal) else -value
     for start, high, low in candles:
-        for key, level in list(active.items()):
-            side, price, _ = level
-            observed = high if side == "high" else low
-            boundary = price
-            if tick_size is not None:
-                boundary = price - tick_size if side == "high" else price + tick_size
-            touched = observed >= boundary if side == "high" else observed <= boundary
-            if touched:
-                del active[key]
+        while highs:
+            price = highs[0]
+            boundary = price if tick_size is None else price - tick_size
+            if not high >= boundary:
+                break
+            heapq.heappop(highs)
+            del active[("high", price)]
+        while lows:
+            price = negate(lows[0])
+            boundary = price if tick_size is None else price + tick_size
+            if not low <= boundary:
+                break
+            heapq.heappop(lows)
+            del active[("low", price)]
+        if ("high", high) not in active:
+            heapq.heappush(highs, high)
         active[("high", high)] = ("high", high, start)
+        if ("low", low) not in active:
+            heapq.heappush(lows, negate(low))
         active[("low", low)] = ("low", low, start)
     return tuple(active.values())
 

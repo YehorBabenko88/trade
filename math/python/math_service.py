@@ -22,6 +22,7 @@ object per line on stderr; tokens and request bodies are never logged.
 """
 from __future__ import annotations
 
+import copy
 import hmac
 import json
 import os
@@ -39,6 +40,14 @@ KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
 LIMITS = {"/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
 MAX_DEPTH = 32
+# ThreadingHTTPServer spawns one thread per connection with no cap. CPU-heavy
+# routes share a bounded slot pool: excess callers wait briefly, then get 503
+# instead of piling up threads that all compete for the GIL.
+HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
+                          "/math/v1/data/readiness"))
+HEAVY_CONCURRENCY = 4
+HEAVY_WAIT_SECONDS = 5.0
+_HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -228,40 +237,66 @@ def paper_session(request):
                 or not params or not set(params) <= _RULES or any(type(v) is not str for v in params.values())):
             raise ValueError("INVALID_SESSION_REQUEST")
         values = {k: _text_decimal(v) for k, v in params.items()}
-        if any(v < 0 for v in values.values()) or values.get("fee_rate", Decimal(0)) >= 1:
+        if (any(v < 0 for v in values.values()) or values.get("fee_rate", Decimal(0)) >= 1
+                or values.get("stop_pct", Decimal(0)) >= 1):
             raise ValueError("INVALID_PAPER_PARAMETERS")
         with session["lock"]:
+            engine = session["engine"]
+            merged = {key: getattr(engine, key) for key in _PARAMETERS}
+            merged.update(values)
+            try:
+                # Re-run the PaperEngine owner checks on the merged rule set
+                # before anything on the live engine changes.
+                PaperEngine(**merged)
+            except (ValueError, TypeError, ArithmeticError):
+                raise ValueError("INVALID_PAPER_PARAMETERS") from None
             for key, value in values.items():
-                setattr(session["engine"], key, value)
+                setattr(engine, key, value)
         return {"schema": SESSION_RESULT, "session_id": session_id, "configured": sorted(values),
                 "execution_authority": False, "trading_authorized": False}
     if (action != "events" or set(request) != {"schema", "action", "session_id", "enabled", "events"}
             or type(request["enabled"]) is not bool or type(request["events"]) is not list
             or len(request["events"]) > MAX_SESSION_EVENTS):
         raise ValueError("INVALID_SESSION_REQUEST")
+    # Parse and validate the whole batch before touching the engine, then run
+    # it against a copy that replaces the live engine only if every event is
+    # accepted: a refused batch leaves the session exactly as it was, so no
+    # fill is ever applied without being reported to the client.
+    parsed = []
+    for event in request["events"]:
+        kind = event.get("kind") if type(event) is dict else None
+        symbol = event.get("symbol") if type(event) is dict else None
+        if type(symbol) is not str or not 1 <= len(symbol) <= 64:
+            raise ValueError("INVALID_EVENT")
+        if kind == "closed_minute" and set(event) == {"kind", "symbol", "start_ms", "poc", "complete"}:
+            if type(event["complete"]) is not bool:
+                raise ValueError("INVALID_EVENT")
+            parsed.append((kind, symbol, ClosedMinute(_utc_ms(event["start_ms"]),
+                                                      _text_decimal(event["poc"]), event["complete"])))
+        elif kind == "gap" and set(event) == {"kind", "symbol"}:
+            parsed.append((kind, symbol, None))
+        elif kind == "trade" and set(event) == {"kind", "symbol", "time_ms", "price"}:
+            parsed.append((kind, symbol, ExecutionTrade(symbol, _utc_ms(event["time_ms"]),
+                                                        _text_decimal(event["price"]))))
+        else:
+            raise ValueError("INVALID_EVENT")
     fills = []
     with session["lock"]:
-        engine = session["engine"]
+        live = session["engine"]
+        # Recorded fills are frozen records: share them instead of copying the
+        # whole (growing) fill history on every batch.
+        engine = copy.deepcopy(live, {id(fill): fill for fill in live.fills})
         engine.enabled = request["enabled"]
-        for event in request["events"]:
-            kind = event.get("kind") if type(event) is dict else None
-            symbol = event.get("symbol") if type(event) is dict else None
-            if type(symbol) is not str or not 1 <= len(symbol) <= 64:
-                raise ValueError("INVALID_EVENT")
-            if kind == "closed_minute" and set(event) == {"kind", "symbol", "start_ms", "poc", "complete"}:
-                if type(event["complete"]) is not bool:
-                    raise ValueError("INVALID_EVENT")
-                engine.on_closed_minute(symbol, ClosedMinute(_utc_ms(event["start_ms"]),
-                                                             _text_decimal(event["poc"]), event["complete"]))
-            elif kind == "gap" and set(event) == {"kind", "symbol"}:
+        for kind, symbol, item in parsed:
+            if kind == "closed_minute":
+                engine.on_closed_minute(symbol, item)
+            elif kind == "gap":
                 engine.on_gap(symbol)
-            elif kind == "trade" and set(event) == {"kind", "symbol", "time_ms", "price"}:
-                fill = engine.on_trade(ExecutionTrade(symbol, _utc_ms(event["time_ms"]),
-                                                      _text_decimal(event["price"])))
+            else:
+                fill = engine.on_trade(item)
                 if fill is not None:
                     fills.append(_fill(fill))
-            else:
-                raise ValueError("INVALID_EVENT")
+        session["engine"] = engine
         sides = {symbol: position.side for symbol, position in sorted(engine.positions.items())}
     return {"schema": SESSION_RESULT, "session_id": session_id, "enabled": request["enabled"],
             "fills": fills, "open_positions": len(sides), "position_sides": sides,
@@ -374,7 +409,17 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(int(length))
             if len(raw) != int(length):
                 raise ValueError("TRUNCATED_BODY")
-            body = handler(_strict_loads(raw))
+            request = _strict_loads(raw)
+            if route in HEAVY_ROUTES:
+                if not _HEAVY_SLOTS.acquire(timeout=HEAVY_WAIT_SECONDS):
+                    status, reason = 503, "MATH_BUSY"
+                    raise ValueError(reason)
+                try:
+                    body = handler(request)
+                finally:
+                    _HEAVY_SLOTS.release()
+            else:
+                body = handler(request)
         except (ValueError, TypeError, ArithmeticError, UnicodeError, RecursionError) as exc:
             if status == 200:
                 status = 400
