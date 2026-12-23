@@ -32,15 +32,19 @@ MAX_FOOTPRINT_MINUTES = 240
 # span so one request cannot scan months of footprint data.
 MAX_POC_MINUTES = 7 * 1440
 
+# The newest stored minute is read first and passed to CANDLES_SQL as $4. Joining
+# a ``latest`` CTE instead turns the time bound into a join filter, so PostgreSQL
+# scans every minute of the symbol; as a parameter it is an index range scan.
+LATEST_CANDLE_SQL = "SELECT max(ts) FROM candles_1m WHERE symbol=$1"
+
 CANDLES_SQL = """
-WITH latest AS (SELECT max(ts) AS ts FROM candles_1m WHERE symbol=$1),
-rows AS (
+WITH rows AS (
   SELECT date_bin($2::interval, c.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
          c.ts, c.open, c.high, c.low, c.close, c.buy_volume, c.sell_volume,
          c.delta, c.trade_count, c.poc_price
-  FROM candles_1m c, latest
-  WHERE c.symbol=$1 AND latest.ts IS NOT NULL
-    AND c.ts >= date_bin($2::interval, latest.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') - $2::interval * ($3::int - 1)
+  FROM candles_1m c
+  WHERE c.symbol=$1
+    AND c.ts >= date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') - $2::interval * ($3::int - 1)
 )
 SELECT bucket,
        (array_agg(open ORDER BY ts))[1] AS open,
@@ -52,6 +56,15 @@ SELECT bucket,
        (array_agg(poc_price ORDER BY ts))[1] AS first_poc
 FROM rows GROUP BY bucket ORDER BY bucket
 """
+
+
+async def fetch_candle_rows(con, symbol, step, count):
+    """Aggregated buckets ending at the symbol's newest minute ([] if none)."""
+    latest = await con.fetchval(LATEST_CANDLE_SQL, symbol)
+    if latest is None:
+        return []
+    return await con.fetch(CANDLES_SQL, symbol, step, count, latest)
+
 
 FOOTPRINT_PROFILE_SQL = """
 SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
@@ -341,7 +354,7 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         step = timedelta(minutes=minutes)
         async with get_pool().acquire() as con:
             async with con.transaction(isolation="repeatable_read", readonly=True):
-                rows = await con.fetch(CANDLES_SQL, symbol, step, count)
+                rows = await fetch_candle_rows(con, symbol, step, count)
                 profiles = None
                 if minutes > 1 and rows:
                     end = rows[-1]["bucket"] + step

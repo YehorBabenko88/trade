@@ -510,7 +510,15 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
   ON market_events(symbol,event_ts,event_type,md5(payload::text))""",
 "ALTER TABLE market_events DROP CONSTRAINT IF EXISTS market_events_symbol_event_ts_event_type_payload_key",
 "DROP INDEX IF EXISTS market_events_payload_gin_idx",
-"CREATE INDEX IF NOT EXISTS market_events_symbol_ts_idx ON market_events(symbol,event_ts DESC)"])
+"CREATE INDEX IF NOT EXISTS market_events_symbol_ts_idx ON market_events(symbol,event_ts DESC)"]),
+# history_analysis.frontier reads the first live (non-archive) minute; without a
+# partial index min(ts) walks every archive minute of the symbol first.
+# scientific_service._hydrate_features reads the newest eligible GOOD rows per
+# symbol; the partial index serves its LATERAL ... ORDER BY ts DESC LIMIT n.
+(54,"live_and_hydration_partial_indexes",[
+"CREATE INDEX IF NOT EXISTS candles_1m_live_idx ON candles_1m(symbol,ts) WHERE quality_status<>'ARCHIVE'",
+"""CREATE INDEX IF NOT EXISTS market_features_1m_hydrate_idx ON market_features_1m(symbol,ts DESC)
+  WHERE eligible AND quality_status='GOOD'"""])
 ]
 
 async def apply_migrations(pool):

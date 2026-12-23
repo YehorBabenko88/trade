@@ -105,14 +105,26 @@ class ScientificResearchService:
                 float(row["score"]),int(row["direction"]),features)
 
     async def _hydrate_features(self):
-        rows=await self.pool.fetch("""WITH ranked AS (
-          SELECT symbol,ts,quality_status,features,
-                 row_number() OVER(PARTITION BY symbol ORDER BY ts DESC) rn
-          FROM market_features_1m
-          WHERE eligible=true AND quality_status='GOOD'
-            AND ($1::timestamptz IS NULL OR ts<=$1))
-          SELECT symbol,ts,quality_status,features FROM ranked WHERE rn<=128
-          ORDER BY symbol,ts""",self.last_event_ts)
+        # Newest 128 eligible GOOD rows per symbol, oldest first. Symbols come
+        # from a loose index scan and each symbol's rows from a LATERAL
+        # ORDER BY ts DESC LIMIT over market_features_1m_hydrate_idx, so no
+        # window function sorts every eligible row (that spilled ~830 MB).
+        rows=await self.pool.fetch("""WITH RECURSIVE symbols AS (
+          (SELECT symbol FROM market_features_1m
+            WHERE eligible AND quality_status='GOOD' ORDER BY symbol LIMIT 1)
+          UNION ALL
+          SELECT (SELECT f.symbol FROM market_features_1m f
+                   WHERE f.eligible AND f.quality_status='GOOD' AND f.symbol>s.symbol
+                   ORDER BY f.symbol LIMIT 1)
+          FROM symbols s WHERE s.symbol IS NOT NULL)
+          SELECT r.symbol,r.ts,r.quality_status,r.features
+          FROM symbols s CROSS JOIN LATERAL (
+            SELECT f.symbol,f.ts,f.quality_status,f.features FROM market_features_1m f
+            WHERE f.symbol=s.symbol AND f.eligible AND f.quality_status='GOOD'
+              AND ($1::timestamptz IS NULL OR f.ts<=$1)
+            ORDER BY f.ts DESC LIMIT 128) r
+          WHERE s.symbol IS NOT NULL
+          ORDER BY r.symbol,r.ts""",self.last_event_ts)
         for r in rows:
             features=_dict(r["features"])
             ts_ms=int(r["ts"].timestamp()*1000)

@@ -1,3 +1,6 @@
+COUNTED_TABLES=("market_events","orderbook_snapshots","derivatives_metrics","footprint_1m",
+                "candles_1m","footprint_profile_1h","volume_profile_1d")
+
 async def database_stats(pool):
     async with pool.acquire() as c:
         db=await c.fetchrow("""
@@ -13,12 +16,19 @@ async def database_stats(pool):
         ORDER BY pg_total_relation_size(relid) DESC
         LIMIT 20
         """)
-        counts={}
-        for t in ("market_events","orderbook_snapshots","derivatives_metrics","footprint_1m","candles_1m","footprint_profile_1h","volume_profile_1d"):
-            try:
-                counts[t]=await c.fetchval(f"SELECT count(*) FROM {t}")
-            except Exception:
-                counts[t]=None
+        # Planner estimates, not count(*): exact counts of footprint_1m and the
+        # other big tables scan hundreds of millions of rows. reltuples is -1
+        # (unknown) until the first VACUUM/ANALYZE; fall back to n_live_tup.
+        estimates=await c.fetch("""
+        SELECT t.name,
+               CASE WHEN cls.oid IS NULL THEN NULL
+                    WHEN cls.reltuples>=0 THEN cls.reltuples::bigint
+                    ELSE coalesce(st.n_live_tup,0) END AS rows
+        FROM unnest($1::text[]) AS t(name)
+        LEFT JOIN pg_catalog.pg_class cls ON cls.oid=to_regclass(t.name)
+        LEFT JOIN pg_catalog.pg_stat_user_tables st ON st.relid=cls.oid
+        """,list(COUNTED_TABLES))
+        counts={r["name"]:r["rows"] for r in estimates}
         pending=await c.fetch("""
         SELECT dataset,
                count(*) AS symbols,
@@ -32,5 +42,6 @@ async def database_stats(pool):
             "database":dict(db),
             "tables":[dict(x) for x in tables],
             "counts":counts,
+            "counts_estimated":True,
             "watermarks":[dict(x) for x in pending],
         }
