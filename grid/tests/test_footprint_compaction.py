@@ -48,7 +48,7 @@ def pool():
         admin = await asyncpg.connect(dsn)
         await admin.execute(f"CREATE DATABASE {name}")
         await admin.close()
-        p = await asyncpg.create_pool(dsn.replace("/postgres?", f"/{name}?"), min_size=1, max_size=3)
+        p = await asyncpg.create_pool(dsn, database=name, min_size=1, max_size=3)
         async with p.acquire() as c:
             await c.execute(TABLES)
         await fc.ensure_schema(p)
