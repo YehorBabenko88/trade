@@ -8,7 +8,8 @@ def test_worker_starts_db_less_ml_agent_loop():
     assert "MLTransportClient(NODE_ID)" in s
     assert "ml_agent_loop" in s
     assert 'self.runtime_state=="ACTIVE"' in s
-    assert 'disk_pressure_state")=="NORMAL"' in s
+    # The claim gate checks disk pressure without the 0.25 s CPU sample.
+    assert 'and disk_pressure_state()=="NORMAL")' in s
 
 
 def test_control_starts_ml_orchestrator():

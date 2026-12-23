@@ -32,6 +32,9 @@ class MicroEventStorage:
         self.replay_ids=set()
         # Preserve WAL ID order across concurrent producers until queue admission.
         self._enqueue_lock=asyncio.Lock()
+        self._admissions=set()
+        self._closing=False
+        self._admission_fault=False
         self._last_replay_send=0.0
         self.replay_started_at=0.0
         self.replay_sent=0
@@ -84,9 +87,32 @@ class MicroEventStorage:
             "event_type":event_type,
             "payload":payload,
         }
+        if getattr(self,'_closing',False):raise RuntimeError('micro-event storage is closing')
+        if not hasattr(self,'_admissions'):self._admissions=set()
+        # The retained task, not its cancellable caller, owns append -> put:
+        # a WAL id that reached disk must also reach the ordered queue, or a
+        # later ACK would have to cross it and the pipeline would wedge.
+        task=asyncio.create_task(self._admit(row))
+        self._admissions.add(task)
+        def _done(done):
+            self._admissions.discard(done)
+            # Observe the exception so it is never reported as unretrieved.
+            if not done.cancelled():done.exception()
+        task.add_done_callback(_done)
+        await asyncio.shield(task)
+
+    async def _admit(self,row):
         async with self._enqueue_lock:
+            if getattr(self,'_admission_fault',False):
+                raise RuntimeError('micro-event WAL admission requires replay')
             record_id=await self.spool.append(row)
-            await self.write_queue.put(record_id,row)
+            try:
+                await self.write_queue.put(record_id,row)
+            except BaseException:
+                # An appended id that missed the queue must not be overtaken
+                # by newer ids; a fresh owner replays it from the WAL.
+                self._admission_fault=True
+                raise
 
 
     def set_replay_rate(self,rate):
@@ -94,6 +120,12 @@ class MicroEventStorage:
         except (TypeError,ValueError):pass
 
     async def close(self,drain_timeout=5):
+        self._closing=True
+        tasks=list(getattr(self,'_admissions',()))
+        if tasks:
+            _,pending=await asyncio.wait(tasks,timeout=max(0.,float(drain_timeout)))
+            for task in pending:task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
         if self.replay_task is not None and not self.replay_task.done():
             self.replay_task.cancel()
             await asyncio.gather(self.replay_task,return_exceptions=True)

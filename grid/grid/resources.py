@@ -153,14 +153,25 @@ def node_accepts_work(snapshot):
 def node_accepts_control(snapshot):
     return normalized_node_role(snapshot.get("node_role")) == "CONTROL"
 
-def snapshot():
-    vm=psutil.virtual_memory()
-    disk=psutil.disk_usage(os.getenv("GRID_DATA_PATH","."))
-    proc=psutil.Process()
-    disk_pressure=disk_state(os.getenv("GRID_DATA_PATH","."),DiskWatermarks(
+def disk_pressure_state():
+    """Disk pressure only; cheap enough for synchronous claim gates.
+
+    snapshot() samples CPU for 0.25 s and must not run on an event loop.
+    """
+    return disk_state(os.getenv("GRID_DATA_PATH","."),DiskWatermarks(
         soft_free_gb=settings.disk_soft_free_gb,
         hard_free_gb=settings.disk_hard_free_gb,
         emergency_free_gb=settings.disk_emergency_free_gb))["state"]
+
+def snapshot():
+    """Blocking resource sample (CPU is measured over 0.25 s).
+
+    Async callers must use ``await asyncio.to_thread(snapshot)``.
+    """
+    vm=psutil.virtual_memory()
+    disk=psutil.disk_usage(os.getenv("GRID_DATA_PATH","."))
+    proc=psutil.Process()
+    disk_pressure=disk_pressure_state()
     trend=_RESOURCE_TREND.add(proc.memory_info().rss)
     return {
         "node_id":NODE_ID,

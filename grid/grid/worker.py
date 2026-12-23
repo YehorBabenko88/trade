@@ -2,7 +2,7 @@ import os
 import asyncio, json, time, logging, os, pathlib
 import aiohttp, websockets
 from .config import settings
-from .resources import snapshot,NODE_ID,ml_runtime_ready
+from .resources import snapshot,NODE_ID,ml_runtime_ready,disk_pressure_state
 from .models import Trade
 from collections import deque
 from .public_trade_validation import (decode_frame,parse_trades,MAX_FRAME_BYTES,MAX_ACK_FRAMES,
@@ -91,7 +91,7 @@ class Worker:
     def _data_first_can_claim(self):
         try:
             return (self.enabled and not self.operator_stopped and not self.bootstrap_paused
-                    and self.runtime_state=="ACTIVE" and snapshot().get("disk_pressure_state")=="NORMAL"
+                    and self.runtime_state=="ACTIVE" and disk_pressure_state()=="NORMAL"
                     and self.data_first_capability() is not None)
         except Exception:return False
 
@@ -157,11 +157,13 @@ class Worker:
     async def heartbeat(self):
         async with aiohttp.ClientSession() as s:
             while True:
-                snap=snapshot()
+                # CPU sampling and release hashing block for a noticeable time;
+                # keep them off the event loop that also drives live streams.
+                snap=await asyncio.to_thread(snapshot)
                 try:
                     install_root=os.getenv('GRID_INSTALL_ROOT','.')
                     manifest=os.getenv('GRID_RELEASE_MANIFEST','release-manifest.json')
-                    ir=verify_manifest(install_root,manifest) if os.path.exists(manifest) else {'ok':False,'bad':[],'missing':['release-manifest.json'],'version':None}
+                    ir=await asyncio.to_thread(verify_manifest,install_root,manifest) if os.path.exists(manifest) else {'ok':False,'bad':[],'missing':['release-manifest.json'],'version':None}
                     snap.update({'integrity_ok':ir['ok'],'integrity_bad':ir['bad'],'integrity_missing':ir['missing'],'integrity_version':ir.get('version')})
                 except Exception as e:
                     snap.update({'integrity_ok':False,'integrity_bad':[],'integrity_missing':['manifest/unreadable'],'integrity_error':str(e)[:300]})
@@ -322,7 +324,7 @@ class Worker:
                             log.warning("coordinator heartbeat rejected",extra={"event":"heartbeat_rejected"})
                 except Exception:
                     log.exception("heartbeat failed",extra={"event":"heartbeat_failed"})
-                    if internet_available():
+                    if await asyncio.to_thread(internet_available):
                         mark_internet_success()
                     elif decommission_due(settings.decommission_days):
                         log.critical("offline decommission threshold reached",extra={"event":"self_decommission"})
@@ -413,6 +415,40 @@ class Worker:
                 if retained is not None:self.storage.acknowledge_admission(receipt)
                 rows.popleft()
                 self.pressure.observe_symbol(symbol,db_writes=1)
+
+    def _with_provenance(self,row):
+        from .provenance import producer
+        if not hasattr(self,"provenance_source"):
+            from .resources import NODE_ID
+            self.provenance_source=producer(NODE_ID,os.environ.get("GRID_SOURCE_REVISION",""),settings.bybit_ws_url)
+        row["source_provenance"]=self.provenance_source
+        return row
+
+    def _stash_stopped_minutes(self,symbol,fp,pending_rows,pending_quality=()):
+        """Move a cancelled collector's buckets into the worker-owned handoff.
+
+        Minutes that already ended keep their quality; buckets still open at
+        the stop are incomplete and are persisted DEGRADED, never GOOD.
+        """
+        now_ms=int(time.time()*1000)
+        for row in fp.pop_closed(now_ms):
+            pending_rows.append(self._with_provenance(row))
+        for reason in pending_quality:fp.mark_open_degraded(symbol,reason)
+        fp.mark_open_degraded(symbol,"collector_stopped")
+        for row in sorted(fp.pop_closed(float("inf")),key=lambda r:r["start_ms"]):
+            pending_rows.append(self._with_provenance(row))
+
+    def _spawn_trade_handoff(self,symbol):
+        # A cancelled collector cannot await persistence itself; a retained
+        # worker task admits its rows (Worker.run flushes on shutdown too).
+        tasks=self.__dict__.setdefault('_trade_handoff_tasks',set())
+        async def handoff():
+            try:await self._persist_trade_rows(symbol)
+            except Exception:
+                log.warning('stopped collector minutes remain unadmitted',
+                            extra={'event':'pending_minute_flush_incomplete','symbol':symbol})
+        task=asyncio.create_task(handoff())
+        tasks.add(task);task.add_done_callback(tasks.discard)
 
     def ensure_meta(self):
         """Load instrument metadata in the background.
@@ -516,6 +552,9 @@ class Worker:
                         fp.mark_open_degraded(symbol,"ws_reconnect")
                         pending_quality.add("ws_reconnect")
                     connected_once=True
+                    # Executions before the subscription took effect were not
+                    # seen, so any minute that began earlier is incomplete.
+                    subscribed_ms=int(time.time()*1000)
                     delays=backoff_delays()
                     from .resources import NODE_ID
                     capture=TradeCapture(NODE_ID);recv_task=None
@@ -609,6 +648,8 @@ class Worker:
                                 if not fp.add(trade):continue
                                 accepted+=1
                                 for reason in pending_quality:fp.mark_degraded(symbol,trade.ts_ms,reason)
+                                if (trade.ts_ms//fp.interval_ms)*fp.interval_ms<subscribed_ms:
+                                    fp.mark_degraded(symbol,trade.ts_ms,"partial_first_minute")
                                 if symbol in self.micro_wanted:
                                     tape_row=self.micro_tape.add(trade)
                                     if tape_row is not None:
@@ -618,18 +659,18 @@ class Worker:
                             if accepted:pending_quality.clear()
                             if pending_frames:continue
                             for row in fp.pop_closed(finalize_at):
-                                from .provenance import producer
-                                if not hasattr(self,"provenance_source"):
-                                    from .resources import NODE_ID
-                                    self.provenance_source=producer(NODE_ID,os.environ.get("GRID_SOURCE_REVISION",""),settings.bybit_ws_url)
-                                row["source_provenance"]=self.provenance_source
-                                pending_rows.append(row)
+                                pending_rows.append(self._with_provenance(row))
                         finally:self._pending_trade_reservations.pop(symbol,None)
                         await self._persist_trade_rows(symbol)
                     finally:
                         if recv_task is not None and not recv_task.done():recv_task.cancel()
             except asyncio.CancelledError:
                 self._pending_trade_reservations.pop(symbol,None)
+                try:self._stash_stopped_minutes(symbol,fp,pending_rows,pending_quality)
+                except Exception:
+                    log.exception("stopped collector minutes could not be retained",
+                                  extra={"event":"collector_stop_minutes_lost","symbol":symbol})
+                if pending_rows:self._spawn_trade_handoff(symbol)
                 if not pending_rows:
                     self._pending_trade_rows.pop(symbol,None)
                     self._pending_trade_locks.pop(symbol,None)
@@ -669,10 +710,11 @@ class Worker:
             client=MLTransportClient(NODE_ID)
             def ml_can_claim():
                 try:
-                    snap=snapshot()
+                    # Synchronous gate on the event loop: disk state only,
+                    # never the 0.25 s CPU-sampling snapshot().
                     return (self.enabled and not self.operator_stopped and not self.bootstrap_paused
                             and self.runtime_state=="ACTIVE"
-                            and snap.get("disk_pressure_state")=="NORMAL")
+                            and disk_pressure_state()=="NORMAL")
                 except Exception:
                     return False
             self.ml_task=asyncio.create_task(
@@ -698,6 +740,9 @@ class Worker:
                 self.data_first_task.cancel()
                 await asyncio.gather(self.data_first_task,return_exceptions=True)
             await self._flush_trade_rows()
+            handoffs=list(getattr(self,'_trade_handoff_tasks',()))
+            for task in handoffs:task.cancel()
+            await asyncio.gather(*handoffs,return_exceptions=True)
             await self.micro_storage.close()
             await self.storage.close()
 

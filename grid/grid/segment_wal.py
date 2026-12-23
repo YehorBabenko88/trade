@@ -1,4 +1,6 @@
-import asyncio, json, os, pathlib, time, zlib
+import asyncio, collections, json, os, pathlib, re, time, zlib
+
+_SEGMENT_NAME=re.compile(r"^wal-(\d+)\.seg$")
 
 class SegmentWAL:
     """Bounded append-only crash-recovery WAL for pending DB writes."""
@@ -11,7 +13,8 @@ class SegmentWAL:
         self._append_faulted=False
         self._repair_trailing_partial()
         self._cleanup_staging_files()
-        self._next_id=self._discover_next_id()
+        self._parsed_records=0
+        self._load_index()
 
     def _segments(self):
         return sorted(self.root.glob("wal-*.seg"))
@@ -75,11 +78,37 @@ class SegmentWAL:
             except FileNotFoundError:pass
             except OSError:pass
 
-    def _discover_next_id(self):
-        high=self._checkpoint_id()
-        for _,rid,_ in self._iter_records():
+    def _load_index(self):
+        """Build the in-memory index with one validated scan at open time.
+
+        ACK and append then work from this index in O(1) amortized time
+        instead of re-parsing (and CRC-checking) the whole backlog. Files are
+        still fully validated here, so a corrupt or unreadable segment blocks
+        startup exactly as before.
+        """
+        checkpoint=self._checkpoint_id()
+        segments={}
+        for p in self._segments():
+            try:size=p.stat().st_size
+            except OSError as exc:
+                raise RuntimeError(f"cannot read WAL segment {p}") from exc
+            segments[p]=[p,0,size]
+        high=checkpoint
+        # Pending IDs in file order as contiguous [first,last] runs. Normally a
+        # single run; a lost record splits it, which ACK must never cross.
+        runs=collections.deque()
+        for p,rid,_ in self._iter_records():
+            entry=segments.setdefault(p,[p,0,0])
+            if rid>entry[1]:entry[1]=rid
             high=max(high,rid)
-        return high+1
+            if rid<=checkpoint:continue
+            if runs and runs[-1][1]+1==rid:runs[-1][1]=rid
+            else:runs.append([rid,rid])
+        self._checkpoint_value=checkpoint
+        self._pending_runs=runs
+        self._segment_index=collections.deque(segments[p] for p in sorted(segments))
+        self._bytes=sum(entry[2] for entry in self._segment_index)
+        self._next_id=high+1
 
     def _read_checkpoint(self,path):
         try:
@@ -103,23 +132,24 @@ class SegmentWAL:
         return max(values) if values else 0
 
     def bytes_used(self):
-        total=0
-        for p in self._segments():
-            try: total+=p.stat().st_size
-            except OSError: pass
-        return total
+        return int(self._bytes)
 
     def ratio(self):
         return min(1.0,self.bytes_used()/max(1,self.max_bytes))
 
     def _active(self):
-        segs=self._segments()
-        if segs:
-            p=segs[-1]
-            try:
-                if p.stat().st_size<self.segment_bytes: return p
-            except OSError: pass
-        return self.root/f"wal-{time.time_ns():020d}.seg"
+        """Return the index entry of the segment the next record goes to."""
+        if self._segment_index:
+            entry=self._segment_index[-1]
+            if entry[2]<self.segment_bytes:return entry
+            match=_SEGMENT_NAME.match(entry[0].name)
+            floor=int(match.group(1))+1 if match else 0
+        else:
+            floor=0
+        # Names must keep sorting after existing segments even if the wall
+        # clock steps backwards; recovery order is lexicographic.
+        p=self.root/f"wal-{max(time.time_ns(),floor):020d}.seg"
+        return [p,0,0]
 
     async def append(self,payload):
         async with self._lock:
@@ -131,7 +161,9 @@ class SegmentWAL:
                               separators=(",",":"),ensure_ascii=False).encode("utf-8")+b"\n"
             if self.bytes_used()+len(record)>self.max_bytes:
                 raise BufferError("Grid WAL capacity exceeded")
-            p=self._active()
+            entry=self._active()
+            p=entry[0]
+            is_new=not self._segment_index or self._segment_index[-1] is not entry
             try:
                 with open(p,"ab") as f:
                     written=f.write(record)
@@ -143,7 +175,21 @@ class SegmentWAL:
                 # reports failure. Never reuse this ID in the same owner.
                 # Only fresh recovery may inspect/repair the uncertain tail.
                 self._append_faulted=True
+                # Keep capacity accounting honest for whatever reached disk.
+                try:
+                    size=p.stat().st_size
+                    if is_new:
+                        entry[1]=rid
+                        self._segment_index.append(entry)
+                    self._bytes+=max(0,size-entry[2]); entry[2]=size
+                except OSError:
+                    pass
                 raise
+            if is_new:self._segment_index.append(entry)
+            entry[1]=rid; entry[2]+=len(record); self._bytes+=len(record)
+            runs=self._pending_runs
+            if runs and runs[-1][1]+1==rid:runs[-1][1]=rid
+            else:runs.append([rid,rid])
             self._next_id+=1
             return rid
 
@@ -152,6 +198,7 @@ class SegmentWAL:
             try:
                 with open(p,"rb") as f:
                     for raw in f:
+                        self._parsed_records+=1
                         try:
                             obj=json.loads(raw)
                             body=json.dumps(obj["payload"],separators=(",",":"),ensure_ascii=False).encode("utf-8")
@@ -190,7 +237,7 @@ class SegmentWAL:
             # WAL entries to be skipped during crash recovery.
             if not isinstance(record_id,int) or isinstance(record_id,bool) or record_id<0 or record_id>=self._next_id:
                 raise ValueError("WAL ACK id is outside the allocated record range")
-            current=self._checkpoint_id()
+            current=self._checkpoint_value
             if record_id<=current: return
             # Missing IDs after the checkpoint indicate a lost WAL record.
             # Refuse to checkpoint across that gap even if later rows exist.
@@ -198,8 +245,8 @@ class SegmentWAL:
                 raise ValueError("WAL ACK cannot cross a missing record id")
             # A caller must not ACK past an earlier pending record: doing so
             # would make that earlier write unrecoverable after a crash.
-            pending=next(self.iter_recover(),None)
-            if pending is None or pending[0]!=record_id:
+            runs=self._pending_runs
+            if not runs or runs[0][0]!=record_id:
                 raise ValueError("WAL ACK must target the oldest pending record")
             tmp=self.root/"checkpoint.next"
             with open(tmp,"w",encoding="ascii") as f:
@@ -217,18 +264,26 @@ class SegmentWAL:
                     try: backup_tmp.unlink()
                     except OSError: pass
             os.replace(tmp,self.checkpoint)
+            self._checkpoint_value=record_id
+            # Drop the acknowledged id (and any stale duplicates of it).
+            while runs and runs[0][0]<=record_id:
+                if runs[0][1]<=record_id:runs.popleft()
+                else:runs[0][0]=record_id+1
             # Durable complete-prefix ACKs remain safe, but do not inspect or
             # compact an uncertain append tail until a fresh owner recovers it.
             if not self._append_faulted:self._compact(record_id)
 
     def _compact(self,checkpoint):
-        segs=self._segments()
-        if len(segs)<=1:return
-        maxima={}
-        for rp,rid,_ in self._iter_records():
-            maxima[rp]=max(maxima.get(rp,0),rid)
-        for p in segs[:-1]:
-            max_id=maxima.get(p,0)
-            if max_id and max_id<=checkpoint:
-                try:p.unlink()
-                except OSError:pass
+        # Only whole, fully acknowledged, non-active segments are removed, and
+        # only from the front: IDs grow monotonically across segments.
+        index=self._segment_index
+        while len(index)>1 and index[0][1]<=checkpoint:
+            p,_,size=index[0]
+            try:p.unlink()
+            except FileNotFoundError:pass
+            except OSError:
+                # e.g. a reader still holds it open on Windows; retry on a
+                # later ACK rather than forgetting the file.
+                return
+            index.popleft()
+            self._bytes-=size
