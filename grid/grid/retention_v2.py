@@ -49,13 +49,11 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
       LIMIT $2
     ) DELETE FROM {dataset} t USING doomed d WHERE t.tableoid=d.tableoid AND t.ctid=d.ctid"""
     async with pool.acquire() as c:
-        # Stabilize required-consumer membership, watermarks, and retention holds
-        # for each delete batch; concurrent writers acquire conflicting locks.
+        # Stabilize required-consumer membership and retention holds for each delete
+        # batch. Watermarks only rise, so they need no lock (see _delete_compacted_day).
         for _ in range(int(max_batches)):
             async with c.transaction():
-                await c.execute(
-                    "LOCK TABLE retention_consumers, consumer_watermarks, retention_holds IN SHARE MODE"
-                )
+                await c.execute("LOCK TABLE retention_consumers, retention_holds IN SHARE MODE")
                 required = await c.fetchval(
                     "SELECT count(*) FROM retention_consumers "
                     "WHERE dataset=$1 AND required=true AND active=true", dataset
@@ -128,7 +126,11 @@ async def _delete_compacted_day(c,symbol,day,start,end):
     """Rows deleted, 0 when the day must stay, None when no consumer is registered."""
     await c.execute("SELECT pg_advisory_xact_lock($1)",FOOTPRINT_DELETE_LOCK)
     await lock_day(c, symbol, day)
-    await c.execute("LOCK TABLE retention_consumers, consumer_watermarks, retention_holds IN SHARE MODE")
+    # Consumer membership and holds are frozen for the transaction. Watermarks are
+    # not locked: they only rise (GREATEST), so a concurrent write can only make a
+    # stale read more conservative, and locking them stalled every live minute for
+    # the length of a whole-day delete.
+    await c.execute("LOCK TABLE retention_consumers, retention_holds IN SHARE MODE")
     gate=await c.fetchrow("""SELECT count(*) AS required,
       count(*) FILTER (WHERE cw.consumed_through>=$2) AS passed
       FROM retention_consumers rc LEFT JOIN consumer_watermarks cw
@@ -140,7 +142,7 @@ async def _delete_compacted_day(c,symbol,day,start,end):
         return None
     if gate["passed"]<gate["required"]:return 0
     if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM trade_archive_backfill
-      WHERE symbol=$1 AND archive_date=$2 AND status IN ('queued','retry','running'))""",symbol,day):
+      WHERE symbol=$1 AND archive_date=$2 AND status IN ('queued','retry','running','failed'))""",symbol,day):
         return 0
     if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM retention_holds
       WHERE dataset='footprint_1m' AND (symbol IS NULL OR symbol=$1)

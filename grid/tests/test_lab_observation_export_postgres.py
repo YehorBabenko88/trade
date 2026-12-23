@@ -40,7 +40,9 @@ def _market_ddl():
     matches = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            match = re.search(r'CREATE TABLE IF NOT EXISTS market_events\(.*?\n\s*\);', node.value, re.S)
+            # The table and its identity index, as db.py creates them when missing.
+            match = re.search(r'CREATE TABLE market_events\(.*?\n\s*\);\s*CREATE UNIQUE INDEX market_events_identity_idx.*?;',
+                              node.value, re.S)
             if match:
                 matches.append(match.group())
     assert len(matches) == 1
@@ -60,7 +62,8 @@ def test_fixture_admission_rejects_ambient_and_foreign_targets_before_connect():
         _disposable_dsn({'POSTGRES_DSN': FIXED_DSN})
     for bad in ('public', 'market_export_../public', 'market_export_' + 'a'*31):
         with pytest.raises(ValueError): _schema(bad)
-    assert 'UNIQUE(symbol,event_ts,event_type,payload)' in _market_ddl()
+    # Identity is hashed: a btree entry over a large JSONB payload exceeds the index row limit.
+    assert 'ON market_events(symbol,event_ts,event_type,md5(payload::text))' in _market_ddl()
 
 
 def _public(conn):

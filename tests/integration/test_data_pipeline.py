@@ -41,11 +41,11 @@ def test_persisted_grid_snapshot_reaches_math_and_terminal(monkeypatch):
             await con.execute(f'CREATE SCHEMA {schema}')
             await con.execute(f'SET search_path TO {schema}')
             await con.execute('''CREATE TABLE market_events(id bigserial,symbol text,event_ts timestamptz,event_type text,payload jsonb);
-                CREATE TABLE candles_1m(symbol text,ts timestamptz,close numeric,buy_volume numeric,sell_volume numeric,trade_count integer);
+                CREATE TABLE candles_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,buy_volume numeric,sell_volume numeric,trade_count integer);
                 CREATE TABLE footprint_1m(symbol text,ts timestamptz,price numeric,volume numeric);
                 CREATE TABLE ohlcv_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric,turnover numeric);
                 CREATE TABLE derivatives_metrics(symbol text,ts timestamptz,open_interest numeric,funding_rate numeric,mark_price numeric,index_price numeric,extra jsonb);''')
-            await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,100,1,0,1)",minute)
+            await con.execute("INSERT INTO candles_1m(symbol,ts,close,buy_volume,sell_volume,trade_count) VALUES ('BTCUSDT',$1,100,1,0,1)",minute)
             await con.execute("INSERT INTO footprint_1m VALUES ('BTCUSDT',$1,100,1)",minute)
             for i in range(60):
                 await con.execute("INSERT INTO ohlcv_1m VALUES ('BTCUSDT',$1,100,101,99,100,1,100)",minute-timedelta(minutes=i))
@@ -141,9 +141,9 @@ def test_capture_continuity_decides_whether_math_may_open_a_position(monkeypatch
             await con.execute(f'CREATE SCHEMA {schema}')
             await con.execute(f'SET search_path TO {schema}')
             await con.execute('''CREATE TABLE market_events(id bigserial,symbol text,event_ts timestamptz,event_type text,payload jsonb);
-                CREATE TABLE candles_1m(symbol text,ts timestamptz,close numeric);
+                CREATE TABLE candles_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,buy_volume numeric,sell_volume numeric);
                 CREATE TABLE footprint_1m(symbol text,ts timestamptz,price numeric,volume numeric);''')
-            await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,100)",minute)
+            await con.execute("INSERT INTO candles_1m(symbol,ts,close) VALUES ('BTCUSDT',$1,100)",minute)
             await con.execute("INSERT INTO footprint_1m VALUES ('BTCUSDT',$1,100,2)",minute)
             for t,kind,payload in rows:
                 await con.execute("INSERT INTO market_events(symbol,event_ts,event_type,payload) VALUES ('BTCUSDT',$1,$2,$3::jsonb)",

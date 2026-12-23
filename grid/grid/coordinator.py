@@ -53,6 +53,20 @@ nodes={}; instruments={}; assignments={}
 db=None
 ingest_storage=None
 background_tasks=[]
+# Heavy maintenance (retention, compaction, history replay) runs on its own small
+# pool, so whole-day statements cannot take every connection the API, ingest and
+# the leader lease need.
+maintenance_pool=None
+
+
+async def _maintenance_pool():
+    global maintenance_pool
+    import asyncpg
+    if not isinstance(db.pool,asyncpg.pool.Pool):
+        return db.pool  # test doubles: no real database to open a second pool on
+    if maintenance_pool is None:
+        maintenance_pool=await asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=4,command_timeout=900)
+    return maintenance_pool
 repair_breaker=RepairCircuitBreaker()
 ml_orchestrator=None
 scientific_service=None
@@ -1058,13 +1072,14 @@ async def startup():
     async def start_services(epoch=None):
         global background_tasks
         await _prepare_control_services(epoch)
+        heavy=await _maintenance_pool()
         background_tasks = [
             asyncio.create_task(loop()),
             asyncio.create_task(telegram_loop(db,nodes)),
-            asyncio.create_task(retention_scheduler(db.pool,settings)),
-            asyncio.create_task(compaction_scheduler(db.pool,settings)),
-            asyncio.create_task(HistoryAnalysis(db.pool).run()),
-            asyncio.create_task(maintenance_scheduler(db.pool,settings)),
+            asyncio.create_task(retention_scheduler(heavy,settings)),
+            asyncio.create_task(compaction_scheduler(heavy,settings)),
+            asyncio.create_task(HistoryAnalysis(heavy).run()),
+            asyncio.create_task(maintenance_scheduler(heavy,settings)),
             asyncio.create_task(ml_orchestrator.run()),
             asyncio.create_task(scientific_service.run()),
         ]
@@ -1155,6 +1170,11 @@ async def shutdown(close_database=True):
 
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    global maintenance_pool
+    if maintenance_pool is not None:
+        pool,maintenance_pool=maintenance_pool,None
+        await pool.close()
 
     if ingest_storage is not None:
         # CONTROL borrows the Database pool for direct ingest. Stop the derived

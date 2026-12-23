@@ -1,4 +1,5 @@
 import asyncio
+from .exact_numeric import exact_row
 import weakref
 import hashlib
 import logging
@@ -228,7 +229,7 @@ class Storage:
                 buy_volume=EXCLUDED.buy_volume,sell_volume=EXCLUDED.sell_volume,delta=EXCLUDED.delta,trade_count=EXCLUDED.trade_count,poc_price=EXCLUDED.poc_price,quality_status=EXCLUDED.quality_status,quality_reasons=EXCLUDED.quality_reasons
                 WHERE EXCLUDED.trade_count > candles_1m.trade_count
                 RETURNING TRUE""",
-                row["symbol"],ts,row["open"],row["high"],row["low"],row["close"],row["buy_volume"],row["sell_volume"],row["delta"],row["trade_count"],row["poc_price"],row.get("quality_status","UNKNOWN"),json.dumps(row.get("quality_reasons",[])))
+                *exact_row((row["symbol"],ts,row["open"],row["high"],row["low"],row["close"],row["buy_volume"],row["sell_volume"],row["delta"],row["trade_count"],row["poc_price"])),row.get("quality_status","UNKNOWN"),json.dumps(row.get("quality_reasons",[])))
                 # A smaller/equal late fragment must not overwrite the footprint that
                 # belongs to the already accepted, more complete minute. Equal WAL
                 # retries still continue below so a prior partial commit can finish
@@ -248,7 +249,7 @@ class Storage:
                     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
                     ON CONFLICT(symbol,ts,price) DO UPDATE SET buy_volume=EXCLUDED.buy_volume,sell_volume=EXCLUDED.sell_volume,
                     delta=EXCLUDED.delta,volume=EXCLUDED.volume,buy_count=EXCLUDED.buy_count,sell_count=EXCLUDED.sell_count""",
-                    [(row["symbol"],ts,x["price"],x["buy_volume"],x["sell_volume"],x["delta"],x["volume"],x["buy_count"],x["sell_count"]) for x in row["levels"]])
+                    [exact_row((row["symbol"],ts,x["price"],x["buy_volume"],x["sell_volume"],x["delta"],x["volume"],x["buy_count"],x["sell_count"])) for x in row["levels"]])
                     await mark_stale(c, row["symbol"], ts)
                 else:
                     current_trade_count=await c.fetchval(

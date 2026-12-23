@@ -1,3 +1,4 @@
+from .exact_numeric import exact_row
 from datetime import timezone
 from .footprint_compaction import mark_stale
 from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
@@ -29,8 +30,8 @@ async def store_derived_minute(conn,row):
       quality_status='ARCHIVE',quality_reasons='[]'::jsonb
       WHERE EXCLUDED.trade_count >= candles_1m.trade_count
       RETURNING TRUE""",
-      row["symbol"],row["ts"],row["open"],row["high"],row["low"],row["close"],
-      row["buy_volume"],row["sell_volume"],row["delta"],row["trade_count"],row["poc_price"])
+      *exact_row((row["symbol"],row["ts"],row["open"],row["high"],row["low"],row["close"],
+      row["buy_volume"],row["sell_volume"],row["delta"],row["trade_count"],row["poc_price"])))
     if not accepted:
         # A more complete canonical live minute won the trade_count fence.
         return int(await conn.fetchval(
@@ -45,7 +46,7 @@ async def store_derived_minute(conn,row):
     values=[]
     for price,x in row["levels"].items():
         buy=x["buy"];sell=x["sell"]
-        values.append((row["symbol"],row["ts"],price,buy,sell,buy-sell,buy+sell,x["buy_count"],x["sell_count"]))
+        values.append(exact_row((row["symbol"],row["ts"],price,buy,sell,buy-sell,buy+sell,x["buy_count"],x["sell_count"])))
     if values:
         await conn.executemany("""INSERT INTO footprint_1m
           (symbol,ts,price,buy_volume,sell_volume,delta,volume,buy_count,sell_count)

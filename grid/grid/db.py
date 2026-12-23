@@ -14,18 +14,26 @@ class Database:
             CREATE TABLE IF NOT EXISTS schema_migrations(
               version bigint PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
             );
-            CREATE TABLE IF NOT EXISTS market_events(
-              id bigserial PRIMARY KEY,
-              symbol text NOT NULL,
-              event_ts timestamptz NOT NULL,
-              event_type text NOT NULL,
-              source text NOT NULL DEFAULT 'bybit',
-              payload jsonb NOT NULL,
-              ingest_ts timestamptz NOT NULL DEFAULT now(),
-              UNIQUE(symbol,event_ts,event_type,payload)
-            );
-            CREATE INDEX IF NOT EXISTS market_events_symbol_ts_idx ON market_events(symbol,event_ts DESC);
-            CREATE INDEX IF NOT EXISTS market_events_payload_gin_idx ON market_events USING gin(payload);
+            -- Created only when missing: CREATE INDEX IF NOT EXISTS takes a SHARE lock
+            -- even when the index exists, and every process runs this at start.
+            -- Identity is the payload's md5, not the payload: a btree entry over a
+            -- large JSONB batch exceeds the index row limit and the insert fails.
+            DO $me$ BEGIN
+              IF to_regclass('market_events') IS NULL THEN
+                CREATE TABLE market_events(
+                  id bigserial PRIMARY KEY,
+                  symbol text NOT NULL,
+                  event_ts timestamptz NOT NULL,
+                  event_type text NOT NULL,
+                  source text NOT NULL DEFAULT 'bybit',
+                  payload jsonb NOT NULL,
+                  ingest_ts timestamptz NOT NULL DEFAULT now()
+                );
+                CREATE UNIQUE INDEX market_events_identity_idx
+                  ON market_events(symbol,event_ts,event_type,md5(payload::text));
+                CREATE INDEX market_events_symbol_ts_idx ON market_events(symbol,event_ts DESC);
+              END IF;
+            END $me$;
 
             CREATE TABLE IF NOT EXISTS candles_1m(
               symbol text NOT NULL, ts timestamptz NOT NULL,

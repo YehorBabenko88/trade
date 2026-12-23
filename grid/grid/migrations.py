@@ -504,7 +504,13 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (49,"telegram_durable_actor_admission",MIGRATION49SQL),
 (50,"footprint_profile_compaction",FOOTPRINT_COMPACTION_SQL),
 (51,"footprint_pruned_day_seal",PRUNED_SCHEMA),
-(52,"history_analysis_state",HISTORY_ANALYSIS_SQL)
+(52,"history_analysis_state",HISTORY_ANALYSIS_SQL),
+(53,"market_events_hashed_identity",[
+"""CREATE UNIQUE INDEX IF NOT EXISTS market_events_identity_idx
+  ON market_events(symbol,event_ts,event_type,md5(payload::text))""",
+"ALTER TABLE market_events DROP CONSTRAINT IF EXISTS market_events_symbol_event_ts_event_type_payload_key",
+"DROP INDEX IF EXISTS market_events_payload_gin_idx",
+"CREATE INDEX IF NOT EXISTS market_events_symbol_ts_idx ON market_events(symbol,event_ts DESC)"])
 ]
 
 async def apply_migrations(pool):

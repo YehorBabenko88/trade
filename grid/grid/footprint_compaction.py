@@ -46,7 +46,9 @@ DAY_TIMEOUT = 900  # one compaction pass at a time across the fleet
 VALUE_AREA_SHARE = Decimal("0.70")
 DAY = timedelta(days=1)
 PASS_DAYS = 200  # one pass; a full pass is followed by the next without waiting
-PENDING_ARCHIVE = ("queued", "retry", "running")
+# A failed day may be partly materialized (batches commit every 30 minutes):
+# never compact or prune it until a retry completes it.
+PENDING_ARCHIVE = ("queued", "retry", "running", "failed")
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS footprint_profile_1h(

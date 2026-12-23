@@ -53,6 +53,8 @@ def test_retention_locks_metadata_and_deletes_in_one_transaction():
     assert commands[0][0].startswith("LOCK TABLE")
     assert "retention_holds" in commands[0][0]
     assert "retention_consumers" in commands[0][0]
-    assert "consumer_watermarks" in commands[0][0]
+    # Watermarks only rise, so they are not locked: locking them stalled every
+    # live minute's watermark write for the length of the delete.
+    assert "consumer_watermarks" not in commands[0][0]
     assert all(in_transaction for _, in_transaction in commands)
     assert commands[-1][0].startswith("WITH safe")

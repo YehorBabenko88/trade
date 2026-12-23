@@ -1,6 +1,6 @@
 import asyncio,logging
 from .archive_discovery_service import claim_discovery,scan_symbol
-from .archive_job_queue import claim_archive_job,fail_archive_job,recover_stale_archive_jobs,release_archive_job
+from .archive_job_queue import claim_archive_job,fail_archive_job,finish_archive_job,recover_stale_archive_jobs,release_archive_job
 from .archive_worker import process_archive
 from .archive_download import ArchiveUnavailable
 from .download_retry import provider_unavailable,retry_delay,wait_or_stop
@@ -44,9 +44,7 @@ async def run_archive_worker(pool,archive_root,tick_sizes,max_attempts=5,stop_ev
             await process_archive(pool,job,archive_root,tick)
             done+=1;refused=0
         except ArchiveUnavailable:
-            await pool.execute("""UPDATE trade_archive_backfill SET status='unavailable',
-              last_error='remote archive not found',updated_at=now()
-              WHERE symbol=$1 AND archive_date=$2""",symbol,job["archive_date"])
+            await finish_archive_job(pool,job,"unavailable",",last_error='remote archive not found'")
             unavailable+=1
         except PrunedFootprintDay as exc:
             await fail_archive_job(pool,job,exc,max_attempts=1)

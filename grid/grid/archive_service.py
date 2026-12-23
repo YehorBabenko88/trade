@@ -8,6 +8,7 @@ from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
+from .maintenance import cleanup_orphan_archive_files,cleanup_owned_temp_files
 from .download_retry import recover_stale_backfills,wait_or_stop
 from . import resources
 
@@ -28,6 +29,10 @@ async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
     db=await prepare_database()
     os.makedirs(settings.archive_root,exist_ok=True)
+    # Downloads killed mid-way (power loss, SIGKILL) leave .part and raw files the
+    # in-process cleanup never saw; only this PC writes its archive root.
+    swept=cleanup_owned_temp_files(settings.archive_root,3600)+cleanup_orphan_archive_files(settings.archive_root,3600)
+    if swept:log.info("archive cache swept",extra={"event":"archive_cache_swept","component":str(swept)})
     while not stop_event.is_set():
         try:
             allowed,reasons=await background_work_allowed(db.pool)
@@ -36,6 +41,7 @@ async def service_loop(stop_event=None):
                 try: await asyncio.wait_for(stop_event.wait(),timeout=15)
                 except asyncio.TimeoutError: pass
                 continue
+            cleanup_owned_temp_files(settings.archive_root);cleanup_orphan_archive_files(settings.archive_root)
             xs=await linear_symbols(settings.bybit_rest_url)
             await seed_discovery(db.pool,xs)
             await seed_backfill(db.pool,xs)

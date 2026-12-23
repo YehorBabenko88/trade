@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import os
 from .archive_disk_budget import archive_allowed
 from .archive_download import download_verified,safe_delete_owned
@@ -6,8 +8,34 @@ from .archive_materializer import materialize_archive_stream
 from .archive_compaction import CompactionEvidence,record_compaction,mark_raw_deleted
 from .data_capabilities import set_capability
 from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
+from .archive_job_queue import finish_archive_job, heartbeat_archive_job
+
+HEARTBEAT_SECONDS=300
+
+
+class ArchiveClaimLost(RuntimeError):
+    """The job was recovered as stale and claimed again; the newer claim owns it."""
+
+
+async def _heartbeat(pool,job):
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+        with contextlib.suppress(Exception):
+            await heartbeat_archive_job(pool,job)
+
 
 async def process_archive(pool,job,archive_root,tick_size):
+    beat=asyncio.create_task(_heartbeat(pool,job)) if "attempts" in job else None
+    try:
+        return await _process_archive(pool,job,archive_root,tick_size)
+    finally:
+        if beat:
+            beat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beat
+
+
+async def _process_archive(pool,job,archive_root,tick_size):
     async with pool.acquire() as con:
         async with con.transaction():
             await lock_day(con, job["symbol"], job["archive_date"])
@@ -27,9 +55,14 @@ async def process_archive(pool,job,archive_root,tick_size):
                                 {"download_bytes":dl["bytes"]})
         safe_delete_owned(path,archive_root)
         await mark_raw_deleted(pool,job["symbol"],job["archive_date"])
-        await pool.execute("""UPDATE trade_archive_backfill SET status='done',rows=$3,sha256=$4,
-          updated_at=now(),last_error=NULL WHERE symbol=$1 AND archive_date=$2""",
-          job["symbol"],job["archive_date"],source_rows,dl["sha256"])
+        if "attempts" in job:
+            if not await finish_archive_job(pool,job,"done",",rows=$4,sha256=$5,last_error=NULL",
+                                            source_rows,dl["sha256"]):
+                raise ArchiveClaimLost(f"{job['symbol']} {job['archive_date']}")
+        else:
+            await pool.execute("""UPDATE trade_archive_backfill SET status='done',rows=$3,sha256=$4,
+              updated_at=now(),last_error=NULL WHERE symbol=$1 AND archive_date=$2""",
+              job["symbol"],job["archive_date"],source_rows,dl["sha256"])
         await set_capability(pool,job["symbol"],"trade_history","PARTIAL")
         await set_capability(pool,job["symbol"],"footprint_history","PARTIAL")
         return {"symbol":job["symbol"],"date":str(job["archive_date"]),**derived,"source_rows":source_rows}

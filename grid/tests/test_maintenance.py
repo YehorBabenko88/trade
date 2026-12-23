@@ -6,8 +6,10 @@ from grid.maintenance import cleanup_owned_temp_files
 def test_control_starts_retention_and_maintenance():
     s=Path("grid/coordinator.py").read_text(encoding="utf-8")
     startup=s.split("async def startup():",1)[1].split('@app.on_event("shutdown")',1)[0]
-    assert "retention_scheduler(db.pool,settings)" in startup
-    assert "maintenance_scheduler(db.pool,settings)" in startup
+    # Heavy jobs run on their own small pool, apart from API/ingest/leader.
+    assert "heavy=await _maintenance_pool()" in startup
+    assert "retention_scheduler(heavy,settings)" in startup
+    assert "maintenance_scheduler(heavy,settings)" in startup
 
 
 def test_temp_cleanup_only_removes_old_owned_temp_files(tmp_path):
