@@ -14,7 +14,7 @@ def normalize_archive_trade(row):
     price=float(lower.get("price"));size=float(lower.get("size") or lower.get("qty") or lower.get("quantity"))
     if not math.isfinite(price) or price <= 0 or not math.isfinite(size) or size <= 0:
         raise ValueError("invalid archive trade price or volume")
-    trade_id=str(lower.get("trade_id") or lower.get("execid") or lower.get("id") or "").strip()
+    trade_id=str(lower.get("trade_id") or lower.get("trdmatchid") or lower.get("execid") or lower.get("id") or "").strip()
     if not trade_id:
         raise ValueError("archive trade missing source ID")
     return {"ts":datetime.fromtimestamp(x,timezone.utc),"price":price,"size":size,

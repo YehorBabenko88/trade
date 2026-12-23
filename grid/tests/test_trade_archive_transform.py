@@ -1,5 +1,19 @@
 from datetime import datetime,timezone
 from grid.trade_archive_transform import aggregate_minute
+
+def test_bybit_archive_uses_exchange_trade_match_id(tmp_path):
+    from grid.archive_stream_parser import iter_minute_aggregates
+
+    path = tmp_path / "bybit.csv"
+    path.write_text(
+        "timestamp,symbol,side,size,price,tickDirection,trdMatchID,grossValue,homeNotional,foreignNotional,RPI\n"
+        "1767225600.125,BTCUSDT,Buy,0.2,100,PlusTick,match-1,2000,0.2,20,0\n"
+        "1767225600.125,BTCUSDT,Buy,0.2,100,PlusTick,match-1,2000,0.2,20,0\n",
+        encoding="utf-8",
+    )
+    [minute] = iter_minute_aggregates(str(path), "BTCUSDT", 0.1)
+    assert minute["trade_count"] == 1
+    assert minute["buy_volume"] == 0.2
 def test_archive_trade_aggregation_builds_delta_and_volume_poc_from_executions():
     t=datetime(2026,1,1,tzinfo=timezone.utc)
     trades=[{"ts":t,"price":100.0,"size":2,"side":"Buy","trade_id":"1"},
