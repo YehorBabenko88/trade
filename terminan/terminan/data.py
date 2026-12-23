@@ -257,24 +257,48 @@ def strategy_readiness(symbol):
     return result
 
 
+COVERAGE=('CONTINUOUS','GAP','UNKNOWN')
+
+
+def capture_verdict(body):
+    """Grid's capture-continuity verdict, reduced to known fields.
+
+    CONTINUOUS means the collector's own capture had no break, not that the
+    exchange delivered every execution.
+    """
+    coverage=body.get('coverage')
+    if coverage not in COVERAGE:raise GridUnavailable('invalid coverage')
+    capture=body.get('capture') if type(body.get('capture')) is dict else {}
+    reason=capture.get('reason')
+    until=capture.get('covered_until_ms')
+    if coverage=='CONTINUOUS' and (type(until) is not int or until<0):raise GridUnavailable('invalid coverage')
+    return coverage,{'reason':reason if type(reason) is str and len(reason)<=64 else None,
+                     'covered_until_ms':until if coverage=='CONTINUOUS' else None}
+
+
 def paper_input(symbol):
     validate(symbol)
     body=grid_get('paper-input',symbol=symbol)
     if (type(body) is not dict or body.get('schema')!='grid.paper-input.v1'
-            or body.get('execution_authority') is not False or body.get('coverage')!='UNKNOWN'):
+            or body.get('execution_authority') is not False):
         raise GridUnavailable('invalid paper input contract')
+    coverage,capture=capture_verdict(body)
     request=body.get('request')
     if type(request) is not dict or request.get('schema')!='terminan.paper.replay.v1':
         raise GridUnavailable('invalid replay contract')
-    return body
+    events=request.get('events')
+    if coverage=='CONTINUOUS' and type(events) is list and any(type(e) is dict and e.get('kind')=='gap' for e in events):
+        raise GridUnavailable('continuous input with a gap')
+    return {**body,'coverage':coverage,'capture':capture}
 
 
 def observations(symbol):
     validate(symbol)
-    if grid_endpoint() is None:return {'state':'NOT_CONFIGURED','symbol':symbol,'book':None,'trades':[],'coverage':'UNKNOWN'}
+    if grid_endpoint() is None:return {'state':'NOT_CONFIGURED','symbol':symbol,'book':None,'trades':[],'coverage':'UNKNOWN','capture':{'reason':None,'covered_until_ms':None}}
     body=grid_get('observations',symbol=symbol,seconds=60)
     if body.get('schema')!='grid.market.observations.v1' or body.get('symbol')!=symbol or body.get('execution_authority') is not False:
         raise GridUnavailable('invalid observations contract')
+    coverage,capture=capture_verdict({**body,'coverage':body.get('coverage','UNKNOWN')})
     def positive(value):
         if type(value) not in (str,int,float):raise GridUnavailable('invalid market number')
         try:number=Decimal(str(value))
@@ -303,7 +327,7 @@ def observations(symbol):
         if type(row) is not dict or type(row.get('id')) is not str or not 1<=len(row['id'])<=128 or row.get('side') not in ('Buy','Sell'):raise GridUnavailable('invalid execution')
         trades.append({'id':row['id'],'t':stamp(row.get('t')),'p':positive(row.get('p')),'v':positive(row.get('v')),'side':row['side']})
     return {'state':'OBSERVED' if out or trades else 'UNAVAILABLE','symbol':symbol,'book':out,'trades':trades,
-            'coverage':'UNKNOWN','truncated':body.get('truncated') is True,'execution_authority':False}
+            'coverage':coverage,'capture':capture,'truncated':body.get('truncated') is True,'execution_authority':False}
 
 
 def grid_source_status():

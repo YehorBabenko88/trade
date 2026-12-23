@@ -96,3 +96,97 @@ def test_persisted_grid_snapshot_reaches_math_and_terminal(monkeypatch):
     finally:
         server.shutdown();server.server_close();thread.join(5)
         asyncio.run(cleanup())
+
+
+@pytest.mark.parametrize('lose_batch',[False,True])
+def test_capture_continuity_decides_whether_math_may_open_a_position(monkeypatch,lose_batch):
+    """Continuous capture: no gap, Math opens a simulated position.
+
+    A lost persisted batch: Grid adds a gap and Math opens nothing.
+    """
+    dsn=os.environ.get('POSTGRES_DSN')
+    if not dsn:pytest.skip('disposable POSTGRES_DSN required')
+    import time
+    import asyncpg
+    from fastapi import FastAPI,HTTPException
+    from fastapi.testclient import TestClient
+    from grid.continuity import TradeCapture
+    from grid.market_api import build_router
+    import math_service
+    from terminan import data
+    from terminan.paper import replay_paper
+
+    if datetime.now(timezone.utc).second<3:time.sleep(3)
+    now=datetime.now(timezone.utc)
+    minute=now.replace(second=0,microsecond=0)-timedelta(minutes=1)
+    m0=int(minute.timestamp()*1000);boundary=m0+60000;now_ms=int(now.timestamp()*1000)
+    schema='pipeline_lab_'+uuid.uuid4().hex
+    cap=TradeCapture('pc1');rows=[(m0-30000,'public_trade_capture',cap.start(m0-30000))]
+    executions={m0+20000:('a','100'),m0+40000:('b','100'),boundary+500:('c','102')}
+    for t in range(m0-29000,now_ms-500,1000):
+        hit=[k for k in executions if t<=k<t+1000]
+        for k in hit:
+            ident,price=executions[k]
+            rows.append((k,'public_trade_batch',{'trades':[{'id':ident,'t':k,'p':price,'v':'1','side':'Buy'}],'_capture':cap.batch()}));cap.commit()
+        if cap.due(t):rows.append((t,'public_trade_capture',cap.heartbeat(t)))
+    rows.append((now_ms-200,'public_trade_capture',cap.heartbeat(now_ms-200)))
+    if lose_batch:rows=[r for r in rows if not (r[1]=='public_trade_batch' and r[2]['trades'][0]['id']=='b')]
+    async def setup():
+        con=await asyncpg.connect(dsn)
+        try:
+            await con.execute(f'CREATE SCHEMA {schema}')
+            await con.execute(f'SET search_path TO {schema}')
+            await con.execute('''CREATE TABLE market_events(id bigserial,symbol text,event_ts timestamptz,event_type text,payload jsonb);
+                CREATE TABLE candles_1m(symbol text,ts timestamptz,close numeric);
+                CREATE TABLE footprint_1m(symbol text,ts timestamptz,price numeric,volume numeric);''')
+            await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,100)",minute)
+            await con.execute("INSERT INTO footprint_1m VALUES ('BTCUSDT',$1,100,2)",minute)
+            for t,kind,payload in rows:
+                await con.execute("INSERT INTO market_events(symbol,event_ts,event_type,payload) VALUES ('BTCUSDT',$1,$2,$3::jsonb)",
+                                  datetime.fromtimestamp(t/1000,timezone.utc),kind,json.dumps(payload))
+        finally:await con.close()
+    async def cleanup():
+        con=await asyncpg.connect(dsn)
+        try:await con.execute(f'DROP SCHEMA {schema} CASCADE')
+        finally:await con.close()
+    pool=None
+    @asynccontextmanager
+    async def lifespan(app):
+        nonlocal pool
+        pool=await asyncpg.create_pool(dsn,min_size=1,max_size=2,server_settings={'search_path':schema})
+        try:yield
+        finally:await pool.close()
+    def authenticate(token):
+        if token!='fixture-grid-token':raise HTTPException(401,'unauthorized')
+    app=FastAPI(lifespan=lifespan)
+    app.include_router(build_router(lambda:pool,authenticate))
+    server=math_service.make_server('x'*40,'127.0.0.1',0)
+    thread=threading.Thread(target=server.serve_forever,daemon=True)
+    monkeypatch.setenv('TERMINAN_MATH_URL',f'http://127.0.0.1:{server.server_address[1]}')
+    monkeypatch.setenv('TERMINAN_MATH_TOKEN','x'*40)
+    monkeypatch.delenv('TERMINAN_PAPER_LEDGER',raising=False)
+    asyncio.run(setup());thread.start()
+    try:
+        with TestClient(app) as client:
+            def grid_get(route,**params):
+                response=client.get('/market/v1/'+route,params=params,headers={'x-grid-token':'fixture-grid-token'})
+                response.raise_for_status()
+                return response.json()
+            monkeypatch.setattr(data,'grid_get',grid_get)
+            monkeypatch.setattr(data,'grid_endpoint',lambda:'fixture')
+            observed=data.observations('BTCUSDT')
+            snapshot=data.paper_input('BTCUSDT')
+            kinds=[e['kind'] for e in snapshot['request']['events']]
+            receipt=replay_paper(snapshot['request'])
+            assert receipt['status']=='OFFLINE_UNATTESTED' and not receipt['execution_authority']
+            if lose_batch:
+                assert observed['coverage']=='GAP' and observed['capture']['reason']=='missing_batches'
+                assert snapshot['coverage']=='GAP' and kinds[:2]==['closed_minute','gap']
+                assert receipt['open_positions']=={}
+            else:
+                assert observed['coverage']=='CONTINUOUS'
+                assert snapshot['coverage']=='CONTINUOUS' and kinds==['closed_minute','trade']
+                assert receipt['open_positions']['BTCUSDT']['side']=='short'
+    finally:
+        server.shutdown();server.server_close();thread.join(5)
+        asyncio.run(cleanup())

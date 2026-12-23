@@ -24,7 +24,7 @@ from .agent_commands import execute_command
 from .credential_store import node_credential
 from .decommission import mark_coordinator_success,mark_internet_success,internet_available,decommission_due
 from .pressure import PressureController, NORMAL, SOFT_PRESSURE, desired_drained_symbols
-from .continuity import TradeContinuity
+from .continuity import TradeContinuity, TradeCapture
 from .local_control_journal import LocalControlJournal
 from .control_snapshot_ring import ControlSnapshotRing,replica_meta
 from .integrity_guard import verify_manifest
@@ -449,7 +449,7 @@ class Worker:
                 ) as ws:
                     subscription_topic=f"publicTrade.{symbol}"
                     await ws.send(json.dumps({"op":"subscribe","args":[subscription_topic]}))
-                    pending_frames=deque();pending_bytes=0
+                    pending_frames=deque();pending_bytes=0;pre_ack_dropped=False
                     ack_deadline=asyncio.get_running_loop().time()+15
                     while True:
                         remaining=ack_deadline-asyncio.get_running_loop().time()
@@ -470,6 +470,7 @@ class Worker:
                             # No aggregate or continuity state changes before ACK.
                             try:trades=parse_trades(ack,symbol,int(time.time()*1000))
                             except ValueError:
+                                pre_ack_dropped=True
                                 pending_quality.add("invalid_public_trade_frame")
                                 log.warning("invalid public trade batch ignored",extra={"event":"invalid_public_trade_frame","symbol":symbol})
                                 continue
@@ -495,11 +496,41 @@ class Worker:
                         pending_quality.add("ws_reconnect")
                     connected_once=True
                     delays=backoff_delays()
-                    while True:
+                    from .resources import NODE_ID
+                    capture=TradeCapture(NODE_ID);recv_task=None
+                    def capturing():return symbol in self.micro_wanted and connection_context is not None
+                    async def capture_event(value):
+                        await self.micro_storage.insert_event(symbol,value['alive_ms'],'public_trade_capture',value)
+                    async def capture_break(reason):
+                        # A dropped frame or late trade ends the proof of capture.
+                        if capture.open:await capture_event(capture.broken(int(time.time()*1000),reason))
+                    async def capture_tick():
+                        now_ms=int(time.time()*1000)
+                        if not capturing():
+                            capture.close();return
+                        if not capture.open:await capture_event(capture.start(now_ms))
+                        elif capture.due(now_ms):await capture_event(capture.heartbeat(now_ms))
+                    if pre_ack_dropped and capturing():
+                        await capture_event(capture.start(int(time.time()*1000)))
+                        await capture_break("invalid_public_trade_frame")
+                    try:
+                     while True:
+                        await capture_tick()
                         if pending_frames:
                             trades,size=pending_frames.popleft();pending_bytes-=size
                         else:
-                            raw=await asyncio.wait_for(ws.recv(),timeout=45)
+                            # Wait in short steps so a quiet stream still writes
+                            # capture markers; 45 s without any frame reconnects.
+                            quiet_until=asyncio.get_running_loop().time()+45
+                            while True:
+                                if recv_task is None:recv_task=asyncio.ensure_future(ws.recv())
+                                left=quiet_until-asyncio.get_running_loop().time()
+                                if left<=0:raise asyncio.TimeoutError("public trade stream silent")
+                                done,_=await asyncio.wait({recv_task},timeout=min(left,TradeCapture.HEARTBEAT_MS/1000))
+                                if done:
+                                    task,recv_task=recv_task,None
+                                    raw=task.result();break
+                                await capture_tick()
                             try:
                                 msg,_=decode_frame(raw)
                                 if msg.get("topic")!=subscription_topic:continue
@@ -507,6 +538,7 @@ class Worker:
                             except ValueError:
                                 pending_quality.add("invalid_public_trade_frame")
                                 log.warning("invalid public trade batch ignored",extra={"event":"invalid_public_trade_frame","symbol":symbol})
+                                await capture_break("invalid_public_trade_frame")
                                 continue
                         if not trades:continue
                         # Cap both open buckets and the resulting pending rows;
@@ -515,6 +547,7 @@ class Worker:
                         if len(proposed)>MAX_OPEN_MINUTES:
                             pending_quality.add("public_trade_bucket_limit")
                             log.warning("public trade bucket limit",extra={"event":"public_trade_bucket_limit","symbol":symbol})
+                            await capture_break("public_trade_bucket_limit")
                             continue
                         try:
                             eligible=preflight_footprint(trades,fp)
@@ -522,7 +555,14 @@ class Worker:
                         except ValueError:
                             pending_quality.add('invalid_public_trade_frame')
                             log.warning('invalid public trade arithmetic',extra={'event':'invalid_public_trade_frame','symbol':symbol})
+                            await capture_break('invalid_public_trade_frame')
                             continue
+                        finalized=fp.finalized_through_ms.get(symbol,-1)
+                        if any((t.ts_ms//fp.interval_ms)*fp.interval_ms<=finalized for t in trades):
+                            # The minute is already closed: these executions are
+                            # neither in its profile nor in the stored tape.
+                            await capture_break('late_trade_after_finalization')
+                            await capture_tick()
                         finalize_at=int(time.time()*1000)
                         reserve=sum(start+fp.interval_ms+fp.finalization_delay_ms<=finalize_at for _,start in proposed)
                         occupied=sum(map(len,self._pending_trade_rows.values()))+sum(self._pending_trade_reservations.values())
@@ -537,7 +577,9 @@ class Worker:
                                 observed={'trades':[{'id':t.trade_id,'t':t.ts_ms,'p':str(t.price),'v':str(t.qty),'side':t.side} for t in eligible],
                                           'coverage':'UNKNOWN','representation':'normalized_public_executions'}
                                 if connection_context is not None:observed['_producer_connection']=dict(connection_context)
+                                if capture.open:observed['_capture']=capture.batch()
                                 await self.micro_storage.insert_event(symbol,max(t.ts_ms for t in eligible),'public_trade_batch',observed)
+                                if capture.open:capture.commit()
                             for reason in pending_quality:fp.mark_open_degraded(symbol,reason)
                             self.pressure.observe_symbol(symbol,events=len(trades))
                             accepted=0
@@ -563,6 +605,8 @@ class Worker:
                                 pending_rows.append(row)
                         finally:self._pending_trade_reservations.pop(symbol,None)
                         await self._persist_trade_rows(symbol)
+                    finally:
+                        if recv_task is not None and not recv_task.done():recv_task.cancel()
             except asyncio.CancelledError:
                 self._pending_trade_reservations.pop(symbol,None)
                 if not pending_rows:

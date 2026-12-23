@@ -117,7 +117,10 @@ def test_websocket_collectors_require_subscription_ack_and_stall_timeout():
     assert 'ack.get("success") is not True' in worker
     assert 'ack_deadline=asyncio.get_running_loop().time()+15' in worker
     assert 'asyncio.wait_for(ws.recv(),timeout=remaining)' in worker
-    assert 'asyncio.wait_for(ws.recv(),timeout=45)' in worker
+    # The trade stream waits in short steps (capture markers) but still
+    # reconnects after 45 s without any frame.
+    assert 'quiet_until=asyncio.get_running_loop().time()+45' in worker
+    assert 'if left<=0:raise asyncio.TimeoutError("public trade stream silent")' in worker
     assert 'ack.get("success") is not True' in micro
     assert 'ack_deadline=asyncio.get_running_loop().time()+15' in micro
     assert 'asyncio.wait_for(ws.recv(),timeout=remaining)' in micro

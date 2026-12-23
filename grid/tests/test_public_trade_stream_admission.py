@@ -286,7 +286,11 @@ def test_global_pending_reservation_survives_micro_await_and_blocks_other_mutati
         class Builder(original):
             def add(self,trade):mutations.append(trade.symbol);return super().add(trade)
         class Micro:
-            async def insert_event(self,*args):entered.set();await release.wait()
+            async def insert_event(self,*args):
+                # Capture markers are written before the batch; hold only the
+                # raw batch write, which happens while the reservation is held.
+                if args[2]!='public_trade_batch':return
+                entered.set();await release.wait()
         clock=[663.];sockets=[Socket([ACK,frame()],clock),
             Socket([{'op':'subscribe','success':True,'args':['publicTrade.ETHUSDT']},frame(topic='ETHUSDT')],clock),
             Socket([{'op':'subscribe','success':True,'args':['publicTrade.ETHUSDT']}],clock)]
@@ -357,11 +361,18 @@ def test_rejected_cvd_batch_leaves_all_real_tape_symbols_and_footprint_unchanged
         monkeypatch.setattr(module,'FootprintBuilder',Builder)
         message=frame(stamp=660100,qty='1',trade_id='valid-prefix')
         message['data'].append(frame(stamp=660200,qty='1e308',trade_id='overflow')['data'][0])
+        markers=[]
         class Micro:
-            async def insert_event(self,*args):pytest.fail('rejected batch persisted micro state')
+            async def insert_event(self,*args):
+                # Capture markers are not micro state; the rejection must end
+                # the capture segment instead of silently skipping the batch.
+                if args[2]!='public_trade_capture':pytest.fail('rejected batch persisted micro state')
+                markers.append(args[3])
         def setup(worker):worker.micro_wanted={'BTCUSDT'};worker.micro_tape=tape;worker.micro_storage=Micro()
         sink,_=await run(monkeypatch,[ACK,message],setup=setup)
         assert mutations==[] and sink.rows==[] and (tape.state,tape.cvd)==before
+        assert [m['state'] for m in markers][:2]==['OPEN','BROKEN']
+        assert markers[1]['reason']=='invalid_public_trade_frame'
     asyncio.run(scenario())
 
 
@@ -373,7 +384,10 @@ def test_unknown_oversized_tape_state_rejected_before_copy_or_mutation(monkeypat
         class Builder(original):
             def add(self,trade):mutations.append(trade);return super().add(trade)
         monkeypatch.setattr(module,'FootprintBuilder',Builder)
-        def setup(worker):worker.micro_wanted={'BTCUSDT'};worker.micro_tape=tape
+        class Micro:
+            async def insert_event(self,*args):
+                if args[2]!='public_trade_capture':pytest.fail('rejected batch persisted micro state')
+        def setup(worker):worker.micro_wanted={'BTCUSDT'};worker.micro_tape=tape;worker.micro_storage=Micro()
         sink,_=await run(monkeypatch,[ACK,frame()],more_connections=[[ACK]],setup=setup)
         assert mutations==[] and sink.rows==[] and len(tape.state['BTCUSDT'])==100
     asyncio.run(scenario())

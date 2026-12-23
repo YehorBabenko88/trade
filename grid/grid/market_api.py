@@ -260,10 +260,11 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
     async def observations(symbol:str,seconds:int=60,x_grid_token:str=Header(default='')):
         authenticate(x_grid_token);validate_symbol(symbol);span=bounded(seconds,3600)
         from datetime import datetime,timezone
-        from .observations import read_observations
+        from .observations import read_observations_with_coverage
         end=datetime.now(timezone.utc)
         async with get_pool().acquire() as con:
-            return await read_observations(con,symbol,end-timedelta(seconds=span),end)
+            async with con.transaction(isolation='repeatable_read',readonly=True):
+                return await read_observations_with_coverage(con,symbol,end-timedelta(seconds=span),end)
 
     @router.get("/instruments")
     async def instruments(x_grid_token: str = Header(default="")):

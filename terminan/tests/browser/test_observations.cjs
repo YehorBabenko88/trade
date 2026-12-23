@@ -9,12 +9,12 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  let stale=false;
+  let stale=false;let tape={coverage:'CONTINUOUS',capture:{reason:null,covered_until_ms:Date.UTC(2026,0,1,12,30,5)}};
   await page.route('http://127.0.0.1:8765/**',async route=>{
    const url=new URL(route.request().url());let json=[];
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../../terminan/index.html'),'utf8')});
    if(url.pathname==='/api/instruments')json=['BTCUSDT'];
-   if(url.pathname==='/api/observations')json={book:{t:Date.now()-(stale?60000:0),bids:[['99','2']],asks:[['101','3']]},trades:[{t:Date.now(),side:'Buy',p:'100',v:'1'}],truncated:true};
+   if(url.pathname==='/api/observations')json={book:{t:Date.now()-(stale?60000:0),bids:[['99','2']],asks:[['101','3']]},trades:[{t:Date.now(),side:'Buy',p:'100',v:'1'}],truncated:true,...tape};
    if(url.pathname==='/api/strategy-readiness')json={strategies:[{strategy_id:'legacy_grid',version:'1.0',ready:false,requirements:[{dataset:'candles',timeframe:'1m',ready:false,required:true}]}]};
    if(url.pathname==='/api/paper-input')json={coverage:'UNKNOWN',truncated:true,request:{schema:'terminan.paper.replay.v1',events:[]}};
    if(url.pathname==='/api/status')json={};
@@ -25,8 +25,15 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   await page.waitForFunction(()=>document.querySelector('#bookrows').textContent.includes('99'));
   assert.match(await page.locator('#taperows').innerText(),/Buy 1 @ 100/);
   await page.waitForFunction(()=>document.querySelector('#readiness').textContent.includes('НЕДОСТАТОЧНО'));
+  await page.waitForFunction(()=>document.querySelector('#tapestatus').textContent.includes('непрерывна'));
+  assert.match(await page.locator('#tapestatus').innerText(),/до 12:30:05 · новые симулятивные позиции разрешены/);
+  tape={coverage:'GAP',capture:{reason:'missing_batches',covered_until_ms:null}};
+  await page.evaluate(()=>refreshObservations());
+  await page.waitForFunction(()=>document.querySelector('#tapestatus').textContent.includes('РАЗРЫВ'));
+  assert.match(await page.locator('#tapestatus').innerText(),/потеряны партии сделок.*заблокированы/);
   await page.locator('#paperload').click();
   await page.waitForFunction(()=>document.querySelector('#paperinput').value.includes('terminan.paper.replay.v1'));
+  assert.match(await page.locator('#paperresult').innerText(),/непрерывность неизвестна/);
   stale=true;await page.evaluate(()=>refreshObservations());
   assert.equal(await page.locator('#bookrows').innerText(),'');
   assert.match(await page.locator('#bookstatus').innerText(),/УСТАРЕЛ/);

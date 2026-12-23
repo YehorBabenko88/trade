@@ -84,3 +84,49 @@ def test_trade_context_binds_endpoint_used_before_handshake(monkeypatch,actual,l
    assert payload['_producer_connection']['endpoint']==actual
    assert payload['_producer_connection']['category']=='linear'
  asyncio.run(scenario())
+
+
+def test_capture_numbers_batches_writes_markers_while_quiet_and_restarts_on_reconnect(monkeypatch):
+ from grid.continuity import TradeCapture
+ async def scenario():
+  clock=[600.0];loop=asyncio.get_running_loop()
+  class Socket:
+   def __init__(self,items,end):self.items=list(items);self.end=end
+   async def __aenter__(self):return self
+   async def __aexit__(self,*args):pass
+   async def send(self,*args):pass
+   async def recv(self):
+    if not self.items:raise self.end
+    item=self.items.pop(0)
+    if item=='quiet':   # no frame for 0.35 s (fake clock +350 ms)
+     clock[0]+=.35;done=loop.create_future();loop.call_later(.35,done.set_result,None);await done
+     item=self.items.pop(0)
+    return json.dumps(item)
+  sockets=iter([Socket([ACK,frame(stamp=600000,trade_id='a'),frame(stamp=600100,trade_id='b'),'quiet',
+                        frame(stamp=600500,trade_id='c')],RuntimeError('synthetic reconnect')),
+                Socket([ACK,frame(stamp=600900,trade_id='d')],asyncio.CancelledError())])
+  async def ready():pass
+  monkeypatch.setattr(TradeCapture,'HEARTBEAT_MS',100)
+  monkeypatch.setattr(module,'wait_for_internet',ready);monkeypatch.setattr(module.asyncio,'sleep',lambda *a:ready())
+  monkeypatch.setattr(module.websockets,'connect',lambda *a,**kw:next(sockets));monkeypatch.setattr(module.time,'time',lambda:clock[0])
+  monkeypatch.setattr(module.settings,'bybit_ws_url','wss://stream.bybit.com/v5/public/linear')
+  events=[]
+  class Micro:
+   async def insert_event(self,*row):events.append(row)
+  class Storage:
+   async def save(self,row):pass
+  worker=module.Worker.__new__(module.Worker);worker.meta={'BTCUSDT':{'tick_size':.1}};worker.micro_wanted={'BTCUSDT'}
+  worker.storage=Storage();worker.micro_storage=Micro();worker.micro_tape=MicroTapeAggregator(250)
+  worker.pressure=SimpleNamespace(state='NORMAL',bad_ticks=0,observe_symbol=lambda *a,**kw:None)
+  with pytest.raises(asyncio.CancelledError):await worker.trade_stream('BTCUSDT')
+  batches=[e[3]['_capture'] for e in events if e[2]=='public_trade_batch']
+  markers=[e[3] for e in events if e[2]=='public_trade_capture']
+  first,second=batches[0]['segment'],batches[-1]['segment']
+  assert first!=second
+  assert [b['seq'] for b in batches if b['segment']==first]==[1,2,3]
+  assert [b['seq'] for b in batches if b['segment']==second]==[1]
+  quiet=[m for m in markers if m['segment']==first and m['state']=='OPEN']
+  # One marker at open and at least one written while no frame arrived.
+  assert len(quiet)>=2 and quiet[0]['seq']==0 and any(m['seq']==2 for m in quiet[1:])
+  assert all(m['alive_ms']==int(m['alive_ms']) for m in markers)
+ asyncio.run(scenario())

@@ -92,3 +92,56 @@ class TradeContinuity:
         if suspect: self.suspect_gaps+=1
         self.last_ts=ts if self.last_ts is None else max(ts,self.last_ts)
         return suspect
+
+
+class TradeCapture:
+    """Local capture continuity of one public-trade subscription.
+
+    A capture *segment* starts once the subscription is confirmed and raw
+    batches are persisted. Every persisted batch carries the segment id and a
+    contiguous sequence number; ``public_trade_capture`` markers repeat the
+    last number while the stream is quiet. A reader can therefore prove that no
+    persisted batch of the segment is missing and that capture never went silent.
+    Any locally dropped frame, late trade or reconnect ends the segment.
+
+    This attests the collector's own capture, not that the exchange delivered
+    every execution: the public trade feed has no per-symbol sequence.
+    """
+    HEARTBEAT_MS=5000
+
+    def __init__(self,node_id):
+        self.node_id=str(node_id or 'unknown');self.segment=None
+        self.seq=0;self.opened_ms=None;self.last_marker_ms=None
+
+    @property
+    def open(self):return self.segment is not None
+
+    def _marker(self,now_ms,state,reason=None):
+        self.last_marker_ms=now_ms
+        value={'segment':self.segment,'seq':self.seq,'opened_ms':self.opened_ms,
+               'alive_ms':now_ms,'state':state,'node':self.node_id}
+        if reason is not None:value['reason']=reason
+        return value
+
+    def start(self,now_ms):
+        import uuid
+        self.segment=uuid.uuid4().hex;self.seq=0;self.opened_ms=int(now_ms)
+        return self._marker(int(now_ms),'OPEN')
+
+    def due(self,now_ms):
+        return self.open and now_ms-self.last_marker_ms>=self.HEARTBEAT_MS
+
+    def heartbeat(self,now_ms):return self._marker(int(now_ms),'OPEN')
+
+    def batch(self):
+        """Capture fields for the next batch; ``commit`` only after it is stored."""
+        return {'segment':self.segment,'seq':self.seq+1,'opened_ms':self.opened_ms}
+
+    def commit(self):self.seq+=1
+
+    def broken(self,now_ms,reason):
+        marker=self._marker(int(now_ms),'BROKEN',reason)
+        self.segment=None;self.opened_ms=None
+        return marker
+
+    def close(self):self.segment=None;self.opened_ms=None
