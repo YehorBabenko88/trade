@@ -531,7 +531,9 @@ class Worker:
                             raise BufferError('pending finalized minute limit')
                         self._pending_trade_reservations[symbol]=reserve
                         try:
-                            if symbol in self.micro_wanted and eligible:
+                            # Unlike the aggregate tape, these rows contain only
+                            # executions admitted on this connection, no RAM seed.
+                            if symbol in self.micro_wanted and eligible and connection_context is not None:
                                 observed={'trades':[{'id':t.trade_id,'t':t.ts_ms,'p':str(t.price),'v':str(t.qty),'side':t.side} for t in eligible],
                                           'coverage':'UNKNOWN','representation':'normalized_public_executions'}
                                 if connection_context is not None:observed['_producer_connection']=dict(connection_context)

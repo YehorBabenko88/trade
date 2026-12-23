@@ -307,9 +307,11 @@ def test_global_pending_reservation_survives_micro_await_and_blocks_other_mutati
             await asyncio.wait_for(entered.wait(),1)
             second=asyncio.create_task(worker.trade_stream('ETHUSDT'))
             await asyncio.wait_for(asyncio.gather(second,return_exceptions=True),1)
-            assert mutations==['BTCUSDT']
+            # Raw executions now reach the WAL before aggregate mutation.
+            assert mutations==[]
             assert sum(worker._pending_trade_reservations.values())==1
             release.set();await asyncio.wait_for(asyncio.gather(first,return_exceptions=True),1)
+            assert mutations==['BTCUSDT']
             assert len(worker.storage.rows)==1 and worker.storage.rows[0]['symbol']=='BTCUSDT'
             assert not worker._pending_trade_reservations
         finally:
@@ -333,7 +335,10 @@ def test_cross_minute_cvd_overflow_rejected_before_real_pipeline_mutation(monkey
             (frame(qty='1e308',stamp=720000,trade_id='third'),783.),
             (frame(qty='1',stamp=780000,trade_id='normal-recovery'),843.)],setup=setup)
         assert [row['start_ms'] for row in sink.rows]==[600000,780000]
-        assert len(events)==1 and math.isfinite(events[0][3]['cvd'])
+        tape_events=[e for e in events if e[2]=='trade_tape_250ms']
+        assert len(tape_events)==1 and math.isfinite(tape_events[0][3]['cvd'])
+        raw=[t['id'] for e in events if e[2]=='public_trade_batch' for t in e[3]['trades']]
+        assert raw==['first','normal-recovery']
         assert sink.rows[-1]['quality_status']=='DEGRADED'
     asyncio.run(scenario())
 

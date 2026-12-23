@@ -1,0 +1,38 @@
+name: Persisted market data pipeline
+on:
+  push:
+    paths: ['grid/**', 'math/python/**', 'terminan/**', 'tests/integration/**', '.github/workflows/data-pipeline.yml']
+  pull_request:
+    paths: ['grid/**', 'math/python/**', 'terminan/**', 'tests/integration/**', '.github/workflows/data-pipeline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres-math-terminal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: pipeline
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: pipeline_lab
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U pipeline -d pipeline_lab'
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      POSTGRES_DSN: postgresql://pipeline:fixture-only@127.0.0.1:5432/pipeline_lab
+      GRID_SHARED_TOKEN: fixture-only-grid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r grid/requirements.txt ./math ./terminan pytest pytest-asyncio
+      - name: Native persisted snapshot through Grid, Math and Terminan
+        run: python -m pytest -q tests/integration/test_data_pipeline.py
+      - name: Bounded observations and native storage
+        working-directory: grid
+        run: python -m pytest -q tests/test_observations.py tests/test_trade_tape_connection_context.py tests/test_public_trade_stream_admission.py

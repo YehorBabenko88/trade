@@ -48,7 +48,11 @@ def test_trade_reconnect_discards_only_own_open_bucket_and_attaches_actual_conte
   worker.micro_tape.state['ETHUSDT']={'preserved':'foreign symbol'};worker.micro_tape.cvd['ETHUSDT']=7
   worker.pressure=SimpleNamespace(state='NORMAL',bad_ticks=0,observe_symbol=lambda *a,**kw:None)
   with pytest.raises(asyncio.CancelledError):await worker.trade_stream('BTCUSDT')
-  rows=worker.micro_storage.rows
+  raw=[r for r in worker.micro_storage.rows if r[2]=='public_trade_batch']
+  assert [r[3]['trades'][0]['id'] for r in raw]==['old','fresh','next']
+  assert raw[0][3]['_producer_connection']==contexts[0]
+  assert all(r[3]['_producer_connection']==contexts[1] for r in raw[1:])
+  rows=[r for r in worker.micro_storage.rows if r[2]=='trade_tape_250ms']
   assert len(rows)==1 and rows[0][1]==600250
   assert rows[0][3]['open']==200 and rows[0][3]['trade_count']==1 and rows[0][3]['cvd']==2
   assert len(contexts)==2 and contexts[0]['connection_id']!=contexts[1]['connection_id']
@@ -70,8 +74,11 @@ def test_trade_context_binds_endpoint_used_before_handshake(monkeypatch,actual,l
   def setup(worker):
    worker.micro_wanted={'BTCUSDT'};worker.micro_tape=MicroTapeAggregator(250);worker.micro_storage=Micro()
   await run(monkeypatch,[ACK,frame(stamp=600000,trade_id='first'),frame(stamp=600250,trade_id='closed')],clock=[600.5],setup=setup)
-  assert seen==[actual] and len(events)==1
-  payload=events[0][3]
+  tape=[e for e in events if e[2]=='trade_tape_250ms']
+  raw=[e for e in events if e[2]=='public_trade_batch']
+  assert seen==[actual] and len(tape)==1
+  assert len(raw)==(0 if 'unrecognized' in actual else 2)
+  payload=tape[0][3]
   if 'unrecognized'in actual:assert '_producer_connection'not in payload
   else:
    assert payload['_producer_connection']['endpoint']==actual
