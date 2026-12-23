@@ -46,7 +46,7 @@ GRID_CONTROL_MAX_BYTES = 64 * 1024
 AUDIT_FILE = "control-audit.jsonl"
 NODE_ACTIONS = ("pause", "resume", "restart")
 FLEET_ACTIONS = ("pause", "resume")
-ACTIONS = (tuple(f"node.{a}" for a in NODE_ACTIONS) + ("job.submit", "job.cancel")
+ACTIONS = (tuple(f"node.{a}" for a in NODE_ACTIONS) + ("job.submit", "job.cancel", "policy.update")
            + tuple(f"fleet.{a}" for a in FLEET_ACTIONS))
 FLEET_STATES = ("INFRA_ONLY", "START_REQUESTED", "ACTIVE", "PAUSED", "STOPPING",
                 "STOPPED", "RESUMING", "DELETING")
@@ -174,6 +174,7 @@ def parse_json(raw):
 
 def route(path):
     """Map a control path to (action, target) or raise ControlRefused(404)."""
+    if path=='/api/control/runtime-policy':return 'policy.update',None
     parts = path.split("/")
     # /api/control/nodes/{id}/{action}
     if len(parts) == 6 and parts[:4] == ["", "api", "control", "nodes"]:
@@ -240,6 +241,12 @@ def _grid_post(path, payload):
 
 def _forward(action, target, body):
     """Call Grid; return the projected answer for the browser."""
+    if action=='policy.update':
+        if set(body)!={'policy','expected_version'} or type(body['policy']) is not dict or type(body['expected_version']) is not int:
+            raise ControlRefused(400,'INVALID_POLICY')
+        answer=_grid_post('/control/runtime-policy',body)
+        if type(answer.get('version')) is not int or type(answer.get('policy')) is not dict:raise data.GridUnavailable('policy answer')
+        return answer
     if action.startswith("node."):
         verb = action.split(".", 1)[1]
         if verb == "restart" and body != {"confirm": "restart"}:

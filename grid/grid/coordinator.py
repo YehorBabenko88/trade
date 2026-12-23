@@ -802,6 +802,21 @@ async def fleet_state_route(x_grid_token:str=Header(default="")):
     from .fleet_control import fleet_view
     return await fleet_view(db.pool)
 
+@app.get('/control/runtime-policy')
+async def runtime_policy_view(x_grid_token:str=Header(default='')):
+    auth(x_grid_token)
+    from .runtime_policy import read
+    return await read(db.pool)
+
+@app.post('/control/runtime-policy')
+async def runtime_policy_update(payload:dict,x_grid_token:str=Header(default='')):
+    auth(x_grid_token)
+    from .runtime_policy import save
+    if set(payload)!={'policy','expected_version'}:raise HTTPException(400,'invalid policy request')
+    try:return await save(db.pool,payload['policy'],payload['expected_version'],_operator({'by':'terminan'}))
+    except ValueError as exc:raise HTTPException(400,str(exc)) from None
+    except RuntimeError:raise HTTPException(409,'policy revision conflict') from None
+
 @app.post("/fleet/pause")
 async def fleet_pause_route(payload:dict|None=None,x_grid_token:str=Header(default="")):
     """Pause the whole system at once (see fleet_control.pause_fleet)."""
@@ -1104,7 +1119,9 @@ async def _prepare_control_services(epoch=None):
                 "disk_free_gb":snap["disk_free"]/(1024**3),
                 "db_latency_ms":0 if int(active or 0)<settings.strategy_db_active_limit else 9999,
                 "db_queue_ratio":min(1.0,int(active or 0)/max(1,settings.strategy_db_active_limit))}
-    ml_orchestrator=MLOrchestratorService(db.pool,MLDispatcher(db.pool,ml_nodes,data_first_policy=getattr(app.state,"data_first_policy",None)),ml_health)
+    from .runtime_policy import read as read_runtime_policy
+    async def dispatch_policy():return await read_runtime_policy(db.pool)
+    ml_orchestrator=MLOrchestratorService(db.pool,MLDispatcher(db.pool,ml_nodes,data_first_policy=getattr(app.state,"data_first_policy",None),policy_provider=dispatch_policy),ml_health)
 
 
 async def _stop_control_services():

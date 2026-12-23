@@ -108,6 +108,14 @@ class ClusterToolTests(unittest.TestCase):
         self.assertTrue(any("grid.archive_service" in x for x in lines if x.startswith("pc2:")))
         self.assertTrue(any("run_worker.py" in x for x in lines if x.startswith("pc2:")))
 
+    def test_restart_stops_selected_roles_before_starting_them(self):
+        code,out=self.run_tool('--dry-run','restart','--hosts','pc3')
+        self.assertEqual(code,0,out)
+        scripts=[base64.b64decode(line.split('-EncodedCommand ',1)[1]).decode('utf-16-le') for line in out.splitlines()]
+        self.assertEqual(len(scripts),4)
+        self.assertIn('Stop-Process',scripts[0])
+        self.assertTrue(all('subprocess.Popen' in line for line in scripts[1:]))
+
     def test_windows_commands_are_encoded_powershell(self):
         code, out = self.run_tool("--dry-run", "start", "--hosts", "pc3")
         self.assertEqual(code, 0)

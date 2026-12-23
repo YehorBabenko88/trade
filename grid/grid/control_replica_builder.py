@@ -1,6 +1,6 @@
 from .control_state import get_control_state
 
-KEYS=("telegram_cursor","cluster_config","active_model","scheduler_generation","leader_epoch")
+KEYS=("telegram_cursor","cluster_config","active_model","scheduler_generation","leader_epoch","runtime_policy")
 
 async def build_replica(pool):
     state={}; generation=0

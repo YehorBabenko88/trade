@@ -17,6 +17,15 @@ spec.loader.exec_module(cluster)
 
 
 class ClusterRegressions(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt' and shutil.which('powershell'),'Windows PowerShell required')
+    def test_scoped_stop_never_targets_other_checkout(self):
+        fixtures="function Get-CimInstance { [pscustomobject]@{CommandLine='C:/Trade/.venv/Scripts/python.exe run_worker.py';Name='python.exe';ProcessId=101}; [pscustomobject]@{CommandLine='C:/Other/.venv/Scripts/python.exe run_worker.py';Name='python.exe';ProcessId=202} }; function Stop-Process { param($Id,[switch]$Force); Write-Output ('STOPPED_ID='+$Id) }"
+        command=cluster.remote_script({'os':'windows'},[fixtures,*cluster.match_lines({'os':'windows'},'worker','stop','C:/Trade')])
+        result=subprocess.run(command.split(),capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('STOPPED_ID=101',result.stdout)
+        self.assertNotIn('STOPPED_ID=202',result.stdout)
+
     def test_dry_run_does_not_create_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             args = type('Args', (), {'inventory': str(Path(temp) / 'cluster.json'), 'dry_run': True})()
@@ -96,6 +105,8 @@ class ClusterRegressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'math').mkdir()
+            runner=root/'uni/scripts/run_service.py';runner.parent.mkdir(parents=True)
+            runner.write_bytes((Path(__file__).resolve().parents[1]/'scripts/run_service.py').read_bytes())
             release = root / 'release'
             (root / 'math/wait.py').write_text(
                 "import pathlib,time\n"

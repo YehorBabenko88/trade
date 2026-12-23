@@ -256,6 +256,7 @@ def start_lines(inv, host, role):
     cwd = repo_of(inv, host).rstrip("/\\") + "/" + folder
     log = repo_of(inv, host).rstrip("/\\") + f"/logs/{role}.log"
     envfile = cwd + "/.env"   # written by ``config``; loaded into the process environment
+    args=[repo_of(inv,host).rstrip('/\\')+'/uni/scripts/run_service.py','--log',log,'--',py,*args]
     if host.get("os", "windows") == "windows":
         env = (f"if (Test-Path {ps_quote(envfile)}) {{ Get-Content {ps_quote(envfile)} | ForEach-Object {{ "
                "if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] } } }; ")
@@ -265,9 +266,9 @@ def start_lines(inv, host, role):
         # Start-Process redirection can keep SSH's output handles alive until
         # the service exits. Python passes only the explicit log handles and
         # detaches stdin, so the remote command returns after spawning.
-        launch = (f"import subprocess; out=open({log!r},'ab'); err=open({log + '.err'!r},'ab'); "
+        launch = ("import subprocess; "
                   f"p=subprocess.Popen({[py, *args]!r},cwd={cwd!r},stdin=subprocess.DEVNULL,"
-                  "stdout=out,stderr=err,close_fds=True,"
+                  "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True,"
                   "creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP); print(p.pid)")
         return [f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
                 env + f"& {ps_quote(py)} -c {ps_quote(launch)}"]
@@ -279,20 +280,23 @@ def start_lines(inv, host, role):
             f"cd {shlex.quote(cwd)}",
             "if [ -f .env ]; then set -a; . ./.env; set +a; fi",
             f"{env}nohup {shlex.quote(py)} {' '.join(shlex.quote(a) for a in args)} "
-            f">>{shlex.quote(log)} 2>&1 </dev/null &"]
+            ">/dev/null 2>&1 </dev/null &"]
 
 
-def match_lines(host, role, action):
+def match_lines(host, role, action, repo=None):
     """Find (status) or stop the processes of one role by their command line."""
     marker = ROLE_COMMANDS[role][2]
     if host.get("os", "windows") == "windows":
         find = (f"$p=@(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like "
                 f"{ps_quote('*' + marker + '*')} -and $_.Name -like 'python*' }})")
+        if repo is not None:
+            scope=repo.rstrip('/\\').replace('\\','/')+'/.venv/'
+            find += f"; $p=@($p | Where-Object {{ $_.CommandLine.Replace('\\','/') -like {ps_quote('*'+scope+'*')} }})"
         if action == "stop":
             return [find, "$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
                     f"Write-Output ({ps_quote(role + ' stopped: ')} + $p.Count)"]
         return [find, f"Write-Output ({ps_quote(role + ' running: ')} + $p.Count)"]
-    pattern = shlex.quote("[p]ython.* " + marker.replace(".", "[.]"))
+    pattern = shlex.quote((re.escape(repo.rstrip('/'))+'/[.]venv/bin/python[^ ]* .*'+re.escape(marker)) if repo else "[p]ython.* " + marker.replace(".", "[.]"))
     if action == "stop":
         # TERM first; a process that ignores it (e.g. still retrying its startup)
         # gets KILL after 10 s.
@@ -1091,7 +1095,7 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--to", dest="to_stage", help="install: last stage")
     parser.add_argument("--wait", type=int, default=120,
                         help="install: seconds to wait for the coordinator, heartbeats, Terminan")
-    parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status",
+    parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
                                             "run", "pause", "resume", "state"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
@@ -1107,7 +1111,11 @@ def main(argv=None, out=sys.stdout):
             return cmd_check(inv, args, out)
         if args.command == "deploy":
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
-        if args.command == "start":
+        if args.command in ("start","restart"):
+            if args.command=='restart':
+                failed=run_each(inv,args,out,lambda h:[[line for r in roles_in_order(h,True)
+                    for line in match_lines(h,r,'stop',repo_of(inv,h))]],args.timeout)
+                if failed:return failed
             # The coordinator first, so workers find it when they start.
             hosts = selected(inv, args)
             failed = start_roles(inv, args, out, hosts, ("control",))
@@ -1115,7 +1123,7 @@ def main(argv=None, out=sys.stdout):
         if args.command in ("stop", "status"):
             return run_each(inv, args, out,
                             lambda h: [[line for r in roles_in_order(h, args.command == "stop")
-                                        for line in match_lines(h, r, args.command)]], args.timeout)
+                                        for line in match_lines(h, r, args.command,repo_of(inv,h))]], args.timeout)
         if not rest:
             raise InventoryError("run needs a command after --")
         return run_each(inv, args, out, lambda h: [[" ".join(rest)]], args.timeout)

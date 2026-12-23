@@ -43,8 +43,9 @@ def _adjust_nodes(nodes,reservations):
     return adjusted
 
 class MLDispatcher:
-    def __init__(self,pool,node_provider,*,data_first_policy=None):
+    def __init__(self,pool,node_provider,*,data_first_policy=None,policy_provider=None):
         self.pool=pool; self.node_provider=node_provider;self.data_first_policy=data_first_policy
+        self.policy_provider=policy_provider
 
     async def __call__(self,slots,health=None,leader_owner=None):
         # Collect telemetry outside the transaction. Leadership and current
@@ -55,6 +56,9 @@ class MLDispatcher:
         reported=await asyncio.wait_for(self.node_provider(),timeout=10)
         sampled_at=asyncio.get_running_loop().time()
         dispatched=[]
+        from .runtime_policy import DEFAULT,allows
+        policy=(await self.policy_provider())['policy'] if self.policy_provider else dict(DEFAULT)
+        if policy['enabled'] and not allows(policy):return []
         async with self.pool.acquire() as c:
             async with c.transaction():
                 # Bound waiting on the advisory lock and the leader row. A
@@ -94,6 +98,11 @@ class MLDispatcher:
                     job=None;pick=None;w=None
                     for candidate in jobs:
                         try:
+                            if policy['enabled']:
+                                if not allows(policy):continue
+                                nodes={key:value for key,value in nodes.items()
+                                       if float(value.get('cpu_pct',100))<policy['cpu_limit']
+                                       and float(value.get('ram_pct',100))<policy['ram_limit']}
                             payload=_job_payload(candidate["payload"])
                             d=WORKLOAD_DEFAULTS.get(candidate["job_type"],WORKLOAD_DEFAULTS["evaluate"])
                             candidate_nodes=nodes

@@ -162,7 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             symbol = q.get("symbol",["BTCUSDT"])[0]
             timeframe = q.get("timeframe",["1m"])[0]
             try:
-                if url.path == "/api/monitor": result = fleet_snapshot()
+                if url.path == '/api/runtime-policy': result=system._view('grid:runtime-policy',lambda:system._get('/control/runtime-policy'))
+                elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()
                 elif url.path == "/api/candles": result = data.candles(symbol,timeframe)

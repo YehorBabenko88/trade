@@ -3,6 +3,7 @@ import json
 from .control_state import get_control_state, put_control_state
 
 CRITICAL_KEYS = (
+    "runtime_policy",
     "telegram_cursor",
     "cluster_config",
     "active_model",
