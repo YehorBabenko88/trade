@@ -169,3 +169,23 @@ def test_math_history_takes_candles_when_klines_are_missing(env):
     assert [c["open_time"] for c in candles] == [start + i * 60_000 for i in range(5)]
     assert candles[1]["volume"] == "7" and candles[1]["turnover"] == "10"
     assert candles[0]["volume"] == "2" and "turnover" not in candles[0]
+
+
+def test_materialization_slots_cap_concurrent_archive_writes(env):
+    """Only `slots` archive days are written at once across all workers."""
+    loop, pool = env
+    from grid import archive_worker
+    archive_worker.SLOT_WAIT_SECONDS = 0.01
+    active = peak = 0
+
+    async def job():
+        nonlocal active, peak
+        async with archive_worker.materialize_slot(pool, slots=2):
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.05)
+            active -= 1
+    async def all_jobs():
+        await asyncio.gather(*(job() for _ in range(5)))
+    loop.run_until_complete(all_jobs())
+    assert peak == 2

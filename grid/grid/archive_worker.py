@@ -11,6 +11,44 @@ from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
 from .archive_job_queue import finish_archive_job, heartbeat_archive_job
 
 HEARTBEAT_SECONDS=300
+SLOT_LOCK_BASE=0x41524D00  # 'ARM' + slot number
+SLOT_WAIT_SECONDS=2
+
+
+def _slots():
+    from .config import settings
+    return max(1,int(getattr(settings,"archive_materialize_slots",4)))
+
+
+@contextlib.asynccontextmanager
+async def materialize_slot(pool,slots=None):
+    """Hold one of the fleet-wide materialization slots (a session advisory lock).
+
+    Six PCs with several download lanes each would otherwise write dozens of
+    archive days into the single PostgreSQL at once."""
+    slots=slots or _slots()
+    while True:
+        # A waiting lane holds no pooled connection; only a held slot keeps one.
+        con=await pool.acquire()
+        held=None
+        try:
+            for i in range(slots):
+                if await con.fetchval("SELECT pg_try_advisory_lock($1)",SLOT_LOCK_BASE+i):
+                    held=SLOT_LOCK_BASE+i
+                    break
+        finally:
+            if held is None:
+                await pool.release(con)
+        if held is not None:
+            break
+        await asyncio.sleep(SLOT_WAIT_SECONDS)
+    try:
+        yield held
+    finally:
+        try:
+            await con.execute("SELECT pg_advisory_unlock($1)",held)
+        finally:
+            await pool.release(con)
 
 
 class ArchiveClaimLost(RuntimeError):
@@ -46,8 +84,9 @@ async def _process_archive(pool,job,archive_root,tick_size):
     dl=await download_verified(job["source_uri"],archive_root,job.get("sha256"),job.get("bytes"))
     path=dl["path"]
     try:
-        derived=await materialize_archive_stream(
-            pool,iter_minute_aggregates(path,job["symbol"],tick_size),batch_minutes=30)
+        async with materialize_slot(pool):
+            derived=await materialize_archive_stream(
+                pool,iter_minute_aggregates(path,job["symbol"],tick_size),batch_minutes=30)
         source_rows=derived["source_rows"]
         ev=CompactionEvidence(source_rows,derived["derived_candles"],derived["derived_footprint_rows"],
                               derived["min_ts"],derived["max_ts"])

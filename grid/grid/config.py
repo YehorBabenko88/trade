@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Parallel archive downloads on one PC scale with its measured capacity
     # (grid.download_lanes); this caps them. REST backfill stays one lane per PC.
     archive_max_lanes: int = 6  # the service pool has 10 connections
+    # Fleet-wide cap on archive days written into PostgreSQL at once: downloads
+    # stay parallel on every PC, materialization queues for one of these slots.
+    archive_materialize_slots: int = 4
     # Jobs running at once across all PCs (Math backtests, ML). The old fixed
     # limit was 4, which left most of a six-PC fleet idle.
     compute_max_concurrent_jobs: int = 24
