@@ -489,6 +489,62 @@ def _history_readiness(symbol, live_end_ms):
     return {**out, 'state': 'EVALUATED', 'report': report}
 
 
+GEOMETRY_SCHEMA = "terminan.geometry.v1"
+GEOMETRY_HISTORY_MINUTES = 240   # Grid's /market/v1/history maximum
+GEOMETRY_BACKGROUND = {"windows": 24, "step_minutes": 5}
+GEOMETRY_DEADLINE_SECONDS = 20
+GEOMETRY_TTL_SECONDS = 30
+
+
+def _geometry_view(symbol, body, source):
+    result = body.get("result")
+    if type(result) is not dict or result.get("symbol") != symbol:
+        from .math_client import MathUnavailable
+        raise MathUnavailable("Math geometry result for another symbol")
+    available = body.get("available")
+    return {"schema": GEOMETRY_SCHEMA, "symbol": symbol, "source": source,
+            "label": "RESEARCH_DIAGNOSTIC", "decision_use": "FORBIDDEN",
+            "cache": body.get("cache"), "background": body.get("background"),
+            "available": [t for t in available if type(t) is int] if type(available) is list else [],
+            "result": result}
+
+
+def geometry(symbol, end_ms=None):
+    """Research geometry of the window ending at ``end_ms`` (default: Grid's
+    last closed minute), computed by Math.
+
+    With ``end_ms`` Math's background cache is read first; only on a miss is
+    the 240-minute history fetched from Grid and analysed, which also queues
+    the earlier windows in Math's background runner. Labelled
+    RESEARCH_DIAGNOSTIC: nothing in Terminan feeds it into paper, readiness
+    or acceptance.
+    """
+    from . import math_client
+    validate(symbol)
+    if end_ms is not None and (type(end_ms) is not int or end_ms < 0 or end_ms % MINUTE_MS):
+        raise ValueError("end_ms must be a minute-aligned UTC millisecond timestamp")
+    if grid_endpoint() is None:
+        return {"schema": GEOMETRY_SCHEMA, "symbol": symbol, "state": "NOT_CONFIGURED", "result": None,
+                "available": [], "label": "RESEARCH_DIAGNOSTIC", "decision_use": "FORBIDDEN"}
+
+    def compute():
+        with guarded(GEOMETRY_DEADLINE_SECONDS):
+            if end_ms is not None:
+                cached_body = math_client.geometry_results(symbol, end_ms)
+                if cached_body.get("state") == "READY" and type(cached_body.get("result")) is dict:
+                    return _geometry_view(symbol, cached_body, "MATH_BACKGROUND_CACHE")
+            params = {"symbol": symbol, "minutes": GEOMETRY_HISTORY_MINUTES}
+            if end_ms is not None:
+                params["end_ms"] = end_ms
+            history = grid_get("history", **params)
+            body = math_client.geometry_analyze(history, background=GEOMETRY_BACKGROUND)
+            return _geometry_view(symbol, body, "MATH_ANALYZE")
+
+    if end_ms is not None:
+        return compute()
+    return cached("geometry", GEOMETRY_TTL_SECONDS, compute, symbol)
+
+
 def history_analysis(symbol=None):
     """Grid's history-analysis progress per symbol (validated, unknown fields dropped)."""
     if symbol is not None:

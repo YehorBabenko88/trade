@@ -144,12 +144,30 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 503, {"error": "OFFLINE_REPLAY_UNAVAILABLE"}
         self._send_json(status, result)
 
+    def _static(self, path):
+        """Allowlisted static files (the 3D view and vendored three.js)."""
+        entry = STATIC_FILES.get(path)
+        if entry is None:
+            return self.send_error(404)
+        resource, content_type, cache = entry
+        body = files("terminan").joinpath(resource).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path == "/login":
             return self._login_page() if access.remote_enabled() else self.send_error(404)
         if self._remote_refused():
             return
+        if url.path.startswith("/static/"):
+            return self._static(url.path)
         if url.path in ("/", "/monitor"):
             body = files("terminan").joinpath("monitor.html" if url.path == "/monitor" else "index.html").read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
@@ -167,6 +185,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/paper-input':result=data.paper_input(symbol)
                 elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
+                elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/volume-profile':result=data.volume_profile(symbol,_int_param(q,'days',7))
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
@@ -207,6 +226,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
 
 LEVEL_TIMEFRAMES = ("1h", "4h", "1d")
+
+_JS = "text/javascript; charset=utf-8"
+_VENDOR_CACHE = "public, max-age=604800"  # pinned versions; see static/vendor/README.md
+STATIC_FILES = {
+    "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
+    "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
+    "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),
+    "/static/vendor/three/OrbitControls.js": ("static/vendor/three/OrbitControls.js", _JS, _VENDOR_CACHE),
+    "/static/vendor/three/LICENSE": ("static/vendor/three/LICENSE", "text/plain; charset=utf-8", _VENDOR_CACHE),
+    "/static/vendor/README.md": ("static/vendor/README.md", "text/plain; charset=utf-8", "no-cache"),
+}
 
 _SYSTEM_VIEWS = {
     "/api/grid/health": system.health,

@@ -8,6 +8,11 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   POST /math/v1/kernel          math.kernel.call.v1 -> math.kernel.result.v1
   POST /math/v1/paper/replay    math_paper.paper.replay_paper (terminan.paper.replay.v2)
   POST /math/v1/paper/session   live paper sessions (create / configure / events / close)
+  POST /math/v1/geometry/analyze   math_geometry: one causal window plus queued earlier windows
+  POST /math/v1/geometry/results   cached geometry results (no computation)
+
+Geometry results are RESEARCH_DIAGNOSTIC: they never feed trading,
+simulation, readiness or acceptance decisions.
 
 ``/kernel`` calls one allowlisted pure kernel. Arguments and results use a
 small typed JSON codec so Decimal values and non-string map keys survive the
@@ -38,13 +43,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
-LIMITS = {"/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
+LIMITS = {"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
+          "/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
 MAX_DEPTH = 32
 # ThreadingHTTPServer spawns one thread per connection with no cap. CPU-heavy
 # routes share a bounded slot pool: excess callers wait briefly, then get 503
 # instead of piling up threads that all compete for the GIL.
 HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
-                          "/math/v1/data/readiness"))
+                          "/math/v1/data/readiness", "/math/v1/geometry/analyze"))
 HEAVY_CONCURRENCY = 4
 HEAVY_WAIT_SECONDS = 5.0
 _HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
@@ -318,7 +324,56 @@ def data_readiness(request):
                                version=d.version) for d in default_registry().discover()]}
 
 
-ROUTES = {"/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
+# -- research geometry (diagnostic only) -------------------------------------
+GEOMETRY_RESULT = "math.geometry.analyze.result.v1"
+GEOMETRY_RESULTS = "math.geometry.results.v1"
+_GEOMETRY_JOBS = None
+_GEOMETRY_LOCK = threading.Lock()
+
+
+def geometry_jobs():
+    """The process-wide background runner; it takes one heavy slot per task."""
+    global _GEOMETRY_JOBS
+    with _GEOMETRY_LOCK:
+        if _GEOMETRY_JOBS is None:
+            from math_geometry.jobs import GeometryJobs
+            _GEOMETRY_JOBS = GeometryJobs(slots=lambda: _HEAVY_SLOTS)
+        return _GEOMETRY_JOBS
+
+
+def geometry_analyze(request):
+    from math_geometry.analysis import LABELS, parse_request
+    prepared, end_ms, params, windows, step = parse_request(request)
+    jobs = geometry_jobs()
+    result, hit = jobs.analyze(prepared, end_ms, params)
+    background = jobs.submit(prepared, end_ms, params, windows, step)
+    return {"schema": GEOMETRY_RESULT, **LABELS, "cache": "HIT" if hit else "MISS",
+            "result": result, "background": background,
+            "available": jobs.available(prepared["symbol"], params)}
+
+
+def geometry_results(request):
+    from math_geometry.analysis import LABELS, params_of
+    if (type(request) is not dict or request.get("schema") != GEOMETRY_RESULTS
+            or not set(request) <= {"schema", "symbol", "params", "end_ms"}
+            or type(request.get("symbol")) is not str or not 1 <= len(request["symbol"]) <= 64):
+        raise ValueError("INVALID_GEOMETRY_RESULTS_REQUEST")
+    params = params_of(request.get("params"))
+    jobs = geometry_jobs()
+    out = {"schema": GEOMETRY_RESULTS, **LABELS, "symbol": request["symbol"],
+           "available": jobs.available(request["symbol"], params), "pending": jobs.pending()}
+    end_ms = request.get("end_ms")
+    if end_ms is not None:
+        if type(end_ms) is not int or not 0 <= end_ms < 2**53 or end_ms % 60_000:
+            raise ValueError("INVALID_END")
+        out["end_ms"] = end_ms
+        out["state"] = jobs.state(request["symbol"], params, end_ms)
+        out["result"] = jobs.lookup(request["symbol"], params, end_ms)
+    return out
+
+
+ROUTES = {"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
+          "/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
 
 

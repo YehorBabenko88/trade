@@ -171,6 +171,47 @@ def paper_replay(replay):
     return request("POST", "/math/v1/paper/replay", replay)
 
 
+GEOMETRY_ANALYZE = "math.geometry.analyze.v1"
+GEOMETRY_RESULT = "math.geometry.analyze.result.v1"
+GEOMETRY_RESULTS = "math.geometry.results.v1"
+
+
+def _research_only(result):
+    # Geometry is a research diagnostic: refuse anything claiming authority.
+    if (result.get("label") != "RESEARCH_DIAGNOSTIC" or result.get("decision_use") != "FORBIDDEN"
+            or result.get("trading_authorized") is not False):
+        raise MathUnavailable("Math geometry response not admitted")
+    return result
+
+
+def geometry_analyze(history, params=None, end_ms=None, background=None):
+    """One causal window analysed by Math, plus earlier windows queued in Math's background."""
+    payload = {"schema": GEOMETRY_ANALYZE, "history": history}
+    if params:
+        payload["params"] = params
+    if end_ms is not None:
+        payload["end_ms"] = end_ms
+    if background:
+        payload["background"] = background
+    result = request("POST", "/math/v1/geometry/analyze", payload)
+    if result.get("schema") != GEOMETRY_RESULT or type(result.get("result")) is not dict:
+        raise MathUnavailable("Math geometry result not admitted")
+    return _research_only(result)
+
+
+def geometry_results(symbol, end_ms=None, params=None):
+    """Precomputed geometry results from Math's cache (no computation)."""
+    payload = {"schema": GEOMETRY_RESULTS, "symbol": symbol}
+    if params:
+        payload["params"] = params
+    if end_ms is not None:
+        payload["end_ms"] = end_ms
+    result = request("POST", "/math/v1/geometry/results", payload)
+    if result.get("schema") != GEOMETRY_RESULTS or result.get("symbol") != symbol:
+        raise MathUnavailable("Math geometry results not admitted")
+    return _research_only(result)
+
+
 def paper_session(payload):
     return request("POST", "/math/v1/paper/session", {"schema": SESSION_SCHEMA, **payload})
 
