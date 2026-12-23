@@ -236,6 +236,16 @@ def _with_quiet_minutes(candles, start_ms, end_ms, quiet_days, prev_close):
     return out
 
 
+async def _quiet_days(con, args):
+    """Days of the window whose quiet minutes are known; none if that cannot be read."""
+    # Readers without the archive schema (stripped-down stores) get no quiet minutes:
+    # missing then stays missing, which is the safe side.
+    if not hasattr(con, "fetchval") or not await con.fetchval(
+            "SELECT to_regclass('archive_compaction_manifests') IS NOT NULL"):
+        return []
+    return [r["archive_date"] for r in await con.fetch(QUIET_DAYS_SQL, *args)]
+
+
 async def build_market_history(con, symbol, start_ms, end_ms):
     """Read one symbol's inclusive window from Grid's tables; return the document."""
     _check_window(symbol, start_ms, end_ms)
@@ -245,7 +255,7 @@ async def build_market_history(con, symbol, start_ms, end_ms):
     args = (symbol, dt_of(start_ms), dt_of(end_ms), MAX_ROWS + 1)
 
     async def read():
-        quiet = [r["archive_date"] for r in await con.fetch(QUIET_DAYS_SQL, *args[:3])]
+        quiet = await _quiet_days(con, args[:3])
         prev = await con.fetchval(PREV_CLOSE_SQL, symbol, args[1]) if quiet else None
         return (await con.fetch(OHLCV_SQL, *args), await con.fetch(TRADE_AGG_SQL, *args),
                 await con.fetch(DERIVATIVES_SQL, *args), quiet, prev)
