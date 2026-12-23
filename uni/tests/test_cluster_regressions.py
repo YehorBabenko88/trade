@@ -175,6 +175,20 @@ class ClusterRegressions(unittest.TestCase):
         self.assertEqual(result, 1)
         start.assert_not_called()
 
+    def test_existing_isolation_blocks_unattended_install_before_deploy(self):
+        inv = self.inventory()
+        policy = {"rules": [{"name": "codex_sandbox_offline_block_outbound",
+                             "direction": "Outbound", "broad": True}]}
+        out = io.StringIO()
+        with mock.patch.object(cluster, "load_inventory", return_value=inv), \
+                mock.patch.object(cluster, "ssh", return_value=(0, json.dumps(policy), "")), \
+                mock.patch.object(cluster, "run_each") as deploy, \
+                mock.patch.dict(os.environ, {"PGPASSWORD": "test-not-a-production-password"}):
+            result = cluster.main(["--inventory", "unused", "--unattended", "install"], out=out)
+        self.assertEqual(result, 1)
+        self.assertIn("BLOCKED  Outbound codex_sandbox_offline_block_outbound", out.getvalue())
+        deploy.assert_not_called()
+
     def test_six_host_probe_uses_service_address_and_reports_the_blocked_pc(self):
         inv = self.inventory()
         inv["hosts"][0]["service_address"] = "10.0.0.1"

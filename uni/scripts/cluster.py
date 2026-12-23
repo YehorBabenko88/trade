@@ -380,7 +380,7 @@ def ssh(args, host, command, timeout, stdin_text=None):
         options[-1] = "StrictHostKeyChecking=yes"
     argv = [args.ssh, *options, host["ssh"], command]
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
                               input=stdin_text if stdin_text is not None else "")
         return done.returncode, done.stdout, done.stderr
     except subprocess.TimeoutExpired:
@@ -1135,6 +1135,84 @@ def stage_network(inv, args, out, hosts=None):
     return int(failed)
 
 
+WINDOWS_NETWORK_POLICY_PROBE = r'''
+$ProgressPreference = 'SilentlyContinue'
+$rules = @(
+    Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop |
+    Where-Object {
+        $_.Enabled -eq 'True' -and $_.Action -eq 'Block' -and
+        $_.DisplayName -in @('codex_sandbox_offline_block_inbound', 'codex_sandbox_offline_block_outbound')
+    } |
+    ForEach-Object {
+        $port = $_ | Get-NetFirewallPortFilter
+        $app = $_ | Get-NetFirewallApplicationFilter
+        [pscustomobject]@{
+            name = $_.DisplayName
+            direction = $_.Direction.ToString()
+            broad = ($port.Protocol -eq 'Any' -and $port.LocalPort -eq 'Any' -and
+                     $port.RemotePort -eq 'Any' -and $app.Program -eq 'Any')
+        }
+    }
+)
+[pscustomobject]@{rules = $rules} | ConvertTo-Json -Compress -Depth 3
+'''
+
+
+def check_network_policy(inv, args, out):
+    """Read known isolation rules before touching any deployment state."""
+    hosts = selected(inv, args)
+    if args.dry_run:
+        say(out, "plan  inspect effective Windows network policy over SSH")
+        return 0
+
+    def probe(host):
+        if host.get("os", "windows") != "windows":
+            return {"state": "not_checked", "rules": []}
+        code, stdout, stderr = ssh(
+            args, host, remote_script(host, [WINDOWS_NETWORK_POLICY_PROBE]), args.timeout,
+        )
+        if code:
+            return {"state": "error", "error": (stderr or stdout).strip()[-300:]}
+        try:
+            rules = json.loads(stdout.strip().splitlines()[-1])["rules"]
+            if not isinstance(rules, list) or any(
+                not isinstance(rule, dict) or type(rule.get("broad")) is not bool
+                or rule.get("direction") not in ("Inbound", "Outbound")
+                or not isinstance(rule.get("name"), str)
+                for rule in rules
+            ):
+                raise ValueError("invalid policy probe contract")
+        except (ValueError, KeyError, TypeError, IndexError):
+            return {"state": "error", "error": "unexpected firewall probe output"}
+        roles = host.get("roles", ["worker"])
+        needed = set()
+        if "control" in roles or "terminan" in roles:
+            needed.add("Inbound")
+        if any(role in roles for role in ("control", "worker", "archive", "terminan")):
+            needed.add("Outbound")
+        relevant = [rule for rule in rules if rule["broad"] and rule["direction"] in needed]
+        return {"state": "blocked" if relevant else "no_known_broad_block", "rules": rules}
+
+    rows = fan_out(hosts, probe)
+    failed = False
+    for name, result in rows.items():
+        state = result["state"]
+        if state == "blocked":
+            failed = True
+            found = ", ".join(f"{r['direction']} {r['name']}" for r in result["rules"])
+            say(out, f"{name:12} BLOCKED  {found}")
+        elif state == "error":
+            failed = True
+            say(out, f"{name:12} FAIL     {result['error']}")
+        elif state == "not_checked":
+            say(out, f"{name:12} SKIPPED  Windows policy check does not apply")
+        else:
+            say(out, f"{name:12} OK       no known broad isolation block; verify connectivity with network")
+    if args.json:
+        say(out, json.dumps({"hosts": rows}))
+    return int(failed)
+
+
 def stage_workers(inv, args, out):
     if start_roles(inv, args, out, inv["hosts"], ("worker", "archive")):
         return 1
@@ -1311,8 +1389,10 @@ def cmd_install(inv, args, out):
             and not secrets_path(args).is_file() and not os.environ.get("TRADE_CLUSTER_DB_PASSWORD")):
         raise InventoryError("existing database setup requires a saved or supplied application password")
     run = {
-        "check": lambda: 0 if args.dry_run else cmd_check(
-            inv, args, out, need_coordinator=False, require_install_permissions=args.unattended),
+        "check": lambda: 0 if args.dry_run else (
+            (check_network_policy(inv, args, out) if args.unattended else 0)
+            or cmd_check(inv, args, out, need_coordinator=False, require_install_permissions=args.unattended)
+        ),
         "deploy": lambda: run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800)),
         "db": lambda: stage_db(inv, args, out),
         "config": lambda: stage_config(inv, args, out),
@@ -1348,7 +1428,7 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--wait", type=int, default=120,
                         help="seconds to wait for coordinator, heartbeats, Math or Terminan readiness")
     parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
-                                            "run", "pause", "resume", "state", "network"))
+                                            "run", "pause", "resume", "state", "network", "network-policy"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
@@ -1365,6 +1445,8 @@ def main(argv=None, out=sys.stdout):
             return cmd_check(inv, args, out)
         if args.command == "network":
             return stage_network(inv, args, out)
+        if args.command == "network-policy":
+            return check_network_policy(inv, args, out)
         if args.command == "deploy":
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
         if args.command in ("start","restart"):
