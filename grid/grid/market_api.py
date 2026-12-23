@@ -15,7 +15,7 @@ import json
 import os
 import re
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
@@ -135,7 +135,6 @@ def bounded(value, upper):
 
 
 def _ts(ms):
-    from datetime import datetime, timezone
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
 
 
@@ -240,7 +239,6 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         validate_symbol(symbol)
         span=bounded(minutes,240)
         from .compute_history import build_market_history
-        from datetime import datetime,timezone
         end=datetime.now(timezone.utc).replace(second=0,microsecond=0)-timedelta(minutes=1)
         start=end-timedelta(minutes=span-1)
         return await build_market_history(get_pool(),symbol,int(start.timestamp()*1000),int(end.timestamp()*1000))
@@ -250,7 +248,6 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         authenticate(x_grid_token)
         validate_symbol(symbol)
         from .observations import read_paper_input
-        from datetime import datetime,timezone
         async with get_pool().acquire() as con:
             async with con.transaction(isolation='repeatable_read',readonly=True):
                 try:return await read_paper_input(con,symbol,datetime.now(timezone.utc))
@@ -259,7 +256,6 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
     @router.get('/observations')
     async def observations(symbol:str,seconds:int=60,x_grid_token:str=Header(default='')):
         authenticate(x_grid_token);validate_symbol(symbol);span=bounded(seconds,3600)
-        from datetime import datetime,timezone
         from .observations import read_observations_with_coverage
         end=datetime.now(timezone.utc)
         async with get_pool().acquire() as con:

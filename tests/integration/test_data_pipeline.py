@@ -106,18 +106,22 @@ def test_capture_continuity_decides_whether_math_may_open_a_position(monkeypatch
     """
     dsn=os.environ.get('POSTGRES_DSN')
     if not dsn:pytest.skip('disposable POSTGRES_DSN required')
-    import time
     import asyncpg
     from fastapi import FastAPI,HTTPException
     from fastapi.testclient import TestClient
     from grid.continuity import TradeCapture
-    from grid.market_api import build_router
+    from grid import market_api
     import math_service
     from terminan import data
     from terminan.paper import replay_paper
 
-    if datetime.now(timezone.utc).second<3:time.sleep(3)
-    now=datetime.now(timezone.utc)
+    class CaptureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, 12, 1, 10, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(market_api, 'datetime', CaptureClock)
+    now = CaptureClock.now(timezone.utc)
     minute=now.replace(second=0,microsecond=0)-timedelta(minutes=1)
     m0=int(minute.timestamp()*1000);boundary=m0+60000;now_ms=int(now.timestamp()*1000)
     schema='pipeline_lab_'+uuid.uuid4().hex
@@ -159,7 +163,7 @@ def test_capture_continuity_decides_whether_math_may_open_a_position(monkeypatch
     def authenticate(token):
         if token!='fixture-grid-token':raise HTTPException(401,'unauthorized')
     app=FastAPI(lifespan=lifespan)
-    app.include_router(build_router(lambda:pool,authenticate))
+    app.include_router(market_api.build_router(lambda:pool,authenticate))
     server=math_service.make_server('x'*40,'127.0.0.1',0)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     monkeypatch.setenv('TERMINAN_MATH_URL',f'http://127.0.0.1:{server.server_address[1]}')
