@@ -96,6 +96,32 @@ def analysis(pool):
     # Own lock key: other test runs on the same server may hold the fleet lock.
     return HistoryAnalysis(pool, lock_key=TEST_LOCK)
 
+def test_failed_partial_archive_is_not_analyzed_before_retry(env):
+    loop,pool=env
+    async def scenario():
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')",SYMBOL)
+        await seed_day(pool,DAY1,archive='failed',minutes=2)
+        result=await analysis(pool).run_once(NOW)
+        assert result[SYMBOL]==(0,'archive_pending')
+        assert (await counts(pool))['features']==0
+        await pool.execute("UPDATE trade_archive_backfill SET status='done'")
+        assert (await analysis(pool).run_once(NOW))[SYMBOL][0]==2
+    loop.run_until_complete(scenario())
+
+
+def test_rediscovered_failed_archive_gets_a_new_retry_budget(env,monkeypatch):
+    from grid import archive_discovery_service as discovery
+    from grid.archive_job_queue import claim_archive_job
+    loop,pool=env
+    async def listing(*args):return {'dates':[DAY1],'mode':'LISTING','status':'READY'}
+    monkeypatch.setattr(discovery,'list_symbol_archives',listing)
+    async def scenario():
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')",SYMBOL)
+        await pool.execute("INSERT INTO trade_archive_backfill(symbol,archive_date,status,attempts) VALUES($1,$2,'failed',5)",SYMBOL,DAY1)
+        await discovery.scan_symbol(pool,'https://fixture.invalid',SYMBOL)
+        assert await claim_archive_job(pool) is not None
+    loop.run_until_complete(scenario())
+
 
 def test_history_is_analyzed_in_order_up_to_the_settled_frontier(env):
     loop, pool = env

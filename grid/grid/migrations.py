@@ -518,7 +518,9 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (54,"live_and_hydration_partial_indexes",[
 "CREATE INDEX IF NOT EXISTS candles_1m_live_idx ON candles_1m(symbol,ts) WHERE quality_status<>'ARCHIVE'",
 """CREATE INDEX IF NOT EXISTS market_features_1m_hydrate_idx ON market_features_1m(symbol,ts DESC)
-  WHERE eligible AND quality_status='GOOD'"""])
+  WHERE eligible AND quality_status='GOOD'"""]),
+(55,"archive_claim_generation",[
+"ALTER TABLE trade_archive_backfill ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"])
 ]
 
 async def apply_migrations(pool):

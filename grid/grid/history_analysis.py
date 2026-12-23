@@ -43,7 +43,7 @@ from .unified_features import UnifiedFeatureBuilder
 log = logging.getLogger("history_analysis")
 
 LOCK_KEY = 0x48414E31  # one replay at a time across the fleet
-PENDING_ARCHIVE = ("queued", "retry", "running")
+PENDING_ARCHIVE = ("queued", "retry", "running", "failed")
 DISCOVERY_FINISHED = ("done", "unavailable")
 VERIFIED_MANIFEST = ("VERIFIED", "COMPACTED")
 CHECKPOINT_EVERY = 1440

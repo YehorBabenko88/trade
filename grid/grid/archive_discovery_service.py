@@ -37,6 +37,10 @@ async def scan_symbol(pool,base_url,symbol,probe_days=30):
                       (symbol,archive_date,status,source_uri) VALUES($1,$2,'queued',$3)
                       ON CONFLICT(symbol,archive_date) DO UPDATE SET
                         source_uri=EXCLUDED.source_uri,
+                        attempts=CASE WHEN trade_archive_backfill.status='failed' AND NOT EXISTS(
+                          SELECT 1 FROM volume_profile_1d p WHERE p.symbol=EXCLUDED.symbol
+                          AND p.day=EXCLUDED.archive_date AND p.raw_pruned)
+                          THEN 0 ELSE trade_archive_backfill.attempts END,
                         status=CASE WHEN trade_archive_backfill.status IN ('done','running')
                           OR (trade_archive_backfill.status='failed' AND EXISTS(
                             SELECT 1 FROM volume_profile_1d p WHERE p.symbol=EXCLUDED.symbol
