@@ -284,10 +284,7 @@ class Worker:
                             self.runtime_state=str(reply.get("runtime_state","INFRA_ONLY"))
                             market_enabled=bool(reply.get("market_work_enabled",False)) and self.runtime_state=="ACTIVE"
                             if market_enabled and not self.meta:
-                                try:
-                                    self.meta={x["symbol"]:x for x in await linear_symbols(settings.bybit_rest_url)}
-                                except Exception:
-                                    log.exception("instrument metadata refresh failed",extra={"event":"metadata_refresh_failed"})
+                                self.ensure_meta()
                             recovery=reply.get("recovery_profile") or {}
                             self.storage.set_replay_rate(recovery.get("minute_per_second",settings.replay_minute_per_second))
                             self.micro_storage.set_replay_rate(recovery.get("micro_per_second",settings.replay_micro_per_second))
@@ -416,6 +413,30 @@ class Worker:
                 if retained is not None:self.storage.acknowledge_admission(receipt)
                 rows.popleft()
                 self.pressure.observe_symbol(symbol,db_writes=1)
+
+    def ensure_meta(self):
+        """Load instrument metadata in the background.
+
+        Discovery retries for minutes when Bybit is unreachable; awaiting it in
+        the heartbeat loop would leave STOP/RESUME commands unacknowledged for
+        that long. Collectors start once metadata is available.
+        """
+        task=getattr(self,'_meta_task',None)
+        if task is None or task.done():
+            self._meta_task=asyncio.create_task(self._load_meta())
+        return self._meta_task
+
+    async def _load_meta(self):
+        try:
+            meta={x["symbol"]:x for x in await linear_symbols(settings.bybit_rest_url)}
+        except Exception:
+            log.exception("instrument metadata refresh failed",extra={"event":"metadata_refresh_failed"})
+            return
+        async with self.assignment_lock:
+            if self.meta:return
+            self.meta=meta
+            # Assignments that arrived before metadata are started now.
+            if self.enabled and self.runtime_state=="ACTIVE":await self.reconcile()
 
     async def _flush_trade_rows(self,timeout=5):
         self._trade_handoff_state()
