@@ -72,6 +72,9 @@ HOURLY_SQL = """INSERT INTO footprint_profile_1h
   FROM footprint_1m WHERE symbol=$1 AND ts>=$2 AND ts<$3
   GROUP BY symbol, 2, price"""
 
+HOURLY_VOLUME_SQL = """SELECT COALESCE(sum(volume),0) FROM footprint_profile_1h
+  WHERE symbol=$1 AND ts>=$2 AND ts<$3"""
+
 PROFILE_SQL = """SELECT price, sum(volume) AS volume FROM footprint_profile_1h
   WHERE symbol=$1 AND ts>=$2 AND ts<$3 GROUP BY price"""
 
@@ -114,7 +117,9 @@ async def compact_day(con, symbol, day):
     inserted = await con.execute(HOURLY_SQL, symbol, start, end)
     profile_rows = int(inserted.split()[-1])
     rows = await con.fetch(PROFILE_SQL, symbol, start, end)
-    if sum((r["volume"] for r in rows), Decimal(0)) != raw["volume"]:
+    # Summed by PostgreSQL: its numeric is exact, while Python's default decimal
+    # context rounds to 28 digits and float-born volumes carry up to 60 decimals.
+    if await con.fetchval(HOURLY_VOLUME_SQL, symbol, start, end) != raw["volume"]:
         raise RuntimeError(f"hourly profile volume differs from raw footprint for {symbol} {day}")
     profile = {r["price"]: r["volume"] for r in rows if r["volume"] > 0 and r["price"] > 0}
     area = volume_profile_value_area(profile, share=VALUE_AREA_SHARE) if profile else None

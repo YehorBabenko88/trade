@@ -3,7 +3,7 @@ import asyncio
 import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 
 import pytest
 
@@ -183,3 +183,27 @@ def test_stale_day_with_deleted_minutes_is_not_recomputed(pool):
         async with pool.acquire() as c:
             return await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h")
     assert run(pool, kept()) == before == D("32")
+
+
+def test_binary_float_volumes_compact_exactly(pool):
+    # Archive volumes are floats stored digit for digit (up to 60 decimals), so a
+    # day's exact sum needs more digits than Python's default decimal context keeps.
+    volumes = [D(0.938), D(1.473), D(0.346), D(4.46), D(1234.487)]
+
+    async def seed_floats():
+        async with pool.acquire() as c:
+            for m, vol in enumerate(volumes):
+                await c.execute("INSERT INTO footprint_1m VALUES($1,$2,$3,$4,0,0,$4,1,0)",
+                                "BTCUSDT", at(DAY1, m), D(100 + m), vol)
+    run(pool, seed_floats())
+    with localcontext() as ctx:
+        ctx.prec = 200
+        exact = sum(volumes, D(0))
+    assert sum(volumes, D(0)) != exact  # the default context really rounds here
+    assert run(pool, fc.compact_once(pool, NOW))["compacted"] == 1
+
+    async def sums():
+        async with pool.acquire() as c:
+            return (await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h"),
+                    await c.fetchval("SELECT volume FROM volume_profile_1d"))
+    assert run(pool, sums()) == (exact, exact)
