@@ -183,6 +183,13 @@ def load_inventory(path):
             raise InventoryError(f"{h['name']}: bad repo path")
     if inv.get("coordinator") not in names:
         raise InventoryError("coordinator must name one of the hosts")
+    if "market_symbols" in inv:
+        symbols = inv["market_symbols"]
+        if (type(symbols) is not list or not symbols
+                or any(type(symbol) is not str or not re.fullmatch(r"[A-Z0-9]{2,30}", symbol)
+                       for symbol in symbols)
+                or len(set(symbols)) != len(symbols)):
+            raise InventoryError("market_symbols must be a non-empty list of unique uppercase symbols")
     controls = [h["name"] for h in inv["hosts"] if "control" in h.get("roles", [])]
     if controls != [inv["coordinator"]]:
         raise InventoryError("exactly the coordinator host must have the control role")
@@ -762,6 +769,11 @@ def env_files(inv, host, sec, db):
              f"COORDINATOR_PORT={inv['coordinator_port']}",
              f"COORDINATOR_URL=http://{coord}:{inv['coordinator_port']}",
              f"GRID_SHARED_TOKEN={sec['grid_token']}"]
+    if "market_symbols" in inv:
+        symbols = json.dumps(inv["market_symbols"], separators=(",", ":"))
+        if host.get("os") == "linux":
+            symbols = shlex.quote(symbols)
+        lines.append("MARKET_SYMBOLS=" + symbols)
     dsn = None
     if is_control or "archive" in roles:
         # Workers are database-less by design; only these PCs get the address.

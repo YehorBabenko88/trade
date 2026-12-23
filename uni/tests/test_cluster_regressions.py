@@ -70,6 +70,25 @@ class ClusterRegressions(unittest.TestCase):
                                     {k: "x" * 40 for k in cluster.SECRET_KEYS}, cluster.db_settings(inv))
         self.assertIn("COORDINATOR_PORT=19001\n", files["C:/trade/grid/.env"])
 
+    def test_inventory_market_symbols_are_validated_and_shared(self):
+        inv = self.inventory()
+        inv["market_symbols"] = ["BTCUSDT", "ETHUSDT"]
+        sec = {key: "x" * 40 for key in (*cluster.SECRET_KEYS, "math_service_token")}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "cluster.json"
+            path.write_text(json.dumps(inv))
+            parsed = cluster.load_inventory(path)
+            for host in parsed["hosts"]:
+                files, _ = cluster.env_files(parsed, host, sec, cluster.db_settings(parsed))
+                self.assertIn('MARKET_SYMBOLS=["BTCUSDT","ETHUSDT"]\n', files["C:/trade/grid/.env"])
+            linux = {**parsed["hosts"][0], "os": "linux"}
+            files, _ = cluster.env_files(parsed, linux, sec, cluster.db_settings(parsed))
+            self.assertIn("MARKET_SYMBOLS='[\"BTCUSDT\",\"ETHUSDT\"]'\n", files["C:/trade/grid/.env"])
+            for invalid in ([], ["BTCUSDT", "BTCUSDT"], ["btc-usdt"], ["BTCUSDT", {}]):
+                path.write_text(json.dumps({**inv, "market_symbols": invalid}))
+                with self.assertRaisesRegex(cluster.InventoryError, "market_symbols"):
+                    cluster.load_inventory(path)
+
     def test_restart_waits_for_math_and_terminal_source(self):
         inv = self.inventory()
         events = []
