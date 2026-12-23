@@ -16,6 +16,13 @@ async def fail_archive_job(pool,job,error,max_attempts=5):
       last_error=$4,updated_at=now() WHERE symbol=$1 AND archive_date=$2""",
       job["symbol"],job["archive_date"],int(max_attempts),str(error)[:4000])
 
+async def release_archive_job(pool,job,error):
+    """Give the job back without spending one of its attempts."""
+    await pool.execute("""UPDATE trade_archive_backfill SET status='retry',
+      attempts=GREATEST(attempts-1,0),last_error=$3,updated_at=now()
+      WHERE symbol=$1 AND archive_date=$2""",
+      job["symbol"],job["archive_date"],str(error)[:4000])
+
 async def recover_stale_archive_jobs(pool,stale_minutes=30,max_attempts=5):
     return await pool.execute("""UPDATE trade_archive_backfill SET
       status=CASE WHEN attempts<$2 THEN 'retry' ELSE 'failed' END,

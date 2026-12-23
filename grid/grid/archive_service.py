@@ -8,6 +8,7 @@ from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
+from .download_retry import recover_stale_backfills
 from . import resources
 
 log=logging.getLogger("archive_service")
@@ -28,6 +29,7 @@ async def service_loop(stop_event=None):
             await seed_discovery(db.pool,xs)
             await seed_backfill(db.pool,xs)
             await derivatives_backfill.seed(db.pool,xs)
+            await recover_stale_backfills(db.pool)
             ticks={x["symbol"]:x["tick_size"] for x in xs}
             lanes=max(1,download_lanes(resources.snapshot(),max_lanes=settings.archive_max_lanes,
                                        cpu_limit=settings.resource_cpu_limit,

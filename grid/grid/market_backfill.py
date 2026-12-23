@@ -1,4 +1,6 @@
 import asyncio,time,aiohttp
+from .download_retry import retry_delay,wait_or_stop
+from .runtime_gate import market_work_allowed
 
 async def seed_backfill(pool,symbols,timeframe="1"):
     async with pool.acquire() as c:
@@ -47,6 +49,14 @@ async def store_kline_page(pool,symbol,rows):
               VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(symbol,ts) DO NOTHING""",parsed)
     return min(x[1] for x in parsed),max(x[1] for x in parsed)
 
+async def checkpoint(pool,symbol,timeframe,oldest,newest,next_end_ms):
+    """Keep the cursor after every stored page, so a failure never restarts the history."""
+    await pool.execute("""UPDATE market_backfill_state SET
+      oldest_loaded_ts=LEAST(COALESCE(oldest_loaded_ts,$3),$3),
+      newest_loaded_ts=GREATEST(COALESCE(newest_loaded_ts,$4),$4),
+      next_end_ms=$5,updated_at=now() WHERE symbol=$1 AND timeframe=$2""",
+      symbol,timeframe,oldest,newest,next_end_ms)
+
 async def backfill_symbol(pool,base_url,state,max_pages=50,pause=.08):
     symbol=state["symbol"];end_ms=state.get("next_end_ms");oldest=newest=None
     launch_ms=int(state.get("launch_time_ms") or 0)
@@ -68,6 +78,8 @@ async def backfill_symbol(pool,base_url,state,max_pages=50,pause=.08):
         if end_ms is not None and next_end>=int(end_ms):
             raise RuntimeError(f"OHLCV backfill stalled for {symbol}")
         end_ms=next_end
+        await checkpoint(pool,symbol,state.get("timeframe","1"),lo,hi,end_ms)
+        if not await market_work_allowed(pool):break
         await asyncio.sleep(float(pause))
     status="done" if complete else "queued"
     await pool.execute("""UPDATE market_backfill_state SET status=$3,
@@ -81,13 +93,13 @@ async def backfill_symbol(pool,base_url,state,max_pages=50,pause=.08):
 
 async def run_backfill_worker(pool,base_url,stop_event=None,max_pages=50):
     from .data_capabilities import set_capability
-    stop_event=stop_event or asyncio.Event();done=chunks=failed=0
-    while not stop_event.is_set():
+    stop_event=stop_event or asyncio.Event();done=chunks=failed=streak=0
+    while not stop_event.is_set() and await market_work_allowed(pool):
         state=await claim_backfill(pool)
         if not state:break
         try:
             r=await backfill_symbol(pool,base_url,state,max_pages=max_pages)
-            chunks+=1
+            chunks+=1;streak=0
             if r["complete"]:
                 done+=1
                 await set_capability(pool,state["symbol"],"ohlcv_history","READY",
@@ -98,8 +110,9 @@ async def run_backfill_worker(pool,base_url,stop_event=None,max_pages=50):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            failed+=1
+            failed+=1;streak+=1
             await pool.execute("""UPDATE market_backfill_state SET status='retry',last_error=$3,
               updated_at=now() WHERE symbol=$1 AND timeframe=$2""",
               state["symbol"],state.get("timeframe","1"),str(exc)[:4000])
+            await wait_or_stop(stop_event,retry_delay(streak))
     return {"completed":done,"chunks":chunks,"failed":failed}

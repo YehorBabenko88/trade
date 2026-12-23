@@ -17,6 +17,10 @@ from datetime import datetime, timezone
 
 import aiohttp
 
+from .download_retry import retry_delay, wait_or_stop
+from .market_backfill import checkpoint
+from .runtime_gate import market_work_allowed
+
 # name: (path, params builder, page limit, row parser -> (ts_ms, {column or extra key: value}))
 _KLINE = lambda column: (lambda r: (int(r[0]), {column: r[4]}))
 
@@ -135,6 +139,7 @@ async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fet
     end_ms = state.get("next_end_ms")
     launch_ms = int(state.get("launch_time_ms") or 0)
     complete, pages, oldest, newest = False, 0, None, None
+    to_dt = lambda ms: None if ms is None else datetime.fromtimestamp(ms / 1000, timezone.utc)
     for _ in range(int(max_pages)):
         rows = await fetch(base_url, dataset, symbol, end_ms)
         pages += 1
@@ -154,8 +159,10 @@ async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fet
         if end_ms is not None and next_end >= int(end_ms):
             raise RuntimeError(f"{dataset} backfill stalled for {symbol}")
         end_ms = next_end
+        await checkpoint(pool, symbol, dataset, to_dt(lo), to_dt(hi), end_ms)
+        if not await market_work_allowed(pool):
+            break
         await asyncio.sleep(pause)
-    to_dt = lambda ms: None if ms is None else datetime.fromtimestamp(ms / 1000, timezone.utc)
     await pool.execute("""UPDATE market_backfill_state SET status=$3,
       oldest_loaded_ts=CASE WHEN $4::timestamptz IS NULL THEN oldest_loaded_ts
         ELSE LEAST(COALESCE(oldest_loaded_ts,$4),$4) END,
@@ -168,17 +175,20 @@ async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fet
 
 async def run_worker(pool, base_url, stop_event=None, max_pages=50):
     stop_event = stop_event or asyncio.Event()
-    done = failed = 0
-    while not stop_event.is_set():
+    done = failed = streak = 0
+    while not stop_event.is_set() and await market_work_allowed(pool):
         state = await claim(pool)
         if not state:
             break
         try:
             done += (await backfill(pool, base_url, state, max_pages=max_pages))["complete"]
+            streak = 0
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             failed += 1
+            streak += 1
             await pool.execute("""UPDATE market_backfill_state SET status='retry',last_error=$3,updated_at=now()
               WHERE symbol=$1 AND timeframe=$2""", state["symbol"], state["timeframe"], str(exc)[:4000])
+            await wait_or_stop(stop_event, retry_delay(streak))
     return {"completed": done, "failed": failed}

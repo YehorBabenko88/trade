@@ -60,7 +60,8 @@ def test_archive_service_runs_one_worker_per_lane(monkeypatch):
     monkeypatch.setattr(archive_service, "prepare_database", prepare_database)
     monkeypatch.setattr(archive_service, "background_work_allowed", allowed)
     monkeypatch.setattr(archive_service, "linear_symbols", symbols)
-    for name in ("seed_discovery", "seed_backfill", "run_discovery_worker", "run_backfill_worker"):
+    for name in ("seed_discovery", "seed_backfill", "recover_stale_backfills", "run_discovery_worker",
+                 "run_backfill_worker"):
         monkeypatch.setattr(archive_service, name, nothing)
     monkeypatch.setattr(archive_service.derivatives_backfill, "seed", nothing)
     monkeypatch.setattr(archive_service.derivatives_backfill, "run_worker", nothing)

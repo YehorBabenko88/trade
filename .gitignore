@@ -11,3 +11,6 @@ build/
 /grid/.env
 /math/.env
 /terminan/.env
+
+# Service logs written by uni/scripts/cluster.py on every PC
+/logs/

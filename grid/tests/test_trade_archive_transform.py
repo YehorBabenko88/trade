@@ -47,6 +47,7 @@ def test_archive_stream_deduplicates_trade_id_and_rejects_time_reversal(tmp_path
     assert rows[0]["trade_count"]==1
     with p.open("w",newline="",encoding="utf-8") as f:
         w=csv.DictWriter(f,fieldnames=["timestamp","side","price","size","trade_id"]);w.writeheader()
+        w.writerow({"timestamp":"1767225600","side":"Buy","price":"100","size":"1","trade_id":"c"})
         w.writerow({"timestamp":"1767225601","side":"Buy","price":"100","size":"1","trade_id":"a"})
         w.writerow({"timestamp":"1767225600","side":"Sell","price":"100","size":"1","trade_id":"b"})
     try:list(iter_minute_aggregates(str(p),"BTCUSDT",.5))
