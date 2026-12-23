@@ -1,5 +1,6 @@
 """Cluster integration regressions; no SSH or installed services are touched."""
 import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -107,6 +109,7 @@ class ClusterRegressions(unittest.TestCase):
         with mock.patch.object(cluster, "load_inventory", return_value=inv), \
                 mock.patch.object(cluster, "run_each", return_value=0), \
                 mock.patch.object(cluster, "stage_control") as control, \
+                mock.patch.object(cluster, "stage_network", return_value=0), \
                 mock.patch.object(cluster, "start_roles", side_effect=start), \
                 mock.patch.object(cluster, "run_python", side_effect=probe):
             result = cluster.main(["--inventory", "unused", "--hosts", "pc2", "--wait", "0", "restart"],
@@ -115,6 +118,117 @@ class ClusterRegressions(unittest.TestCase):
         control.assert_not_called()
         self.assertEqual(events, [("worker", "archive"), ("math",), "math ready",
                                   ("terminan",), "terminal source unavailable"])
+
+    def test_worker_launch_stops_on_network_failure(self):
+        inv = self.inventory()
+        with mock.patch.object(cluster, "load_inventory", return_value=inv), \
+                mock.patch.object(cluster, "stage_network", return_value=1), \
+                mock.patch.object(cluster, "start_roles") as start:
+            result = cluster.main(["--inventory", "unused", "--hosts", "pc2", "start"], out=io.StringIO())
+        self.assertEqual(result, 1)
+        start.assert_not_called()
+
+    def test_six_host_probe_uses_service_address_and_reports_the_blocked_pc(self):
+        inv = self.inventory()
+        inv["hosts"][0]["service_address"] = "10.0.0.1"
+        inv["hosts"].extend({"name": name, "ssh": f"user@ssh-{name}", "roles": ["worker"]}
+                            for name in ("ls5", "ls7", "pc3", "pc4"))
+
+        def run(_args, _inv, host, script, params, _timeout):
+            self.assertIs(script, cluster.NETWORK_PROBE)
+            self.assertEqual(params["address"], "127.0.0.1" if host["name"] == "pc1" else "10.0.0.1")
+            if host["name"] == "pc4":
+                return 0, '{"ok":false,"layer":"network","reason":"connection timed out"}'
+            return 0, '{"ok":true,"state":"INFRA_ONLY"}'
+
+        args = type("Args", (), {"dry_run": False, "hosts": None, "timeout": 12})()
+        out = io.StringIO()
+        with mock.patch.object(cluster, "run_python", side_effect=run) as probe:
+            self.assertEqual(cluster.stage_network(inv, args, out), 1)
+        self.assertEqual(probe.call_count, 6)
+        self.assertEqual(out.getvalue().count("ok    http"), 5)
+        self.assertIn("pc4          FAIL  http://10.0.0.1:19001 [network]", out.getvalue())
+
+    def test_archive_database_probe_waits_for_firewall_configuration(self):
+        inv = self.inventory()
+        inv["hosts"][1]["roles"].append("archive")
+        args = type("Args", (), {"dry_run": False, "hosts": None, "timeout": 12})()
+        sec = {key: "x" * 40 for key in (*cluster.SECRET_KEYS, "math_service_token")}
+        firewall = []
+
+        def apply_firewall(*_args):
+            firewall.append(True)
+            return 0, "configured", ""
+
+        def probe(_args, _inv, _host, _script, params, _timeout):
+            if params.get("dsn"):
+                self.assertEqual(len(firewall), 3)
+                return 0, '{"ok":true,"files":[],"database":"login ok"}'
+            return 0, '{"ok":true,"files":["grid/.env"]}'
+
+        with mock.patch.object(cluster, "load_secrets", return_value=sec), \
+                mock.patch.object(cluster, "ssh", side_effect=apply_firewall), \
+                mock.patch.object(cluster, "run_python", side_effect=probe):
+            self.assertEqual(cluster.stage_config(inv, args, io.StringIO()), 0)
+
+    def test_service_address_separates_ssh_and_runtime_traffic(self):
+        inv = self.inventory()
+        control, term = inv["hosts"]
+        control["service_address"] = "10.0.0.1"
+        term["roles"].append("archive")
+        sec = {key: "x" * 40 for key in (*cluster.SECRET_KEYS, "math_service_token")}
+        files, dsn = cluster.env_files(inv, term, sec, cluster.db_settings(inv))
+        self.assertIn("@10.0.0.1:", dsn)
+        self.assertIn("TERMINAN_GRID_URL=http://10.0.0.1:19001\n", files["C:/trade/terminan/.env"])
+        self.assertEqual(cluster.grid_url(inv, control), "http://127.0.0.1:19001")
+        self.assertEqual(control["ssh"], "u@pc1")
+
+    def test_network_probe_distinguishes_service_identity_and_token_refusal(self):
+        requests = []
+
+        class Fixture(BaseHTTPRequestHandler):
+            def do_GET(self):
+                token = self.headers.get("X-Grid-Token")
+                requests.append((self.path, token))
+                if self.path == "/health":
+                    status, payload = 200, {"service": self.server.service_name}
+                elif token == "lab-token":
+                    status, payload = 200, {"state": "INFRA_ONLY"}
+                else:
+                    status, payload = 401, {}
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        server.service_name = "Bybit Cluster Grid Coordinator"
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                envfile = Path(temp) / ".env"
+                params = {"address": "127.0.0.1", "port": server.server_port, "envfile": str(envfile)}
+
+                def probe(token):
+                    envfile.write_text(f"GRID_SHARED_TOKEN={token}\n")
+                    script = cluster.with_params(cluster.NETWORK_PROBE, params)
+                    result = subprocess.run([sys.executable, "-"], input=script, capture_output=True,
+                                            text=True, check=True, timeout=12)
+                    return json.loads(result.stdout)
+
+                self.assertEqual(probe("lab-token"), {"ok": True, "state": "INFRA_ONLY"})
+                self.assertEqual(probe("wrong")["layer"], "authentication")
+                requests.clear()
+                server.service_name = "other HTTP service"
+                self.assertEqual(probe("lab-token")["layer"], "service")
+                self.assertEqual(requests, [("/health", None)])
+        finally:
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
 
     @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell required")
     def test_native_command_failure_stops_remote_deploy(self):

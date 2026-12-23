@@ -277,7 +277,7 @@ class InstallStageTests(unittest.TestCase):
         code, out = self.run_tool("--dry-run", "install", "--from", "control", "--to", "verify")
         self.assertEqual(code, 0, out)
         heads = [line.split()[3].rstrip(":") for line in out.splitlines() if line.startswith("== stage")]
-        self.assertEqual(heads, ["control", "workers", "terminan", "verify"])
+        self.assertEqual(heads, ["control", "network", "workers", "terminan", "verify"])
         starts = [line for line in out.splitlines() if "nohup" in line or "EncodedCommand" in line]
         self.assertIn("run_coordinator.py", starts[0])
         code, out = self.run_tool("install", "--from", "nope")

@@ -37,7 +37,7 @@ Every PC needs an OpenSSH server and key login (``ssh-copy-id`` or the key in
     python uni/scripts/cluster.py --inventory cluster.json start|stop|status [--hosts pc2,pc3]
     python uni/scripts/cluster.py --inventory cluster.json run -- git -C C:/trade log -1
 
-``install`` stages: check, deploy, db, config, control, workers, terminan, verify.
+``install`` stages: check, deploy, db, config, control, network, workers, terminan, verify.
 It stops at the first failed stage and says how to continue from it.
 
 * ``db`` creates the system's PostgreSQL role and database on the coordinator PC
@@ -66,6 +66,7 @@ import argparse
 import base64
 import concurrent.futures
 import getpass
+import ipaddress
 import json
 import os
 import pathlib
@@ -171,6 +172,10 @@ def load_inventory(path):
         names.add(h["name"])
         if type(h.get("ssh")) is not str or not SSH_TARGET.fullmatch(h["ssh"]) or h["ssh"].startswith("-"):
             raise InventoryError(f"{h['name']}: ssh must be user@host")
+        if "service_address" in h:
+            address = h["service_address"]
+            if not isinstance(address, str) or not valid_service_address(address):
+                raise InventoryError(f"{h['name']}: service_address must be an IP address or DNS name")
         if "python" in h and (type(h["python"]) is not str
                               or not re.fullmatch(r"[A-Za-z0-9:/\\._ -]{1,200}", h["python"])):
             raise InventoryError(f"{h['name']}: bad python command")
@@ -208,6 +213,33 @@ def repo_of(inv, host):
 def ssh_host(target):
     """Host part of user@host, for the coordinator address other PCs dial."""
     return target.rsplit("@", 1)[-1].strip("[]")
+
+
+def valid_service_address(address):
+    try:
+        ipaddress.ip_address(address)
+        return "%" not in address
+    except ValueError:
+        return len(address) <= 253 and all(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+            for label in address.rstrip(".").split(".")
+        )
+
+
+def service_address(host):
+    return host.get("service_address") or ssh_host(host["ssh"])
+
+
+def url_host(address):
+    return f"[{address}]" if ":" in address else address
+
+
+def grid_host(inv, host):
+    return "127.0.0.1" if host["name"] == inv["coordinator"] else coordinator_address(inv)
+
+
+def grid_url(inv, host):
+    return f"http://{url_host(grid_host(inv, host))}:{inv['coordinator_port']}"
 
 
 def ps_quote(text):
@@ -269,7 +301,7 @@ def start_lines(inv, host, role):
                "if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] } } }; ")
         if role == "terminan":
             env += (f"$env:TERMINAN_HOST='0.0.0.0'; $env:TERMINAN_PORT='{inv['terminan_port']}'; "
-                    f"$env:TERMINAN_GRID_URL='http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']}'; ")
+                    f"$env:TERMINAN_GRID_URL={ps_quote(grid_url(inv, host))}; ")
         # Start-Process redirection can keep SSH's output handles alive until
         # the service exits. Python passes only the explicit log handles and
         # detaches stdin, so the remote command returns after spawning.
@@ -282,7 +314,7 @@ def start_lines(inv, host, role):
     env = ""
     if role == "terminan":
         env = (f"TERMINAN_HOST=0.0.0.0 TERMINAN_PORT={inv['terminan_port']} "
-               f"TERMINAN_GRID_URL=http://{ssh_host(coordinator(inv)['ssh'])}:{inv['coordinator_port']} ")
+               f"TERMINAN_GRID_URL={shlex.quote(grid_url(inv, host))} ")
     return [f"mkdir -p {shlex.quote(repo_of(inv, host) + '/logs')}",
             f"cd {shlex.quote(cwd)}",
             "if [ -f .env ]; then set -a; . ./.env; set +a; fi",
@@ -377,11 +409,9 @@ def fan_out(hosts, fn):
 
 
 def cmd_check(inv, args, out, need_coordinator=True):
-    coord = ssh_host(coordinator(inv)["ssh"])
-
     def probe(host):
         # The probe goes over stdin: no quoting differences between cmd.exe and sh.
-        command = f'{python_cmd(host)} - "{repo_of(inv, host)}" "{coord}" {inv["coordinator_port"]}'
+        command = f'{python_cmd(host)} - "{repo_of(inv, host)}" "{grid_host(inv, host)}" {inv["coordinator_port"]}'
         code, stdout, stderr = ssh(args, host, command, args.timeout, stdin_text=PROBE)
         if code != 0:
             return {"reachable": False, "error": (stderr or stdout).strip()[-300:] or f"exit {code}"}
@@ -755,19 +785,18 @@ except Exception as exc:
 
 
 def coordinator_address(inv):
-    return ssh_host(coordinator(inv)["ssh"])
+    return service_address(coordinator(inv))
 
 
 def env_files(inv, host, sec, db):
     """The files ``config`` writes on one PC."""
     repo = repo_of(inv, host).rstrip("/\\")
     roles = host.get("roles", ["worker"])
-    coord = coordinator_address(inv)
     is_control = host["name"] == inv["coordinator"]
     lines = [f"NODE_ID={host['name']}",
              f"NODE_ROLE={'CONTROL' if is_control else 'WORKER'}",
              f"COORDINATOR_PORT={inv['coordinator_port']}",
-             f"COORDINATOR_URL=http://{coord}:{inv['coordinator_port']}",
+             f"COORDINATOR_URL={grid_url(inv, host)}",
              f"GRID_SHARED_TOKEN={sec['grid_token']}"]
     if "market_symbols" in inv:
         symbols = json.dumps(inv["market_symbols"], separators=(",", ":"))
@@ -778,7 +807,7 @@ def env_files(inv, host, sec, db):
     if is_control or "archive" in roles:
         # Workers are database-less by design; only these PCs get the address.
         dsn = (f"postgresql://{db['role']}:{sec['db_password']}@"
-               f"{'127.0.0.1' if is_control else coord}:{db['port']}/{db['name']}")
+               f"{url_host(grid_host(inv, host))}:{db['port']}/{db['name']}")
         lines.append(f"POSTGRES_DSN={dsn}")
     files = {repo + "/grid/.env": "\n".join(lines) + "\n"}
     if "terminan" in roles:
@@ -788,6 +817,7 @@ def env_files(inv, host, sec, db):
             f"MATH_SERVICE_PORT={math_port}\n"
             f"MATH_SERVICE_TOKEN={sec['math_service_token']}\n")
         files[repo + "/terminan/.env"] = (
+            f"TERMINAN_GRID_URL={grid_url(inv, host)}\n"
             f"TERMINAN_MATH_URL=http://127.0.0.1:{math_port}\n"
             f"TERMINAN_MATH_TOKEN={sec['math_service_token']}\n"
             f"TERMINAN_GRID_TOKEN={sec['grid_token']}\n"
@@ -808,7 +838,7 @@ def firewall_lines(inv, host, db):
     return [f"if (!(Get-NetFirewallRule -DisplayName {ps_quote(name)} -ErrorAction SilentlyContinue)) {{ "
             f"New-NetFirewallRule -DisplayName {ps_quote(name)} -Direction Inbound -Protocol TCP "
             f"-LocalPort {port} -RemoteAddress {remote} -Action Allow | Out-Null }}; "
-            f"Write-Output 'firewall {name} {port} open'"
+            f"Write-Output 'firewall allow rule {name} ({port}) configured'"
             for name, port in ports]
 
 
@@ -869,23 +899,40 @@ def stage_config(inv, args, out):
 
     def go(host):
         files, dsn = env_files(inv, host, sec, db)
-        res = parse_result(*run_python(args, inv, host, CONFIG_SCRIPT,
-                                       {"files": files, "dsn": dsn, "host": host["name"]},
-                                       args.timeout))
-        notes = []
+        res = parse_result(*run_python(args, inv, host, CONFIG_SCRIPT, {
+            "files": files, "host": host["name"],
+        }, args.timeout))
+        if not res.get("ok"):
+            return res
+        res["notes"] = []
         for line in firewall_lines(inv, host, db):
             if args.dry_run:
                 continue
             code, stdout, stderr = ssh(args, host, remote_script(host, [line]), args.timeout)
             if code != 0:
-                res = {"ok": False, "error": "firewall: " + (stderr or stdout).strip()[-300:]}
-                break
-            notes.append(stdout.strip())
-        res["notes"] = notes
+                return {"ok": False, "error": "firewall: " + (stderr or stdout).strip()[-300:]}
+            res["notes"].append(stdout.strip())
         return res
 
+    hosts = selected(inv, args)
+    configured = fan_out(hosts, go)
+
+    def database_probe(host):
+        _, dsn = env_files(inv, host, sec, db)
+        if not dsn:
+            return {"ok": True}
+        return parse_result(*run_python(args, inv, host, CONFIG_SCRIPT, {
+            "files": {}, "dsn": dsn, "host": host["name"],
+        }, args.timeout))
+
+    # Archive hosts must wait until the coordinator's firewall step finishes.
+    if all(result.get("ok") for result in configured.values()):
+        for name, result in fan_out(hosts, database_probe).items():
+            result.pop("files", None)
+            configured[name].update(result)
+
     failed = 0
-    for name, res in fan_out(selected(inv, args), go).items():
+    for name, res in configured.items():
         if not res.get("ok"):
             failed += 1
             say(out, f"{name:12} FAIL  {res.get('error')}")
@@ -945,6 +992,85 @@ def stage_control(inv, args, out):
 def summary(inv, args):
     res = coordinator_call(inv, args, "GET", "/cluster/summary")
     return res.get("body") if res.get("ok") and res.get("status") == 200 else None
+
+
+NETWORK_PROBE = r'''
+import http.client
+import socket
+
+def fetch(path, headers):
+    con = http.client.HTTPConnection(P["address"], P["port"], timeout=4)
+    try:
+        con.request("GET", path, headers=headers)
+        response = con.getresponse()
+        if response.status != 200:
+            return None, response.status
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("oversized response")
+        return json.loads(raw), response.status
+    finally:
+        con.close()
+
+try:
+    health, status = fetch("/health", {})
+    if status != 200 or type(health) is not dict or health.get("service") != "Bybit Cluster Grid Coordinator":
+        result = {"ok": False, "layer": "service", "reason": "unexpected Grid health response", "status": status}
+    else:
+        with open(P["envfile"], encoding="utf-8") as settings:
+            token = next((line.split("=", 1)[1].strip() for line in settings
+                          if line.startswith("GRID_SHARED_TOKEN=")), "")
+        if not token:
+            result = {"ok": False, "layer": "configuration", "reason": "Grid token is missing"}
+        else:
+            state, status = fetch("/fleet/state", {"X-Grid-Token": token})
+            if status in (401, 403):
+                result = {"ok": False, "layer": "authentication", "reason": "Grid refused the node token", "status": status}
+            elif status != 200 or type(state) is not dict or type(state.get("state")) is not str:
+                result = {"ok": False, "layer": "service", "reason": "fleet state unavailable", "status": status}
+            else:
+                result = {"ok": True, "state": state["state"]}
+except socket.gaierror:
+    result = {"ok": False, "layer": "dns", "reason": "service address did not resolve"}
+except TimeoutError:
+    result = {"ok": False, "layer": "network", "reason": "connection or response timed out"}
+except ConnectionRefusedError:
+    result = {"ok": False, "layer": "network", "reason": "TCP connection refused"}
+except FileNotFoundError:
+    result = {"ok": False, "layer": "configuration", "reason": "grid/.env is missing"}
+except (ValueError, http.client.HTTPException):
+    result = {"ok": False, "layer": "service", "reason": "invalid HTTP or JSON response"}
+except OSError as exc:
+    result = {"ok": False, "layer": "network", "reason": type(exc).__name__}
+print(json.dumps(result))
+'''
+
+
+def stage_network(inv, args, out, hosts=None):
+    if args.dry_run:
+        return 0
+    hosts = selected(inv, args) if hosts is None else hosts
+
+    def probe(host):
+        params = {
+            "address": grid_host(inv, host),
+            "port": inv["coordinator_port"],
+            "envfile": repo_of(inv, host).rstrip("/\\") + "/grid/.env",
+        }
+        return parse_result(*run_python(args, inv, host, NETWORK_PROBE, params, args.timeout))
+
+    failed = False
+    for name, result in fan_out(hosts, probe).items():
+        host = next(host for host in hosts if host["name"] == name)
+        target = grid_url(inv, host)
+        if result.get("ok"):
+            say(out, f"{name:12} ok    {target} ({result['state']})")
+            continue
+        failed = True
+        layer = result.get("layer", "ssh/probe")
+        reason = result.get("reason") or result.get("error")
+        say(out, f"{name:12} FAIL  {target} [{layer}] {reason}")
+    return int(failed)
 
 
 def stage_workers(inv, args, out):
@@ -1017,7 +1143,7 @@ def stage_terminan(inv, args, out, hosts=None):
         url = f"http://127.0.0.1:{inv['terminan_port']}/api/status"
         ok = wait_for(lambda: parse_result(*run_python(args, inv, host, TERMINAN_PROBE, {"url": url},
                                                        args.timeout)).get("ok"), args.wait)
-        address = f"http://{ssh_host(host['ssh'])}:{inv['terminan_port']}/monitor"
+        address = f"http://{url_host(service_address(host))}:{inv['terminan_port']}/monitor"
         say(out, f"{host['name']:12} {'ok    Terminan at ' + address if ok else 'FAIL  Terminan or its Grid connection is unavailable'}")
         failed += not ok
     if hosts and not failed:
@@ -1040,6 +1166,12 @@ def stage_verify(inv, args, out):
              f"system state {state['body'].get('state')}")
     if state["body"].get("state") != "ACTIVE":
         say(out, "installed and paused: start the work with  ... resume  (pause any time with  ... pause)")
+    expected = {host["name"] for host in selected(inv, args) if "worker" in host.get("roles", ["worker"])}
+    online = {node.get("node_id") for node in body.get("nodes", []) if node.get("online")}
+    missing = expected - online
+    if missing:
+        say(out, "verification failed, no current worker heartbeat from: " + ", ".join(sorted(missing)))
+        return 1
     return 0
 
 
@@ -1064,6 +1196,7 @@ STAGES = (
     ("db", "PostgreSQL role and database with a generated password"),
     ("config", "settings files, firewall ports, database login from archive PCs"),
     ("control", "start the coordinator and wait for it"),
+    ("network", "validate authenticated Grid connectivity from each PC"),
     ("workers", "start workers and downloaders, wait for every heartbeat"),
     ("terminan", "start Terminan and wait for it"),
     ("verify", "whole-system summary"),
@@ -1083,6 +1216,7 @@ def cmd_install(inv, args, out):
         "db": lambda: stage_db(inv, args, out),
         "config": lambda: stage_config(inv, args, out),
         "control": lambda: stage_control(inv, args, out),
+        "network": lambda: stage_network(inv, args, out),
         "workers": lambda: stage_workers(inv, args, out),
         "terminan": lambda: stage_terminan(inv, args, out),
         "verify": lambda: stage_verify(inv, args, out),
@@ -1109,7 +1243,7 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--wait", type=int, default=120,
                         help="seconds to wait for coordinator, heartbeats, Math or Terminan readiness")
     parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
-                                            "run", "pause", "resume", "state"))
+                                            "run", "pause", "resume", "state", "network"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
@@ -1122,6 +1256,8 @@ def main(argv=None, out=sys.stdout):
             return fleet_command(inv, args, out, args.command)
         if args.command == "check":
             return cmd_check(inv, args, out)
+        if args.command == "network":
+            return stage_network(inv, args, out)
         if args.command == "deploy":
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
         if args.command in ("start","restart"):
@@ -1131,6 +1267,8 @@ def main(argv=None, out=sys.stdout):
                 if failed:return failed
             hosts = selected(inv, args)
             if coordinator(inv) in hosts and stage_control(inv, args, out):
+                return 1
+            if stage_network(inv, args, out, hosts):
                 return 1
             failed = start_roles(inv, args, out, hosts, ("worker", "archive"))
             terminal_failed = stage_terminan(inv, args, out, hosts)
