@@ -94,6 +94,9 @@ import json, os, platform, shutil, socket, subprocess, sys
 repo, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 out = {"hostname": socket.gethostname(), "python": platform.python_version(),
        "platform": platform.platform(), "cpu_count": os.cpu_count() or 1}
+if sys.platform == "win32":
+    import ctypes
+    out["windows_admin"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
 try:
     import psutil
     vm = psutil.virtual_memory()
@@ -161,6 +164,8 @@ def load_inventory(path):
         raise InventoryError(f"cannot read inventory: {exc}") from None
     if type(inv) is not dict or type(inv.get("hosts")) is not list or not inv["hosts"]:
         raise InventoryError("inventory needs a non-empty hosts list")
+    if "manage_windows_firewall" in inv and type(inv["manage_windows_firewall"]) is not bool:
+        raise InventoryError("manage_windows_firewall must be a boolean")
     if type(inv.get("repo")) is not str or not REPO.fullmatch(inv["repo"]):
         raise InventoryError("inventory needs repo: the trade checkout path on the PCs")
     names = set()
@@ -350,13 +355,15 @@ def deploy_lines(inv, host):
     py = venv_creator(host)
     vpy = venv_python(inv, host)
     if host.get("os", "windows") == "windows":
-        return [f"if (!(Test-Path {ps_quote(repo + '/.git')})) {{ git clone https://github.com/YehorBabenko88/trade.git {ps_quote(repo)} }}",
+        return ["$env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='Never'; $env:PIP_NO_INPUT='1'",
+                f"if (!(Test-Path {ps_quote(repo + '/.git')})) {{ git clone https://github.com/YehorBabenko88/trade.git {ps_quote(repo)} }}",
                 f"git -C {ps_quote(repo)} pull --ff-only",
                 f"if (!(Test-Path {ps_quote(vpy)})) {{ {py} -m venv {ps_quote(repo + '/.venv')} }}",
                 f"& {ps_quote(vpy)} -m pip install -q -r {ps_quote(repo + '/grid/requirements.txt')}",
                 f"& {ps_quote(vpy)} -m pip install -q {ps_quote(repo + '/math')} {ps_quote(repo + '/terminan')}"]
     q = shlex.quote
-    return [f"[ -d {q(repo + '/.git')} ] || git clone https://github.com/YehorBabenko88/trade.git {q(repo)}",
+    return ["export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never PIP_NO_INPUT=1",
+            f"[ -d {q(repo + '/.git')} ] || git clone https://github.com/YehorBabenko88/trade.git {q(repo)}",
             f"git -C {q(repo)} pull --ff-only",
             f"[ -x {q(vpy)} ] || {py} -m venv {q(repo + '/.venv')}",
             f"{q(vpy)} -m pip install -q -r {q(repo + '/grid/requirements.txt')}",
@@ -368,7 +375,10 @@ def coordinator(inv):
 
 
 def ssh(args, host, command, timeout, stdin_text=None):
-    argv = [args.ssh, *SSH_OPTIONS, host["ssh"], command]
+    options = list(SSH_OPTIONS)
+    if getattr(args, "unattended", False):
+        options[-1] = "StrictHostKeyChecking=yes"
+    argv = [args.ssh, *options, host["ssh"], command]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
                               input=stdin_text if stdin_text is not None else "")
@@ -408,7 +418,7 @@ def fan_out(hosts, fn):
         return dict(zip([h["name"] for h in hosts], pool.map(fn, hosts)))
 
 
-def cmd_check(inv, args, out, need_coordinator=True):
+def cmd_check(inv, args, out, need_coordinator=True, require_install_permissions=False):
     def probe(host):
         # The probe goes over stdin: no quoting differences between cmd.exe and sh.
         command = f'{python_cmd(host)} - "{repo_of(inv, host)}" "{grid_host(inv, host)}" {inv["coordinator_port"]}'
@@ -442,6 +452,13 @@ def cmd_check(inv, args, out, need_coordinator=True):
         if (need_coordinator and not row.get("coordinator_reachable")) or not row.get("python313") \
                 or (need_coordinator and not row.get("commit")):
             failed += 1
+        if require_install_permissions and row.get("windows_admin") is False:
+            host = next(h for h in inv["hosts"] if h["name"] == name)
+            touches_firewall = bool(firewall_lines(inv, host, db_settings(inv)))
+            manages_db = name == inv["coordinator"] and db_settings(inv).get("mode", "managed") == "managed"
+            if touches_firewall or manages_db:
+                say(out, f"{name:12} FAIL  Windows administrative rights required for database or firewall setup")
+                failed += 1
     if args.json:
         print(json.dumps({"hosts": rows, "capacity_share": {n: (s / total if total else 0.0)
                                                             for n, s in scores.items()}}), file=out)
@@ -494,6 +511,10 @@ def db_settings(inv):
     if not (IDENT.fullmatch(str(db["name"])) and IDENT.fullmatch(str(db["role"]))
             and IDENT.fullmatch(str(db["admin"]))):
         raise InventoryError("database name, role and admin must be lower-case identifiers")
+    if db["role"] == db["admin"]:
+        raise InventoryError("database role and administrator must be different")
+    if db.get("mode", "managed") not in ("managed", "existing"):
+        raise InventoryError("database mode must be managed or existing")
     if type(db["port"]) is not int or not 1 <= db["port"] <= 65535:
         raise InventoryError("database port must be a port number")
     if type(db["allow"]) is not list or not all(type(c) is str and CIDR.fullmatch(c) for c in db["allow"]):
@@ -533,7 +554,7 @@ def protect_file(path):
         raise InventoryError(f"cannot restrict permissions of {path}") from None
 
 
-def load_secrets(args, create=False):
+def load_secrets(args, create=False, database_password=None):
     """The generated passwords and tokens, kept next to the inventory and reused."""
     if getattr(args, "dry_run", False):
         return {key: "dry-run-" + "x" * 32 for key in SECRET_KEYS}
@@ -546,21 +567,27 @@ def load_secrets(args, create=False):
         data = None
     except (OSError, ValueError) as exc:
         raise InventoryError(f"cannot read {path}: {exc}") from None
-    if data is None:
+    creating = data is None
+    if creating:
         if not create:
             raise InventoryError(f"{path} is missing: run the db stage first")
         data = {}
     if type(data) is not dict:
         raise InventoryError(f"{path} must be a JSON object")
+    if database_password is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", database_password):
+            raise InventoryError("TRADE_CLUSTER_DB_PASSWORD must be 32..128 URL-safe characters")
+        if not creating and data.get("db_password") != database_password:
+            raise InventoryError("TRADE_CLUSTER_DB_PASSWORD differs from the saved database password")
     changed = False
     for key in SECRET_KEYS:
         value = data.get(key)
         if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value):
             # Add the new service token to an otherwise valid old inventory
             # without changing its database password or existing tokens.
-            if not create and not (key == "math_service_token" and value is None):
+            if not ((creating and create) or (key == "math_service_token" and value is None)):
                 raise InventoryError(f"{path}: {key} is missing or invalid")
-            data[key] = secrets.token_urlsafe(32)   # URL-, shell- and .env-safe characters
+            data[key] = database_password if key == "db_password" and database_password else secrets.token_urlsafe(32)
             changed = True
     if changed:
         fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
@@ -619,11 +646,22 @@ except Exception as exc:
     out["error"] = "superuser login failed: " + str(exc).strip()[-300:]; done()
 with su:
     out["server_version"] = su.execute("SHOW server_version").fetchone()[0]
-    exists = su.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (P["role"],)).fetchone()
-    su.execute(sql.SQL(("ALTER" if exists else "CREATE") + " ROLE {} LOGIN PASSWORD {}").format(
-        sql.Identifier(P["role"]), sql.Literal(P["password"])))
-    out["role"] = "password updated" if exists else "created"
-    if su.execute("SELECT 1 FROM pg_database WHERE datname=%s", (P["name"],)).fetchone():
+    existing_owner = su.execute(
+        "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=%s", (P["name"],)
+    ).fetchone()
+    if existing_owner and existing_owner[0] != P["role"]:
+        out["error"] = "existing database is owned by a different PostgreSQL role"; done()
+    exists = su.execute(
+        "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname=%s",
+        (P["role"],),
+    ).fetchone()
+    if exists and exists[0]:
+        out["error"] = "existing application role has administrative PostgreSQL privileges"; done()
+    if not exists:
+        su.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(P["role"]), sql.Literal(P["password"])))
+    out["role"] = "existing role retained" if exists else "created"
+    if existing_owner:
         out["database"] = "exists"
     else:
         su.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
@@ -759,7 +797,11 @@ if P.get("dsn"):
     try:
         import psycopg
         with psycopg.connect(P["dsn"], connect_timeout=10, autocommit=True) as c:
-            c.execute("INSERT INTO install_check(host) VALUES (%s)", (P["host"],))
+            if P.get("verify_write"):
+                c.execute("CREATE TEMP TABLE trade_install_probe (ok boolean)")
+                c.execute("INSERT INTO trade_install_probe VALUES (true)")
+            else:
+                c.execute("SELECT 1")
         out["database"] = "login ok"
     except Exception as exc:
         out["ok"] = False
@@ -827,11 +869,13 @@ def env_files(inv, host, sec, db):
 
 
 def firewall_lines(inv, host, db):
-    if host.get("os", "windows") != "windows":
+    if host.get("os", "windows") != "windows" or not inv.get("manage_windows_firewall", True):
         return []
     ports = []
     if host["name"] == inv["coordinator"]:
-        ports += [("trade-grid-coordinator", inv["coordinator_port"]), ("trade-postgresql", db["port"])]
+        ports.append(("trade-grid-coordinator", inv["coordinator_port"]))
+        if db.get("mode", "managed") == "managed":
+            ports.append(("trade-postgresql", db["port"]))
     if "terminan" in host.get("roles", []):
         ports.append(("trade-terminan", inv["terminan_port"]))
     remote = ",".join(db["allow"] + ["LocalSubnet"])
@@ -848,9 +892,27 @@ def say(out, text):
 
 def stage_db(inv, args, out):
     db = db_settings(inv)
-    sec = load_secrets(args, create=True)
+    if args.dry_run:
+        say(out, f"{inv['coordinator']:12} plan  database mode {db.get('mode', 'managed')}")
+        return 0
+    if db.get("mode") == "existing":
+        supplied = os.environ.get("TRADE_CLUSTER_DB_PASSWORD")
+        sec = load_secrets(args, create=supplied is not None, database_password=supplied)
+        host = coordinator(inv)
+        _, dsn = env_files(inv, host, sec, db)
+        result = parse_result(*run_python(args, inv, host, CONFIG_SCRIPT, {
+            "files": {}, "dsn": dsn, "host": host["name"], "verify_write": True,
+        }, args.timeout))
+        if not result.get("ok"):
+            say(out, f"{host['name']:12} FAIL  {result.get('error')}")
+            return 1
+        say(out, f"{host['name']:12} ok    existing database login and temporary write verified")
+        return 0
     admin_password = os.environ.get("PGPASSWORD")
-    if admin_password is None and not args.dry_run:
+    if getattr(args, "unattended", False) and not admin_password:
+        raise InventoryError("unattended managed database setup requires PGPASSWORD")
+    sec = load_secrets(args, create=True)
+    if admin_password is None:
         admin_password = getpass.getpass(
             f"PostgreSQL password of '{db['admin']}' on {inv['coordinator']} "
             "(Enter = automatic, without it; not stored): ")
@@ -1190,6 +1252,31 @@ def fleet_command(inv, args, out, verb):
     return 0
 
 
+def activate_installation(inv, args, out):
+    if args.dry_run:
+        say(out, "plan  resume fleet after verification")
+        return 0
+    result = coordinator_call(inv, args, "POST", "/fleet/resume")
+    if not result.get("ok") or result.get("status") != 200:
+        say(out, f"activation failed: {result.get('error', 'coordinator refused resume')}")
+        return 1
+
+    def finished(body):
+        operation = body.get("operation") or {}
+        return body if body.get("state") == "ACTIVE" or operation.get("status") == "FAILED" else None
+
+    def state():
+        response = coordinator_call(inv, args, "GET", "/fleet/state")
+        return finished(response["body"]) if response.get("ok") and response.get("status") == 200 else None
+
+    final = finished(result["body"]) or wait_for(state, args.wait)
+    if final and final.get("state") == "ACTIVE":
+        say(out, "fleet confirmed ACTIVE")
+        return 0
+    say(out, "activation incomplete; inspect fleet state and worker acknowledgements")
+    return 1
+
+
 STAGES = (
     ("check", "PCs reachable, Python 3.13, disk, capacity"),
     ("deploy", "trade checkout and .venv on every PC"),
@@ -1210,8 +1297,22 @@ def cmd_install(inv, args, out):
             raise InventoryError("stages: " + ", ".join(names))
     first = names.index(args.from_stage) if args.from_stage else 0
     last = names.index(args.to_stage) if args.to_stage else len(names) - 1
+    if first > last:
+        raise InventoryError("--from stage must not follow --to stage")
+    if args.activate and names[last] != "verify":
+        raise InventoryError("--activate requires the verify stage")
+    db = db_settings(inv)
+    plans_to_manage_db = first <= names.index("db") <= last and db.get("mode", "managed") == "managed"
+    if (args.unattended and not args.dry_run and plans_to_manage_db
+            and not os.environ.get("PGPASSWORD")):
+        raise InventoryError("unattended managed database setup requires PGPASSWORD")
+    plans_to_check_existing_db = first <= names.index("db") <= last and db.get("mode") == "existing"
+    if (args.unattended and not args.dry_run and plans_to_check_existing_db
+            and not secrets_path(args).is_file() and not os.environ.get("TRADE_CLUSTER_DB_PASSWORD")):
+        raise InventoryError("existing database setup requires a saved or supplied application password")
     run = {
-        "check": lambda: cmd_check(inv, args, out, need_coordinator=False),
+        "check": lambda: 0 if args.dry_run else cmd_check(
+            inv, args, out, need_coordinator=False, require_install_permissions=args.unattended),
         "deploy": lambda: run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800)),
         "db": lambda: stage_db(inv, args, out),
         "config": lambda: stage_config(inv, args, out),
@@ -1227,7 +1328,7 @@ def cmd_install(inv, args, out):
         if run[name]():
             say(out, f"stage {name} failed; fix it and continue with  install --from {name}")
             return 1
-    return 0
+    return activate_installation(inv, args, out) if args.activate else 0
 
 
 def main(argv=None, out=sys.stdout):
@@ -1237,6 +1338,10 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--ssh", default="ssh", help="ssh client to use")
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--dry-run", action="store_true", help="print the commands only")
+    parser.add_argument("--unattended", action="store_true",
+                        help="require known SSH host keys and provision without prompts")
+    parser.add_argument("--activate", action="store_true",
+                        help="install: resume market work after verification and wait for ACTIVE")
     parser.add_argument("--json", action="store_true", help="check: also print JSON")
     parser.add_argument("--from", dest="from_stage", help="install: first stage")
     parser.add_argument("--to", dest="to_stage", help="install: last stage")
@@ -1249,6 +1354,8 @@ def main(argv=None, out=sys.stdout):
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     try:
+        if args.activate and args.command != "install":
+            raise InventoryError("--activate is only available with install")
         inv = load_inventory(args.inventory)
         if args.command == "install":
             return cmd_install(inv, args, out)

@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import contextlib
 
 spec = importlib.util.spec_from_file_location("cluster_review", Path(__file__).resolve().parents[1] / "scripts/cluster.py")
 cluster = importlib.util.module_from_spec(spec)
@@ -35,6 +36,52 @@ class ClusterRegressions(unittest.TestCase):
             secrets = cluster.load_secrets(args, create=True)
             self.assertEqual(set(secrets), set(cluster.SECRET_KEYS))
             self.assertFalse(cluster.secrets_path(args).exists())
+
+    def test_unattended_requires_database_authority_before_any_deployment(self):
+        with mock.patch.object(cluster, "load_inventory", return_value=self.inventory()), \
+                mock.patch.object(cluster, "cmd_check") as check, \
+                mock.patch.object(cluster, "run_each") as deploy, \
+                mock.patch.dict(os.environ, {"PGPASSWORD": ""}), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            result = cluster.main(["--inventory", "unused", "--unattended", "install"], out=io.StringIO())
+        self.assertEqual(result, 2)
+        self.assertIn("requires PGPASSWORD", errors.getvalue())
+        check.assert_not_called()
+        deploy.assert_not_called()
+
+    def test_unattended_ssh_requires_an_already_trusted_host_key(self):
+        args = type("Args", (), {"ssh": "ssh", "unattended": True})()
+        with mock.patch.object(cluster.subprocess, "run") as run:
+            cluster.ssh(args, {"ssh": "user@pc1"}, "hostname", 10)
+        argv = run.call_args.args[0]
+        self.assertIn("StrictHostKeyChecking=yes", argv)
+        self.assertNotIn("StrictHostKeyChecking=accept-new", argv)
+        self.assertIn("BatchMode=yes", argv)
+
+    def test_existing_database_uses_limited_credentials_and_keeps_tokens(self):
+        inv = {**self.inventory(), "database": {"mode": "existing"}}
+        with tempfile.TemporaryDirectory() as temp:
+            args = type("Args", (), {"inventory": str(Path(temp) / "cluster.json"),
+                                     "dry_run": False, "unattended": True, "timeout": 12})()
+            with mock.patch.dict(os.environ, {"TRADE_CLUSTER_DB_PASSWORD": "d" * 40}), \
+                    mock.patch.object(cluster, "run_python", return_value=(0, '{"ok":true}')) as remote:
+                self.assertEqual(cluster.stage_db(inv, args, io.StringIO()), 0)
+                original = cluster.load_secrets(args)
+                self.assertEqual(cluster.stage_db(inv, args, io.StringIO()), 0)
+                self.assertEqual(cluster.load_secrets(args), original)
+            script, payload = remote.call_args.args[3:5]
+            self.assertIs(script, cluster.CONFIG_SCRIPT)
+            self.assertTrue(payload["verify_write"])
+            self.assertIn("d" * 40, payload["dsn"])
+
+    def test_activation_waits_until_fleet_acknowledges(self):
+        args = type("Args", (), {"dry_run": False, "wait": 0})()
+        pending = {"ok": True, "status": 200, "body": {"state": "RESUMING"}}
+        active = {"ok": True, "status": 200, "body": {"state": "ACTIVE"}}
+        with mock.patch.object(cluster, "coordinator_call", side_effect=[pending, active]) as call:
+            self.assertEqual(cluster.activate_installation(self.inventory(), args, io.StringIO()), 0)
+        self.assertEqual([item.args[2:] for item in call.call_args_list],
+                         [("POST", "/fleet/resume"), ("GET", "/fleet/state")])
 
     def test_old_secrets_gain_only_a_new_math_token(self):
         with tempfile.TemporaryDirectory() as temp:

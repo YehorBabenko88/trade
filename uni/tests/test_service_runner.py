@@ -8,6 +8,16 @@ spec=importlib.util.spec_from_file_location('service_runner',Path(__file__).reso
 runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
 
 class RunnerTests(unittest.TestCase):
+    def test_second_launch_while_service_lock_is_held_skips_child(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "service.log"
+            command = ["--log", str(path), "--", sys.executable, "-c", "raise SystemExit(7)"]
+            with path.with_name(path.name + ".lock").open("a+b") as lock:
+                self.assertTrue(runner.claim_service(lock))
+                self.assertEqual(runner.main(command), 0)
+                self.assertFalse(path.exists())
+            self.assertEqual(runner.main(command), 7)
+
     def test_child_exit_and_unicode_stderr_are_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/'service.log'
