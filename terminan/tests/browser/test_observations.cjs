@@ -10,11 +10,16 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   let stale=false;let tape={coverage:'CONTINUOUS',capture:{reason:null,covered_until_ms:Date.UTC(2026,0,1,12,30,5)}};
+  let holdBtc=false;
   await page.route('http://127.0.0.1:8765/**',async route=>{
    const url=new URL(route.request().url());let json=[];
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../../terminan/index.html'),'utf8')});
-   if(url.pathname==='/api/instruments')json=['BTCUSDT'];
-   if(url.pathname==='/api/observations')json={book:{t:Date.now()-(stale?60000:0),bids:[['99','2']],asks:[['101','3']]},trades:[{t:Date.now(),side:'Buy',p:'100',v:'1'}],truncated:true,...tape};
+   if(url.pathname==='/api/instruments')json=['BTCUSDT','ETHUSDT'];
+   if(url.pathname==='/api/observations'){
+    const btc=url.searchParams.get('symbol')==='BTCUSDT';
+    if(btc&&holdBtc)return;
+    json={book:{t:Date.now()-(stale&&btc?60000:0),bids:[[btc?'99':'199','2']],asks:[['201','3']]},trades:[{t:Date.now(),side:'Buy',p:'100',v:'1'}],truncated:true,...tape};
+   }
    if(url.pathname==='/api/strategy-readiness')json={strategies:[{strategy_id:'legacy_grid',version:'1.0',ready:false,requirements:[{dataset:'candles',timeframe:'1m',ready:false,required:true}]}]};
    if(url.pathname==='/api/paper-input')json={coverage:'UNKNOWN',truncated:true,request:{schema:'terminan.paper.replay.v1',events:[]}};
    if(url.pathname==='/api/status')json={};
@@ -37,6 +42,13 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   stale=true;await page.evaluate(()=>refreshObservations());
   assert.equal(await page.locator('#bookrows').innerText(),'');
   assert.match(await page.locator('#bookstatus').innerText(),/УСТАРЕЛ/);
+  holdBtc=true;
+  const pending=page.waitForRequest(r=>r.url().includes('/api/observations?symbol=BTCUSDT'));
+  await page.evaluate(()=>{void refreshObservations()});
+  await pending;
+  await page.getByRole('button',{name:'ETHUSDT',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#bookrows').textContent.includes('199'),null,{timeout:2500});
+  await page.locator('#tf').selectOption('30m');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}

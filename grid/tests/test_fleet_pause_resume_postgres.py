@@ -84,6 +84,35 @@ def test_a_pending_resume_cannot_reopen_active_behind_a_pause():
         assert status == "SUPERSEDED"
     _with_pool(body)
 
+def test_concurrent_resume_requests_enqueue_one_operation():
+    async def body(pool):
+        first, second = await asyncio.gather(
+            fleet_control.resume_fleet(pool, NODES, "api:test"),
+            fleet_control.resume_fleet(pool, NODES, "api:test"),
+        )
+        assert first["state"] == second["state"] == "RESUMING"
+        assert await pool.fetchval("SELECT count(*) FROM fleet_operations") == 1
+        assert await pool.fetchval("SELECT count(*) FROM agent_commands") == len(NODES)
+    _with_pool(body)
+
+
+def test_failed_fanout_rolls_back_operation_and_commands(monkeypatch):
+    insert = fleet_control.insert_command
+
+    async def fail_second(con, node_id, action, payload):
+        if node_id == "pc2":
+            raise RuntimeError("fanout interrupted")
+        return await insert(con, node_id, action, payload)
+
+    async def body(pool):
+        monkeypatch.setattr(fleet_control, "insert_command", fail_second)
+        with pytest.raises(RuntimeError, match="fanout interrupted"):
+            await fleet_control.resume_fleet(pool, NODES, "api:test")
+        assert (await fleet_control.fleet_view(pool))["state"] == "INFRA_ONLY"
+        assert await pool.fetchval("SELECT count(*) FROM fleet_operations") == 0
+        assert await pool.fetchval("SELECT count(*) FROM agent_commands") == 0
+    _with_pool(body)
+
 
 def test_coordinator_serves_fleet_routes_behind_the_token():
     import inspect

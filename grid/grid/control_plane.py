@@ -20,11 +20,14 @@ async def ensure_control_schema(pool):
         """)
 
 async def enqueue_command(pool,node_id,action,payload=None):
+    async with pool.acquire() as c:
+        return await insert_command(c,node_id,action,payload)
+
+async def insert_command(c,node_id,action,payload=None):
     if action not in ALLOWED_ACTIONS: raise ValueError("unsupported control action")
     cid=uuid.uuid4()
-    async with pool.acquire() as c:
-        await c.execute("""INSERT INTO agent_commands(id,node_id,action,payload)
-          VALUES($1,$2,$3,$4::jsonb)""",cid,node_id,action,json.dumps(payload or {}))
+    await c.execute("""INSERT INTO agent_commands(id,node_id,action,payload)
+      VALUES($1,$2,$3,$4::jsonb)""",cid,node_id,action,json.dumps(payload or {}))
     return str(cid)
 
 async def pending_commands(pool,node_id,limit=10):

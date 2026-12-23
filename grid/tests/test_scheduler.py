@@ -57,6 +57,19 @@ def test_all_critical_nodes_pause_collection():
     out=weighted_assign(["BTCUSDT"],{"A":1,"B":1},nodes)
     assert out=={"A":[],"B":[]}
 
+def test_first_assignment_uses_projected_load():
+    assert weighted_assign(["BTCUSDT"], {"A": 1, "B": 10}, {}) == {
+        "A": [], "B": ["BTCUSDT"],
+    }
+
+
+def test_all_nodes_draining_or_critical_leave_symbol_unassigned():
+    nodes = {
+        "A": {"pressure_state": "REDUCE_LOAD", "drained_symbols": ["BTCUSDT"]},
+        "B": {"pressure_state": "CRITICAL"},
+    }
+    assert weighted_assign(["BTCUSDT"], {"A": 1, "B": 10}, nodes) == {"A": [], "B": []}
+
 
 def test_dev_observer_never_receives_market_work():
     nodes={

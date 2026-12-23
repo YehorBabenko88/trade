@@ -52,18 +52,8 @@ def weighted_assign(symbols,node_scores,nodes):
         cost=max(.01,costs.get(symbol,fallback))
         eligible=[n for n in node_scores if not node_avoids(nodes.get(n,{}),symbol)]
         if not eligible:
-            # Preserve only a tiny priority core under fleet-wide CRITICAL pressure.
-            # Never put the whole universe back onto overloaded machines.
-            if symbol!="BTCUSDT" and any(x=="BTCUSDT" for x in symbols):
-                continue
-            # A CRITICAL node must never receive a new assignment, even
-            # when every available machine is overloaded. Pause collection
-            # rather than force work onto a machine reporting emergency state.
-            eligible=[n for n in node_scores if
-                      (nodes.get(n,{}).get("pressure_state") or "NORMAL").upper()!="CRITICAL"]
-            if not eligible:
-                continue
-        node=min(eligible,key=lambda n:(load[n]/node_scores[n],n))
+            continue
+        node=min(eligible,key=lambda n:((load[n]+cost)/node_scores[n],n))
         result[node].append(symbol)
         load[node]+=cost
     return result

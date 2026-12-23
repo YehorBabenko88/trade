@@ -15,8 +15,8 @@ from .retention import RETENTION_DEFAULTS
 from .telegram_idempotency import admit_update,finish_update,PUBLIC_OPERATIONS
 from .telegram_health_notifications import notify_node_health,notification_status
 from .ha_status import ha_status
-from .runtime_gate import runtime_state,set_runtime_state
-from .fleet_control import fleet_stop,fleet_resume,begin_fleet_delete,fleet_delete_status,latest_operation,reconcile_fleet_operation
+from .runtime_gate import runtime_state
+from .fleet_control import fleet_stop,fleet_resume,begin_fleet_delete,fleet_delete_status,latest_operation,reconcile_fleet_operation,resume_fleet
 from .start_readiness import start_readiness
 from .enrollment import create_enrollment_token
 from .server_pilot import begin_server_pilot_validation
@@ -477,8 +477,12 @@ async def handle_command(db,session,chat_id,text,nodes):
             if not readiness["ready"]:
                 await tg_send(session,chat_id,"START confirmation rejected by readiness gate: "+", ".join(readiness["missing"]),_main_keyboard())
                 return
-            state=await set_runtime_state(db.pool,"ACTIVE",f"telegram:{chat_id}","explicit operator START after readiness")
-            await tg_send(session,chat_id,f"SYSTEM: {state['state']}. Market workloads may now start.",_main_keyboard())
+            try:
+                state=await resume_fleet(db.pool,nodes,f"telegram:{chat_id}",expected_state="INFRA_ONLY")
+            except ValueError as exc:
+                await tg_send(session,chat_id,f"START confirmation rejected: {exc}.",_main_keyboard())
+                return
+            await tg_send(session,chat_id,f"SYSTEM: {state['state']}. Market workloads require ACTIVE.",_main_keyboard())
         elif action=="fleet_delete":
             r=await begin_fleet_delete(db.pool,nodes,f"telegram:{chat_id}")
             await tg_send(session,chat_id,f"DELETE operation {r['operation_id']} started for {len(r['targets'])} agents. CONTROL remains online until all agents acknowledge purge. Check: /deletestatus {r['operation_id']}")

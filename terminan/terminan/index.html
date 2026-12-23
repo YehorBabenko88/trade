@@ -4,7 +4,7 @@
 <style>
 :root{color-scheme:dark;--accent:#55d9c0;--line:#25364b}body{background:radial-gradient(ellipse at 75% 0%,#152a3a 0,transparent 55%),#090f18;color:#dce7f3}header{background:#0d1724eF;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;backdrop-filter:blur(16px);min-height:64px}h1{letter-spacing:.08em}h2{font-weight:600;letter-spacing:.06em}a{color:var(--accent);text-decoration:none}section,.card{background:linear-gradient(145deg,#142132,#101b29);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 24px #00000018}button{border:1px solid #34516a;border-radius:8px;transition:background .12s,transform .12s}button:hover:not(:disabled){background:#28516a;transform:translateY(-1px)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input,select,textarea{border-radius:8px}table{font-variant-numeric:tabular-nums}th{position:sticky;top:0;background:#142132}tbody tr:hover{background:#20334655}.bar{height:5px}.bar i{background:linear-gradient(90deg,#4eabd3,#55d9c0)}strong{font-variant-numeric:tabular-nums}.ok{color:#55d9c0}.warn{color:#f2a84b}.bad{color:#ff8797}.instrument.active{border-color:var(--accent);background:#173f45;color:#9af7df}#search{width:100%;min-width:0}textarea{max-width:100%}canvas{border-radius:10px;height:420px}main{gap:16px;padding:18px}pre{line-height:1.55}.cards{gap:14px}section{scrollbar-width:thin;scrollbar-color:#34516a transparent}@media(min-width:1200px){body:has(#chart) main{grid-template-columns:190px minmax(500px,1fr) 280px}}@media(max-width:950px){header{gap:12px;flex-wrap:wrap}main{padding:10px}canvas{height:320px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
-<header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Офлайн-снимок Grid или пользовательские данные. Полнота ленты UNKNOWN: разрыв запрещает новые позиции. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperload" type="button">Загрузить снимок Grid</button> <button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>ПОЛНОТА ДАННЫХ СТРАТЕГИЙ · 60 ЗАКРЫТЫХ МИНУТ</h2><p class="muted">Зарегистрированные стратегии Math. Наличие минут не подтверждает полноту исходного потока.</p><pre id="readiness">Нет проверки</pre><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p id="bookstatus" class="muted">Нет наблюдений</p><pre id="bookrows"></pre><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Сохранённые отдельные исполнения · опрос 2 с</p><p id="tapestatus"></p><pre id="taperows"></pre><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
+<header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Офлайн-снимок Grid или пользовательские данные. Полнота ленты UNKNOWN: разрыв запрещает новые позиции. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperload" type="button">Загрузить снимок Grid</button> <button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>ПОЛНОТА ДАННЫХ СТРАТЕГИЙ · 60 ЗАКРЫТЫХ МИНУТ</h2><p class="muted">Зарегистрированные стратегии Math. Наличие минут не подтверждает полноту исходного потока.</p><pre id="readiness">Нет проверки</pre><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p id="bookstatus" class="muted">Нет наблюдений</p><pre id="bookrows"></pre><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Сохранённые отдельные исполнения · опрос 2 с</p><p id="tapestatus"></p><pre id="taperows"></pre><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
 <div id="grid-quality" class="muted" role="status" aria-atomic="true"></div>
 <p><button id="grid-check" type="button">Проверить Grid</button></p>
 <h2>ПОДКЛЮЧЕНИЯ</h2><pre id="status"></pre><p id="error"></p></section></main><script>
@@ -24,21 +24,24 @@ function coverageText(d){
  if(d.coverage==='GAP')return 'РАЗРЫВ ленты'+(why?' ('+why+')':'')+' · новые симулятивные позиции заблокированы';
  return 'непрерывность неизвестна'+(why?' ('+why+')':'')+' · новые симулятивные позиции заблокированы';
 }
-let observationsBusy=false;
+let observationsRequest;
 async function refreshObservations(){
- if(observationsBusy)return;
- observationsBusy=true;const chosen=symbol;
+ if(observationsRequest?.symbol===symbol)return;
+ observationsRequest?.controller.abort();
+ const request={symbol,controller:new AbortController()};
+ observationsRequest=request;
  try{
-  const d=await api('/api/observations?symbol='+encodeURIComponent(chosen));
-  if(chosen!==symbol)return;
+  const d=await api('/api/observations?symbol='+encodeURIComponent(request.symbol),null,
+   AbortSignal.any([request.controller.signal,AbortSignal.timeout(5500)]));
+  if(observationsRequest!==request||request.symbol!==symbol)return;
   const age=d.book?Math.max(0,Date.now()-d.book.t):null;
   el('bookstatus').textContent=age===null?'Нет сохранённого стакана':'Снимок L2 · '+(age/1000).toFixed(1)+' с назад · '+(age>15000?'УСТАРЕЛ':'наблюдение');
   el('tapestatus').textContent=coverageText(d);el('tapestatus').className=d.coverage==='CONTINUOUS'?'ok':'warn';
   el('bookrows').textContent=d.book&&age<=15000?['BID qty @ price | ASK price @ qty',...Array.from({length:Math.min(15,Math.max(d.book.bids.length,d.book.asks.length))},(_,i)=>{const b=d.book.bids[i],a=d.book.asks[i];return (b?b[1]+' @ '+b[0]:'—')+' | '+(a?a[0]+' @ '+a[1]:'—')})].join('\n'):'';
   el('taperows').textContent=d.trades.slice(-30).reverse().map(t=>new Date(t.t).toISOString().slice(11,23)+' '+t.side+' '+t.v+' @ '+t.p).join('\n')||'Нет отдельных исполнений за последнюю минуту';
   if(d.truncated)el('taperows').textContent+='\nВыборка ограничена';
- }catch(e){if(chosen===symbol){el('bookstatus').textContent='Наблюдения недоступны';el('tapestatus').textContent='';el('bookrows').textContent='';el('taperows').textContent=''}}
- finally{observationsBusy=false}
+ }catch(e){if(observationsRequest===request&&request.symbol===symbol){el('bookstatus').textContent='Наблюдения недоступны';el('tapestatus').textContent='';el('bookrows').textContent='';el('taperows').textContent=''}}
+ finally{if(observationsRequest===request)observationsRequest=undefined}
 }
 setInterval(()=>{if(!document.hidden)refreshObservations()},2000);
 
@@ -49,7 +52,10 @@ async function refresh() {
   const selected='symbol='+encodeURIComponent(symbol);
   const current=()=>generation===refreshGeneration;
   el('selected').textContent=symbol;
-  el('bookrows').textContent='';el('taperows').textContent='';refreshObservations();
+  el('bookstatus').textContent='Загрузка снимка';
+  el('tapestatus').textContent='';el('bookrows').textContent='';el('taperows').textContent='';refreshObservations();
+  for(const id of ['levels','footprint','research','logs'])el(id).textContent='Загрузка…';
+  metaLevels(null);
   el('error').textContent='';currentLevels=[];draw([]);
   const load=(path,source)=>api(path,source,signal);
   el('readiness').textContent='Проверка...';

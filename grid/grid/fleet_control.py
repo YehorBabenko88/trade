@@ -6,8 +6,21 @@ DELETE is fail-closed: CONTROL must remain alive until every target agent has
 accepted its purge command.
 """
 import json, uuid
-from .control_plane import enqueue_command
+from functools import wraps
+from .control_plane import insert_command
 from .runtime_gate import set_runtime_state, runtime_state
+
+
+def _serialized(operation):
+    """Keep the gate, operation and queued commands in one transaction."""
+    @wraps(operation)
+    async def run(pool, *args, **kwargs):
+        async with pool.acquire() as con:
+            async with con.transaction():
+                await con.execute("SET LOCAL lock_timeout = '5s'")
+                await con.execute("SELECT pg_advisory_xact_lock(734106029)")
+                return await operation(con, *args, **kwargs)
+    return run
 
 
 def _json_value(value, default):
@@ -63,7 +76,7 @@ async def _last_local_intent(pool,nid,node):
     return {"operator_stopped":action=="stop","bootstrap_paused":action=="pause",
             "inferred_offline":True}
 
-async def fleet_stop(pool,nodes,requested_by):
+async def _fleet_stop(pool,nodes,requested_by):
     await ensure_fleet_schema(pool)
     current=await runtime_state(pool)
     if current["state"]=="PAUSED":
@@ -80,10 +93,10 @@ async def fleet_stop(pool,nodes,requested_by):
     await set_runtime_state(pool,"STOPPING",requested_by,"global STOP fanout")
     commands=[]
     for nid in targets:
-        commands.append((nid,await enqueue_command(pool,nid,"stop",{"scope":"fleet","operation_id":str(op)})))
+        commands.append((nid,await insert_command(pool,nid,"stop",{"scope":"fleet","operation_id":str(op)})))
     return {"state":"STOPPING","operation_id":str(op),"commands":commands}
 
-async def fleet_resume(pool,nodes,requested_by):
+async def _fleet_resume(pool,nodes,requested_by):
     await ensure_fleet_schema(pool)
     prev=await latest_operation(pool,"STOP")
     snapshot=_json_value((prev or {}).get("snapshot"), {})
@@ -99,10 +112,11 @@ async def fleet_resume(pool,nodes,requested_by):
         if before.get("operator_stopped"):
             continue
         action="pause" if before.get("bootstrap_paused") else "start"
-        commands.append((nid,await enqueue_command(pool,nid,action,{"scope":"fleet","operation_id":str(op)})))
+        commands.append((nid,await insert_command(pool,nid,action,{"scope":"fleet","operation_id":str(op)})))
     await set_runtime_state(pool,"RESUMING",requested_by,"global RESUME fanout")
     return {"state":"RESUMING","operation_id":str(op),"commands":commands,"preserved_stopped":[n for n,v in snapshot.items() if v.get("operator_stopped")]}
 
+@_serialized
 async def begin_fleet_delete(pool,nodes,requested_by):
     await ensure_fleet_schema(pool)
     existing=await latest_operation(pool,"DELETE")
@@ -110,12 +124,14 @@ async def begin_fleet_delete(pool,nodes,requested_by):
         return {"operation_id":str(existing["id"]),"targets":existing["targets"],"existing":True}
     targets=await _registered_targets(pool,nodes)
     op=uuid.uuid4()
+    await _supersede(pool,"STOP")
+    await _supersede(pool,"RESUME")
     await set_runtime_state(pool,"DELETING",requested_by,"global DELETE pending")
     await pool.execute("""INSERT INTO fleet_operations(id,action,status,requested_by,targets)
       VALUES($1,'DELETE','WAITING',$2,$3::jsonb)""",op,str(requested_by),json.dumps(targets))
     commands=[]
     for nid in targets:
-        commands.append((nid,await enqueue_command(pool,nid,"uninstall",{"purge_data":True,"scope":"fleet-delete","operation_id":str(op)})))
+        commands.append((nid,await insert_command(pool,nid,"uninstall",{"purge_data":True,"scope":"fleet-delete","operation_id":str(op)})))
     return {"operation_id":str(op),"targets":targets,"commands":commands}
 
 async def fleet_delete_status(pool,operation_id):
@@ -136,7 +152,7 @@ async def fleet_delete_status(pool,operation_id):
     return {"status":status,"pending":pending,"failed":failed,"targets":targets}
 
 
-async def reconcile_fleet_operation(pool):
+async def _reconcile_fleet_operation(pool):
     """Advance STOP/RESUME only after every required node command ACKs."""
     await ensure_fleet_schema(pool)
     op=await pool.fetchrow("""SELECT * FROM fleet_operations
@@ -180,9 +196,9 @@ async def _supersede(pool,action):
       WHERE action=$1 AND status='RUNNING'""",action)
 
 
-async def fleet_view(pool):
+async def _fleet_view(pool):
     """Gate state and the latest STOP/RESUME, after reconciling acknowledgements."""
-    await reconcile_fleet_operation(pool)
+    await _reconcile_fleet_operation(pool)
     state=await runtime_state(pool)
     op=await latest_operation(pool)
     when=state.get("updated_at")
@@ -193,6 +209,7 @@ async def fleet_view(pool):
                                              "created_at":op["created_at"].isoformat()}}
 
 
+@_serialized
 async def pause_fleet(pool,nodes,requested_by):
     """Pause everything now. The gate leaves ACTIVE before any PC is told, so no
     new download, live collection or Math job starts from this moment; the PCs
@@ -203,18 +220,44 @@ async def pause_fleet(pool,nodes,requested_by):
     current=(await runtime_state(pool))["state"]
     if current not in ("STOPPED","STOPPING","PAUSED","DELETING"):
         await _supersede(pool,"RESUME")
-        await fleet_stop(pool,nodes,requested_by)
-    return await fleet_view(pool)
+        await _fleet_stop(pool,nodes,requested_by)
+    return await _fleet_view(pool)
 
 
-async def resume_fleet(pool,nodes,requested_by):
+@_serialized
+async def resume_fleet(pool,nodes,requested_by,*,expected_state=None):
     """Start (from INFRA_ONLY) or resume everything. ACTIVE opens only once every
     PC acknowledged; a PC the operator had stopped by hand stays stopped."""
     await ensure_fleet_schema(pool)
     current=(await runtime_state(pool))["state"]
+    if expected_state is not None and current != expected_state:
+        raise ValueError(f"fleet state changed to {current}")
     if current=="DELETING":
         raise ValueError("fleet delete in progress")
     if current not in ("ACTIVE","RESUMING"):
         await _supersede(pool,"STOP")
-        await fleet_resume(pool,nodes,requested_by)
-    return await fleet_view(pool)
+        await _fleet_resume(pool,nodes,requested_by)
+    return await _fleet_view(pool)
+
+
+@_serialized
+async def fleet_stop(pool, nodes, requested_by):
+    if (await runtime_state(pool))["state"] in ("STOPPED", "STOPPING", "PAUSED", "DELETING"):
+        return {"commands": [], "already": True}
+    await _supersede(pool, "RESUME")
+    return await _fleet_stop(pool, nodes, requested_by)
+
+
+@_serialized
+async def fleet_resume(pool, nodes, requested_by):
+    state = (await runtime_state(pool))["state"]
+    if state == "DELETING":
+        raise ValueError("fleet delete in progress")
+    if state in ("ACTIVE", "RESUMING"):
+        return {"commands": [], "already": True}
+    await _supersede(pool, "STOP")
+    return await _fleet_resume(pool, nodes, requested_by)
+
+
+reconcile_fleet_operation = _serialized(_reconcile_fleet_operation)
+fleet_view = _serialized(_fleet_view)

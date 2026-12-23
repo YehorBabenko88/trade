@@ -1,6 +1,7 @@
 """Cluster integration regressions; no SSH or installed services are touched."""
 import base64
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,33 @@ class ClusterRegressions(unittest.TestCase):
         files, _ = cluster.env_files(inv, inv["hosts"][0],
                                     {k: "x" * 40 for k in cluster.SECRET_KEYS}, cluster.db_settings(inv))
         self.assertIn("COORDINATOR_PORT=19001\n", files["C:/trade/grid/.env"])
+
+    def test_restart_waits_for_math_and_terminal_source(self):
+        inv = self.inventory()
+        events = []
+
+        def start(_inv, _args, _out, _hosts, roles):
+            events.append(roles)
+            return 0
+
+        def probe(_args, _inv, _host, script, _params, _timeout):
+            if script == cluster.MATH_PROBE:
+                events.append("math ready")
+                return 0, '{"ok": true}'
+            events.append("terminal source unavailable")
+            return 0, '{"ok": false}'
+
+        with mock.patch.object(cluster, "load_inventory", return_value=inv), \
+                mock.patch.object(cluster, "run_each", return_value=0), \
+                mock.patch.object(cluster, "stage_control") as control, \
+                mock.patch.object(cluster, "start_roles", side_effect=start), \
+                mock.patch.object(cluster, "run_python", side_effect=probe):
+            result = cluster.main(["--inventory", "unused", "--hosts", "pc2", "--wait", "0", "restart"],
+                                  out=io.StringIO())
+        self.assertEqual(result, 1)
+        control.assert_not_called()
+        self.assertEqual(events, [("worker", "archive"), ("math",), "math ready",
+                                  ("terminan",), "terminal source unavailable"])
 
     @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell required")
     def test_native_command_failure_stops_remote_deploy(self):

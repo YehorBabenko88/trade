@@ -1,6 +1,6 @@
 import asyncio
 import pytest
-from grid.fleet_control import _registered_targets, begin_fleet_delete, fleet_stop, fleet_resume
+from grid.fleet_control import _registered_targets, begin_fleet_delete, _fleet_stop
 
 class RegistryUnavailable:
     def __init__(self):self.mutations=0
@@ -29,7 +29,7 @@ def test_fleet_delete_aborts_before_changing_global_runtime_gate(monkeypatch):
         monkeypatch.setattr(fleet,"latest_operation",latest)
         monkeypatch.setattr(fleet,"set_runtime_state",set_state)
         with pytest.raises(RuntimeError,match="registry unavailable"):
-            await begin_fleet_delete(pool,{"online-node":{}},"admin")
+            await begin_fleet_delete.__wrapped__(pool,{"online-node":{}},"admin")
         assert pool.mutations==0
     asyncio.run(scenario())
 
@@ -42,6 +42,6 @@ def test_fleet_stop_aborts_without_scheduling_partial_commands(monkeypatch):
         monkeypatch.setattr(fleet,"ensure_fleet_schema",ensure)
         monkeypatch.setattr(fleet,"runtime_state",runtime)
         with pytest.raises(RuntimeError,match="registry unavailable"):
-            await fleet_stop(pool,{"online-node":{}},"admin")
+            await _fleet_stop(pool,{"online-node":{}},"admin")
         assert pool.mutations==0
     asyncio.run(scenario())

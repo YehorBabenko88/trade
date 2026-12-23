@@ -284,12 +284,14 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         count = bounded(limit, MAX_CANDLES)
         step = timedelta(minutes=minutes)
         async with get_pool().acquire() as con:
-            rows = await con.fetch(CANDLES_SQL, symbol, step, count)
-            profiles = None
-            if minutes > 1 and rows and len(rows) * minutes <= MAX_POC_MINUTES:
-                start = rows[0]["bucket"]
-                end = rows[-1]["bucket"] + step
-                profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
+            async with con.transaction(isolation="repeatable_read", readonly=True):
+                rows = await con.fetch(CANDLES_SQL, symbol, step, count)
+                profiles = None
+                if minutes > 1 and rows:
+                    end = rows[-1]["bucket"] + step
+                    # Trim by whole buckets, including gaps between stored candles.
+                    start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))
+                    profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
         return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
                 "candles": shape_candles(rows[-count:], minutes, profiles)}
 

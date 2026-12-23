@@ -961,14 +961,14 @@ def stage_workers(inv, args, out):
 
 
 TERMINAN_PROBE = r'''
-import urllib.request, urllib.error
+import urllib.request
 try:
-    urllib.request.urlopen(P["url"], timeout=5)
-    print(json.dumps({"ok": True}))
-except urllib.error.HTTPError as exc:
-    print(json.dumps({"ok": exc.code in (401, 303), "status": exc.code}))
-except Exception as exc:
-    print(json.dumps({"ok": False, "error": str(exc)[-200:]}))
+    with urllib.request.urlopen(P["url"], timeout=5) as response:
+        body = json.loads(response.read(65537))
+    print(json.dumps({"ok": body.get("mode") in ("CONTROL_ENABLED", "READ_ONLY")
+                      and body.get("grid_source", {}).get("connection") == "CONNECTED"}))
+except Exception:
+    print(json.dumps({"ok": False}))
 '''
 
 MATH_PROBE = r'''
@@ -984,8 +984,9 @@ except Exception:
 '''
 
 
-def stage_terminan(inv, args, out):
-    hosts = [h for h in inv["hosts"] if "terminan" in h.get("roles", [])]
+def stage_terminan(inv, args, out, hosts=None):
+    hosts = [h for h in (inv["hosts"] if hosts is None else hosts)
+             if "terminan" in h.get("roles", [])]
     if start_roles(inv, args, out, hosts, ("math",)):
         return 1
     if not args.dry_run:
@@ -1005,7 +1006,7 @@ def stage_terminan(inv, args, out):
         ok = wait_for(lambda: parse_result(*run_python(args, inv, host, TERMINAN_PROBE, {"url": url},
                                                        args.timeout)).get("ok"), args.wait)
         address = f"http://{ssh_host(host['ssh'])}:{inv['terminan_port']}/monitor"
-        say(out, f"{host['name']:12} {'ok    Terminan at ' + address if ok else 'FAIL  Terminan does not answer'}")
+        say(out, f"{host['name']:12} {'ok    Terminan at ' + address if ok else 'FAIL  Terminan or its Grid connection is unavailable'}")
         failed += not ok
     if hosts and not failed:
         say(out, f"Terminan access token: in {secrets_path(args)} (terminan_access_token); "
@@ -1094,7 +1095,7 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--from", dest="from_stage", help="install: first stage")
     parser.add_argument("--to", dest="to_stage", help="install: last stage")
     parser.add_argument("--wait", type=int, default=120,
-                        help="install: seconds to wait for the coordinator, heartbeats, Terminan")
+                        help="seconds to wait for coordinator, heartbeats, Math or Terminan readiness")
     parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
                                             "run", "pause", "resume", "state"))
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1116,10 +1117,12 @@ def main(argv=None, out=sys.stdout):
                 failed=run_each(inv,args,out,lambda h:[[line for r in roles_in_order(h,True)
                     for line in match_lines(h,r,'stop',repo_of(inv,h))]],args.timeout)
                 if failed:return failed
-            # The coordinator first, so workers find it when they start.
             hosts = selected(inv, args)
-            failed = start_roles(inv, args, out, hosts, ("control",))
-            return failed or start_roles(inv, args, out, hosts, ("worker", "archive", "math", "terminan"))
+            if coordinator(inv) in hosts and stage_control(inv, args, out):
+                return 1
+            failed = start_roles(inv, args, out, hosts, ("worker", "archive"))
+            terminal_failed = stage_terminan(inv, args, out, hosts)
+            return failed or terminal_failed
         if args.command in ("stop", "status"):
             return run_each(inv, args, out,
                             lambda h: [[line for r in roles_in_order(h, args.command == "stop")

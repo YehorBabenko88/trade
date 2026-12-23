@@ -113,6 +113,9 @@ def test_endpoints_against_postgres():
                               ts, 100 + i, 101 + i, 99 + i, 100.5 + i)
             await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,$2,1,2,-1,$3,1,1)",
                               ts, 100 + i, 3 if i != 2 else 30)
+        old = T0 - timedelta(days=8)
+        await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,1,1,1,1,1,2,-1,3,1)", old)
+        await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,1,1,2,-1,3,1,1)", old)
         await con.close()
 
     async def teardown():
@@ -148,6 +151,9 @@ def test_endpoints_against_postgres():
             assert c[0]["v"] == "15" and c[0]["delta"] == "-5"
             assert c[0]["poc"] == "102"  # 30 volume at minute 2
             assert c[1]["poc"] == "105"  # equal volumes: lowest price
+            daily = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "1d", "limit": 9},
+                               headers=h).json()["candles"]
+            assert [x["poc"] for x in daily] == [None, "102"]
             last2 = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 2},
                                headers=h).json()["candles"]
             assert [x["t"] for x in last2] == [x["t"] for x in c[1:]]

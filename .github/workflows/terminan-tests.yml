@@ -199,6 +199,7 @@ jobs:
             exit 1
           fi
           node --test tests/browser/test_grid_source.cjs
+          node --test tests/browser/test_observations.cjs
           node --test tests/browser/test_raw_operator_json.cjs
 
   canonical-wheel:
