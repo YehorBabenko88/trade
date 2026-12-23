@@ -1,5 +1,5 @@
 import csv,gzip,io,zipfile
-from .trade_archive_transform import normalize_archive_trade,aggregate_minute
+from .trade_archive_transform import ZeroVolumeTrade,normalize_archive_trade,aggregate_minute
 
 def _iter_csv_text(stream):
     wrapper=io.TextIOWrapper(stream,encoding="utf-8-sig",errors="replace",newline="")
@@ -32,7 +32,9 @@ def iter_minute_aggregates(path,symbol,tick_size):
     def aggregate():
         return aggregate_minute(symbol,minute[::-1] if newest_first else minute,tick_size)
     for raw in iter_archive_rows(path):
-        t=normalize_archive_trade(raw)
+        # A trade without volume adds nothing to a candle; it must not cost the whole day.
+        try:t=normalize_archive_trade(raw)
+        except ZeroVolumeTrade:continue
         if last_ts is not None and t["ts"] != last_ts:
             backwards=t["ts"] < last_ts
             if newest_first is None:newest_first=backwards

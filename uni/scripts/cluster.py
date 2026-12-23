@@ -353,7 +353,10 @@ def match_lines(host, role, action, repo=None):
             scope=repo.rstrip('/\\').replace('\\','/')+'/.venv/'
             find += f"; $p=@($p | Where-Object {{ $_.CommandLine.Replace('\\','/') -like {ps_quote('*'+scope+'*')} }})"
         if action == "stop":
-            return [find, "$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            # A child often exits together with its parent: a missing process is fine
+            # here, stop_lines checks at the end that none is left.
+            return [find, "$all=@($all)+$p; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                          "-ErrorAction SilentlyContinue }",
                     f"Write-Output ({ps_quote(role + ' stopped: ')} + $p.Count)"]
         return [find, f"Write-Output ({ps_quote(role + ' running: ')} + $p.Count)"]
     pattern = shlex.quote((re.escape(repo.rstrip('/'))+'/[.]venv/bin/python[^ ]* .*'+re.escape(marker)) if repo else "[p]ython.* " + marker.replace(".", "[.]"))
@@ -364,6 +367,19 @@ def match_lines(host, role, action, repo=None):
                 f"for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f {pattern} >/dev/null || break; sleep 1; done",
                 f"pkill -9 -f {pattern} || true", f"echo {role} stopped: $n"]
     return [f"echo {role} running: $(pgrep -fc {pattern} || true)"]
+
+
+def stop_lines(inv, host):
+    """Stop every role of one PC; fails when a process survives."""
+    lines = [line for role in roles_in_order(host, True)
+             for line in match_lines(host, role, "stop", repo_of(inv, host))]
+    if host.get("os", "windows") == "windows":
+        lines += ["for ($i=0; $i -lt 20; $i++) { $left=@($all | Where-Object { $_ -and (Get-Process -Id $_.ProcessId "
+                  "-ErrorAction SilentlyContinue) }); if (!$left.Count) { break }; Start-Sleep -Milliseconds 500 }",
+                  "if ($left.Count) { throw ('still running: ' + ($left.ProcessId -join ',')) }"]
+        # One statement: cmd.exe takes at most 8191 characters, and only cmdlets run here.
+        lines = ["; ".join(lines)]
+    return lines
 
 
 def deploy_lines(inv, host):
@@ -1645,8 +1661,7 @@ def main(argv=None, out=sys.stdout):
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
         if args.command in ("start","restart"):
             if args.command=='restart':
-                failed=run_each(inv,args,out,lambda h:[[line for r in roles_in_order(h,True)
-                    for line in match_lines(h,r,'stop',repo_of(inv,h))]],args.timeout)
+                failed=run_each(inv,args,out,lambda h:[stop_lines(inv,h)],args.timeout)
                 if failed:return failed
             hosts = selected(inv, args)
             if coordinator(inv) in hosts and stage_control(inv, args, out):
@@ -1656,10 +1671,12 @@ def main(argv=None, out=sys.stdout):
             failed = start_roles(inv, args, out, hosts, ("worker", "archive"))
             terminal_failed = stage_terminan(inv, args, out, hosts)
             return failed or terminal_failed
-        if args.command in ("stop", "status"):
+        if args.command == "stop":
+            return run_each(inv, args, out, lambda h: [stop_lines(inv, h)], args.timeout)
+        if args.command == "status":
             return run_each(inv, args, out,
-                            lambda h: [[line for r in roles_in_order(h, args.command == "stop")
-                                        for line in match_lines(h, r, args.command,repo_of(inv,h))]], args.timeout)
+                            lambda h: [[line for r in roles_in_order(h)
+                                        for line in match_lines(h, r, "status", repo_of(inv, h))]], args.timeout)
         if not rest:
             raise InventoryError("run needs a command after --")
         return run_each(inv, args, out, lambda h: [[" ".join(rest)]], args.timeout)

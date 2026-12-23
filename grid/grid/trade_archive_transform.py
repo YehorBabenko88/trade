@@ -1,6 +1,9 @@
 from datetime import datetime,timezone
 import math
 
+class ZeroVolumeTrade(ValueError):
+    """Bybit's 2020 archives round a few tiny trades down to size 0.0."""
+
 def normalize_archive_trade(row):
     """Normalize common Bybit public-trade archive columns without inventing missing fields."""
     lower={str(k).lower():v for k,v in row.items()}
@@ -12,6 +15,8 @@ def normalize_archive_trade(row):
     side=str(lower.get("side") or lower.get("taker_side") or "").capitalize()
     if side not in ("Buy","Sell"):raise ValueError("archive trade missing taker side")
     price=float(lower.get("price"));size=float(lower.get("size") or lower.get("qty") or lower.get("quantity"))
+    if size == 0 and math.isfinite(price) and price > 0:
+        raise ZeroVolumeTrade("archive trade without volume")
     if not math.isfinite(price) or price <= 0 or not math.isfinite(size) or size <= 0:
         raise ValueError("invalid archive trade price or volume")
     trade_id=str(lower.get("trade_id") or lower.get("trdmatchid") or lower.get("execid") or lower.get("id") or "").strip()

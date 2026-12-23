@@ -30,6 +30,25 @@ class ClusterRegressions(unittest.TestCase):
         self.assertIn('STOPPED_ID=101',result.stdout)
         self.assertNotIn('STOPPED_ID=202',result.stdout)
 
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell required")
+    def test_stop_continues_when_a_child_already_exited_with_its_parent(self):
+        def stop(alive):
+            fixtures = (
+                "function Get-CimInstance { foreach ($i in 101,102,103) { [pscustomobject]@{"
+                "CommandLine='C:/Trade/.venv/Scripts/python.exe run_worker.py';Name='python.exe';ProcessId=$i} } }; "
+                "function Stop-Process { [CmdletBinding()] param($Id,[switch]$Force) "
+                "if ($Id -eq 102) { Write-Error 'NoProcessFoundForGivenId' } else { Write-Output ('STOPPED_ID='+$Id) } }; "
+                "function Start-Sleep {}; "
+                "function Get-Process { [CmdletBinding()] param($Id) if ($Id -in @(" + alive + ")) { 'alive' } }")
+            command = cluster.remote_script({"os": "windows"}, [
+                fixtures, *cluster.stop_lines({"repo": "C:/Trade"}, {"os": "windows", "roles": ["worker"]})])
+            return subprocess.run(command.split(), capture_output=True, text=True, errors="replace", timeout=30)
+
+        gone = stop("")
+        self.assertEqual(gone.returncode, 0, gone.stderr)
+        self.assertIn("STOPPED_ID=103", gone.stdout)
+        self.assertNotEqual(stop("103").returncode, 0)  # still running is a failure, not "stopped"
+
     def test_dry_run_does_not_create_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             args = type('Args', (), {'inventory': str(Path(temp) / 'cluster.json'), 'dry_run': True})()
@@ -104,9 +123,9 @@ class ClusterRegressions(unittest.TestCase):
 
     def test_status_and_stop_fit_the_windows_command_line(self):
         host = {"name": "pc1", "ssh": "u@pc1", "roles": list(cluster.ROLES)}
-        for action in ("status", "stop"):
-            lines = [line for role in cluster.roles_in_order(host)
-                     for line in cluster.match_lines(host, role, action, "C:/trade")]
+        status = [line for role in cluster.roles_in_order(host)
+                  for line in cluster.match_lines(host, role, "status", "C:/trade")]
+        for lines in (status, cluster.stop_lines({"repo": "C:/trade"}, host)):
             self.assertLess(len(cluster.remote_script(host, lines)), 8191)
 
     def test_each_pc_can_use_its_own_ssh_key(self):

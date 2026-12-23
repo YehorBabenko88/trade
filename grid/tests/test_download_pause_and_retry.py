@@ -36,6 +36,14 @@ def test_archive_that_changes_direction_is_refused(tmp_path):
             list(iter_minute_aggregates(archive(tmp_path, rows), "BTCUSDT", 1))
 
 
+def test_zero_volume_trade_does_not_lose_the_day(tmp_path):
+    clean = list(iter_minute_aggregates(archive(tmp_path, ROWS), "BTCUSDT", 1))
+    assert list(iter_minute_aggregates(archive(tmp_path, [*ROWS[:2], (5, "Sell", "0.0", 90), *ROWS[2:]]),
+                                       "BTCUSDT", 1)) == clean
+    with pytest.raises(ValueError, match="price or volume"):
+        list(iter_minute_aggregates(archive(tmp_path, [(0, "Buy", -1, 100)]), "BTCUSDT", 1))
+
+
 class Gate:
     """ACTIVE for the first ``open_checks`` checks, then paused."""
 
