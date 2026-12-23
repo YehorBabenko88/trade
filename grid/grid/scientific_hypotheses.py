@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass,asdict
 from hashlib import sha256
 import json
+import math
 
 STATES=("CANDIDATE","OBSERVED","REPLICATED","VALIDATED","REJECTED")
 
@@ -42,10 +43,20 @@ class Evidence:
     def net_edge_bps(self):return float(self.mean_return_bps)-float(self.cost_bps)
 
 def evidence_passes(spec,e,min_samples=30,min_edge_bps=0.5,min_hit_rate=0.52):
+    try:
+        values=[float(e.mean_return_bps),float(e.hit_rate),float(e.cost_bps),float(min_edge_bps),float(min_hit_rate)]
+        if not all(math.isfinite(v) for v in values):return False
+        if not 0<=values[1]<=1 or not 0<=values[4]<=1 or values[2]<0:return False
+        if type(e.sample_count) is not int or e.sample_count<0:return False
+    except (TypeError,ValueError,OverflowError):return False
     if int(e.sample_count)<int(min_samples):return False
     details=e.details or {}
     corrected=details.get("corrected_p_value")
-    if corrected is not None and float(corrected)>.05:return False
+    if corrected is not None:
+        try:
+            p=float(corrected)
+            if not math.isfinite(p) or not 0<=p<=.05:return False
+        except (TypeError,ValueError,OverflowError):return False
     signed=float(e.mean_return_bps)*(1 if spec.direction>=0 else -1)-float(e.cost_bps)
     return signed>=float(min_edge_bps) and float(e.hit_rate)>=float(min_hit_rate)
 

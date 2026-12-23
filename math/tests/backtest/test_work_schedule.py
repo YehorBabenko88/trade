@@ -1,8 +1,22 @@
 from datetime import datetime, timezone
+from datetime import time
 from math_backtest.runtime.work_schedule import Availability, WorkSchedule, can_accept_new_work
 
 def utc(y,m,d,h,minute=0):
     return datetime(y,m,d,h,minute,tzinfo=timezone.utc)
+
+def test_daytime_window_and_empty_window_are_not_unrestricted():
+    s=WorkSchedule(timezone_name='UTC',start=time(9),stop=time(17),sunday_24h=False)
+    assert not s.allows_new_work(utc(2026,12,7,8))
+    assert s.allows_new_work(utc(2026,12,7,9))
+    assert not s.allows_new_work(utc(2026,12,7,17))
+    assert not WorkSchedule(timezone_name='UTC',start=time(9),stop=time(9),sunday_24h=False).allows_new_work(utc(2026,12,7,12))
+
+def test_requested_night_window():
+    s=WorkSchedule(timezone_name='UTC',start=time(18),stop=time(5),sunday_24h=False)
+    assert s.allows_new_work(utc(2026,12,7,18))
+    assert s.allows_new_work(utc(2026,12,8,4,59))
+    assert not s.allows_new_work(utc(2026,12,8,5))
 
 def test_scheduled_nodes_boundaries_winter_berlin():
     for node in ("PC1","PC2"):

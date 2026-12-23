@@ -30,6 +30,10 @@ class WorkSchedule:
         if self.sunday_24h and local.weekday() == 6:
             return True
         t = local.timetz().replace(tzinfo=None)
+        if self.start == self.stop:
+            return False  # an empty window is not implicit 24-hour permission
+        if self.start < self.stop:
+            return self.start <= t < self.stop
         return t >= self.start or t < self.stop
 
     def state(self, now: datetime | None = None, *, active_jobs: int = 0) -> Availability:

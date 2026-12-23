@@ -1,4 +1,14 @@
 from grid.scientific_hypotheses import HypothesisSpec,Evidence,lifecycle
+from grid.scientific_hypotheses import evidence_passes
+import pytest
+
+@pytest.mark.parametrize('bad',[float('nan'),float('inf'),-1,1.1,'invalid'])
+def test_invalid_corrected_significance_never_passes(bad):
+    e=Evidence('noise','BTC','NORMAL','split',100,3,.6,1,details={'corrected_p_value':bad})
+    assert not evidence_passes(spec(),e)
+
+def test_infinite_return_is_not_a_discovered_edge():
+    assert not evidence_passes(spec(),ev('noise','BTC','NORMAL','split',mean=float('inf')))
 
 def spec():
     return HypothesisSpec("micro_geometry_consensus","delta+oi",5000,1,"v1",{"x":1})
