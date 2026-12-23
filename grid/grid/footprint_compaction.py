@@ -208,6 +208,8 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
                         break
                     try:
                         async with con.transaction():
+                            # A day's sort and DISTINCT spill to disk at the default 4 MB.
+                            await con.execute("SET LOCAL work_mem = '256MB'")
                             result = await compact_day(con, symbol, day)
                     except asyncio.CancelledError:
                         raise
