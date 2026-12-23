@@ -14,3 +14,4 @@ build/
 
 # Service logs written by uni/scripts/cluster.py on every PC
 /logs/
+__pycache__/
