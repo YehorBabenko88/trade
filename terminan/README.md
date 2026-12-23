@@ -11,7 +11,11 @@ Terminan opens no other module's database. All data comes from Grid's
 HTTP API (`/market/v1` and coordinator routes, see Grid's README):
 
 - `TERMINAN_GRID_URL`: Grid coordinator base URL, e.g. `http://127.0.0.1:8000`.
-- `TERMINAN_GRID_TOKEN`: Grid's shared token (`GRID_SHARED_TOKEN`), sent as `x-grid-token`.
+- `TERMINAN_GRID_TOKEN`: Grid's read-only token (`GRID_READ_TOKEN`), sent as `x-grid-token`
+  on every read. It cannot pause, resume, submit, ingest or act as a worker.
+- `TERMINAN_GRID_OPERATOR_TOKEN`: Grid's operator token (`GRID_OPERATOR_TOKEN`), sent only
+  on the operator control POSTs below (fleet and node pause/resume, node restart, job
+  submit/cancel, runtime policy). Unset, those POSTs use `TERMINAN_GRID_TOKEN`.
 
 | Terminan route | Grid source |
 |---|---|

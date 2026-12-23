@@ -224,8 +224,37 @@ class InstallStageTests(unittest.TestCase):
         self.assertNotIn("POSTGRES_DSN", worker[f"{self.repo}/grid/.env"])
         self.assertIn("TERMINAN_CONTROL_TOKEN=TERMINAN_OPERATOR_TOKEN", worker[f"{self.repo}/terminan/.env"])
         self.assertNotIn(f"{self.repo}/terminan/.env", control)
-        for f in (control, archive, worker):
-            self.assertIn("GRID_SHARED_TOKEN=GRID_TOKEN", f[f"{self.repo}/grid/.env"])
+        # Audit H1 (intentional change): the administrative Grid token is now
+        # written only on the coordinator PC, never on workers or Terminan.
+        self.assertIn("GRID_SHARED_TOKEN=GRID_TOKEN", control[f"{self.repo}/grid/.env"])
+        for f in (archive, worker):
+            for content in f.values():
+                self.assertNotIn("GRID_SHARED_TOKEN", content)
+                self.assertNotIn("GRID_TOKENx", content)
+        self.assertIn("TERMINAN_GRID_TOKEN=GRID_READ_TOKEN", worker[f"{self.repo}/terminan/.env"])
+        self.assertIn("TERMINAN_GRID_OPERATOR_TOKEN=GRID_OPERATOR_TOKEN", worker[f"{self.repo}/terminan/.env"])
+
+    def test_each_worker_env_carries_only_its_own_node_credential(self):
+        inv = cluster.load_inventory(self.inventory())
+        db = cluster.db_settings(inv)
+        sec = {k: k.upper() + "x" * 32 for k in cluster.SECRET_KEYS}
+        sec["node_credentials"] = {name: f"fake-node-credential-{name}-" + "n" * 24 for name in ("pc1", "pc2", "pc3")}
+        for host in inv["hosts"]:
+            files, _ = cluster.env_files(inv, host, sec, db)
+            grid_env = files[f"{self.repo}/grid/.env"]
+            own = sec["node_credentials"][host["name"]]
+            self.assertIn(f"NODE_CREDENTIAL={own}\n", grid_env)
+            for name, other in sec["node_credentials"].items():
+                if name != host["name"]:
+                    self.assertNotIn(other, "".join(files.values()))
+            if host["name"] != "pc1":
+                self.assertNotIn("GRID_SHARED_TOKEN", "".join(files.values()))
+                self.assertNotIn(sec["grid_token"], "".join(files.values()))
+        # A PC without the worker role gets no node credential.
+        terminal = {"name": "pc9", "ssh": "u@pc9", "roles": ["terminan"]}
+        files, _ = cluster.env_files(inv, terminal, {**sec, "node_credentials": {"pc9": "x" * 40}}, db)
+        self.assertNotIn("NODE_CREDENTIAL", "".join(files.values()))
+        self.assertNotIn("GRID_SHARED_TOKEN", "".join(files.values()))
 
     def run_trust(self, hba, action, reload=("true",)):
         import subprocess
@@ -275,9 +304,15 @@ class InstallStageTests(unittest.TestCase):
         env = (self.tmp / "pc4" / "grid" / ".env").read_text()
         self.assertIn("NODE_ID=pc4\n", env)
         self.assertIn("COORDINATOR_URL=http://pc1:9\n", env)
-        self.assertIn(f"GRID_SHARED_TOKEN={sec['grid_token']}", env)
+        # Audit H1 (intentional change): a worker/Terminan PC no longer gets
+        # the administrative token; Terminan gets the read and operator tokens.
+        self.assertNotIn("GRID_SHARED_TOKEN", env)
+        self.assertNotIn(sec["grid_token"], env)
         self.assertNotIn("POSTGRES_DSN", env)
         term = (self.tmp / "pc4" / "terminan" / ".env").read_text()
+        self.assertNotIn(sec["grid_token"], term)
+        self.assertIn(f"TERMINAN_GRID_TOKEN={sec['grid_read_token']}\n", term)
+        self.assertIn(f"TERMINAN_GRID_OPERATOR_TOKEN={sec['grid_operator_token']}\n", term)
         self.assertIn(f"TERMINAN_ACCESS_TOKEN={sec['terminan_access_token']}", term)
         self.assertEqual(stat.S_IMODE((self.tmp / "pc4" / "grid" / ".env").stat().st_mode), 0o600)
         argv = self.log.read_text()
@@ -288,7 +323,8 @@ class InstallStageTests(unittest.TestCase):
         code, out = self.run_tool("--dry-run", "install", "--from", "control", "--to", "verify")
         self.assertEqual(code, 0, out)
         heads = [line.split()[3].rstrip(":") for line in out.splitlines() if line.startswith("== stage")]
-        self.assertEqual(heads, ["control", "network", "workers", "terminan", "verify"])
+        # Audit H1: workers are enrolled right after the coordinator starts.
+        self.assertEqual(heads, ["control", "enroll", "network", "workers", "terminan", "verify"])
         starts = [line for line in out.splitlines() if "nohup" in line or "EncodedCommand" in line]
         self.assertIn("run_coordinator.py", starts[0])
         code, out = self.run_tool("install", "--from", "nope")

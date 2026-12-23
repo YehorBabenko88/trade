@@ -347,6 +347,21 @@ class ControlTests(unittest.TestCase):
         self.assertIn(("fleet.pause", "ACCEPTED"), events)
         self.assertIn(("fleet.resume", "ACCEPTED"), events)
 
+    def test_control_posts_use_grid_operator_token_and_reads_the_read_token(self):
+        # Audit H1: TERMINAN_GRID_TOKEN is Grid's read-only token; only the
+        # operator buttons carry Grid's operator token.
+        grid = FakeGrid()
+        grid_operator = "fake-grid-operator-token-0123456789"
+        with grid.serve(), mock.patch.dict(os.environ, {"TERMINAN_GRID_OPERATOR_TOKEN": grid_operator}), \
+                terminan() as (client, _):
+            self.assertEqual(client.control("/api/control/fleet/pause")[0], 200)
+            self.assertEqual(client.control("/api/control/nodes/n1/resume")[0], 200)
+            self.assertEqual(client.get("/api/grid/status")[0], 200)
+        posts = {t for m, _, t, _ in grid.requests if m == "POST"}
+        gets = {t for m, _, t, _ in grid.requests if m == "GET"}
+        self.assertEqual(posts, {grid_operator})
+        self.assertEqual(gets, {GRID_TOKEN})
+
     def test_fleet_answer_with_unknown_state_is_not_passed_on(self):
         grid = FakeGrid()
         grid.overrides[("POST", "/fleet/pause")] = (200, {"state": "<b>x</b>"})

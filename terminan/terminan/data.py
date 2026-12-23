@@ -4,7 +4,11 @@ Terminan opens no other module's database. Market data, fleet telemetry and
 Math/Grid backtest results all come from Grid over HTTP:
 
 - ``TERMINAN_GRID_URL``: Grid coordinator base URL, e.g. ``http://127.0.0.1:8000``.
-- ``TERMINAN_GRID_TOKEN``: Grid's shared token (sent as ``x-grid-token``).
+- ``TERMINAN_GRID_TOKEN``: Grid's read-only token (``GRID_READ_TOKEN``, sent as
+  ``x-grid-token``) for every read.
+- ``TERMINAN_GRID_OPERATOR_TOKEN``: Grid's operator token (``GRID_OPERATOR_TOKEN``),
+  sent only on the operator control POSTs (see :mod:`terminan.control`). Unset,
+  those POSTs use ``TERMINAN_GRID_TOKEN`` (older configurations).
 
 Without ``TERMINAN_GRID_URL`` every reader returns no data and the status
 says ``NOT_CONFIGURED``.
@@ -165,7 +169,7 @@ def grid_endpoint():
     return parts.scheme, parts.hostname, port, parts.path.rstrip("/")
 
 
-def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES):
+def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES, token=None):
     """One coordinator request (system views, control): no redirects, bounded
     size, strict JSON object. ``grid_get`` stays a separate GET-only client
     for the read-only ``/market/v1`` API.
@@ -180,7 +184,7 @@ def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES):
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     conn = cls(host, port, timeout=request_timeout(TIMEOUT_SECONDS))
     headers = {"Accept": "application/json", "Connection": "close",
-               "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "")}
+               "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "") if token is None else token}
     body = None
     if payload is not None:
         body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode("utf-8")
@@ -256,7 +260,13 @@ def grid_get(path, **params):
         raise
 
 
-def grid_call(method, path, payload=None, max_bytes=MAX_RESPONSE_BYTES, **params):
+def operator_token():
+    """Grid token for operator control POSTs; falls back to the read token."""
+    return (os.environ.get("TERMINAN_GRID_OPERATOR_TOKEN", "").strip()
+            or os.environ.get("TERMINAN_GRID_TOKEN", ""))
+
+
+def grid_call(method, path, payload=None, max_bytes=MAX_RESPONSE_BYTES, token=None, **params):
     """GET/POST one Grid coordinator route outside ``/market/v1``.
 
     Used for system views and operator control. ``path`` must be an absolute,
@@ -265,7 +275,7 @@ def grid_call(method, path, payload=None, max_bytes=MAX_RESPONSE_BYTES, **params
     if method not in ("GET", "POST") or not path.startswith("/") or "?" in path:
         raise ValueError("invalid Grid call")
     target = path + ("?" + urlencode(params) if params else "")
-    return _grid_request(method, target, payload if method == "POST" else None, max_bytes)
+    return _grid_request(method, target, payload if method == "POST" else None, max_bytes, token)
 
 
 def _reject_constant(_value):

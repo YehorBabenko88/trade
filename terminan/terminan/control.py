@@ -236,7 +236,10 @@ def validate_job_request(body):
 
 
 def _grid_post(path, payload):
-    return data.grid_call("POST", path, payload, max_bytes=GRID_CONTROL_MAX_BYTES)
+    # Grid's operator token (audit H1): the read token Terminan uses for its
+    # views cannot pause, resume, submit or cancel anything.
+    return data.grid_call("POST", path, payload, max_bytes=GRID_CONTROL_MAX_BYTES,
+                          token=data.operator_token())
 
 
 def _forward(action, target, body):

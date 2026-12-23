@@ -13,7 +13,7 @@ from .strategy_jobs import ensure_strategy_schema,submit_job
 from .strategy_plugins import ensure_plugin_schema,register_plugin,list_plugins
 from .control_plane import ensure_control_schema,enqueue_command,pending_commands,command_result
 from .update_protocol import ensure_update_schema,note_heartbeat,register_release,start_canary,promote_stable,expired_canaries
-from .enrollment import ensure_enrollment_schema,enroll,authenticate_agent,registered_install_mode,create_enrollment_token
+from .enrollment import ensure_enrollment_schema,enroll,authenticate_agent,registered_install_mode,create_enrollment_token,issue_node_credential,valid_node_id
 from .rollout import begin_stable_rollout,note_rollout_heartbeat,expire_rollout_nodes
 from .telegram_bot import telegram_loop
 from .scheduler import weighted_assign,stabilize_assignments
@@ -403,6 +403,45 @@ def auth(token):
         raise HTTPException(401,"bad grid token")
 
 
+# Audit H1: scoped CONTROL tokens. A scoped token shorter than this is treated
+# as not configured, so an empty or trivial value never opens anything.
+SCOPED_TOKEN_MIN_LENGTH=16
+
+
+def _token_scope(token):
+    """'admin', 'operator', 'read' or None. Every configured secret is compared."""
+    supplied=str(token or "")
+    scope=None
+    for name,configured in (("read",settings.grid_read_token),
+                            ("operator",settings.grid_operator_token),
+                            ("admin",settings.grid_shared_token)):
+        configured=str(configured or "").strip()
+        if len(configured)<(1 if name=="admin" else SCOPED_TOKEN_MIN_LENGTH):
+            continue
+        if constant_time_equal(supplied,configured):
+            scope=name
+    return scope
+
+
+def read_auth(token):
+    """Read-only endpoints (Terminan's views): admin, operator or read token."""
+    if _token_scope(token) in ("admin","operator","read"):
+        return
+    auth(token)
+
+
+def operator_auth(token):
+    """Terminan's buttons: admin or operator token; the read token is refused."""
+    if _token_scope(token) in ("admin","operator"):
+        return
+    auth(token)
+
+
+def caller_scope(token):
+    """Scope of an already authenticated caller (for per-action limits)."""
+    return _token_scope(token) or "admin"
+
+
 @app.get("/health")
 async def health():
     """Unauthenticated liveness/readiness probe with no secret data."""
@@ -468,19 +507,50 @@ async def enroll_node(payload:dict):
     install_mode=await registered_install_mode(db.pool,payload["node_id"])
     return {"node_id":payload["node_id"],"credential":credential,"install_mode":install_mode}
 
-async def node_auth(node_id,credential,fleet_token):
-    if credential and await authenticate_agent(db.pool,node_id,credential):
-        return
-    auth(fleet_token)
+async def node_auth(node_id,credential,fleet_token=None):
+    """Worker endpoints: the node's own credential only (audit H1).
+
+    ``fleet_token`` is accepted for call-site compatibility and ignored:
+    GRID_SHARED_TOKEN (and the read/operator tokens) no longer authenticate
+    a worker, so a leaked admin token cannot impersonate a node, and a node
+    credential works only for the node_id it was issued to.
+    """
+    if not node_id or not credential or not await authenticate_agent(db.pool,str(node_id),credential):
+        raise HTTPException(401,"node credential required")
+
+
+@app.post("/nodes/{node_id}/credential")
+async def issue_credential(node_id:str,payload:dict|None=None,x_grid_token:str=Header(default="")):
+    """Admin-only enrollment of an operator-managed node (uni cluster.py).
+
+    Returns a fresh per-node credential once (only its hash is stored), or
+    ``rotated: false`` when the supplied ``current`` credential is still valid.
+    """
+    auth(x_grid_token)
+    if not valid_node_id(node_id):
+        raise HTTPException(400,"invalid node id")
+    current=(payload or {}).get("current")
+    if current is not None and type(current) is not str:
+        raise HTTPException(400,"current must be a string")
+    try:
+        credential=await issue_node_credential(db.pool,node_id,current or None)
+    except ValueError:
+        raise HTTPException(400,"invalid node id")
+    if credential is None:
+        return {"node_id":node_id,"rotated":False}
+    return {"node_id":node_id,"rotated":True,"credential":credential}
 
 # Read-only market data API consumed by other modules (Terminan) instead of SQL.
 # Live trades stay on market_data.live_gateway, so no live hub is attached here.
-app.include_router(market_api.build_router(lambda: db.pool, auth))
+app.include_router(market_api.build_router(lambda: db.pool, lambda token: read_auth(token)))
 
 # Math compute jobs (math.backtest.v1) on the ML job queue: Terminan routes
 # under /compute/jobs (shared token) and the leased-node history route.
-app.include_router(compute_jobs.build_router(lambda: db.pool, auth, node_auth,
-                                             lambda: LocalArtifactStore(settings.ml_artifact_root)))
+app.include_router(compute_jobs.build_router(lambda: db.pool, auth,
+                                             lambda *a: node_auth(*a),
+                                             lambda: LocalArtifactStore(settings.ml_artifact_root),
+                                             read_auth=lambda token: read_auth(token),
+                                             operator_auth=lambda token: operator_auth(token)))
 
 @app.post("/heartbeat")
 async def heartbeat(payload:dict,x_grid_token:str=Header(default=""),x_node_credential:str=Header(default="")):
@@ -568,10 +638,14 @@ async def post_command_result(command_id:str,payload:dict,x_grid_token:str=Heade
 
 @app.post("/nodes/{node_id}/commands")
 async def create_node_command(node_id:str,payload:dict,x_grid_token:str=Header(default="")):
-    auth(x_grid_token)
+    operator_auth(x_grid_token)
     allowed={"pause","resume","stop","start","restart","update","rollback","uninstall","log_tail","repair"}
+    if caller_scope(x_grid_token)!="admin":
+        # Terminan's operator token: exactly its node buttons, nothing that
+        # installs, removes or reads logs.
+        allowed={"pause","resume","restart"}
     action=payload.get("action")
-    if action not in allowed: raise HTTPException(400,"unsupported command")
+    if action not in allowed: raise HTTPException(400 if caller_scope(x_grid_token)=="admin" else 403,"unsupported command")
     cid=await enqueue_command(db.pool,node_id,action,payload.get("payload"))
     return {"command_id":cid,"status":"queued"}
 
@@ -610,7 +684,7 @@ async def control_update(payload:dict,x_grid_token:str=Header(default="")):
 
 @app.get("/control/update/status")
 async def control_update_status(x_grid_token:str=Header(default="")):
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     data_root=pathlib.Path(os.environ.get("ProgramData",r"C:\\ProgramData"))/"BybitClusterGrid"
     install_root=pathlib.Path(os.environ.get("ProgramFiles",r"C:\\Program Files"))/"BybitClusterGrid"
     status={}
@@ -805,7 +879,7 @@ async def finalize_ml_job(job_id:str,payload:dict,x_grid_token:str=Header(defaul
 
 @app.get("/status")
 async def status(x_grid_token:str=Header(default="")):
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     return {"nodes":nodes,"assignments":assignments,"instrument_count":len(instruments)}
 
 def _operator(payload):
@@ -815,19 +889,19 @@ def _operator(payload):
 @app.get("/fleet/state")
 async def fleet_state_route(x_grid_token:str=Header(default="")):
     """The fleet gate: downloads, live collection and Math run only in ACTIVE."""
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     from .fleet_control import fleet_view
     return await fleet_view(db.pool)
 
 @app.get('/control/runtime-policy')
 async def runtime_policy_view(x_grid_token:str=Header(default='')):
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     from .runtime_policy import read
     return await read(db.pool)
 
 @app.post('/control/runtime-policy')
 async def runtime_policy_update(payload:dict,x_grid_token:str=Header(default='')):
-    auth(x_grid_token)
+    operator_auth(x_grid_token)
     from .runtime_policy import save
     if set(payload)!={'policy','expected_version'}:raise HTTPException(400,'invalid policy request')
     try:return await save(db.pool,payload['policy'],payload['expected_version'],_operator({'by':'terminan'}))
@@ -837,14 +911,14 @@ async def runtime_policy_update(payload:dict,x_grid_token:str=Header(default='')
 @app.post("/fleet/pause")
 async def fleet_pause_route(payload:dict|None=None,x_grid_token:str=Header(default="")):
     """Pause the whole system at once (see fleet_control.pause_fleet)."""
-    auth(x_grid_token)
+    operator_auth(x_grid_token)
     from .fleet_control import pause_fleet
     return await pause_fleet(db.pool,nodes,_operator(payload))
 
 @app.post("/fleet/resume")
 async def fleet_resume_route(payload:dict|None=None,x_grid_token:str=Header(default="")):
     """Start (from INFRA_ONLY) or resume the whole system (see fleet_control.resume_fleet)."""
-    auth(x_grid_token)
+    operator_auth(x_grid_token)
     from .fleet_control import resume_fleet
     try:
         return await resume_fleet(db.pool,nodes,_operator(payload))
@@ -854,7 +928,7 @@ async def fleet_resume_route(payload:dict|None=None,x_grid_token:str=Header(defa
 @app.get("/cluster/summary")
 async def cluster_summary(x_grid_token:str=Header(default="")):
     """PCs, total capacity and load, storage and work queues (for Terminan)."""
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     from .cluster_summary import summarize,queue_stats
     out=summarize(nodes,assignments,settings.heartbeat_seconds,
                   capacity=lambda hb:capacity_score(hb,settings.resource_cpu_limit,
@@ -914,7 +988,7 @@ async def scientific_hypothesis_evidence(hypothesis_id:str,x_grid_token:str=Head
 
 @app.get("/lifecycle")
 async def lifecycle_status(x_grid_token:str=Header(default="")):
-    auth(x_grid_token)
+    read_auth(x_grid_token)
     p=await get_phase(db.pool)
     p["capabilities"]=phase_capabilities(p["phase"])
     return p

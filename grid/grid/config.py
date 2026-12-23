@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     node_role: str = "WORKER"
     coordinator_url: str = "http://127.0.0.1:8765"
     grid_shared_token: str = ""
+    # Scoped CONTROL-side tokens (audit H1). GRID_READ_TOKEN permits only the
+    # read endpoints Terminan uses; GRID_OPERATOR_TOKEN adds exactly Terminan's
+    # buttons (fleet pause/resume, node pause/resume/restart, compute job
+    # submit/cancel, runtime policy). Neither is accepted on worker endpoints.
+    grid_read_token: str = ""
+    grid_operator_token: str = ""
     enrollment_token: str = ""
     tailscale_oauth_client_id: str = ""
     tailscale_oauth_client_secret: str = ""

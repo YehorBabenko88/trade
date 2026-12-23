@@ -8,7 +8,11 @@ def test_control_shared_token_auth_fails_closed_when_unset():
 
 def test_node_credential_paths_remain_available_without_shared_token():
     src=Path("grid/coordinator.py").read_text(encoding="utf-8")
-    assert 'if credential and await authenticate_agent(db.pool,node_id,credential):' in src
+    # Audit H1 (intentional change): node_auth no longer falls back to the
+    # shared token, so the credential check is now the only path.
+    assert 'not await authenticate_agent(db.pool,str(node_id),credential)' in src
+    node_auth=src[src.index("async def node_auth"):src.index('@app.post("/nodes/{node_id}/credential")')]
+    assert "auth(fleet_token)" not in node_auth
     assert 'await authenticate_agent(db.pool,x_node_id,x_node_credential)' in src
 
 def test_agent_reports_local_storage_and_telegram_displays_it():

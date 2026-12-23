@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 
 
@@ -123,7 +124,10 @@ async def enroll(pool, token, node_id):
             )
             if existing_mode is not None:
                 existing_mode = str(existing_mode or "UNKNOWN").upper()
-                if existing_mode != install_mode:
+                # A credential issued by CONTROL for authentication only
+                # (issue_node_credential) carries no role yet; a CONTROL-issued
+                # enrollment token may give it one. Real roles never change.
+                if existing_mode != "UNKNOWN" and existing_mode != install_mode:
                     raise ValueError(
                         "existing node role does not match enrollment authorization"
                     )
@@ -176,7 +180,46 @@ async def enroll(pool, token, node_id):
     return credential
 
 
+NODE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def valid_node_id(node_id):
+    return type(node_id) is str and NODE_ID_PATTERN.fullmatch(node_id) is not None
+
+
+async def issue_node_credential(pool, node_id, current=None):
+    """CONTROL-authorized per-node credential for an operator-managed node.
+
+    Used by ``uni/scripts/cluster.py`` (admin token, CONTROL PC). When
+    ``current`` still authenticates ``node_id`` nothing changes and ``None``
+    is returned, so repeated installs do not rotate running workers.
+    Otherwise a fresh credential is returned once; only its hash is stored,
+    bound to ``node_id``, and any previous credential of the node stops
+    working. The node's enrolled role (PILOT/NORMAL) is kept; a new node
+    gets no role (UNKNOWN), exactly like a node that never enrolled.
+    """
+    if not valid_node_id(node_id):
+        raise ValueError("invalid node id")
+    if current and await authenticate_agent(pool, node_id, current):
+        return None
+    credential = secrets.token_urlsafe(48)
+    async with pool.acquire() as c:
+        await c.execute(
+            """INSERT INTO agent_credentials(node_id,credential_hash,install_mode)
+               VALUES($1,$2,'UNKNOWN')
+               ON CONFLICT(node_id) DO UPDATE SET
+                 credential_hash=EXCLUDED.credential_hash,
+                 revoked_at=NULL,
+                 created_at=now()""",
+            node_id,
+            hash_token(credential),
+        )
+    return credential
+
+
 async def authenticate_agent(pool,node_id,credential):
+    if not node_id or not credential:
+        return False
     async with pool.acquire() as c:
         expected=await c.fetchval(
             """SELECT credential_hash FROM agent_credentials

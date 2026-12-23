@@ -32,4 +32,4 @@ Release safety:
 
 Never use live git checkout as the production runtime. Never expose a generic remote shell through Telegram.
 
-Initial bootstrap credentials should eventually use one-time enrollment tokens and per-node credentials rather than one fleet-wide shared token.
+Workers authenticate only with their own per-node credential (one-time enrollment token via `/enroll`, or `POST /nodes/{node_id}/credential` with the administrative token, used by `uni/scripts/cluster.py`). CONTROL stores only the credential's hash, bound to the node id. `GRID_SHARED_TOKEN` stays on CONTROL and is refused on worker endpoints (audit H1). Terminan uses `GRID_READ_TOKEN` for reads and `GRID_OPERATOR_TOKEN` for exactly its buttons: `/fleet/pause`, `/fleet/resume`, `/nodes/{id}/commands` with `pause`/`resume`/`restart`, `POST /compute/jobs`, `/compute/jobs/{id}/cancel` and `POST /control/runtime-policy`.

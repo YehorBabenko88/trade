@@ -772,8 +772,15 @@ async def execute_local_math_job(pool, job, node_id, store, *, python=None, work
 # ------------------------------------------------------------------- HTTP
 
 
-def build_router(pool_getter, auth, node_auth, store_factory):
-    """Routes for Terminan (``x-grid-token``) and for leased nodes (history)."""
+def build_router(pool_getter, auth, node_auth, store_factory, read_auth=None, operator_auth=None):
+    """Routes for Terminan (``x-grid-token``) and for leased nodes (history).
+
+    ``auth`` is the admin check; ``read_auth`` guards the GET views and
+    ``operator_auth`` Terminan's submit/cancel buttons (both default to
+    ``auth``). Batches stay admin-only: Terminan does not submit them.
+    """
+    read_auth = read_auth or auth
+    operator_auth = operator_auth or auth
     from fastapi import APIRouter, Header, HTTPException, Request, Response
 
     router = APIRouter()
@@ -783,12 +790,12 @@ def build_router(pool_getter, auth, node_auth, store_factory):
 
     @router.get("/compute/jobs")
     async def compute_jobs(limit: int = 50, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        read_auth(x_grid_token)
         return {"jobs": await list_jobs(pool_getter(), limit)}
 
     @router.post("/compute/jobs")
     async def create_compute_job(request: Request, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        operator_auth(x_grid_token)
         try:
             body = json.loads(await request.body())
         except (TypeError, ValueError) as exc:
@@ -814,7 +821,7 @@ def build_router(pool_getter, auth, node_auth, store_factory):
 
     @router.get("/compute/batches/{batch_id}")
     async def compute_batch(batch_id: str, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        read_auth(x_grid_token)
         batch = await get_batch(pool_getter(), batch_id)
         if batch is None:
             raise HTTPException(404, "unknown compute batch")
@@ -822,7 +829,7 @@ def build_router(pool_getter, auth, node_auth, store_factory):
 
     @router.get("/compute/jobs/{job_id}")
     async def compute_job(job_id: str, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        read_auth(x_grid_token)
         job = await get_job(pool_getter(), job_id)
         if job is None:
             raise HTTPException(404, "unknown compute job")
@@ -830,7 +837,7 @@ def build_router(pool_getter, auth, node_auth, store_factory):
 
     @router.post("/compute/jobs/{job_id}/cancel")
     async def cancel_compute_job(job_id: str, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        operator_auth(x_grid_token)
         job = await cancel_job(pool_getter(), job_id)
         if job is None:
             raise HTTPException(404, "unknown compute job")
@@ -840,7 +847,7 @@ def build_router(pool_getter, auth, node_auth, store_factory):
 
     @router.get("/compute/jobs/{job_id}/result")
     async def compute_job_result(job_id: str, x_grid_token: str = Header(default="")):
-        auth(x_grid_token)
+        read_auth(x_grid_token)
         job = await get_job(pool_getter(), job_id)
         if job is None:
             raise HTTPException(404, "unknown compute job")

@@ -17,8 +17,10 @@ One inventory file (JSON) describes the PCs::
     }
 
 Roles and what ``start`` runs on the PC (from ``<repo>/grid``, with the PC's own
-``grid/.env`` holding ``COORDINATOR_URL``, ``GRID_SHARED_TOKEN``, ``POSTGRES_DSN``,
-``NODE_ROLE``):
+``grid/.env`` holding ``COORDINATOR_URL``, ``NODE_ROLE``, ``POSTGRES_DSN`` where needed,
+and its credential: ``NODE_CREDENTIAL`` (this PC's own, issued by the coordinator) on
+worker PCs; the administrative ``GRID_SHARED_TOKEN`` plus Terminan's ``GRID_READ_TOKEN``
+and ``GRID_OPERATOR_TOKEN`` only on the coordinator PC):
 
 * ``control``  - Grid coordinator: places live symbols and Math jobs by PC capacity.
 * ``worker``   - Grid worker: live collection of its symbols, runs Math jobs it is given.
@@ -39,7 +41,7 @@ Every PC needs an OpenSSH server and key login (``ssh-copy-id`` or the key in
     python uni/scripts/cluster.py --inventory cluster.json uninstall [--purge-data]
     python uni/scripts/cluster.py --inventory cluster.json run -- git -C C:/trade log -1
 
-``install`` stages: check, deploy, db, config, control, network, workers, terminan, verify.
+``install`` stages: check, deploy, db, config, control, enroll, network, workers, terminan, verify.
 It stops at the first failed stage and says how to continue from it.
 
 * ``db`` creates the system's PostgreSQL role and database on the coordinator PC
@@ -50,9 +52,15 @@ It stops at the first failed stage and says how to continue from it.
   PCs that need it: coordinator and archive), ``terminan/.env`` on the Terminan PC,
   opens the coordinator and Terminan ports in the Windows firewall for Tailscale
   and the LAN, and checks the database login from every archive PC.
+* ``enroll`` (the coordinator must run) asks the coordinator for each worker PC's own
+  credential (the coordinator keeps only its hash, bound to the PC's name), keeps a
+  still-valid one, and writes it into that PC's ``grid/.env``. A worker whose
+  credential changed must be restarted. Terminan gets a read-only Grid token and an
+  operator token for its pause/resume buttons, never the administrative token.
 
-Generated secrets (database password, Grid token, Terminan access and operator
-tokens) are kept next to the inventory in ``<inventory>.secrets.json`` and reused
+Generated secrets (database password, Grid administrative, read and operator tokens,
+Terminan access and operator tokens, the workers' node credentials) are kept next to
+the inventory in ``<inventory>.secrets.json`` and reused
 on later runs; keep that file private. They travel to the PCs over SSH stdin, never
 on a command line.
 
@@ -856,7 +864,11 @@ def secrets_path(args):
     return path.with_name(path.stem + ".secrets.json")
 
 
-SECRET_KEYS = ("db_password", "grid_token", "terminan_access_token", "terminan_operator_token", "math_service_token")
+SECRET_KEYS = ("db_password", "grid_token", "terminan_access_token", "terminan_operator_token", "math_service_token",
+               "grid_read_token", "grid_operator_token")
+# Added after the first release: generated into an otherwise valid older secrets file.
+LATER_SECRET_KEYS = ("math_service_token", "grid_read_token", "grid_operator_token")
+TOKEN_VALUE = re.compile(r"[A-Za-z0-9_-]{32,128}")
 
 
 def protect_file(path):
@@ -908,22 +920,40 @@ def load_secrets(args, create=False, database_password=None):
         if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value):
             # Add the new service token to an otherwise valid old inventory
             # without changing its database password or existing tokens.
-            if not ((creating and create) or (key == "math_service_token" and value is None)):
+            if not ((creating and create) or (key in LATER_SECRET_KEYS and value is None)):
                 raise InventoryError(f"{path}: {key} is missing or invalid")
             data[key] = database_password if key == "db_password" and database_password else secrets.token_urlsafe(32)
             changed = True
+    credentials = data.get("node_credentials", {})
+    if type(credentials) is not dict or any(
+            type(name) is not str or not NAME.fullmatch(name)
+            or type(value) is not str or not TOKEN_VALUE.fullmatch(value)
+            for name, value in credentials.items()):
+        raise InventoryError(f"{path}: node_credentials is invalid")
     if changed:
-        fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-        tmp = pathlib.Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                protect_file(tmp)
-                json.dump(data, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        write_secrets(path, data)
+    return data
+
+
+def write_secrets(path, data):
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    tmp = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            protect_file(tmp)
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def save_node_credential(args, name, credential):
+    """Keep a worker's coordinator-issued credential for later config runs."""
+    data = load_secrets(args)
+    data["node_credentials"] = {**data.get("node_credentials", {}), name: credential}
+    write_secrets(secrets_path(args), data)
     return data
 
 
@@ -1138,8 +1168,9 @@ token = ""
 for line in open(P["envfile"], encoding="utf-8"):
     if line.startswith("GRID_SHARED_TOKEN="):
         token = line.split("=", 1)[1].strip()
+body = json.dumps(P.get("body") or {}).encode()
 req = urllib.request.Request(P["url"], method=P["method"],
-                             data=b"{}" if P["method"] == "POST" else None,
+                             data=body if P["method"] == "POST" else None,
                              headers={"x-grid-token": token, "content-type": "application/json"})
 try:
     with urllib.request.urlopen(req, timeout=15) as r:
@@ -1161,8 +1192,17 @@ def env_files(inv, host, sec, db):
     lines = [f"NODE_ID={host['name']}",
              f"NODE_ROLE={'CONTROL' if is_control else 'WORKER'}",
              f"COORDINATOR_PORT={inv['coordinator_port']}",
-             f"COORDINATOR_URL={grid_url(inv, host)}",
-             f"GRID_SHARED_TOKEN={sec['grid_token']}"]
+             f"COORDINATOR_URL={grid_url(inv, host)}"]
+    if is_control:
+        # Audit H1: the administrative token stays on the coordinator PC. The
+        # coordinator also checks Terminan's read-only and operator tokens.
+        lines += [f"GRID_SHARED_TOKEN={sec['grid_token']}",
+                  f"GRID_READ_TOKEN={sec['grid_read_token']}",
+                  f"GRID_OPERATOR_TOKEN={sec['grid_operator_token']}"]
+    credential = (sec.get("node_credentials") or {}).get(host["name"])
+    if "worker" in roles and credential:
+        # This PC's own credential (see stage_enroll); never another PC's.
+        lines.append(f"NODE_CREDENTIAL={credential}")
     if "market_symbols" in inv:
         symbols = json.dumps(inv["market_symbols"], separators=(",", ":"))
         if host.get("os") == "linux":
@@ -1185,7 +1225,8 @@ def env_files(inv, host, sec, db):
             f"TERMINAN_GRID_URL={grid_url(inv, host)}\n"
             f"TERMINAN_MATH_URL=http://127.0.0.1:{math_port}\n"
             f"TERMINAN_MATH_TOKEN={sec['math_service_token']}\n"
-            f"TERMINAN_GRID_TOKEN={sec['grid_token']}\n"
+            f"TERMINAN_GRID_TOKEN={sec['grid_read_token']}\n"
+            f"TERMINAN_GRID_OPERATOR_TOKEN={sec['grid_operator_token']}\n"
             f"TERMINAN_ACCESS_TOKEN={sec['terminan_access_token']}\n"
             f"TERMINAN_CONTROL_TOKEN={sec['terminan_operator_token']}\n")
     return files, dsn
@@ -1398,10 +1439,10 @@ def stage_config(inv, args, out):
     return 1 if failed else 0
 
 
-def coordinator_call(inv, args, method, path):
+def coordinator_call(inv, args, method, path, body=None):
     host = coordinator(inv)
     params = {"envfile": repo_of(inv, host).rstrip("/\\") + "/grid/.env", "method": method,
-              "url": f"http://127.0.0.1:{inv['coordinator_port']}{path}"}
+              "url": f"http://127.0.0.1:{inv['coordinator_port']}{path}", "body": body}
     return parse_result(*run_python(args, inv, host, HTTP_SCRIPT, params, args.timeout))
 
 
@@ -1451,7 +1492,16 @@ def summary(inv, args):
 
 NETWORK_PROBE = r'''
 import http.client
+import os
 import socket
+
+def env_value(path, key):
+    try:
+        with open(path, encoding="utf-8") as settings:
+            return next((line.split("=", 1)[1].strip() for line in settings
+                         if line.startswith(key + "=")), "")
+    except FileNotFoundError:
+        return ""
 
 def fetch(path, headers):
     con = http.client.HTTPConnection(P["address"], P["port"], timeout=4)
@@ -1472,19 +1522,35 @@ try:
     if status != 200 or type(health) is not dict or health.get("service") != "Bybit Cluster Grid Coordinator":
         result = {"ok": False, "layer": "service", "reason": "unexpected Grid health response", "status": status}
     else:
-        with open(P["envfile"], encoding="utf-8") as settings:
-            token = next((line.split("=", 1)[1].strip() for line in settings
-                          if line.startswith("GRID_SHARED_TOKEN=")), "")
-        if not token:
-            result = {"ok": False, "layer": "configuration", "reason": "Grid token is missing"}
-        else:
-            state, status = fetch("/fleet/state", {"X-Grid-Token": token})
+        if not os.path.exists(P["envfile"]):
+            raise FileNotFoundError(P["envfile"])
+        # The coordinator PC checks with the administrative token, a worker PC
+        # with its own node credential, a Terminan PC with Terminan's read token.
+        admin = env_value(P["envfile"], "GRID_SHARED_TOKEN")
+        node_id = env_value(P["envfile"], "NODE_ID")
+        credential = env_value(P["envfile"], "NODE_CREDENTIAL")
+        reader = env_value(P.get("terminan_envfile") or "", "TERMINAN_GRID_TOKEN")
+        if admin or (not credential and reader):
+            state, status = fetch("/fleet/state", {"X-Grid-Token": admin or reader})
             if status in (401, 403):
                 result = {"ok": False, "layer": "authentication", "reason": "Grid refused the node token", "status": status}
             elif status != 200 or type(state) is not dict or type(state.get("state")) is not str:
                 result = {"ok": False, "layer": "service", "reason": "fleet state unavailable", "status": status}
             else:
                 result = {"ok": True, "state": state["state"]}
+        elif credential and node_id:
+            answer, status = fetch("/nodes/" + node_id + "/acceptance", {"X-Node-Credential": credential})
+            if status in (401, 403):
+                result = {"ok": False, "layer": "authentication", "reason": "Grid refused the node credential", "status": status}
+            elif status != 200 or type(answer) is not dict:
+                result = {"ok": False, "layer": "service", "reason": "node check unavailable", "status": status}
+            else:
+                result = {"ok": True, "state": "node credential accepted"}
+        elif P.get("needs_credential"):
+            result = {"ok": False, "layer": "configuration",
+                      "reason": "no node credential: run  install --from enroll --to enroll"}
+        else:
+            result = {"ok": True, "state": "reachable"}
 except socket.gaierror:
     result = {"ok": False, "layer": "dns", "reason": "service address did not resolve"}
 except TimeoutError:
@@ -1501,16 +1567,77 @@ print(json.dumps(result))
 '''
 
 
+def credential_hosts(inv, hosts):
+    """PCs that run a Grid worker and so need their own node credential."""
+    return [host for host in hosts if "worker" in host.get("roles", ["worker"])]
+
+
+def stage_enroll(inv, args, out):
+    """Give every worker PC its own coordinator-issued credential (audit H1).
+
+    The coordinator stores only the credential's hash, bound to the PC's name,
+    and refuses GRID_SHARED_TOKEN on worker endpoints. A credential that still
+    works is kept, so repeated installs do not disturb running workers.
+    """
+    hosts = credential_hosts(inv, selected(inv, args))
+    if args.dry_run:
+        for host in hosts:
+            say(out, f"plan  enroll {host['name']} with its own node credential")
+        return 0
+    sec = load_secrets(args)
+    db = db_settings(inv)
+    failed = 0
+    for host in hosts:
+        name = host["name"]
+        known = (sec.get("node_credentials") or {}).get(name)
+        res = coordinator_call(inv, args, "POST", f"/nodes/{name}/credential",
+                               {"current": known} if known else {})
+        answer = res.get("body") if res.get("ok") and res.get("status") == 200 else None
+        if type(answer) is not dict or answer.get("node_id") != name:
+            # Never print the answer itself: it may carry a credential.
+            failed += 1
+            say(out, f"{name:12} FAIL  coordinator refused enrollment"
+                     + (f" ({str(res.get('error'))[:200]})" if res.get("error") else ""))
+            continue
+        rotated = answer.get("rotated") is True
+        if rotated:
+            credential = answer.get("credential")
+            if type(credential) is not str or not TOKEN_VALUE.fullmatch(credential):
+                failed += 1
+                say(out, f"{name:12} FAIL  coordinator answered without a valid credential")
+                continue
+            sec = save_node_credential(args, name, credential)
+        elif not known:
+            failed += 1
+            say(out, f"{name:12} FAIL  coordinator kept a credential this inventory does not know")
+            continue
+        files, _ = env_files(inv, host, sec, db)
+        grid_env = repo_of(inv, host).rstrip("/\\") + "/grid/.env"
+        written = parse_result(*run_python(args, inv, host, CONFIG_SCRIPT,
+                                           {"files": {grid_env: files[grid_env]}, "host": name},
+                                           args.timeout))
+        if not written.get("ok"):
+            failed += 1
+            say(out, f"{name:12} FAIL  grid/.env: {written.get('error')}")
+            continue
+        say(out, f"{name:12} ok    " + ("new node credential written; restart this PC's worker if it runs"
+                                        if rotated else "node credential still valid"))
+    return 1 if failed else 0
+
+
 def stage_network(inv, args, out, hosts=None):
     if args.dry_run:
         return 0
     hosts = selected(inv, args) if hosts is None else hosts
 
     def probe(host):
+        repo = repo_of(inv, host).rstrip("/\\")
         params = {
             "address": grid_host(inv, host),
             "port": inv["coordinator_port"],
-            "envfile": repo_of(inv, host).rstrip("/\\") + "/grid/.env",
+            "envfile": repo + "/grid/.env",
+            "terminan_envfile": repo + "/terminan/.env" if "terminan" in host.get("roles", ()) else "",
+            "needs_credential": "worker" in host.get("roles", ["worker"]),
         }
         return parse_result(*run_python(args, inv, host, NETWORK_PROBE, params, args.timeout))
 
@@ -1901,6 +2028,7 @@ STAGES = (
     ("db", "PostgreSQL role and database with a generated password"),
     ("config", "settings files, firewall ports, a scheduled task per role, database login from archive PCs"),
     ("control", "start the coordinator and wait for it"),
+    ("enroll", "each worker PC's own Grid credential from the coordinator"),
     ("network", "validate authenticated Grid connectivity from each PC"),
     ("workers", "start workers and downloaders, wait for every heartbeat"),
     ("terminan", "start Terminan and wait for it"),
@@ -1944,6 +2072,7 @@ def cmd_install(inv, args, out):
         "db": lambda: stage_db(inv, args, out),
         "config": lambda: stage_config(inv, args, out),
         "control": lambda: stage_control(inv, args, out),
+        "enroll": lambda: stage_enroll(inv, args, out),
         "network": lambda: stage_network(inv, args, out),
         "workers": lambda: stage_workers(inv, args, out),
         "terminan": lambda: stage_terminan(inv, args, out),
