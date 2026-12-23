@@ -89,6 +89,15 @@ class LinearAlgebraTests(unittest.TestCase):
 
 
 class AlgebraicFitTests(unittest.TestCase):
+    def test_quiet_minutes_from_grid_are_accepted(self):
+        doc = history()
+        for i in (100, 101):  # Grid's flat, flagged candles for minutes without trades
+            prev = doc["candles_1m"][i - 1]["close"]
+            doc["candles_1m"][i].update(open=prev, high=prev, low=prev, close=prev, volume="0", quiet=True)
+        result = analyze(request(doc))
+        self.assertEqual(result["status"], analyze(request(history()))["status"])
+        self.assertIn("embedding", result)
+
     def test_noisy_circle_is_recovered_as_degree_two(self):
         rng = random.Random(1)
         pts = []
