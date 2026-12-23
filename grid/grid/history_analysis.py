@@ -245,7 +245,9 @@ class SymbolReplay:
 
 
 class HistoryAnalysis:
-    def __init__(self, pool, batch=5000):
+    def __init__(self, pool, batch=5000, lock_key=LOCK_KEY):
+        # The advisory lock is database-wide; tests sharing one server pass their own.
+        self.lock_key = lock_key
         self.pool = pool
         self.batch = int(batch)
         self.replays = {}
@@ -259,7 +261,7 @@ class HistoryAnalysis:
         now = now or datetime.now(timezone.utc)
         out = {}
         async with self.pool.acquire() as con:
-            if not await con.fetchval("SELECT pg_try_advisory_lock($1)", LOCK_KEY):
+            if not await con.fetchval("SELECT pg_try_advisory_lock($1)", self.lock_key):
                 return out
             try:
                 for symbol in await self.symbols():
@@ -285,7 +287,7 @@ class HistoryAnalysis:
                         log.exception("history analysis failed for symbol", extra={
                             "event": "history_analysis_symbol_failed", "component": symbol})
             finally:
-                await con.execute("SELECT pg_advisory_unlock($1)", LOCK_KEY)
+                await con.execute("SELECT pg_advisory_unlock($1)", self.lock_key)
         return out
 
     async def run(self, stop_event=None, idle_seconds=300):

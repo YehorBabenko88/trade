@@ -89,6 +89,14 @@ async def counts(pool):
       (SELECT count(*) FROM poc_lifecycle WHERE first_touch_ts IS NOT NULL) touched"""))
 
 
+TEST_LOCK = 0x7E570000 + os.getpid() % 0xFFFF
+
+
+def analysis(pool):
+    # Own lock key: other test runs on the same server may hold the fleet lock.
+    return HistoryAnalysis(pool, lock_key=TEST_LOCK)
+
+
 def test_history_is_analyzed_in_order_up_to_the_settled_frontier(env):
     loop, pool = env
     run = loop.run_until_complete
@@ -100,7 +108,7 @@ def test_history_is_analyzed_in_order_up_to_the_settled_frontier(env):
         await seed_day(pool, DAY1 + timedelta(days=2), archive="queued", manifest=None)
     run(seed())
 
-    result = run(HistoryAnalysis(pool).run_once(NOW))
+    result = run(analysis(pool).run_once(NOW))
     assert result[SYMBOL] == (2880, "archive_pending")
     c = run(counts(pool))
     # Verified archive minutes are eligible (the first minute has no history yet).
@@ -114,11 +122,11 @@ def test_history_is_analyzed_in_order_up_to_the_settled_frontier(env):
     # The third day lands without a verified manifest: analyzed, but not eligible.
     run(pool.execute("UPDATE trade_archive_backfill SET status='done' WHERE archive_date=$1", DAY1 + timedelta(days=2)))
     # A fresh instance resumes from the durable cursor (as after a restart).
-    result = run(HistoryAnalysis(pool).run_once(NOW))
+    result = run(analysis(pool).run_once(NOW))
     assert result[SYMBOL] == (1440, "recent_minutes")
     c2 = run(counts(pool))
     assert c2["features"] == 4320 and c2["eligible"] == 2880
-    assert run(HistoryAnalysis(pool).run_once(NOW))[SYMBOL] == (0, "recent_minutes")
+    assert run(analysis(pool).run_once(NOW))[SYMBOL] == (0, "recent_minutes")
 
 
 def test_live_minutes_and_pause_bound_the_replay(env):
@@ -133,9 +141,9 @@ def test_live_minutes_and_pause_bound_the_replay(env):
     run(seed())
 
     run(set_runtime_state(pool, "STOPPED", "test"))
-    assert run(HistoryAnalysis(pool).run_once(NOW)) == {}
+    assert run(analysis(pool).run_once(NOW)) == {}
     run(set_runtime_state(pool, "ACTIVE", "test"))
-    result = run(HistoryAnalysis(pool).run_once(NOW))
+    result = run(analysis(pool).run_once(NOW))
     # The live pipeline owns the symbol from its first live minute on.
     assert result[SYMBOL] == (600, "live_pipeline")
 
@@ -148,7 +156,7 @@ def test_unfinished_discovery_waits(env):
         await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'running')", SYMBOL)
         await seed_day(pool, DAY1, minutes=10)
     run(seed())
-    assert run(HistoryAnalysis(pool).run_once(NOW))[SYMBOL] == (0, "archive_discovery_running")
+    assert run(analysis(pool).run_once(NOW))[SYMBOL] == (0, "archive_discovery_running")
 
 
 def test_math_history_takes_candles_when_klines_are_missing(env):
