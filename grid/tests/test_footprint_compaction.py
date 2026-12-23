@@ -8,7 +8,7 @@ from decimal import Decimal as D, localcontext
 import pytest
 
 from grid import footprint_compaction as fc
-from grid.retention_v2 import cleanup_dataset_safe
+from grid.retention_v2 import cleanup_dataset_safe, delete_compacted_days
 
 LOOPS = {}
 DAY1 = date(2024, 3, 1)
@@ -183,6 +183,79 @@ def test_stale_day_with_deleted_minutes_is_not_recomputed(pool):
         async with pool.acquire() as c:
             return await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h")
     assert run(pool, kept()) == before == D("32")
+
+
+def test_partial_match_keeps_the_day_and_marks_it_stale(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def add_late_minute():
+        # A writer that does not know about compaction (live storage) adds a minute.
+        async with pool.acquire() as c:
+            await c.execute("INSERT INTO footprint_1m VALUES('BTCUSDT',$1,100,1,1,0,2,1,1)", at(DAY1, 45))
+    run(pool, add_late_minute())
+    assert run(pool, cleanup_dataset_safe(pool, "footprint_1m", 0)) == 0
+
+    async def state():
+        async with pool.acquire() as c:
+            return (await c.fetchval("SELECT count(*) FROM footprint_1m"),
+                    await c.fetchval("SELECT stale FROM volume_profile_1d"))
+    assert run(pool, state()) == (13, True)
+    # Recomputed with the new minute, the day may go.
+    assert run(pool, fc.compact_once(pool, NOW))["compacted"] == 1
+    assert run(pool, cleanup_dataset_safe(pool, "footprint_1m", 0)) == 13
+
+
+def test_retention_respects_age_holds_and_required_consumers(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    def sql(text, *args):
+        async def go():
+            async with pool.acquire() as c:
+                return await c.execute(text, *args)
+        return run(pool, go())
+    # A day is deleted whole: not while its last hours are inside the window.
+    now = at(DAY1, 1440) + timedelta(days=30)
+    assert run(pool, delete_compacted_days(pool, 30, now - timedelta(minutes=1))) == 0
+    sql("INSERT INTO retention_holds VALUES($1,'footprint_1m','BTCUSDT',$2,$2,'r','t','o')",
+        uuid.uuid4(), at(DAY1, 5))
+    assert run(pool, delete_compacted_days(pool, 30, now)) == 0
+    sql("DELETE FROM retention_holds")
+    sql("INSERT INTO retention_consumers VALUES('footprint_1m','other',true,true)")
+    assert run(pool, delete_compacted_days(pool, 30, now)) == 0
+    # Consumers that do not read stored footprint are registered as not required.
+    sql("UPDATE retention_consumers SET required=false WHERE consumer='other'")
+    assert run(pool, delete_compacted_days(pool, 30, now)) == 12
+
+
+def test_derived_consumers_do_not_hold_footprint():
+    from grid.derived_pipeline import CONSUMERS
+    assert {c for ds, c, required in CONSUMERS if ds == "footprint_1m" and required} == set()
+    assert {c for ds, c, required in CONSUMERS if ds == "candles_1m" and required} == {
+        "unified_features", "level_pipeline", "poc_lifecycle"}
+
+
+def test_scheduler_compacts_everything_then_deletes(pool, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(fc, "PASS_DAYS", 1)
+    once = fc.compact_once
+    monkeypatch.setattr(fc, "compact_once", lambda p: once(p, NOW, max_days=1))
+    for offset in range(3):
+        run(pool, seed(pool, "BTCUSDT", DAY1 - timedelta(days=offset)))
+
+    async def go():
+        settings = SimpleNamespace(retention_enabled=True, retention_footprint_days=30)
+        task = asyncio.create_task(fc.compaction_scheduler(pool, settings))
+        try:
+            for _ in range(100):
+                await asyncio.sleep(.1)
+                async with pool.acquire() as c:
+                    if not await c.fetchval("SELECT count(*) FROM footprint_1m"):
+                        return await c.fetchval("SELECT count(*) FROM volume_profile_1d")
+        finally:
+            task.cancel()
+    assert run(pool, go()) == 3
 
 
 def test_binary_float_volumes_compact_exactly(pool):

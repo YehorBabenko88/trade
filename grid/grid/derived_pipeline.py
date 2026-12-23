@@ -6,6 +6,14 @@ from .poc_lifecycle import PocLifecycleTracker,PocLevel
 from .control_state import set_consumer_watermarks
 from .retention_v2 import register_consumer
 
+# (dataset, consumer, required). Both features and POC lifecycle work from the
+# minute being processed and never read stored footprint_1m rows, so they do not
+# hold back its retention; the compaction record does (retention_v2).
+CONSUMERS=(
+    ("candles_1m","unified_features",True),("candles_1m","level_pipeline",True),
+    ("candles_1m","poc_lifecycle",True),("footprint_1m","unified_features",False),
+    ("footprint_1m","poc_lifecycle",False))
+
 class DerivedPipeline:
     """Continue imported history with live causal features, HTF levels and POC lifecycle."""
     def __init__(self,pool,poc_max_open=5000):
@@ -28,11 +36,8 @@ class DerivedPipeline:
             x.first_touch_kind=r["first_touch_kind"];x.cross_ts=r["cross_ts"];x.acceptance_ts=r["acceptance_ts"]
             x.touch_count=int(r["touch_count"] or 0);x.max_distance_pct=float(r["max_distance_pct"] or 0)
             self.poc.open.setdefault(r["symbol"],[]).append(x)
-        for ds,consumer in (
-            ("candles_1m","unified_features"),("candles_1m","level_pipeline"),
-            ("candles_1m","poc_lifecycle"),("footprint_1m","unified_features"),
-            ("footprint_1m","poc_lifecycle")):
-            await register_consumer(self.pool,ds,consumer,required=True,active=True)
+        for ds,consumer,required in CONSUMERS:
+            await register_consumer(self.pool,ds,consumer,required=required,active=True)
         self.started=True
 
     async def _warm_generator(self,symbol,ts):
@@ -93,9 +98,6 @@ class DerivedPipeline:
               json.dumps(features,default=str))
 
         await set_consumer_watermarks(self.pool,[
-            (ds,consumer,symbol,ts,True) for ds,consumer in (
-                ("candles_1m","unified_features"),("candles_1m","level_pipeline"),
-                ("candles_1m","poc_lifecycle"),("footprint_1m","unified_features"),
-                ("footprint_1m","poc_lifecycle"))
+            (ds,consumer,symbol,ts,required) for ds,consumer,required in CONSUMERS
         ])
         return {"level_events":len(level_events),"poc_changes":len(changed),"poc_registered":new is not None}

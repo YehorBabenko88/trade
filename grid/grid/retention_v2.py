@@ -1,14 +1,12 @@
 import asyncio,logging
+from datetime import datetime,time,timedelta,timezone
 log=logging.getLogger("retention_v2")
 
 TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"ts",
           "candles_1m":"ts","derivatives_metrics":"ts"}
 
-# Minute footprint is deleted only for days whose hourly profile and daily levels
-# exist and are current (grid.footprint_compaction).
-COMPACTED_DAY="""AND EXISTS (
-        SELECT 1 FROM volume_profile_1d p WHERE p.symbol=t.symbol
-        AND p.day=(t.ts AT TIME ZONE 'UTC')::date AND NOT p.stale)"""
+FOOTPRINT_DELETE_LOCK=0x46504432  # one footprint deletion at a time across the fleet
+DAY=timedelta(days=1)
 
 async def register_consumer(pool,dataset,consumer,required=True,active=True):
     await pool.execute("""INSERT INTO retention_consumers(dataset,consumer,required,active)
@@ -20,8 +18,9 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
     if dataset not in TABLE_TS:raise ValueError("unsupported dataset")
     if any(type(x) is not int for x in (retention_days,batch_size,max_batches)) or retention_days<0 or batch_size<1 or max_batches<1:
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
+    if dataset=="footprint_1m":
+        return await delete_compacted_days(pool,retention_days)
     ts=TABLE_TS[dataset]; deleted=0
-    extra=COMPACTED_DAY if dataset=="footprint_1m" else ""
     sql=f"""WITH safe AS (
       SELECT cw.symbol,min(cw.consumed_through) AS safe_through
       FROM retention_consumers rc
@@ -36,7 +35,6 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
       SELECT t.tableoid,t.ctid FROM {dataset} t
       JOIN safe w ON w.symbol=t.symbol
       WHERE t.{ts}<now()-($1::int*interval '1 day') AND t.{ts}<=w.safe_through
-      {extra}
       AND NOT EXISTS (
         SELECT 1 FROM retention_holds h WHERE h.dataset=$3
         AND (h.symbol IS NULL OR h.symbol=t.symbol)
@@ -67,6 +65,86 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
             if n<int(batch_size):break
             await asyncio.sleep(.05)
     return deleted
+
+
+class FootprintDayChanged(Exception):
+    """The stored minutes no longer match what was compacted."""
+
+
+async def delete_compacted_days(pool,retention_days,now=None):
+    """Delete minute footprint of whole UTC days past ``retention_days``.
+
+    A day goes only when its compaction record is current and still matches the
+    stored minutes exactly (rows, minutes, volume), every required consumer has
+    passed it and no hold touches it. Each day is one transaction, so a day is
+    either complete or gone. A day that no longer matches is marked stale and
+    kept for the next compaction pass. Returns the number of deleted rows.
+    """
+    cutoff=(now or datetime.now(timezone.utc))-timedelta(days=retention_days)
+    deleted=days=0
+    async with pool.acquire() as c:
+        symbols=[r["symbol"] for r in await c.fetch("SELECT DISTINCT symbol FROM volume_profile_1d ORDER BY symbol")]
+        for symbol in symbols:
+            current={r["day"] for r in await c.fetch(
+                "SELECT day FROM volume_profile_1d WHERE symbol=$1 AND NOT stale",symbol)}
+            cursor=datetime(1970,1,1,tzinfo=timezone.utc)
+            while True:
+                # One index probe per stored day.
+                ts=await c.fetchval("SELECT min(ts) FROM footprint_1m WHERE symbol=$1 AND ts>=$2",symbol,cursor)
+                if ts is None:break
+                day=ts.astimezone(timezone.utc).date()
+                start=datetime.combine(day,time(0),tzinfo=timezone.utc);cursor=start+DAY
+                if cursor>cutoff:break
+                if day not in current:continue
+                try:
+                    async with c.transaction():
+                        n=await _delete_compacted_day(c,symbol,day,start,cursor)
+                except FootprintDayChanged:
+                    await c.execute("UPDATE volume_profile_1d SET stale=true WHERE symbol=$1 AND day=$2",symbol,day)
+                    log.warning("stored footprint differs from its compaction record; day kept",
+                                extra={"event":"footprint_day_changed","component":f"{symbol} {day}"})
+                    continue
+                if n is None:return deleted
+                if n:
+                    deleted+=n;days+=1
+                    await asyncio.sleep(.02)
+    if deleted:
+        log.info("compacted footprint deleted",extra={"event":"footprint_deleted",
+                 "component":str({"days":days,"rows":deleted})})
+    return deleted
+
+
+async def _delete_compacted_day(c,symbol,day,start,end):
+    """Rows deleted, 0 when the day must stay, None when no consumer is registered."""
+    await c.execute("SELECT pg_advisory_xact_lock($1)",FOOTPRINT_DELETE_LOCK)
+    await c.execute("LOCK TABLE retention_consumers, consumer_watermarks, retention_holds IN SHARE MODE")
+    gate=await c.fetchrow("""SELECT count(*) AS required,
+      count(*) FILTER (WHERE cw.consumed_through>=$2) AS passed
+      FROM retention_consumers rc LEFT JOIN consumer_watermarks cw
+        ON cw.dataset=rc.dataset AND cw.consumer=rc.consumer AND cw.symbol=$1
+      WHERE rc.dataset='footprint_1m' AND rc.required AND rc.active""",symbol,end-timedelta(microseconds=1))
+    if not gate["required"]:
+        log.info("retention blocked: no required consumers registered",
+                 extra={"event":"retention_blocked","dataset":"footprint_1m"})
+        return None
+    if gate["passed"]<gate["required"]:return 0
+    if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM retention_holds
+      WHERE dataset='footprint_1m' AND (symbol IS NULL OR symbol=$1)
+      AND (expires_at IS NULL OR expires_at>now())
+      AND (from_ts IS NULL OR from_ts<$3) AND (through_ts IS NULL OR through_ts>=$2))""",symbol,start,end):
+        return 0
+    # Count what is really deleted, in the same statement. Rows first, record
+    # second: the order in which the archive materializer locks them.
+    gone=await c.fetchrow("""WITH gone AS (
+        DELETE FROM footprint_1m WHERE symbol=$1 AND ts>=$2 AND ts<$3 RETURNING ts,volume)
+      SELECT count(*) AS rows,count(DISTINCT ts) AS minutes,COALESCE(sum(volume),0) AS volume FROM gone""",
+      symbol,start,end)
+    if not gone["rows"]:return 0
+    record=await c.fetchrow("""SELECT raw_rows,raw_minutes,volume FROM volume_profile_1d
+      WHERE symbol=$1 AND day=$2 AND NOT stale FOR UPDATE""",symbol,day)
+    if record is None or (gone["rows"],gone["minutes"],gone["volume"])!=(record["raw_rows"],record["raw_minutes"],record["volume"]):
+        raise FootprintDayChanged  # rolls the deletion back
+    return gone["rows"]
 
 
 async def retention_backlog(pool,dataset,retention_days):

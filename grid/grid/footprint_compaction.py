@@ -15,10 +15,10 @@ a week. This job answers them once and keeps the answer:
 
 A day is compacted once it is settled (ended ``settle`` ago and no archive job
 for it is still queued, retrying or running). Raw minutes are never deleted
-here: retention (``retention_v2.cleanup_dataset_safe``) deletes footprint rows
-past ``retention_footprint_days`` only for days with a current (not stale)
-compaction record, and only through this job's consumer watermark, the other
-required consumers' watermarks and every retention hold.
+by the compaction itself: retention (``retention_v2.delete_compacted_days``)
+deletes whole days past ``retention_footprint_days``, only with a current (not
+stale) compaction record that still matches the stored minutes, and only behind
+this job's consumer watermark, any other required consumer and every hold.
 
 When an archive later rewrites minutes of a compacted day, the materializer
 marks the day stale; the next pass recomputes it, but only while every minute it
@@ -32,7 +32,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from .control_state import set_consumer_watermarks
-from .retention_v2 import register_consumer
+from .retention_v2 import cleanup_dataset_safe, register_consumer
 
 log = logging.getLogger("footprint_compaction")
 
@@ -41,6 +41,7 @@ DATASET = "footprint_1m"
 LOCK_KEY = 0x46504331  # one compaction pass at a time across the fleet
 VALUE_AREA_SHARE = Decimal("0.70")
 DAY = timedelta(days=1)
+PASS_DAYS = 200  # one pass; a full pass is followed by the next without waiting
 PENDING_ARCHIVE = ("queued", "retry", "running")
 
 SCHEMA = [
@@ -163,7 +164,7 @@ async def _days(con, symbol, before):
     return days
 
 
-async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=200):
+async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PASS_DAYS):
     """One pass over settled, uncompacted days. Returns per-outcome counts."""
     now = now or datetime.now(timezone.utc)
     # Midnight of the day ``settle`` ago: every earlier day ended at least ``settle`` ago.
@@ -213,12 +214,21 @@ async def compaction_scheduler(pool, settings, *, interval=3600):
         log.info("footprint compaction disabled", extra={"event": "footprint_compaction_disabled"})
         return
     await ensure_schema(pool)
+    compacted = 0
     while True:
         try:
             result = await compact_once(pool)
             if result["compacted"] or result["incomplete"]:
                 log.info("footprint compaction pass", extra={
                     "event": "footprint_compaction", "component": str(result)})
+            compacted += result["compacted"]
+            if result["compacted"] >= PASS_DAYS:
+                await asyncio.sleep(1)
+                continue
+            if compacted and getattr(settings, "retention_enabled", True):
+                # Do not leave freshly compacted old days until the next retention run.
+                await cleanup_dataset_safe(pool, DATASET, settings.retention_footprint_days)
+            compacted = 0
         except asyncio.CancelledError:
             raise
         except Exception:

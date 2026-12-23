@@ -299,11 +299,13 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
                     # Trim by whole buckets, including gaps between stored candles.
                     start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))
                     profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
-                    if minutes >= 60 and minutes % 60 == 0 and rows[0]["bucket"] < start:
-                        # Older buckets: whole-hour profiles cover the same buckets exactly.
-                        older = group_profiles(await con.fetch(
-                            HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], start))
-                        profiles = {**older, **profiles}
+                    if minutes >= 60 and minutes % 60 == 0:
+                        # Whole-hour profiles cover the same buckets exactly. They fill
+                        # older buckets and days whose minutes retention has deleted
+                        # (always whole days, so stored minutes are never partial).
+                        hourly = group_profiles(await con.fetch(
+                            HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], end))
+                        profiles = {**hourly, **profiles}
         return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
                 "candles": shape_candles(rows[-count:], minutes, profiles)}
 

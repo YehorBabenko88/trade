@@ -122,6 +122,9 @@ def test_endpoints_against_postgres():
         for sql in COMPACTION:
             await con.execute(sql)
         await con.execute("INSERT INTO footprint_profile_1h VALUES ('BTCUSDT',$1,1,1,2,3,1,1,1)", old)
+        # A day inside the raw window whose minutes retention has already deleted.
+        await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,7,7,7,7,1,2,-1,3,7)", T0 - timedelta(days=2))
+        await con.execute("INSERT INTO footprint_profile_1h VALUES ('BTCUSDT',$1,7,1,2,3,1,1,1)", T0 - timedelta(days=2))
         await con.execute("""INSERT INTO volume_profile_1d(symbol,day,poc,vah,val,volume,buy_volume,sell_volume,
           value_area_volume,price_levels,raw_rows,raw_minutes,profile_rows)
           VALUES ('BTCUSDT',$1,1,1,1,3,1,2,3,1,1,1,1)""", old.date())
@@ -163,7 +166,7 @@ def test_endpoints_against_postgres():
             assert c[1]["poc"] == "105"  # equal volumes: lowest price
             daily = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "1d", "limit": 9},
                                headers=h).json()["candles"]
-            assert [x["poc"] for x in daily] == ["1", "102"]
+            assert [x["poc"] for x in daily] == ["1", "7", "102"]
             levels = client.get("/market/v1/volume-profile", params={"symbol": "BTCUSDT"}, headers=h).json()["days"]
             assert [(x["day"], x["poc"], x["vah"], x["val"], x["stale"]) for x in levels] == [
                 (old_day, "1", "1", "1", False)]
