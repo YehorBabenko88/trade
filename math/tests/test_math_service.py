@@ -45,6 +45,20 @@ def kernel(name, *args, **kwargs):
 
 
 class CodecTests(unittest.TestCase):
+    def test_strategy_readiness_over_http(self):
+        history={'schema':'math.backtest.market-history.v1','symbol':'BTCUSDT','start_ms':0,'end_ms':0,
+                 'candles_1m':[],'trade_aggregates_1m':[],'derivatives':[]}
+        with _Server() as server:
+            code,report=server.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
+            self.assertEqual(code,200)
+            self.assertFalse(report['execution_authority'])
+            self.assertTrue(report['strategies'])
+            self.assertTrue(all(not s['ready'] for s in report['strategies']))
+            history['candles_1m']=[{'open_time':0,'open':'100','high':'101','low':'99','close':'100','volume':'1'}]
+            code,report=server.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
+            self.assertEqual(code,200)
+            self.assertTrue(all(s['ready'] for s in report['strategies']))
+
     def test_round_trip_keeps_decimal_tuple_and_map_keys(self):
         value = {D("100.10"): (D("1"), 2, "buy", None, [True, 1.5]), 60: {"x": D("-0")}}
         again = math_service.decode(json.loads(json.dumps(math_service.encode(value))))

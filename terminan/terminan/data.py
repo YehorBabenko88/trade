@@ -247,6 +247,64 @@ def nodes():
         return []
     return [r for r in _list(grid_get("nodes"), "nodes") if type(r) is dict]
 
+def strategy_readiness(symbol):
+    validate(symbol)
+    from . import math_client
+    history=grid_get('history',symbol=symbol,minutes=60)
+    result=math_client.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
+    if result.get('schema')!='math.data.readiness.result.v1' or result.get('symbol')!=symbol:
+        raise GridUnavailable('invalid completeness report')
+    return result
+
+
+def paper_input(symbol):
+    validate(symbol)
+    body=grid_get('paper-input',symbol=symbol)
+    if (type(body) is not dict or body.get('schema')!='grid.paper-input.v1'
+            or body.get('execution_authority') is not False or body.get('coverage')!='UNKNOWN'):
+        raise GridUnavailable('invalid paper input contract')
+    request=body.get('request')
+    if type(request) is not dict or request.get('schema')!='terminan.paper.replay.v1':
+        raise GridUnavailable('invalid replay contract')
+    return body
+
+
+def observations(symbol):
+    validate(symbol)
+    if grid_endpoint() is None:return {'state':'NOT_CONFIGURED','symbol':symbol,'book':None,'trades':[],'coverage':'UNKNOWN'}
+    body=grid_get('observations',symbol=symbol,seconds=60)
+    if body.get('schema')!='grid.market.observations.v1' or body.get('symbol')!=symbol or body.get('execution_authority') is not False:
+        raise GridUnavailable('invalid observations contract')
+    def positive(value):
+        if type(value) not in (str,int,float):raise GridUnavailable('invalid market number')
+        try:number=Decimal(str(value))
+        except InvalidOperation:raise GridUnavailable('invalid market number') from None
+        if not number.is_finite() or number<=0:raise GridUnavailable('invalid market number')
+        return str(number)
+    def stamp(value):
+        if type(value) is not int or value<0:raise GridUnavailable('invalid event time')
+        return value
+    book=body.get('book');out=None
+    if book is not None:
+        if type(book) is not dict:raise GridUnavailable('invalid book')
+        out={'t':stamp(book.get('t'))}
+        for side in ('bids','asks'):
+            levels=book.get(side)
+            if type(levels) is not list or len(levels)>50:raise GridUnavailable('invalid depth')
+            out[side]=[]
+            for level in levels:
+                if type(level) not in (tuple,list) or len(level)!=2:raise GridUnavailable('invalid level')
+                out[side].append([positive(level[0]),positive(level[1])])
+        if out['bids'] and out['asks'] and max(Decimal(x[0]) for x in out['bids'])>=min(Decimal(x[0]) for x in out['asks']):raise GridUnavailable('crossed book')
+    rows=body.get('trades')
+    if type(rows) is not list or len(rows)>200:raise GridUnavailable('invalid tape')
+    trades=[]
+    for row in rows:
+        if type(row) is not dict or type(row.get('id')) is not str or not 1<=len(row['id'])<=128 or row.get('side') not in ('Buy','Sell'):raise GridUnavailable('invalid execution')
+        trades.append({'id':row['id'],'t':stamp(row.get('t')),'p':positive(row.get('p')),'v':positive(row.get('v')),'side':row['side']})
+    return {'state':'OBSERVED' if out or trades else 'UNAVAILABLE','symbol':symbol,'book':out,'trades':trades,
+            'coverage':'UNKNOWN','truncated':body.get('truncated') is True,'execution_authority':False}
+
 
 def grid_source_status():
     """Whether Grid's read API answers. Never leaks URLs, tokens or errors."""

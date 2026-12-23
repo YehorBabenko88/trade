@@ -234,6 +234,37 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
     """Routes under /market/v1. ``authenticate(token)`` raises on failure."""
     router = APIRouter(prefix="/market/v1")
 
+    @router.get('/history')
+    async def history(symbol:str,minutes:int=60,x_grid_token:str=Header(default='')):
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        span=bounded(minutes,240)
+        from .compute_history import build_market_history
+        from datetime import datetime,timezone
+        end=datetime.now(timezone.utc).replace(second=0,microsecond=0)-timedelta(minutes=1)
+        start=end-timedelta(minutes=span-1)
+        return await build_market_history(get_pool(),symbol,int(start.timestamp()*1000),int(end.timestamp()*1000))
+
+    @router.get('/paper-input')
+    async def paper_input(symbol:str,x_grid_token:str=Header(default='')):
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        from .observations import read_paper_input
+        from datetime import datetime,timezone
+        async with get_pool().acquire() as con:
+            async with con.transaction(isolation='repeatable_read',readonly=True):
+                try:return await read_paper_input(con,symbol,datetime.now(timezone.utc))
+                except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+    @router.get('/observations')
+    async def observations(symbol:str,seconds:int=60,x_grid_token:str=Header(default='')):
+        authenticate(x_grid_token);validate_symbol(symbol);span=bounded(seconds,3600)
+        from datetime import datetime,timezone
+        from .observations import read_observations
+        end=datetime.now(timezone.utc)
+        async with get_pool().acquire() as con:
+            return await read_observations(con,symbol,end-timedelta(seconds=span),end)
+
     @router.get("/instruments")
     async def instruments(x_grid_token: str = Header(default="")):
         authenticate(x_grid_token)

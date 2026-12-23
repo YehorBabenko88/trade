@@ -22,6 +22,9 @@ class StrategyContext:
             start_ms=self.start_ms,end_ms=self.end_ms)
 
 def _coverage_ready(store,symbol,dataset,timeframe,start_ms,end_ms):
+    # Event arrival density cannot attest a continuous capture interval.
+    if dataset in ('public_trades', 'orderbook_l2', 'liquidations'):
+        return False
     try:
         step=_step_ms(timeframe)
     except ValueError:
@@ -37,19 +40,27 @@ def _coverage_ready(store,symbol,dataset,timeframe,start_ms,end_ms):
     return cov.count>=expected and cov.earliest is not None and cov.latest is not None
 
 def requirements_ready(definition,store,symbol,start_ms=None,end_ms=None):
+    return requirements_report(definition,store,symbol,start_ms,end_ms)['ready']
+
+def requirements_report(definition,store,symbol,start_ms=None,end_ms=None):
+    rows=[]
     for req in definition.requirements:
         dataset=getattr(req.dataset,'value',req.dataset)
         timeframes=req.timeframes or ('1m',)
-        if req.required:
-            for tf in timeframes:
-                if not _coverage_ready(store,symbol,dataset,tf,start_ms,end_ms):
-                    return False
-    return True
+        for tf in timeframes:
+            ready=_coverage_ready(store,symbol,dataset,tf,start_ms,end_ms)
+            rows.append({'dataset':dataset,'timeframe':tf,'required':req.required,'ready':ready,
+                         'reason':None if ready else 'MISSING_OR_INCOMPLETE_DATA'})
+    return {'strategy_id':definition.id,'symbol':symbol,'requirements':rows,
+            'ready':all(r['ready'] for r in rows if r['required'])}
 
 def execute_strategy(definition,store,symbol,checkpoint=None,start_ms=None,end_ms=None,*,research_permission=None):
     require_execution_permission(definition, research_permission)
-    if not requirements_ready(definition,store,symbol,start_ms=start_ms,end_ms=end_ms):
-        raise RuntimeError('strategy requirements are not ready')
+    report=requirements_report(definition,store,symbol,start_ms=start_ms,end_ms=end_ms)
+    if not report['ready']:
+        error=RuntimeError('strategy requirements are not ready')
+        error.requirements_report=report
+        raise error
     impl=definition.implementation()
     context=StrategyContext(store,symbol,start_ms,end_ms)
     if hasattr(impl,'run_context'):

@@ -531,6 +531,11 @@ class Worker:
                             raise BufferError('pending finalized minute limit')
                         self._pending_trade_reservations[symbol]=reserve
                         try:
+                            if symbol in self.micro_wanted and eligible:
+                                observed={'trades':[{'id':t.trade_id,'t':t.ts_ms,'p':str(t.price),'v':str(t.qty),'side':t.side} for t in eligible],
+                                          'coverage':'UNKNOWN','representation':'normalized_public_executions'}
+                                if connection_context is not None:observed['_producer_connection']=dict(connection_context)
+                                await self.micro_storage.insert_event(symbol,max(t.ts_ms for t in eligible),'public_trade_batch',observed)
                             for reason in pending_quality:fp.mark_open_degraded(symbol,reason)
                             self.pressure.observe_symbol(symbol,events=len(trades))
                             accepted=0

@@ -144,8 +144,6 @@ class MemoryMarketStore:
         if dataset == "candles":
             times = [c.open_time for c in self.iter_candles(symbol, timeframe, start_ms=start_ms, end_ms=end_ms)]
         else:
-            if dataset == "public_trades":
-                dataset = "public_trade_aggregates"
             times = [r["open_time"] for r in self.iter_rows(symbol, dataset, timeframe, start_ms, end_ms)]
         if not times:
             return Coverage(None, None, 0, ())

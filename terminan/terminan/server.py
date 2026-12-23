@@ -163,6 +163,9 @@ class Handler(BaseHTTPRequestHandler):
             timeframe = q.get("timeframe",["1m"])[0]
             try:
                 if url.path == '/api/runtime-policy': result=system._view('grid:runtime-policy',lambda:system._get('/control/runtime-policy'))
+                elif url.path == '/api/observations':result=data.observations(symbol)
+                elif url.path == '/api/paper-input':result=data.paper_input(symbol)
+                elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol)
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()

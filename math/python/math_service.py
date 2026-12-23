@@ -37,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
-LIMITS = {"/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
+LIMITS = {"/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
 MAX_DEPTH = 32
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -268,7 +268,22 @@ def paper_session(request):
             "execution_authority": False, "trading_authorized": False}
 
 
-ROUTES = {"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
+def data_readiness(request):
+    from math_backtest.market_store import load_market_history
+    from math_backtest.engine.executor import requirements_report
+    from math_backtest.strategies.registry import default_registry
+    if type(request) is not dict or set(request)!={'schema','history'} or request['schema']!='math.data.readiness.v1':
+        raise ValueError('INVALID_READINESS_REQUEST')
+    history=request['history']
+    store=load_market_history(history)
+    return {'schema':'math.data.readiness.result.v1','symbol':history['symbol'],
+            'start_ms':history['start_ms'],'end_ms':history['end_ms'],
+            'execution_authority':False,'scope':'registered_backtest_strategies',
+            'strategies':[dict(requirements_report(d,store,history['symbol'],history['start_ms'],history['end_ms']),
+                               version=d.version) for d in default_registry().discover()]}
+
+
+ROUTES = {"/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
 
 

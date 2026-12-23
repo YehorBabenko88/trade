@@ -11,6 +11,28 @@ def definition(): return StrategyDefinition('count','1',(DataRequirement('candle
 def test_requirements_block_empty_history():
     s=MemoryMarketStore()
     with pytest.raises(RuntimeError): execute_strategy(definition(),s,'BTCUSDT')
+
+
+def test_aggregates_never_satisfy_raw_execution_requirement():
+    from math_backtest.engine.executor import requirements_report
+    s=MemoryMarketStore()
+    s.add_rows('BTCUSDT','public_trade_aggregates',[{'open_time':0,'trade_count':100}])
+    d=StrategyDefinition('raw','1',(DataRequirement('public_trades',('1m',)),),Count)
+    assert s.coverage('BTCUSDT','public_trades').count==0
+    report=requirements_report(d,s,'BTCUSDT',0,0)
+    assert report['ready'] is False
+    assert report['requirements'][0]['dataset']=='public_trades'
+    with pytest.raises(RuntimeError) as error:execute_strategy(d,s,'BTCUSDT')
+    assert error.value.requirements_report['ready'] is False
+
+
+def test_every_registered_strategy_has_explicit_completeness_report():
+    from math_backtest.engine.executor import requirements_report
+    from math_backtest.strategies.registry import default_registry
+    for d in default_registry().discover():
+        report=requirements_report(d,MemoryMarketStore(),'BTCUSDT',0,60000)
+        assert report['requirements'] and not report['ready']
+        assert all(r['reason']=='MISSING_OR_INCOMPLETE_DATA' for r in report['requirements'])
 def test_executor_streams_candles():
     s=MemoryMarketStore()
     s.add_candles([Candle('BTCUSDT','1m',i*60000,1,1,1,1,1) for i in range(3)])
