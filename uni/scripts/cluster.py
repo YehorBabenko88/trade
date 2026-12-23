@@ -84,6 +84,8 @@ ROLES = ("control", "worker", "archive", "terminan")
 REPO = re.compile(r"[A-Za-z0-9:/\\._~ -]{1,200}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SSH_TARGET = re.compile(r"(?:[A-Za-z0-9._-]{1,64}@)?[A-Za-z0-9.:_\[\]-]{1,255}")
+# A private key file for ssh -i: no quotes, no leading dash.
+KEY_FILE = re.compile(r"[A-Za-z0-9:/\\._~][A-Za-z0-9:/\\._~ -]{0,199}")
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
                "-o", "StrictHostKeyChecking=accept-new")
 # Same shape as Grid's resources.capacity_score with the default limits.
@@ -177,6 +179,9 @@ def load_inventory(path):
         names.add(h["name"])
         if type(h.get("ssh")) is not str or not SSH_TARGET.fullmatch(h["ssh"]) or h["ssh"].startswith("-"):
             raise InventoryError(f"{h['name']}: ssh must be user@host")
+        if "identity_file" in h and (type(h["identity_file"]) is not str
+                                     or not KEY_FILE.fullmatch(h["identity_file"])):
+            raise InventoryError(f"{h['name']}: identity_file must be a private key path")
         if "service_address" in h:
             address = h["service_address"]
             if not isinstance(address, str) or not valid_service_address(address):
@@ -252,8 +257,12 @@ def ps_quote(text):
 
 
 def python_cmd(host):
-    """Any Python, for the probe."""
-    return "python" if host.get("os", "windows") == "windows" else "python3"
+    """Any Python, for the probe.
+
+    On Windows the py launcher (needed for the venv anyway): plain ``python`` may be
+    missing from PATH or be the Microsoft Store stub.
+    """
+    return "py" if host.get("os", "windows") == "windows" else "python3"
 
 
 # Grid and Math support exactly Python 3.13; the venv is built with it whatever
@@ -378,6 +387,8 @@ def ssh(args, host, command, timeout, stdin_text=None):
     options = list(SSH_OPTIONS)
     if getattr(args, "unattended", False):
         options[-1] = "StrictHostKeyChecking=yes"
+    if host.get("identity_file"):
+        options += ["-i", host["identity_file"], "-o", "IdentitiesOnly=yes"]
     argv = [args.ssh, *options, host["ssh"], command]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
@@ -1198,6 +1209,19 @@ def stage_network(inv, args, out, hosts=None):
 
 WINDOWS_NETWORK_POLICY_PROBE = r'''
 $ProgressPreference = 'SilentlyContinue'
+$me = [Security.Principal.WindowsIdentity]::GetCurrent()
+$mine = @($me.User.Value) + @($me.Groups | ForEach-Object { $_.Value })
+# A rule limited to other accounts (Codex limits its rules to its own sandbox user)
+# does not affect the services, which run as this account. An unreadable limit counts
+# as affecting them.
+function Test-AppliesToMe($localUser) {
+    if (!$localUser -or $localUser -eq 'Any') { return $true }
+    try { $acl = (New-Object Security.AccessControl.RawSecurityDescriptor ([string]$localUser)).DiscretionaryAcl }
+    catch { return $true }
+    if ($null -eq $acl) { return $true }
+    return [bool]@($acl | Where-Object {
+        $_.AceQualifier -eq 'AccessAllowed' -and $mine -contains $_.SecurityIdentifier.Value }).Count
+}
 $rules = @(
     Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop |
     Where-Object {
@@ -1207,11 +1231,13 @@ $rules = @(
     ForEach-Object {
         $port = $_ | Get-NetFirewallPortFilter
         $app = $_ | Get-NetFirewallApplicationFilter
+        $account = $_ | Get-NetFirewallSecurityFilter
         [pscustomobject]@{
             name = $_.DisplayName
             direction = $_.Direction.ToString()
             broad = ($port.Protocol -eq 'Any' -and $port.LocalPort -eq 'Any' -and
-                     $port.RemotePort -eq 'Any' -and $app.Program -eq 'Any')
+                     $port.RemotePort -eq 'Any' -and $app.Program -eq 'Any' -and
+                     (Test-AppliesToMe $account.LocalUser))
         }
     }
 )
@@ -1306,11 +1332,12 @@ def discover_tailscale(args, out):
 
 
 def stage_workers(inv, args, out):
-    if start_roles(inv, args, out, inv["hosts"], ("worker", "archive")):
+    hosts = selected(inv, args)
+    if start_roles(inv, args, out, hosts, ("worker", "archive")):
         return 1
     if args.dry_run:
         return 0
-    want = {h["name"] for h in inv["hosts"] if "worker" in h.get("roles", ["worker"])}
+    want = {h["name"] for h in hosts if "worker" in h.get("roles", ["worker"])}
 
     def online():
         body = summary(inv, args)
@@ -1449,15 +1476,16 @@ def activate_installation(inv, args, out):
 
 def accept_installation(inv, args, out):
     symbols = inv.get("market_symbols", ())
-    if len(symbols) != 50:
-        raise InventoryError("acceptance requires exactly 50 explicit market_symbols")
+    if not symbols:
+        raise InventoryError("acceptance requires explicit market_symbols")
     hosts = selected(inv, args)
     terminals = [host for host in hosts if "terminan" in host.get("roles", ())]
     workers = [host["name"] for host in hosts if "worker" in host.get("roles", ["worker"])]
     if not terminals or not workers:
         raise InventoryError("acceptance requires at least one selected Terminan and worker")
     if args.dry_run:
-        say(out, "plan  verify history, charts, fresh books and Math readiness for 50 symbols")
+        say(out, "plan  verify history, charts, fresh books and Math readiness for "
+                 f"{len(symbols)} symbols")
         return 0
     if check_network_policy(inv, args, out) or stage_network(inv, args, out):
         return 1
@@ -1482,7 +1510,7 @@ def accept_installation(inv, args, out):
     for name, result in rows.items():
         entries = result.get("instruments", [])
         passed_count = sum(row["ok"] for row in entries)
-        say(out, f"{name:12} {passed_count}/50 instruments accepted")
+        say(out, f"{name:12} {passed_count}/{len(symbols)} instruments accepted")
         if result.get("error"):
             say(out, f"{name:12} FAIL  {result['error']}")
         for row in entries:
@@ -1519,10 +1547,10 @@ def cmd_install(inv, args, out):
         raise InventoryError("--activate requires the verify stage")
     if args.accept and not args.activate:
         raise InventoryError("--accept requires --activate")
-    if args.accept and (len(inv.get("market_symbols", ())) != 50 or not any(
+    if args.accept and (not inv.get("market_symbols") or not any(
         "terminan" in host.get("roles", ()) for host in selected(inv, args)
     )):
-        raise InventoryError("--accept requires 50 explicit symbols and a selected Terminan")
+        raise InventoryError("--accept requires explicit market_symbols and a selected Terminan")
     db = db_settings(inv)
     plans_to_manage_db = first <= names.index("db") <= last and db.get("mode", "managed") == "managed"
     if (args.unattended and not args.dry_run and plans_to_manage_db
@@ -1569,7 +1597,7 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--activate", action="store_true",
                         help="install: resume market work after verification and wait for ACTIVE")
     parser.add_argument("--accept", action="store_true",
-                        help="install: after activation, verify real data for exactly 50 configured symbols")
+                        help="install: after activation, verify real data for every configured symbol")
     parser.add_argument("--journal-firewall", action="store_true",
                         help="install: label Windows allow rules for ownership-checked cleanup")
     parser.add_argument("--json", action="store_true", help="check: also print JSON")

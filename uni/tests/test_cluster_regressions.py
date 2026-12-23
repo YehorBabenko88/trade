@@ -93,6 +93,82 @@ class ClusterRegressions(unittest.TestCase):
             self.assertGreaterEqual(len(upgraded['math_service_token']), 32)
             self.assertEqual(cluster.load_secrets(args), upgraded)
 
+    def test_each_pc_can_use_its_own_ssh_key(self):
+        args = type("Args", (), {"ssh": "ssh"})()
+        with mock.patch.object(cluster.subprocess, "run") as run:
+            cluster.ssh(args, {"ssh": "u@pc1", "identity_file": "~/.ssh/second key"}, "hostname", 10)
+            cluster.ssh(args, {"ssh": "u@pc2"}, "hostname", 10)
+        own, default = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(own[own.index("-i") + 1], "~/.ssh/second key")
+        self.assertIn("IdentitiesOnly=yes", own)
+        self.assertEqual(own[-2:], ["u@pc1", "hostname"])
+        self.assertNotIn("-i", default)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "cluster.json"
+            for invalid in ("", "-oProxyCommand=x", 'a"b', 7):
+                inv = self.inventory()
+                inv["hosts"][0]["identity_file"] = invalid
+                path.write_text(json.dumps(inv))
+                with self.assertRaisesRegex(cluster.InventoryError, "identity_file"):
+                    cluster.load_inventory(path)
+
+    def test_windows_probe_does_not_depend_on_python_in_path(self):
+        # On a clean Windows 11 "python" is the Microsoft Store stub.
+        self.assertEqual(cluster.python_cmd({"os": "windows"}), "py")
+        self.assertEqual(cluster.python_cmd({"os": "linux"}), "python3")
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell required")
+    def test_policy_probe_ignores_block_rules_of_another_account(self):
+        def broad(local_user):
+            fixtures = (
+                "function Get-NetFirewallRule { param($PolicyStore,$ErrorAction) [pscustomobject]@{Enabled='True';"
+                "Action='Block';DisplayName='codex_sandbox_offline_block_inbound';Direction='Inbound'} }; "
+                "function Get-NetFirewallPortFilter { param([Parameter(ValueFromPipeline)]$r) process { "
+                "[pscustomobject]@{Protocol='Any';LocalPort='Any';RemotePort='Any'} } }; "
+                "function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$r) process { "
+                "[pscustomobject]@{Program='Any'} } }; "
+                "function Get-NetFirewallSecurityFilter { param([Parameter(ValueFromPipeline)]$r) process { "
+                "[pscustomobject]@{LocalUser=" + local_user + "} } }")
+            command = cluster.remote_script({"os": "windows"}, [fixtures, cluster.WINDOWS_NETWORK_POLICY_PROBE])
+            result = subprocess.run(command.split(), capture_output=True, text=True, errors="replace", timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout.strip().splitlines()[-1])["rules"][0]["broad"]
+
+        me = "$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+        self.assertFalse(broad("'O:LSD:(A;;CC;;;S-1-5-21-1-2-3-1006)'"))
+        self.assertTrue(broad("'Any'"))
+        self.assertTrue(broad(f'"O:LSD:(A;;CC;;;{me})"'))
+        self.assertTrue(broad("'O:LSD:(A;;CC;;;WD)'"))   # Everyone
+        self.assertTrue(broad("'not a descriptor'"))      # unreadable scope is not proof of safety
+
+    def test_workers_stage_starts_and_waits_only_for_selected_hosts(self):
+        inv = self.inventory()
+        inv["hosts"] = [{"name": n, "ssh": f"u@{n}", "roles": r} for n, r in
+                        (("pc1", ["control", "worker"]), ("pc2", ["worker"]), ("ls7", ["worker"]))]
+        args = type("Args", (), {"dry_run": False, "hosts": "pc1,pc2", "wait": 0})()
+        body = {"nodes": [{"node_id": n, "online": True} for n in ("pc1", "pc2")]}
+        with mock.patch.object(cluster, "start_roles", return_value=0) as start, \
+                mock.patch.object(cluster, "summary", return_value=body):
+            self.assertEqual(cluster.stage_workers(inv, args, io.StringIO()), 0)
+            self.assertEqual([h["name"] for h in start.call_args.args[3]], ["pc1", "pc2"])
+            args.hosts = None
+            self.assertEqual(cluster.stage_workers(inv, args, io.StringIO()), 1)
+
+    def test_acceptance_uses_the_configured_number_of_symbols(self):
+        inv = self.inventory()
+        inv["hosts"][1]["roles"].append("worker")
+        args = type("Args", (), {"dry_run": False, "hosts": None, "timeout": 12, "wait": 0, "json": False})()
+        with self.assertRaisesRegex(cluster.InventoryError, "market_symbols"):
+            cluster.accept_installation(inv, args, io.StringIO())
+        inv["market_symbols"] = ["BTCUSDT", "ETHUSDT"]
+        rows = {"ok": True, "instruments": [{"symbol": s, "ok": True, "errors": {}} for s in inv["market_symbols"]]}
+        out = io.StringIO()
+        with mock.patch.object(cluster, "check_network_policy", return_value=0), \
+                mock.patch.object(cluster, "stage_network", return_value=0), \
+                mock.patch.object(cluster, "run_python", return_value=(0, json.dumps(rows))):
+            self.assertEqual(cluster.accept_installation(inv, args, out), 0)
+        self.assertIn("2/2 instruments accepted", out.getvalue())
+
     def inventory(self):
         return {"repo": "C:/trade", "coordinator": "pc1", "coordinator_port": 19001,
                 "terminan_port": 19002, "math_service_port": 19003,
