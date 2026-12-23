@@ -61,6 +61,17 @@ WHERE symbol=$1 AND ts >= $3 AND ts < $4
 GROUP BY bucket, price
 """
 
+# Hourly profiles (grid.footprint_compaction) keep rolled-up POCs for buckets of
+# one hour or longer once the minute footprint is past retention.
+HOURLY_PROFILE_SQL = """
+SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+       price, sum(volume) AS volume
+FROM footprint_profile_1h
+WHERE symbol=$1 AND ts >= $3 AND ts < $4
+GROUP BY bucket, price
+"""
+MAX_DAILY_LEVELS = 1000
+
 FOOTPRINT_SQL = """
 SELECT ts, price, buy_volume, sell_volume, delta, volume, buy_count, sell_count
 FROM footprint_1m
@@ -288,8 +299,27 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
                     # Trim by whole buckets, including gaps between stored candles.
                     start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))
                     profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
+                    if minutes >= 60 and minutes % 60 == 0 and rows[0]["bucket"] < start:
+                        # Older buckets: whole-hour profiles cover the same buckets exactly.
+                        older = group_profiles(await con.fetch(
+                            HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], start))
+                        profiles = {**older, **profiles}
         return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
                 "candles": shape_candles(rows[-count:], minutes, profiles)}
+
+    @router.get("/volume-profile")
+    async def volume_profile(symbol: str, days: int = 30, x_grid_token: str = Header(default="")):
+        """Daily POC and 70 % value area of compacted days, newest first."""
+        authenticate(x_grid_token)
+        validate_symbol(symbol)
+        from .footprint_compaction import daily_levels
+        async with get_pool().acquire() as con:
+            rows = await daily_levels(con, symbol, bounded(days, MAX_DAILY_LEVELS))
+        return {"api": API_VERSION, "symbol": symbol, "days": [
+            {"day": r["day"].isoformat(), "poc": _num(r["poc"]), "vah": _num(r["vah"]),
+             "val": _num(r["val"]), "v": _num(r["volume"]), "buy_v": _num(r["buy_volume"]),
+             "sell_v": _num(r["sell_volume"]), "value_area_v": _num(r["value_area_volume"]),
+             "levels": r["price_levels"], "stale": r["stale"]} for r in rows]}
 
     @router.get("/footprint")
     async def footprint(symbol: str, minutes: int = 60, start_ms: int | None = None,

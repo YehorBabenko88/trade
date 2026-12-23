@@ -6,7 +6,7 @@ log=logging.getLogger("retention")
 RETENTION_DEFAULTS={
     "market_events": 7,
     "orderbook_snapshots": 14,
-    "footprint_1m": 90,
+    "footprint_1m": 30,
     "candles_1m": 3650,
     "derivatives_metrics": 365,
 }

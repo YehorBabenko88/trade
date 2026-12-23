@@ -1,3 +1,5 @@
+from .footprint_compaction import mark_stale
+
 async def store_derived_minute(conn,row):
     # Once downstream features exist, the candle is an immutable consumed
     # source. Replacing it would desynchronize features/models from raw truth.
@@ -32,6 +34,8 @@ async def store_derived_minute(conn,row):
     # Footprint is one versioned object with its candle. Replace the complete
     # minute so levels from an older/live aggregation cannot survive as ghosts.
     await conn.execute("DELETE FROM footprint_1m WHERE symbol=$1 AND ts=$2",row["symbol"],row["ts"])
+    # A compacted day whose minute changed must be recomputed before retention.
+    await mark_stale(conn,row["symbol"],row["ts"])
     values=[]
     for price,x in row["levels"].items():
         buy=x["buy"];sell=x["sell"]

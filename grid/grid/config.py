@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     retention_batch_size: int = 10000
     retention_market_events_days: int = 7
     retention_orderbook_snapshots_days: int = 14
-    retention_footprint_days: int = 90
+    retention_footprint_days: int = 30
     retention_derivatives_days: int = 365
     strategy_cache_dir: str = "runtime_strategies"
     ml_artifact_root: str = "C:/ProgramData/BybitClusterGrid/ml-artifacts"

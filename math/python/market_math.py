@@ -96,6 +96,41 @@ def volume_profile_poc(profile: dict[Decimal, Decimal], *, close: Decimal | None
     return _nearest_bracket_price(lower, upper, close)
 
 
+def volume_profile_value_area(profile, *, share=Decimal("0.70")):
+    """POC and value area of an executed-volume profile.
+
+    The area starts at the POC (``volume_profile_poc`` without close: highest
+    volume, lowest price on ties) and grows one price level at a time toward the
+    neighbour with more volume (the upper one on equal volume) until it holds at
+    least ``share`` of the total. Returns ``{"poc","vah","val","volume",
+    "area_volume","levels"}`` with Decimal values, or None for an empty or
+    zero-volume profile. ``share`` must lie in (0, 1].
+    """
+    if not isinstance(share, Decimal) or not share.is_finite() or not Decimal(0) < share <= 1:
+        raise ValueError("value area share must be a Decimal in (0, 1]")
+    poc = volume_profile_poc(profile)
+    if poc is None:
+        return None
+    total = sum(profile.values(), Decimal(0))
+    if total <= 0:
+        return None
+    prices = sorted(profile)
+    low = high = prices.index(poc)
+    area = profile[poc]
+    target = total * share
+    while area < target and (low > 0 or high < len(prices) - 1):
+        below = profile[prices[low - 1]] if low > 0 else None
+        above = profile[prices[high + 1]] if high < len(prices) - 1 else None
+        if below is None or (above is not None and above >= below):
+            high += 1
+            area += above
+        else:
+            low -= 1
+            area += below
+    return {"poc": poc, "vah": prices[high], "val": prices[low], "volume": total,
+            "area_volume": area, "levels": len(prices)}
+
+
 def _subtract_nearby(high, low):
     # The adjusted exponents are at most one apart. Aligning the coefficients
     # needs at most one extra digit, regardless of the absolute exponent.

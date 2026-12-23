@@ -28,6 +28,7 @@ from .runtime_gate import ensure_runtime_gate,runtime_state,market_work_allowed
 from .fleet_control import reconcile_fleet_operation
 from .storage import Storage
 from .retention import retention_scheduler, ensure_retention_schema
+from .footprint_compaction import compaction_scheduler
 from .maintenance import maintenance_scheduler
 from .ml_artifact_store import LocalArtifactStore
 from .ml_transport import claim as ml_claim,renew as ml_renew,dataset_bundle as ml_dataset_bundle,dataset_page as ml_dataset_page,publish_artifact as ml_publish_artifact,register_saved_artifact as ml_register_saved_artifact,finalize_model as ml_finalize_model
@@ -1059,6 +1060,7 @@ async def startup():
             asyncio.create_task(loop()),
             asyncio.create_task(telegram_loop(db,nodes)),
             asyncio.create_task(retention_scheduler(db.pool,settings)),
+            asyncio.create_task(compaction_scheduler(db.pool,settings)),
             asyncio.create_task(maintenance_scheduler(db.pool,settings)),
             asyncio.create_task(ml_orchestrator.run()),
             asyncio.create_task(scientific_service.run()),

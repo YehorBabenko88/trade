@@ -4,6 +4,12 @@ log=logging.getLogger("retention_v2")
 TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"ts",
           "candles_1m":"ts","derivatives_metrics":"ts"}
 
+# Minute footprint is deleted only for days whose hourly profile and daily levels
+# exist and are current (grid.footprint_compaction).
+COMPACTED_DAY="""AND EXISTS (
+        SELECT 1 FROM volume_profile_1d p WHERE p.symbol=t.symbol
+        AND p.day=(t.ts AT TIME ZONE 'UTC')::date AND NOT p.stale)"""
+
 async def register_consumer(pool,dataset,consumer,required=True,active=True):
     await pool.execute("""INSERT INTO retention_consumers(dataset,consumer,required,active)
       VALUES($1,$2,$3,$4)
@@ -15,6 +21,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
     if any(type(x) is not int for x in (retention_days,batch_size,max_batches)) or retention_days<0 or batch_size<1 or max_batches<1:
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
     ts=TABLE_TS[dataset]; deleted=0
+    extra=COMPACTED_DAY if dataset=="footprint_1m" else ""
     sql=f"""WITH safe AS (
       SELECT cw.symbol,min(cw.consumed_through) AS safe_through
       FROM retention_consumers rc
@@ -29,6 +36,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
       SELECT t.tableoid,t.ctid FROM {dataset} t
       JOIN safe w ON w.symbol=t.symbol
       WHERE t.{ts}<now()-($1::int*interval '1 day') AND t.{ts}<=w.safe_through
+      {extra}
       AND NOT EXISTS (
         SELECT 1 FROM retention_holds h WHERE h.dataset=$3
         AND (h.symbol IS NULL OR h.symbol=t.symbol)

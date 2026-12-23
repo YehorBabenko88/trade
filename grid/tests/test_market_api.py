@@ -116,6 +116,15 @@ def test_endpoints_against_postgres():
         old = T0 - timedelta(days=8)
         await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,1,1,1,1,1,2,-1,3,1)", old)
         await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,1,1,2,-1,3,1,1)", old)
+        # Compacted history: the 8-day-old day keeps its POC through its hourly profile.
+        from grid.footprint_compaction import SCHEMA as COMPACTION
+        await con.execute(f"SET search_path={schema}")
+        for sql in COMPACTION:
+            await con.execute(sql)
+        await con.execute("INSERT INTO footprint_profile_1h VALUES ('BTCUSDT',$1,1,1,2,3,1,1,1)", old)
+        await con.execute("""INSERT INTO volume_profile_1d(symbol,day,poc,vah,val,volume,buy_volume,sell_volume,
+          value_area_volume,price_levels,raw_rows,raw_minutes,profile_rows)
+          VALUES ('BTCUSDT',$1,1,1,1,3,1,2,3,1,1,1,1)""", old.date())
         await con.close()
 
     async def teardown():
@@ -123,6 +132,7 @@ def test_endpoints_against_postgres():
         await con.execute(f"DROP SCHEMA {schema} CASCADE")
         await con.close()
 
+    old_day = (T0 - timedelta(days=8)).date().isoformat()
     asyncio.run(setup())
     try:
         @asynccontextmanager
@@ -153,7 +163,10 @@ def test_endpoints_against_postgres():
             assert c[1]["poc"] == "105"  # equal volumes: lowest price
             daily = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "1d", "limit": 9},
                                headers=h).json()["candles"]
-            assert [x["poc"] for x in daily] == [None, "102"]
+            assert [x["poc"] for x in daily] == ["1", "102"]
+            levels = client.get("/market/v1/volume-profile", params={"symbol": "BTCUSDT"}, headers=h).json()["days"]
+            assert [(x["day"], x["poc"], x["vah"], x["val"], x["stale"]) for x in levels] == [
+                (old_day, "1", "1", "1", False)]
             last2 = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 2},
                                headers=h).json()["candles"]
             assert [x["t"] for x in last2] == [x["t"] for x in c[1:]]

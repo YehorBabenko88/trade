@@ -14,7 +14,7 @@ async def database_stats(pool):
         LIMIT 20
         """)
         counts={}
-        for t in ("market_events","orderbook_snapshots","derivatives_metrics","footprint_1m","candles_1m"):
+        for t in ("market_events","orderbook_snapshots","derivatives_metrics","footprint_1m","candles_1m","footprint_profile_1h","volume_profile_1d"):
             try:
                 counts[t]=await c.fetchval(f"SELECT count(*) FROM {t}")
             except Exception:

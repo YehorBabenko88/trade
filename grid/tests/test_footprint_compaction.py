@@ -1,0 +1,185 @@
+"""Footprint compaction: hourly profiles, daily levels, and the retention guard."""
+import asyncio
+import os
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal as D
+
+import pytest
+
+from grid import footprint_compaction as fc
+from grid.retention_v2 import cleanup_dataset_safe
+
+LOOPS = {}
+DAY1 = date(2024, 3, 1)
+NOW = datetime(2024, 3, 4, 12, tzinfo=timezone.utc)
+
+TABLES = """
+CREATE TABLE footprint_1m(symbol text NOT NULL, ts timestamptz NOT NULL, price numeric NOT NULL,
+  buy_volume numeric, sell_volume numeric, delta numeric, volume numeric,
+  buy_count integer, sell_count integer, PRIMARY KEY(symbol,ts,price));
+CREATE TABLE candles_1m(symbol text NOT NULL, ts timestamptz NOT NULL, PRIMARY KEY(symbol,ts));
+CREATE TABLE trade_archive_backfill(symbol text NOT NULL, archive_date date NOT NULL,
+  status text NOT NULL, PRIMARY KEY(symbol,archive_date));
+CREATE TABLE retention_consumers(dataset text, consumer text, required boolean, active boolean,
+  updated_at timestamptz DEFAULT now(), PRIMARY KEY(dataset,consumer));
+CREATE TABLE consumer_watermarks(dataset text, consumer text, symbol text, consumed_through timestamptz,
+  required boolean, updated_at timestamptz DEFAULT now(), PRIMARY KEY(dataset,consumer,symbol));
+CREATE TABLE retention_holds(id uuid PRIMARY KEY, dataset text NOT NULL, symbol text, from_ts timestamptz,
+  through_ts timestamptz, reason text NOT NULL, owner_type text NOT NULL, owner_id text NOT NULL,
+  expires_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+"""
+
+
+def at(day, minute):
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(minutes=minute)
+
+
+@pytest.fixture
+def pool():
+    dsn = os.environ.get("POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("POSTGRES_DSN required for compaction test")
+    import asyncpg
+    name = "fpc_" + uuid.uuid4().hex[:10]
+    loop = asyncio.new_event_loop()
+
+    async def setup():
+        admin = await asyncpg.connect(dsn)
+        await admin.execute(f"CREATE DATABASE {name}")
+        await admin.close()
+        p = await asyncpg.create_pool(dsn.replace("/postgres?", f"/{name}?"), min_size=1, max_size=3)
+        async with p.acquire() as c:
+            await c.execute(TABLES)
+        await fc.ensure_schema(p)
+        return p
+
+    p = loop.run_until_complete(setup())
+    LOOPS[id(p)] = loop
+    yield p
+
+    async def teardown():
+        await p.close()
+        admin = await asyncpg.connect(dsn)
+        await admin.execute(f"DROP DATABASE {name}")
+        await admin.close()
+
+    loop.run_until_complete(teardown())
+    loop.close()
+    LOOPS.pop(id(p), None)
+
+
+def run(pool, coro):
+    return LOOPS[id(pool)].run_until_complete(coro)
+
+
+async def seed(pool, symbol, day, minutes=(0, 30, 61, 1439)):
+    async with pool.acquire() as c:
+        for m in minutes:
+            ts = at(day, m)
+            await c.execute("INSERT INTO candles_1m VALUES($1,$2)", symbol, ts)
+            for price, vol in ((D("100"), D("2")), (D("101"), D("5")), (D("102"), D("1"))):
+                await c.execute("INSERT INTO footprint_1m VALUES($1,$2,$3,$4,$5,$6,$7,1,1)",
+                                symbol, ts, price, vol / 2, vol / 2, D(0), vol)
+
+
+def test_settled_day_becomes_hourly_profile_and_daily_levels(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    out = run(pool, fc.compact_once(pool, NOW))
+    assert out["compacted"] == 1
+
+    async def check():
+        async with pool.acquire() as c:
+            hours = await c.fetch("SELECT ts, price, volume, minutes FROM footprint_profile_1h ORDER BY ts, price")
+            day = await c.fetchrow("SELECT * FROM volume_profile_1d WHERE symbol='BTCUSDT'")
+            wm = await c.fetchval("SELECT consumed_through FROM consumer_watermarks WHERE consumer=$1", fc.CONSUMER)
+        return hours, day, wm
+
+    hours, day, wm = run(pool, check())
+    # Minutes 0 and 30 share hour 0; 61 is hour 1; 1439 is hour 23.
+    assert [(h["ts"].hour, h["minutes"]) for h in hours if h["price"] == D("101")] == [(0, 2), (1, 1), (23, 1)]
+    assert sum(h["volume"] for h in hours) == D("32")
+    assert (day["poc"], day["val"], day["vah"]) == (D("101"), D("100"), D("101"))
+    assert day["volume"] == D("32") and day["raw_minutes"] == 4 and not day["stale"]
+    assert wm == at(DAY1, 1440) - timedelta(microseconds=1)
+    # A second pass finds nothing new to do.
+    assert run(pool, fc.compact_once(pool, NOW))["compacted"] == 0
+
+
+def test_unsettled_and_pending_archive_days_wait(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, seed(pool, "BTCUSDT", NOW.date()))
+    run(pool, seed(pool, "ETHUSDT", DAY1))
+
+    async def pend():
+        async with pool.acquire() as c:
+            await c.execute("INSERT INTO trade_archive_backfill VALUES('ETHUSDT',$1,'queued')", DAY1)
+    run(pool, pend())
+    out = run(pool, fc.compact_once(pool, NOW))
+    assert out["compacted"] == 1 and out["pending_archive"] == 1
+
+
+def test_retention_deletes_only_compacted_days(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, seed(pool, "BTCUSDT", DAY1 + timedelta(days=1)))
+
+    async def pend_second():
+        async with pool.acquire() as c:
+            await c.execute("INSERT INTO trade_archive_backfill VALUES('BTCUSDT',$1,'running')",
+                            DAY1 + timedelta(days=1))
+    run(pool, pend_second())
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def force_watermark_past_both_days():
+        # Even a watermark past the uncompacted day must not authorize deleting it.
+        async with pool.acquire() as c:
+            await c.execute("UPDATE consumer_watermarks SET consumed_through=$1", NOW)
+
+    run(pool, force_watermark_past_both_days())
+    deleted = run(pool, cleanup_dataset_safe(pool, "footprint_1m", 0))
+    assert deleted == 12
+
+    async def left():
+        async with pool.acquire() as c:
+            return await c.fetch("SELECT DISTINCT (ts AT TIME ZONE 'UTC')::date AS d FROM footprint_1m")
+    assert [r["d"] for r in run(pool, left())] == [DAY1 + timedelta(days=1)]
+
+
+def test_rewritten_minutes_mark_the_day_stale_and_recompute(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def rewrite():
+        async with pool.acquire() as c:
+            await c.execute("UPDATE footprint_1m SET volume=volume*10 WHERE price=100")
+            await fc.mark_stale(c, "BTCUSDT", at(DAY1, 30))
+            return await c.fetchval("SELECT stale FROM volume_profile_1d")
+    assert run(pool, rewrite()) is True
+    # A stale day blocks retention until recomputed.
+    assert run(pool, cleanup_dataset_safe(pool, "footprint_1m", 0)) == 0
+    assert run(pool, fc.compact_once(pool, NOW))["compacted"] == 1
+
+    async def after():
+        async with pool.acquire() as c:
+            return await c.fetchrow("SELECT poc, stale, volume FROM volume_profile_1d")
+    row = run(pool, after())
+    assert (row["poc"], row["stale"], row["volume"]) == (D("100"), False, D("104"))
+
+
+def test_stale_day_with_deleted_minutes_is_not_recomputed(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def lose_minute():
+        async with pool.acquire() as c:
+            await c.execute("DELETE FROM footprint_1m WHERE ts=$1", at(DAY1, 0))
+            await fc.mark_stale(c, "BTCUSDT", at(DAY1, 30))
+            return await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h")
+    before = run(pool, lose_minute())
+    out = run(pool, fc.compact_once(pool, NOW))
+    assert out["incomplete"] == 1 and out["compacted"] == 0
+
+    async def kept():
+        async with pool.acquire() as c:
+            return await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h")
+    assert run(pool, kept()) == before == D("32")
