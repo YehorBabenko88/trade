@@ -12,20 +12,21 @@ async def register_consumer(pool,dataset,consumer,required=True,active=True):
 
 async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_batches=20):
     if dataset not in TABLE_TS:raise ValueError("unsupported dataset")
-    if int(retention_days)<0 or int(batch_size)<1 or int(max_batches)<1:
+    if any(type(x) is not int for x in (retention_days,batch_size,max_batches)) or retention_days<0 or batch_size<1 or max_batches<1:
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
     ts=TABLE_TS[dataset]; deleted=0
     sql=f"""WITH safe AS (
-      SELECT t.symbol,min(cw.consumed_through) AS safe_through
-      FROM {dataset} t
-      CROSS JOIN retention_consumers rc
-      LEFT JOIN consumer_watermarks cw
-        ON cw.dataset=rc.dataset AND cw.consumer=rc.consumer AND cw.symbol=t.symbol
+      SELECT cw.symbol,min(cw.consumed_through) AS safe_through
+      FROM retention_consumers rc
+      JOIN consumer_watermarks cw
+        ON cw.dataset=rc.dataset AND cw.consumer=rc.consumer
       WHERE rc.dataset=$3 AND rc.required=true AND rc.active=true
-      GROUP BY t.symbol
-      HAVING count(cw.consumer)=count(*) AND bool_and(cw.consumed_through IS NOT NULL)
+      GROUP BY cw.symbol
+      HAVING count(*)=(SELECT count(*) FROM retention_consumers
+                      WHERE dataset=$3 AND required=true AND active=true)
+             AND bool_and(cw.consumed_through IS NOT NULL)
     ), doomed AS (
-      SELECT t.ctid FROM {dataset} t
+      SELECT t.tableoid,t.ctid FROM {dataset} t
       JOIN safe w ON w.symbol=t.symbol
       WHERE t.{ts}<now()-($1::int*interval '1 day') AND t.{ts}<=w.safe_through
       AND NOT EXISTS (
@@ -36,7 +37,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
         AND (h.through_ts IS NULL OR t.{ts}<=h.through_ts)
       )
       LIMIT $2
-    ) DELETE FROM {dataset} t USING doomed d WHERE t.ctid=d.ctid"""
+    ) DELETE FROM {dataset} t USING doomed d WHERE t.tableoid=d.tableoid AND t.ctid=d.ctid"""
     async with pool.acquire() as c:
         # Stabilize required-consumer membership, watermarks, and retention holds
         # for each delete batch; concurrent writers acquire conflicting locks.

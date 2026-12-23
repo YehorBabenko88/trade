@@ -1,4 +1,5 @@
 import asyncio
+import weakref
 import hashlib
 import asyncpg
 from datetime import datetime,timezone
@@ -199,6 +200,15 @@ class Storage:
         self.replay_ids.discard(record_id)
 
     async def _save_direct(self,row,authenticated_identity=None):
+        # Stateful feature builders and canonical writes for a symbol must not
+        # overtake each other. Weak entries disappear after the last waiter.
+        if not hasattr(self,'_symbol_locks'):
+            self._symbol_locks=weakref.WeakValueDictionary()
+        lock=self._symbol_locks.setdefault(row['symbol'],asyncio.Lock())
+        async with lock:
+            return await self._save_direct_locked(row,authenticated_identity)
+
+    async def _save_direct_locked(self,row,authenticated_identity=None):
         ts=datetime.fromtimestamp(row["start_ms"]/1000,tz=timezone.utc)
         async with self.pool.acquire() as c:
             async with c.transaction():

@@ -49,12 +49,12 @@ async def cleanup_dataset(pool,dataset,retention_days,batch_size=10000):
         raise ValueError(f"unsupported dataset {dataset}")
     return await cleanup_dataset_safe(pool,dataset,retention_days,batch_size)
 
-async def cleanup_all(pool,overrides=None):
+async def cleanup_all(pool,overrides=None,*,batch_size=10000):
     cfg=dict(RETENTION_DEFAULTS)
     if overrides: cfg.update(overrides)
     out={}
     for dataset,days in cfg.items():
-        out[dataset]=await cleanup_dataset(pool,dataset,days)
+        out[dataset]=await cleanup_dataset(pool,dataset,days,batch_size=batch_size)
     return out
 
 
@@ -70,7 +70,7 @@ async def retention_scheduler(pool,settings):
     }
     while True:
         try:
-            result=await cleanup_all(pool,overrides)
+            result=await cleanup_all(pool,overrides,batch_size=settings.retention_batch_size)
             backlog={}
             for dataset,days in dict(RETENTION_DEFAULTS,**overrides).items():
                 backlog[dataset]=await retention_backlog(pool,dataset,days)

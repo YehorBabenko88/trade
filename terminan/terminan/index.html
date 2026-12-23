@@ -1,69 +1,32 @@
 <!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Terminan</title><style>
 :root{font-family:Segoe UI,Arial,sans-serif;background:#0c121b;color:#d9e5ef}*{box-sizing:border-box}body{margin:0}header{padding:14px 20px;background:#111d2a;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #304153}h1{font-size:18px;margin:0;color:#73b9ed}main{display:grid;grid-template-columns:220px minmax(350px,1fr) 280px;gap:10px;padding:10px;height:calc(100vh - 57px)}section{background:#14202e;border:1px solid #293849;border-radius:7px;padding:12px;overflow:auto}h2{font-size:13px;letter-spacing:.07em;color:#a9bac9}button,select,input,textarea{background:#1e3042;color:#dce9f4;border:1px solid #38516a;padding:7px;border-radius:4px}button{cursor:pointer}.instrument{display:block;width:100%;text-align:left;margin:4px 0}.active{background:#28506a}canvas{width:100%;height:320px;background:#101b27}.muted{color:#8a9fb2;font-size:12px}.bid{background:#24594f}.ask{background:#60303e}.dom{display:grid;grid-template-columns:1fr 1fr 1fr;font-variant-numeric:tabular-nums;font-size:12px}.dom div{padding:4px;border-bottom:1px solid #27384a}pre{white-space:pre-wrap;word-break:break-word;font-size:11px}#error{color:#e38e91}table.grid{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}table.grid td,table.grid th{padding:3px 5px;border-bottom:1px solid #27384a;text-align:left;vertical-align:top}@media(max-width:950px){main{grid-template-columns:1fr;height:auto}canvas{height:250px}}
-</style><header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Только пользовательские офлайн-данные, не LIVE. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p class="muted">Ожидание реального L2 streaming adapter. Синтетические заявки не показываются.</p><div class="dom"><div class="bid">BID</div><div>PRICE</div><div class="ask">ASK</div></div><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Исторические агрегаты не являются потоком отдельных сделок.</p><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
+</style>
+<style>
+:root{color-scheme:dark;--accent:#55d9c0;--line:#25364b}body{background:radial-gradient(ellipse at 75% 0%,#152a3a 0,transparent 55%),#090f18;color:#dce7f3}header{background:#0d1724eF;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;backdrop-filter:blur(16px);min-height:64px}h1{letter-spacing:.08em}h2{font-weight:600;letter-spacing:.06em}a{color:var(--accent);text-decoration:none}section,.card{background:linear-gradient(145deg,#142132,#101b29);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 24px #00000018}button{border:1px solid #34516a;border-radius:8px;transition:background .12s,transform .12s}button:hover:not(:disabled){background:#28516a;transform:translateY(-1px)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input,select,textarea{border-radius:8px}table{font-variant-numeric:tabular-nums}th{position:sticky;top:0;background:#142132}tbody tr:hover{background:#20334655}.bar{height:5px}.bar i{background:linear-gradient(90deg,#4eabd3,#55d9c0)}strong{font-variant-numeric:tabular-nums}.ok{color:#55d9c0}.bad{color:#ff8797}.instrument.active{border-color:var(--accent);background:#173f45;color:#9af7df}#search{width:100%;min-width:0}textarea{max-width:100%}canvas{border-radius:10px;height:420px}main{gap:16px;padding:18px}pre{line-height:1.55}.cards{gap:14px}section{scrollbar-width:thin;scrollbar-color:#34516a transparent}@media(min-width:1200px){body:has(#chart) main{grid-template-columns:190px minmax(500px,1fr) 280px}}@media(max-width:950px){header{gap:12px;flex-wrap:wrap}main{padding:10px}canvas{height:320px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Только пользовательские офлайн-данные, не LIVE. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p class="muted">Ожидание реального L2 streaming adapter. Синтетические заявки не показываются.</p><div class="dom"><div class="bid">BID</div><div>PRICE</div><div class="ask">ASK</div></div><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Исторические агрегаты не являются потоком отдельных сделок.</p><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
 <div id="grid-quality" class="muted" role="status" aria-atomic="true"></div>
 <p><button id="grid-check" type="button">Проверить Grid</button></p>
 <h2>ПОДКЛЮЧЕНИЯ</h2><pre id="status"></pre><p id="error"></p></section></main><script>
-let symbol='BTCUSDT', all=[], currentLevels=[];const el=id=>document.getElementById(id);const GRID='grid.market.v1';async function api(path,source){const r=await fetch(path);const v=await r.json();if(!r.ok)throw Error(v.error||'Unavailable');if(source&&(!Array.isArray(v)||r.headers.get('X-Terminan-Data-Status')!==source))throw Error('Происхождение данных не указано');return v}function draw(rows){const c=el('chart'),dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);if(!rows.length){el('chartmsg').textContent='Нет свечей в подключённой базе';return}const open=rows.filter(r=>!r.complete).length;el('chartmsg').textContent=rows.length+' свечей · Grid '+GRID+(open?' · последняя свеча не закрыта':'')+' · жёлтая черта — POC свечи (Math)';const hi=Math.max(...rows.map(r=>Number(r.h))),lo=Math.min(...rows.map(r=>Number(r.l)));const y=p=>10+(hi-p)/Math.max(hi-lo,1e-9)*(h-20),dx=w/rows.length;currentLevels.forEach(l=>{if(!el('showlevels').checked||l.price<lo||l.price>hi)return;x.strokeStyle=l.side==='high'?'#f0b66e':'#75a9f5';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y(l.price));x.lineTo(w,y(l.price));x.stroke();x.setLineDash([]);x.fillStyle=x.strokeStyle;x.fillText(l.timeframe+' '+l.side+' '+l.price,5,Math.max(12,y(l.price)-3))});rows.forEach((r,i)=>{let up=Number(r.c)>=Number(r.o);x.strokeStyle=x.fillStyle=up?'#43bea2':'#e0717b';const px=(i+.5)*dx;x.beginPath();x.moveTo(px,y(Number(r.h)));x.lineTo(px,y(Number(r.l)));x.stroke();x.fillRect(px-dx*.28,Math.min(y(Number(r.o)),y(Number(r.c))),Math.max(1,dx*.56),Math.max(1,Math.abs(y(Number(r.o))-y(Number(r.c)))));if(r.poc!=null&&isFinite(Number(r.poc))){x.fillStyle='#f2d14b';x.fillRect(px-Math.max(1,dx*.4),y(Number(r.poc))-1,Math.max(2,dx*.8),2)}})}function list(){el('symbols').replaceChildren();const filter=el('search').value.toUpperCase();all.filter(s=>s.includes(filter)).slice(0,150).forEach(s=>{let b=document.createElement('button');b.className='instrument'+(s===symbol?' active':'');b.textContent=s;b.onclick=()=>{symbol=s;list();refresh()};el('symbols').append(b)})}let refreshGeneration = 0;
+let symbol='BTCUSDT', all=[], currentLevels=[];const el=id=>document.getElementById(id);const GRID='grid.market.v1';async function api(path,source,signal){const r=await fetch(path,{signal,cache:"no-store"});const v=await r.json();if(!r.ok)throw Error(v.error||'Unavailable');if(source&&(!Array.isArray(v)||r.headers.get('X-Terminan-Data-Status')!==source))throw Error('Происхождение данных не указано');return v}let chartRows=[];function draw(rows){chartRows=rows;const c=el('chart'),dpr=Math.min(devicePixelRatio||1,2),w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);if(!rows.length){el('chartmsg').textContent='Нет свечей в подключённой базе';return}const open=rows.filter(r=>!r.complete).length;el('chartmsg').textContent=rows.length+' свечей · Grid '+GRID+(open?' · последняя свеча не закрыта':'')+' · жёлтая черта — POC свечи (Math)';const hi=Math.max(...rows.map(r=>Number(r.h))),lo=Math.min(...rows.map(r=>Number(r.l)));const y=p=>10+(hi-p)/Math.max(hi-lo,1e-9)*(h-20),dx=w/rows.length;currentLevels.forEach(l=>{if(!el('showlevels').checked||l.price<lo||l.price>hi)return;x.strokeStyle=l.side==='high'?'#f0b66e':'#75a9f5';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y(l.price));x.lineTo(w,y(l.price));x.stroke();x.setLineDash([]);x.fillStyle=x.strokeStyle;x.fillText(l.timeframe+' '+l.side+' '+l.price,5,Math.max(12,y(l.price)-3))});rows.forEach((r,i)=>{let up=Number(r.c)>=Number(r.o);x.strokeStyle=x.fillStyle=up?'#43bea2':'#e0717b';const px=(i+.5)*dx;x.beginPath();x.moveTo(px,y(Number(r.h)));x.lineTo(px,y(Number(r.l)));x.stroke();x.fillRect(px-dx*.28,Math.min(y(Number(r.o)),y(Number(r.c))),Math.max(1,dx*.56),Math.max(1,Math.abs(y(Number(r.o))-y(Number(r.c)))));if(r.poc!=null&&isFinite(Number(r.poc))){x.fillStyle='#f2d14b';x.fillRect(px-Math.max(1,dx*.4),y(Number(r.poc))-1,Math.max(2,dx*.8),2)}})}function list(){el('symbols').replaceChildren();const filter=el('search').value.toUpperCase();all.filter(s=>s.includes(filter)).slice(0,150).forEach(s=>{let b=document.createElement('button');b.className='instrument'+(s===symbol?' active':'');b.textContent=s;b.onclick=()=>{symbol=s;list();refresh()};el('symbols').append(b)})}let refreshGeneration = 0, refreshController;
+new ResizeObserver(()=>requestAnimationFrame(()=>draw(chartRows))).observe(el('chart'));
 async function refresh() {
-  const generation = ++refreshGeneration;
-  const requestedSymbol = symbol;
-  const timeframe = el('tf').value;
-  const selected = 'symbol=' + encodeURIComponent(requestedSymbol);
-  el('selected').textContent = requestedSymbol;
-  el('error').textContent = '';
-  currentLevels = [];
-  el('levels').textContent = '';
-  draw([]);
-  const levels = await api('/api/levels?' + selected).catch(() => []);
-  if (generation !== refreshGeneration) return;
-  currentLevels = levels;
-  el('levels').textContent = levels.length ? levels.length + ' активных уровней' : 'Нет доступных уровней';
-  try {
-    const logs = await api('/api/logs?' + selected);
-    if (generation !== refreshGeneration) return;
-    el('logs').textContent = logs.state === 'SOURCE_ADAPTER_NOT_CONNECTED' ?
-      'Источник логов пока не подключён' : JSON.stringify(logs.events, null, 2);
-  } catch {
-    if (generation !== refreshGeneration) return;
-    el('logs').textContent = 'Логи недоступны';
-  }
-  try {
-    const rows = await api('/api/candles?' + selected + '&timeframe=' + encodeURIComponent(timeframe), GRID);
-    if (generation !== refreshGeneration) return;
-    draw(rows);
-  } catch (error) {
-    if (generation !== refreshGeneration) return;
-    draw([]);
-    el('error').textContent = error.message;
-  }
-  try {
-    const rows = await api('/api/grid/footprint?' + selected);
-    if (generation !== refreshGeneration) return;
-    el('footprint').textContent = rows.length ? rows.slice(0, 25).map(
-      row => row.price + ' | Buy ' + row.buy + ' | Sell ' + row.sell + ' | Δ ' + row.delta
-    ).join('\n') : 'Нет доступных footprint данных';
-    el('footprint').style.whiteSpace = 'pre-wrap';
-  } catch {
-    if (generation !== refreshGeneration) return;
-    el('footprint').textContent = 'Grid недоступен';
-  }
-  try {
-    const rows = await api('/api/research?' + selected);
-    if (generation !== refreshGeneration) return;
-    researchTable(rows);
-  } catch {
-    if (generation !== refreshGeneration) return;
-    el('research').textContent = 'Результаты бэктестов Math/Grid недоступны (Grid)';
-  }
-  try {
-    const meta = await api('/api/levels/meta?' + selected);
-    if (generation !== refreshGeneration) return;
-    metaLevels(meta);
-  } catch {
-    if (generation !== refreshGeneration) return;
-    metaLevels(null);
-  }
+  refreshController?.abort();
+  refreshController=new AbortController();
+  const generation=++refreshGeneration, signal=refreshController.signal;
+  const selected='symbol='+encodeURIComponent(symbol);
+  const current=()=>generation===refreshGeneration;
+  el('selected').textContent=symbol;
+  el('error').textContent='';currentLevels=[];draw([]);
+  const load=(path,source)=>api(path,source,signal);
+  await Promise.allSettled([
+    load('/api/candles?'+selected+'&timeframe='+encodeURIComponent(el('tf').value),GRID).then(rows=>{if(current())draw(rows)}).catch(error=>{if(current())el('error').textContent=error.message}),
+    load('/api/levels?'+selected).then(rows=>{if(current()){currentLevels=rows;el('levels').textContent=rows.length+' активных уровней';draw(chartRows)}}).catch(()=>{if(current())el('levels').textContent='Уровни недоступны'}),
+    load('/api/logs?'+selected).then(logs=>{if(current())el('logs').textContent=logs.state==='SOURCE_ADAPTER_NOT_CONNECTED'?'Источник логов пока не подключён':JSON.stringify(logs.events,null,2)}),
+    load('/api/grid/footprint?'+selected).then(rows=>{if(current()){el('footprint').textContent=rows.length?rows.slice(0,25).map(r=>r.price+' | Buy '+r.buy+' | Sell '+r.sell+' | Δ '+r.delta).join('\n'):'Нет доступных footprint данных';el('footprint').style.whiteSpace='pre-wrap'}}).catch(()=>{if(current())el('footprint').textContent='Grid недоступен'}),
+    load('/api/research?'+selected).then(rows=>{if(current())researchTable(rows)}).catch(()=>{if(current())el('research').textContent='Результаты недоступны'}),
+    load('/api/levels/meta?'+selected).then(data=>{if(current())metaLevels(data)}).catch(()=>{if(current())metaLevels(null)})
+  ]);
 }
 function cell(row, text) { const c = document.createElement('td'); c.textContent = text == null ? '—' : String(text); row.append(c); return c; }
 function metricText(metrics) {
@@ -91,7 +54,7 @@ function metaLevels(meta) {
   if (!meta.data.levels.length) { const tr = document.createElement('tr'); cell(tr, 'Нет импортированных уровней для ' + meta.symbol); cell(tr, ''); body.append(tr); return; }
   meta.data.levels.slice(0, 500).forEach(l => { const tr = document.createElement('tr'); cell(tr, l.signature); cell(tr, l.metascalp_id); body.append(tr); });
 }
-el('paperrun').onclick=async()=>{const out=el('paperresult');out.textContent='Проверка офлайн-запроса...';try{const raw=el('paperinput').value;if(!raw||raw.length>262144)throw Error('Неверный размер запроса');const response=await fetch('/api/paper/replay',{method:'POST',headers:{'Content-Type':'application/json'},body:raw});const result=await response.json();if(!response.ok)throw Error(result.error||'Офлайн-симуляция недоступна');out.textContent='OFFLINE / UNATTESTED · без торговых ордеров\\n'+JSON.stringify(result,null,2)}catch(err){out.textContent='OFFLINE недоступен: '+err.message}};el('search').oninput=list;el('refresh').onclick=refresh;el('tf').onchange=refresh;el('showlevels').onchange=refresh;(async()=>{try{el('status').textContent=JSON.stringify(await api('/api/status'),null,2);all=await api('/api/instruments',GRID);el('source').textContent=all.length?'Список инструментов Grid ('+GRID+')':'Grid не подключён';if(!all.length)all=['BTCUSDT'];symbol=all[0];list();await refresh()}catch(e){el('error').textContent=e.message}})();
+el('paperrun').onclick=async()=>{const out=el('paperresult');out.textContent='Проверка офлайн-запроса...';try{const raw=el('paperinput').value;if(!raw||raw.length>262144)throw Error('Неверный размер запроса');const response=await fetch('/api/paper/replay',{method:'POST',headers:{'Content-Type':'application/json'},body:raw});const result=await response.json();if(!response.ok)throw Error(result.error||'Офлайн-симуляция недоступна');out.textContent='OFFLINE / UNATTESTED · без торговых ордеров\\n'+JSON.stringify(result,null,2)}catch(err){out.textContent='OFFLINE недоступен: '+err.message}};el('search').oninput=list;el('refresh').onclick=refresh;el('tf').onchange=refresh;el('showlevels').onchange=()=>draw(chartRows);(async()=>{try{el('status').textContent=JSON.stringify(await api('/api/status'),null,2);all=await api('/api/instruments',GRID);el('source').textContent=all.length?'Список инструментов Grid ('+GRID+')':'Grid не подключён';if(!all.length)all=['BTCUSDT'];symbol=all[0];list();await refresh()}catch(e){el('error').textContent=e.message}})();
 </script>
 <script>
 (() => {

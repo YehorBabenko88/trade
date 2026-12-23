@@ -1,3 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createAdapterRegistry} from '../src/adapter-registry.mjs';
 test('discovers shortest typed conversion path and executes it',()=>{const r=createAdapterRegistry();r.register({id:'a-to-b',from:'a',to:'b',run:x=>x+2});r.register({id:'b-to-c',from:'b',to:'c',run:x=>x*3});r.register({id:'c-to-a',from:'c',to:'a',run:x=>x});assert.deepEqual(r.plan('a','c'),['a-to-b','b-to-c']);const x=r.execute(4,{from:'a',to:'c'});assert.equal(x.value,18);assert.equal(x.trace.length,2)});
 test('rejects incompatible or duplicate adapters',()=>{const r=createAdapterRegistry();r.register({id:'first',from:'a',to:'b',run:x=>x});assert.throws(()=>r.register({id:'first',from:'a',to:'b',run:x=>x}));assert.throws(()=>r.plan('b','a'))});
+
+test('rejects invalid types and non-finite scientific adapter output',()=>{const r=createAdapterRegistry();assert.throws(()=>r.plan(null,null));assert.throws(()=>r.register({id:'invalid',from:{},to:'b',run:x=>x}));r.register({id:'overflow',from:'a',to:'b',run:()=>Infinity});assert.throws(()=>r.execute(1,{from:'a',to:'b'}),/Non-finite/)});
