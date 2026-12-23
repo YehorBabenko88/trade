@@ -93,6 +93,22 @@ class ClusterRegressions(unittest.TestCase):
             self.assertGreaterEqual(len(upgraded['math_service_token']), 32)
             self.assertEqual(cluster.load_secrets(args), upgraded)
 
+    def test_windows_services_leave_the_ssh_session_job(self):
+        # Windows OpenSSH kills the session's job when the connection closes.
+        inv = self.inventory()
+        for host, role in ((inv["hosts"][0], "control"), (inv["hosts"][1], "math"), (inv["hosts"][1], "terminan")):
+            command = cluster.remote_script(host, cluster.start_lines(inv, host, role))
+            script = base64.b64decode(command.split("-EncodedCommand ", 1)[1]).decode("utf-16-le")
+            self.assertIn("CREATE_BREAKAWAY_FROM_JOB", script)
+            self.assertLess(len(command), 8191)  # cmd.exe command line limit
+
+    def test_status_and_stop_fit_the_windows_command_line(self):
+        host = {"name": "pc1", "ssh": "u@pc1", "roles": list(cluster.ROLES)}
+        for action in ("status", "stop"):
+            lines = [line for role in cluster.roles_in_order(host)
+                     for line in cluster.match_lines(host, role, action, "C:/trade")]
+            self.assertLess(len(cluster.remote_script(host, lines)), 8191)
+
     def test_each_pc_can_use_its_own_ssh_key(self):
         args = type("Args", (), {"ssh": "ssh"})()
         with mock.patch.object(cluster.subprocess, "run") as run:

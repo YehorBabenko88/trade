@@ -295,7 +295,7 @@ def remote_script(host, lines):
         # -EncodedCommand survives whatever shell OpenSSH starts (cmd.exe by default).
         # Windows PowerShell 5.1 does not turn a nonzero native exit into a
         # terminating error. Check each command before the next stage runs.
-        body = "$ErrorActionPreference='Stop'; " + "; ".join(
+        body = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; " + "; ".join(
             "$global:LASTEXITCODE=0; " + line + "; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
             for line in lines)
         encoded = base64.b64encode(body.encode("utf-16-le")).decode("ascii")
@@ -319,10 +319,17 @@ def start_lines(inv, host, role):
         # Start-Process redirection can keep SSH's output handles alive until
         # the service exits. Python passes only the explicit log handles and
         # detaches stdin, so the remote command returns after spawning.
-        launch = ("import subprocess; "
-                  f"p=subprocess.Popen({[py, *args]!r},cwd={cwd!r},stdin=subprocess.DEVNULL,"
+        # Windows OpenSSH puts the session in a job that is killed when the
+        # connection closes, so the service has to leave that job.
+        launch = ("import subprocess\n"
+                  "def run(extra):\n"
+                  f" return subprocess.Popen({[py, *args]!r},cwd={cwd!r},stdin=subprocess.DEVNULL,"
                   "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True,"
-                  "creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP); print(p.pid)")
+                  "creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP|extra)\n"
+                  "try: p=run(subprocess.CREATE_BREAKAWAY_FROM_JOB)\n"
+                  "except PermissionError:\n"
+                  " p=run(0); print('warning: the service may stop when this session closes')\n"
+                  "print(p.pid)")
         return [f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
                 env + f"& {ps_quote(py)} -c {ps_quote(launch)}"]
     env = ""
