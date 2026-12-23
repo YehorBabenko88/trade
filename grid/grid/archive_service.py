@@ -8,10 +8,21 @@ from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
-from .download_retry import recover_stale_backfills
+from .download_retry import recover_stale_backfills,wait_or_stop
 from . import resources
 
 log=logging.getLogger("archive_service")
+
+async def run_history(pool,archives,stop_event):
+    """Look for history work every minute while the (hours long) archive queue runs."""
+    while True:
+        await recover_stale_backfills(pool)
+        await asyncio.gather(
+            run_backfill_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50),
+            derivatives_backfill.run_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50),
+        )
+        if archives.done() or stop_event.is_set():return
+        await wait_or_stop(stop_event,60)
 
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
@@ -29,7 +40,6 @@ async def service_loop(stop_event=None):
             await seed_discovery(db.pool,xs)
             await seed_backfill(db.pool,xs)
             await derivatives_backfill.seed(db.pool,xs)
-            await recover_stale_backfills(db.pool)
             ticks={x["symbol"]:x["tick_size"] for x in xs}
             lanes=max(1,download_lanes(resources.snapshot(),max_lanes=settings.archive_max_lanes,
                                        cpu_limit=settings.resource_cpu_limit,
@@ -37,14 +47,13 @@ async def service_loop(stop_event=None):
                                        min_disk_gb=settings.resource_disk_free_gb,
                                        reserve_cores=settings.resource_reserve_cores))
             log.info("archive download lanes",extra={"event":"archive_lanes","component":str(lanes)})
-            await asyncio.gather(
+            archives=asyncio.gather(
                 run_discovery_worker(db.pool,settings.bybit_archive_base_url,
                                      settings.archive_probe_days,stop_event),
                 *(run_archive_worker(db.pool,settings.archive_root,ticks,5,stop_event)
                   for _ in range(lanes)),
-                run_backfill_worker(db.pool,settings.bybit_rest_url,stop_event,max_pages=50),
-                derivatives_backfill.run_worker(db.pool,settings.bybit_rest_url,stop_event,max_pages=50),
             )
+            await asyncio.gather(archives,run_history(db.pool,archives,stop_event))
         except asyncio.CancelledError:
             raise
         except Exception:

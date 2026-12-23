@@ -158,3 +158,32 @@ def test_failed_backfills_wait_longer_each_time_and_obey_pause(monkeypatch, modu
     monkeypatch.setattr(module, "market_work_allowed", Gate(3))
     asyncio.run(asyncio.wait_for(getattr(module, worker)(Pool(), "u"), 5))
     assert waits == [5, 10, 20]
+
+
+def test_history_is_retried_while_archives_are_still_downloading(monkeypatch):
+    """An abandoned or failed history job must not wait hours for the archive queue."""
+    from grid import archive_service
+    rounds = []
+
+    async def scenario():
+        stop, archives = asyncio.Event(), asyncio.Event()
+
+        async def history(*args, **kwargs):
+            rounds.append("history")
+            if len(rounds) == 3:
+                archives.set()
+
+        async def wait(event, seconds):
+            await asyncio.sleep(0)
+
+        async def nothing(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(archive_service, "run_backfill_worker", history)
+        monkeypatch.setattr(archive_service.derivatives_backfill, "run_worker", nothing)
+        monkeypatch.setattr(archive_service, "recover_stale_backfills", nothing)
+        monkeypatch.setattr(archive_service, "wait_or_stop", wait)
+        await asyncio.wait_for(archive_service.run_history(object(), asyncio.ensure_future(archives.wait()), stop), 5)
+
+    asyncio.run(scenario())
+    assert len(rounds) >= 3
