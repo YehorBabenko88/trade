@@ -165,7 +165,9 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == '/api/runtime-policy': result=system._view('grid:runtime-policy',lambda:system._get('/control/runtime-policy'))
                 elif url.path == '/api/observations':result=data.observations(symbol)
                 elif url.path == '/api/paper-input':result=data.paper_input(symbol)
-                elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol)
+                elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
+                elif url.path == '/api/history-analysis':result=data.history_analysis()
+                elif url.path == '/api/volume-profile':result=data.volume_profile(symbol,_int_param(q,'days',7))
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()
@@ -212,6 +214,16 @@ _SYSTEM_VIEWS = {
     "/api/grid/lifecycle": system.lifecycle,
     "/api/grid/update/status": system.update_status,
 }
+
+
+def _int_param(query, name, default=None):
+    """One optional non-negative decimal integer query parameter; ValueError -> 400."""
+    values = query.get(name)
+    if not values:
+        return default
+    if len(values) != 1 or not values[0].isascii() or not values[0].isdigit() or len(values[0]) > 16:
+        raise ValueError(f"invalid {name}")
+    return int(values[0])
 
 
 def system_view(path, query):

@@ -21,6 +21,14 @@ def setUpModule():
 
 
 HOUR = 3_600_000
+MINUTE = 60_000
+LIVE_END = 1_767_700_000_000 // MINUTE * MINUTE
+
+
+def full_hour(end):
+    """Every closed minute of the hour ending at ``end`` (inclusive)."""
+    return [{"open_time": end - i * MINUTE, "open": "100", "high": "101", "low": "99", "close": "100",
+             "volume": "1"} for i in range(59, -1, -1)]
 
 
 class FakeGrid:
@@ -28,7 +36,10 @@ class FakeGrid:
 
     def __init__(self):
         self.requests = []
+        self.queries = []
         self.api = "grid.market.v1"
+        self.live_candles = []          # closed minutes of the live hour
+        self.analysis = []              # history_analysis_state rows
         self.status = 200
         self.oversize = False
         self.candles = {
@@ -52,6 +63,20 @@ class FakeGrid:
         if path == "research":
             return {"results": [{"run_id": "r1", "strategy_id": "s", "strategy_version": "1",
                                  "created_at": 1.0, "metrics": {"sharpe": 1.5}}]}
+        if path == "history":
+            end = int(query["end_ms"][0]) if "end_ms" in query else LIVE_END
+            start = end - (int(query["minutes"][0]) - 1) * MINUTE
+            candles = self.live_candles if "end_ms" not in query else full_hour(end)
+            return {"schema": "math.backtest.market-history.v1", "symbol": query["symbol"][0],
+                    "start_ms": start, "end_ms": end, "candles_1m": candles,
+                    "trade_aggregates_1m": [], "derivatives": []}
+        if path == "history-analysis":
+            return {"rows": self.analysis}
+        if path == "volume-profile":
+            return {"symbol": query["symbol"][0], "days": [
+                {"day": "2026-01-04", "poc": "100.5", "vah": "102", "val": "99", "v": "1234",
+                 "levels": 5, "stale": False},
+                {"day": "2026-01-03", "poc": "98", "vah": "99.5", "val": "97", "v": "10", "stale": True}]}
         if path == "nodes":
             return {"nodes": [{"node_id": "n1", "hostname": "h", "last_seen": "2026-01-01T00:00:00+00:00",
                                "cpu_pct": 1.5, "ram_pct": 2.0, "disk_free_bytes": 10,
@@ -69,10 +94,11 @@ class FakeGrid:
             def do_GET(self):
                 url = urlsplit(self.path)
                 fake.requests.append((url.path, self.headers.get("x-grid-token")))
+                fake.queries.append((url.path.removeprefix("/market/v1/"), parse_qs(url.query)))
                 payload = fake.body(url.path.removeprefix("/market/v1/"), parse_qs(url.query))
                 if payload is None:
                     self.send_response(404); self.end_headers(); return
-                raw = json.dumps({"api": fake.api, **payload}).encode()
+                raw = json.dumps(payload if "schema" in payload else {"api": fake.api, **payload}).encode()
                 if fake.oversize:
                     raw = b" " * (data.MAX_RESPONSE_BYTES + 10) + raw
                 self.send_response(fake.status)
@@ -215,6 +241,123 @@ class HttpRouteTests(unittest.TestCase):
             for route in ("/api/candles?symbol=BTCUSDT", "/api/levels?symbol=BTCUSDT"):
                 self.assertEqual(get(route)[0::2], (503, {"error": "Grid unavailable"}))
             self.assertEqual(get("/api/status")[2]["grid_source"]["connection"], "UNAVAILABLE")
+
+
+
+class HistoryReadinessTests(unittest.TestCase):
+    """Math readiness on downloaded history next to, never instead of, the live hour."""
+
+    def analysis(self, through, reason="archive_pending"):
+        return [{"symbol": "ETHUSDT", "analyzed_through": through, "minutes": 1, "frontier": None,
+                 "frontier_reason": "recent_minutes", "updated_at": 0},
+                {"symbol": "BTCUSDT", "analyzed_through": through, "minutes": 1441, "frontier": None,
+                 "frontier_reason": reason, "updated_at": 0}]
+
+    def test_live_not_ready_evaluates_last_analyzed_hour_separately(self):
+        grid = FakeGrid()
+        through = LIVE_END - 5 * HOUR
+        grid.analysis = self.analysis(through + 30_000)
+        with grid.serve():
+            report = data.strategy_readiness("BTCUSDT")
+        self.assertEqual((report["window"], report["end_ms"]), ("live", LIVE_END))
+        self.assertTrue(report["strategies"])
+        self.assertFalse(any(s["ready"] for s in report["strategies"]))
+        history = report["history"]
+        self.assertEqual((history["window"], history["state"], history["end_ms"], history["frontier_reason"]),
+                         ("history", "EVALUATED", through, "archive_pending"))
+        self.assertEqual(history["analyzed_through"], through + 30_000)
+        self.assertEqual((history["report"]["end_ms"], history["report"]["start_ms"]), (through, through - 59 * MINUTE))
+        self.assertTrue(all(s["ready"] for s in history["report"]["strategies"]))
+        windows = [q for p, q in grid.queries if p == "history"]
+        self.assertEqual(windows, [{"symbol": ["BTCUSDT"], "minutes": ["60"]},
+                                   {"symbol": ["BTCUSDT"], "minutes": ["60"], "end_ms": [str(through)]}])
+
+    def test_ready_live_window_skips_history(self):
+        grid = FakeGrid()
+        grid.live_candles = full_hour(LIVE_END)
+        grid.analysis = self.analysis(LIVE_END - HOUR)
+        with grid.serve():
+            report = data.strategy_readiness("BTCUSDT")
+        self.assertTrue(all(s["ready"] for s in report["strategies"]))
+        self.assertIsNone(report["history"])
+        self.assertNotIn("history-analysis", [p for p, _ in grid.queries])
+
+    def test_history_states_never_fail_the_live_report(self):
+        grid = FakeGrid()
+        with grid.serve():
+            self.assertEqual(data.strategy_readiness("BTCUSDT")["history"]["state"], "NOT_ANALYZED")
+            grid.analysis = self.analysis(LIVE_END)
+            history = data.strategy_readiness("BTCUSDT")["history"]
+            self.assertEqual((history["state"], history["report"]), ("SAME_AS_LIVE", None))
+            grid.analysis = [{"symbol": "BTCUSDT", "analyzed_through": "soon", "minutes": 1}]
+            self.assertEqual(data.strategy_readiness("BTCUSDT")["history"]["state"], "GRID_UNAVAILABLE")
+            original = grid.body
+            grid.body = lambda path, query: None if path == "history-analysis" else original(path, query)
+            report = data.strategy_readiness("BTCUSDT")
+        self.assertEqual((report["window"], report["history"]["state"]), ("live", "GRID_UNAVAILABLE"))
+
+    def test_explicit_end_ms_is_a_labelled_history_window(self):
+        grid = FakeGrid()
+        end = LIVE_END - 2 * HOUR
+        with grid.serve():
+            report = data.strategy_readiness("BTCUSDT", end)
+            self.assertEqual((report["window"], report["end_ms"]), ("history", end))
+            self.assertNotIn("history", report)
+            for bad in (end + 1, -MINUTE, "1"):
+                with self.assertRaises(ValueError):
+                    data.strategy_readiness("BTCUSDT", bad)
+
+    def test_history_analysis_and_daily_levels_are_validated(self):
+        grid = FakeGrid()
+        grid.analysis = self.analysis(LIVE_END, reason="archive_discovery_pending") + [
+            {"symbol": "SOLUSDT", "analyzed_through": 5, "minutes": 0, "frontier": 6,
+             "frontier_reason": "<script>", "updated_at": None, "extra": 1}]
+        with grid.serve():
+            rows = data.history_analysis()
+            self.assertEqual(rows[2], {"symbol": "SOLUSDT", "analyzed_through": 5, "frontier": 6,
+                                       "updated_at": None, "minutes": 0, "frontier_reason": None})
+            self.assertEqual(rows[1]["frontier_reason"], "archive_discovery_pending")
+            data.history_analysis("BTCUSDT")
+            self.assertEqual(grid.queries[-1], ("history-analysis", {"symbol": ["BTCUSDT"]}))
+            self.assertEqual(data.volume_profile("BTCUSDT", 1), [
+                {"day": "2026-01-04", "stale": False, "poc": "100.5", "vah": "102", "val": "99", "v": "1234"}])
+            self.assertEqual(grid.queries[-1][1]["days"], ["1"])
+            self.assertTrue(data.volume_profile("BTCUSDT", 500)[1]["stale"])
+            self.assertEqual(grid.queries[-1][1]["days"], ["90"])
+            for bad in ({"symbol": "BTCUSDT", "analyzed_through": -1, "minutes": 0},
+                        {"symbol": "bad", "analyzed_through": 1, "minutes": 0},
+                        {"symbol": "BTCUSDT", "analyzed_through": 1, "minutes": True}):
+                grid.analysis = [bad]
+                with self.assertRaises(data.GridUnavailable):
+                    data.history_analysis()
+            original = grid.body
+            grid.body = lambda path, query: {"days": [{"day": "x", "poc": "1"}]} if path == "volume-profile" else original(path, query)
+            with self.assertRaises(data.GridUnavailable):
+                data.volume_profile("BTCUSDT")
+            grid.body = lambda path, query: {"days": [{"day": "2026-01-01", "poc": 1.5}]} if path == "volume-profile" else original(path, query)
+            with self.assertRaises(data.GridUnavailable):
+                data.volume_profile("BTCUSDT")
+        with mock.patch.dict(os.environ, {"TERMINAN_GRID_URL": ""}):
+            self.assertEqual((data.history_analysis(), data.volume_profile("BTCUSDT")), ([], []))
+
+    def test_http_routes(self):
+        grid = FakeGrid()
+        grid.analysis = self.analysis(LIVE_END - HOUR)
+        with grid.serve(), terminan_server() as get:
+            status, _, rows = get("/api/history-analysis")
+            self.assertEqual((status, [r["symbol"] for r in rows]), (200, ["ETHUSDT", "BTCUSDT"]))
+            status, _, days = get("/api/volume-profile?symbol=BTCUSDT&days=3")
+            self.assertEqual((status, days[0]["poc"]), (200, "100.5"))
+            self.assertEqual(grid.queries[-1][1]["days"], ["3"])
+            status, _, live = get("/api/strategy-readiness?symbol=BTCUSDT")
+            self.assertEqual((status, live["window"], live["history"]["state"]), (200, "live", "EVALUATED"))
+            status, _, report = get(f"/api/strategy-readiness?symbol=BTCUSDT&end_ms={LIVE_END - HOUR}")
+            self.assertEqual((status, report["window"]), (200, "history"))
+            for route in ("/api/strategy-readiness?symbol=BTCUSDT&end_ms=-60000",
+                          "/api/strategy-readiness?symbol=BTCUSDT&end_ms=1e5",
+                          "/api/volume-profile?symbol=BTCUSDT&days=x",
+                          "/api/volume-profile?symbol=btc"):
+                self.assertEqual(get(route)[0], 400, route)
 
 
 if __name__ == "__main__":

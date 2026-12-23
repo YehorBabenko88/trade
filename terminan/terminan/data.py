@@ -254,14 +254,126 @@ def nodes():
         return []
     return [r for r in _list(grid_get("nodes"), "nodes") if type(r) is dict]
 
-def strategy_readiness(symbol):
-    validate(symbol)
+MINUTE_MS = 60_000
+FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+def _readiness_report(symbol, end_ms=None):
+    """Math's data-completeness report for the 60 closed minutes ending at ``end_ms``."""
     from . import math_client
-    history=grid_get('history',symbol=symbol,minutes=60)
-    result=math_client.request('POST','/math/v1/data/readiness',{'schema':'math.data.readiness.v1','history':history})
-    if result.get('schema')!='math.data.readiness.result.v1' or result.get('symbol')!=symbol:
+    params = {"symbol": symbol, "minutes": 60}
+    if end_ms is not None:
+        params["end_ms"] = end_ms
+    history = grid_get('history', **params)
+    result = math_client.request('POST', '/math/v1/data/readiness',
+                                 {'schema': 'math.data.readiness.v1', 'history': history})
+    if result.get('schema') != 'math.data.readiness.result.v1' or result.get('symbol') != symbol:
         raise GridUnavailable('invalid completeness report')
     return result
+
+
+def _ready(report):
+    strategies = report.get('strategies')
+    return type(strategies) is list and any(type(s) is dict and s.get('ready') is True for s in strategies)
+
+
+def strategy_readiness(symbol, end_ms=None):
+    """Math readiness of the live hour, plus the last analyzed history hour when live is not ready.
+
+    The top-level report is always the one for the requested window (``window``
+    ``live`` by default, ``history`` for an explicit ``end_ms``): consumers that
+    gate on readiness, such as cluster acceptance, keep reading the live window.
+    The history report is a separate, labelled entry under ``history`` and never
+    makes the live window ready.
+    """
+    validate(symbol)
+    if end_ms is not None:
+        if type(end_ms) is not int or end_ms < 0 or end_ms % MINUTE_MS:
+            raise ValueError("end_ms must be a minute-aligned UTC millisecond timestamp")
+        return {**_readiness_report(symbol, end_ms), 'window': 'history'}
+    live = {**_readiness_report(symbol), 'window': 'live'}
+    live['history'] = None if _ready(live) else _history_readiness(symbol, live.get('end_ms'))
+    return live
+
+
+def _history_readiness(symbol, live_end_ms):
+    """The most recent fully analyzed hour, or why it cannot be evaluated."""
+    from . import math_client
+    out = {'window': 'history', 'state': 'NOT_ANALYZED', 'analyzed_through': None,
+           'frontier_reason': None, 'report': None}
+    try:
+        rows = history_analysis(symbol)
+    except GridUnavailable:
+        return {**out, 'state': 'GRID_UNAVAILABLE'}
+    row = next((r for r in rows if r['symbol'] == symbol and r['analyzed_through'] is not None), None)
+    if row is None:
+        return out
+    end = row['analyzed_through'] // MINUTE_MS * MINUTE_MS
+    out.update(analyzed_through=row['analyzed_through'], frontier_reason=row['frontier_reason'], end_ms=end)
+    if type(live_end_ms) is int and end >= live_end_ms:
+        # Analysis has caught up with the live window: nothing older to show.
+        return {**out, 'state': 'SAME_AS_LIVE'}
+    try:
+        report = _readiness_report(symbol, end)
+    except GridRefused:
+        return {**out, 'state': 'GRID_REFUSED'}
+    except GridUnavailable:
+        return {**out, 'state': 'GRID_UNAVAILABLE'}
+    except math_client.MathUnavailable:
+        return {**out, 'state': 'MATH_UNAVAILABLE'}
+    except ValueError:
+        return {**out, 'state': 'MATH_REFUSED'}
+    return {**out, 'state': 'EVALUATED', 'report': report}
+
+
+def history_analysis(symbol=None):
+    """Grid's history-analysis progress per symbol (validated, unknown fields dropped)."""
+    if symbol is not None:
+        validate(symbol)
+    if grid_endpoint() is None:
+        return []
+    params = {} if symbol is None else {"symbol": symbol}
+    out = []
+    for r in _list(grid_get("history-analysis", **params), "rows"):
+        if type(r) is not dict or not SYMBOL.fullmatch(str(r.get("symbol", ""))):
+            raise GridUnavailable("invalid history-analysis row")
+        stamps = {}
+        for key in ("analyzed_through", "frontier", "updated_at"):
+            value = r.get(key)
+            if value is not None and (type(value) is not int or value < 0):
+                raise GridUnavailable("invalid history-analysis time")
+            stamps[key] = value
+        minutes = r.get("minutes")
+        if type(minutes) is not int or minutes < 0:
+            raise GridUnavailable("invalid history-analysis minutes")
+        reason = r.get("frontier_reason")
+        out.append({"symbol": r["symbol"], **stamps, "minutes": minutes,
+                    "frontier_reason": reason if type(reason) is str and FRONTIER_REASON.fullmatch(reason) else None})
+    return out
+
+
+def volume_profile(symbol, days=7):
+    """Daily POC / VAH / VAL of the last ``days`` compacted days, newest first."""
+    validate(symbol)
+    if grid_endpoint() is None:
+        return []
+    days = max(1, min(int(days), 90))
+    out = []
+    for r in _list(grid_get("volume-profile", symbol=symbol, days=days), "days"):
+        if type(r) is not dict or type(r.get("day")) is not str or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", r["day"]):
+            raise GridUnavailable("invalid volume-profile day")
+        level = {"day": r["day"], "stale": r.get("stale") is True}
+        for key in ("poc", "vah", "val", "v"):
+            value = r.get(key)
+            try:
+                number = None if value is None else Decimal(str(value))
+            except InvalidOperation:
+                raise GridUnavailable("invalid volume-profile number") from None
+            if number is not None and (type(value) is not str or not number.is_finite() or number < 0):
+                raise GridUnavailable("invalid volume-profile number")
+            level[key] = None if number is None else str(number)
+        out.append(level)
+    return out[:days]
 
 
 COVERAGE=('CONTINUOUS','GAP','UNKNOWN')

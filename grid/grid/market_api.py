@@ -241,19 +241,67 @@ def _symbols(text, upper):
     return list(dict.fromkeys(symbols))
 
 
+HISTORY_ANALYSIS_SQL = """
+SELECT symbol, analyzed_through, minutes, frontier, frontier_reason, updated_at
+FROM history_analysis_state WHERE $1::text IS NULL OR symbol=$1 ORDER BY symbol
+"""
+
+
+def _ms(value):
+    return None if value is None else int(value.timestamp() * 1000)
+
+
+def history_analysis_row(row):
+    return {"symbol": row["symbol"], "analyzed_through": _ms(row["analyzed_through"]),
+            "minutes": int(row["minutes"]), "frontier": _ms(row["frontier"]),
+            "frontier_reason": row["frontier_reason"], "updated_at": _ms(row["updated_at"])}
+
+
+def history_end(end_ms, now):
+    """Last minute of a history window: ``end_ms`` or the last closed minute.
+
+    ``end_ms`` must be a minute-aligned UTC millisecond stamp no later than the
+    last closed minute: an open or future minute would be served as complete.
+    """
+    latest = now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    if end_ms is None:
+        return latest
+    if end_ms < 0 or end_ms % 60_000:
+        raise HTTPException(400, "end_ms must be a minute-aligned UTC millisecond timestamp")
+    if end_ms > _ms(latest):
+        raise HTTPException(400, "end_ms must not be after the last closed minute")
+    return _ts(end_ms)
+
+
 def build_router(get_pool, authenticate, results_path=None, live_hub=None):
     """Routes under /market/v1. ``authenticate(token)`` raises on failure."""
     router = APIRouter(prefix="/market/v1")
 
     @router.get('/history')
-    async def history(symbol:str,minutes:int=60,x_grid_token:str=Header(default='')):
+    async def history(symbol:str,minutes:int=60,end_ms:int|None=None,x_grid_token:str=Header(default='')):
+        """The ``minutes`` closed minutes ending at ``end_ms`` (inclusive, default now-1min)."""
         authenticate(x_grid_token)
         validate_symbol(symbol)
         span=bounded(minutes,240)
         from .compute_history import build_market_history
-        end=datetime.now(timezone.utc).replace(second=0,microsecond=0)-timedelta(minutes=1)
+        end=history_end(end_ms,datetime.now(timezone.utc))
         start=end-timedelta(minutes=span-1)
+        if start<_ts(0):raise HTTPException(400,"history window starts before the epoch")
         return await build_market_history(get_pool(),symbol,int(start.timestamp()*1000),int(end.timestamp()*1000))
+
+    @router.get("/history-analysis")
+    async def history_analysis(symbol: str | None = None, x_grid_token: str = Header(default="")):
+        """Progress of the history-analysis job per symbol; [] before its table exists."""
+        authenticate(x_grid_token)
+        if symbol is not None:
+            validate_symbol(symbol)
+        async with get_pool().acquire() as con:
+            async with con.transaction(isolation="repeatable_read", readonly=True):
+                if await con.fetchval("SELECT to_regclass('history_analysis_state')") is None:
+                    rows = []
+                else:
+                    rows = await con.fetch(HISTORY_ANALYSIS_SQL, symbol)
+        return {"api": API_VERSION, "rows": [history_analysis_row(r) for r in rows]}
 
     @router.get('/paper-input')
     async def paper_input(symbol:str,x_grid_token:str=Header(default='')):

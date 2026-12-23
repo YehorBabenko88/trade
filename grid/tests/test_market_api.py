@@ -72,6 +72,20 @@ def test_timeframe_and_limit_bounds():
             market_api.bounded(bad, 1000)
 
 
+def test_history_end_is_minute_aligned_and_closed():
+    now = T0 + timedelta(minutes=10, seconds=30)
+    latest = T0 + timedelta(minutes=9)
+    assert market_api.history_end(None, now) == latest
+    ms = int(latest.timestamp() * 1000)
+    assert market_api.history_end(ms, now) == latest
+    assert market_api.history_end(ms - 3_600_000, now) == latest - timedelta(hours=1)
+    # The open minute, a future minute, unaligned or negative stamps are refused.
+    for bad in (ms + 60_000, ms + 10**15, ms - 1, ms + 30_000, -60_000):
+        with pytest.raises(HTTPException) as err:
+            market_api.history_end(bad, now)
+        assert err.value.status_code == 400
+
+
 @pytest.mark.skipif(not os.environ.get("POSTGRES_DSN"), reason="needs POSTGRES_DSN")
 def test_endpoints_against_postgres():
     import asyncpg
@@ -128,6 +142,16 @@ def test_endpoints_against_postgres():
         await con.execute("""INSERT INTO volume_profile_1d(symbol,day,poc,vah,val,volume,buy_volume,sell_volume,
           value_area_volume,price_levels,raw_rows,raw_minutes,profile_rows)
           VALUES ('BTCUSDT',$1,1,1,1,3,1,2,3,1,1,1,1)""", old.date())
+        await con.close()
+
+    async def analysis_state():
+        con = await asyncpg.connect(dsn, server_settings={"search_path": schema})
+        await con.execute("""CREATE TABLE history_analysis_state(symbol text PRIMARY KEY,
+          analyzed_through timestamptz NOT NULL, minutes bigint NOT NULL DEFAULT 0, frontier timestamptz,
+          frontier_reason text, updated_at timestamptz NOT NULL DEFAULT now())""")
+        through = datetime(2026, 1, 2, 0, 1, tzinfo=timezone.utc)
+        await con.execute("INSERT INTO history_analysis_state VALUES ('BTCUSDT',$1,1441,NULL,'archive_pending',now()),"
+                          "('ETHUSDT',$2,5,$1,'recent_minutes',now())", through, through - timedelta(minutes=1))
         await con.close()
 
     async def teardown():
@@ -195,6 +219,29 @@ def test_endpoints_against_postgres():
             assert next(o for o in ov if o["symbol"] == "ETHUSDT")["last"] is None
             nodes = client.get("/market/v1/nodes", headers=h).json()["nodes"]
             assert [n["node_id"] for n in nodes] == ["n1"] and nodes[0]["assigned_symbols"] == 4
+            # History window ending at a chosen closed minute.
+            end = int(datetime(2026, 1, 2, 0, 1, tzinfo=timezone.utc).timestamp() * 1000)
+            hist = client.get("/market/v1/history", params={"symbol": "BTCUSDT", "minutes": 2, "end_ms": end},
+                              headers=h).json()
+            assert (hist["schema"], hist["start_ms"], hist["end_ms"]) == (
+                "math.backtest.market-history.v1", end - 60_000, end)
+            assert [c["close"] for c in hist["candles_1m"]] == ["110", "121"]
+            for bad in (end + 1, int(datetime.now(timezone.utc).timestamp() * 1000) // 60_000 * 60_000, 0):
+                assert client.get("/market/v1/history", params={"symbol": "BTCUSDT", "end_ms": bad},
+                                  headers=h).status_code == 400
+            assert client.get("/market/v1/history", params={"symbol": "BTCUSDT", "end_ms": end}).status_code == 401
+            # History-analysis progress: empty until the job creates its table.
+            assert client.get("/market/v1/history-analysis").status_code == 401
+            assert client.get("/market/v1/history-analysis", headers=h).json() == {"api": "grid.market.v1", "rows": []}
+            asyncio.run(analysis_state())
+            rows = client.get("/market/v1/history-analysis", headers=h).json()["rows"]
+            assert [(r["symbol"], r["analyzed_through"], r["minutes"], r["frontier"], r["frontier_reason"])
+                    for r in rows] == [("BTCUSDT", end, 1441, None, "archive_pending"),
+                                       ("ETHUSDT", end - 60_000, 5, end, "recent_minutes")]
+            assert type(rows[0]["updated_at"]) is int
+            only = client.get("/market/v1/history-analysis", params={"symbol": "ETHUSDT"}, headers=h).json()["rows"]
+            assert [r["symbol"] for r in only] == ["ETHUSDT"]
+            assert client.get("/market/v1/history-analysis", params={"symbol": "x"}, headers=h).status_code == 400
     finally:
         asyncio.run(teardown())
 
@@ -276,5 +323,6 @@ def test_coordinator_serves_market_api_routes():
     from grid.coordinator import app
 
     paths = set(app.openapi()["paths"])
-    for name in ("instruments", "candles", "footprint", "derivatives", "overview", "nodes", "research"):
+    for name in ("instruments", "candles", "footprint", "derivatives", "overview", "nodes", "research",
+                 "history", "history-analysis", "volume-profile"):
         assert "/market/v1/" + name in paths
