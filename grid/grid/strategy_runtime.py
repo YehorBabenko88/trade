@@ -22,7 +22,10 @@ class StrategyContext:
 async def main():
     plugin_path=os.environ["GRID_STRATEGY_PLUGIN"]
     job_id=os.environ["GRID_STRATEGY_JOB_ID"]
-    dsn=os.environ["POSTGRES_DSN"]
+    # Take the DSN out of the environment before any plugin code is imported so
+    # it is not readable via os.environ (see TODO(strategy-plugin-dsn) in
+    # strategy_executor.py: the pool itself is still shared with the plugin).
+    dsn=os.environ.pop("POSTGRES_DSN")
 
     spec=importlib.util.spec_from_file_location("grid_hot_strategy",plugin_path)
     mod=importlib.util.module_from_spec(spec)

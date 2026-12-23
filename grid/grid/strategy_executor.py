@@ -27,12 +27,36 @@ async def materialize_plugin(pool,name,version):
         os.replace(tmp,target)
     return target
 
+# Only OS plumbing the interpreter needs (Windows needs SYSTEMROOT/WINDIR/TEMP,
+# POSIX needs PATH/HOME/locale) plus PYTHONPATH so ``-m grid.strategy_runtime``
+# resolves.  Everything else in the parent environment -- GRID_SHARED_TOKEN,
+# exchange/API credentials, PG* variables, other DSNs -- is withheld from
+# uploaded plugin code.
+CHILD_ENV_ALLOWLIST=(
+    "PATH","PATHEXT","SYSTEMROOT","SYSTEMDRIVE","WINDIR","COMSPEC",
+    "TEMP","TMP","TMPDIR","HOME","USERPROFILE","LANG","LC_ALL","LC_CTYPE",
+    "TZ","PYTHONPATH","PYTHONIOENCODING","PYTHONUTF8",
+)
+
+def strategy_child_env(plugin_path,job_id,dsn,parent_env=None):
+    """Environment for the strategy runtime child process (allowlist, not copy)."""
+    parent=os.environ if parent_env is None else parent_env
+    wanted={k.upper() for k in CHILD_ENV_ALLOWLIST}
+    env={k:v for k,v in parent.items() if k.upper() in wanted}
+    env["GRID_STRATEGY_PLUGIN"]=str(plugin_path)
+    env["GRID_STRATEGY_JOB_ID"]=str(job_id)
+    # TODO(strategy-plugin-dsn): the runtime runs the plugin in-process with an
+    # asyncpg pool (ctx.fetch/ctx.emit), so it still needs a DSN, and today that
+    # is the service read/write DSN.  strategy_runtime removes it from
+    # os.environ before importing the plugin, but the plugin can still reach
+    # the pool.  Replace with a dedicated role limited to SELECT on market data
+    # and INSERT/UPDATE on strategy_results (or broker ctx calls over a pipe).
+    env["POSTGRES_DSN"]=dsn
+    return env
+
 async def execute_job_subprocess(db,job):
     plugin_path=await materialize_plugin(db.pool,job["strategy_name"],job["strategy_version"])
-    env=os.environ.copy()
-    env["GRID_STRATEGY_PLUGIN"]=str(plugin_path.resolve())
-    env["GRID_STRATEGY_JOB_ID"]=str(job["id"])
-    env["POSTGRES_DSN"]=settings.postgres_dsn
+    env=strategy_child_env(plugin_path.resolve(),job["id"],settings.postgres_dsn)
     ram_limit_mb=max(256,int(float(getattr(settings,"strategy_ram_limit_mb",4096))))
     stdout=await run_supervised_process(
         [sys.executable,"-m","grid.strategy_runtime"],
