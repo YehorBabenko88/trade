@@ -5,8 +5,14 @@ from .archive_stream_parser import iter_minute_aggregates
 from .archive_materializer import materialize_archive_stream
 from .archive_compaction import CompactionEvidence,record_compaction,mark_raw_deleted
 from .data_capabilities import set_capability
+from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
 
 async def process_archive(pool,job,archive_root,tick_size):
+    async with pool.acquire() as con:
+        async with con.transaction():
+            await lock_day(con, job["symbol"], job["archive_date"])
+            if await raw_day_pruned(con, job["symbol"], job["archive_date"]):
+                raise PrunedFootprintDay("archive day was pruned; restore the complete raw day before redownloading")
     ok,why=archive_allowed(archive_root,job.get("bytes"))
     if not ok:raise RuntimeError("archive disk guard: "+why["reason"])
     dl=await download_verified(job["source_uri"],archive_root,job.get("sha256"),job.get("bytes"))

@@ -19,9 +19,10 @@ by the compaction itself: retention (``retention_v2.delete_compacted_days``)
 deletes whole days past ``retention_footprint_days``, only with a current (not
 stale) compaction record that still matches the stored minutes, and only behind
 this job's consumer watermark, any other required consumer and every hold.
+The retention transaction seals the day against later partial writes.
 
-When an archive later rewrites minutes of a compacted day, the materializer
-marks the day stale; the next pass recomputes it, but only while every minute it
+When a writer rewrites minutes before pruning, it marks the day stale;
+the next pass recomputes it, but only while every minute it
 compacted before is still stored (else it stays stale and keeps its raw rows).
 """
 from __future__ import annotations
@@ -32,6 +33,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from .control_state import set_consumer_watermarks
+from .footprint_lock import lock_day
 from .retention_v2 import cleanup_dataset_safe, register_consumer
 
 log = logging.getLogger("footprint_compaction")
@@ -59,6 +61,7 @@ SCHEMA = [
     stale boolean NOT NULL DEFAULT false, computed_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(symbol,day))""",
 ]
+PRUNED_SCHEMA = ["ALTER TABLE volume_profile_1d ADD COLUMN IF NOT EXISTS raw_pruned boolean NOT NULL DEFAULT false"]
 
 RAW_SQL = """SELECT count(*) AS rows, count(DISTINCT ts) AS minutes,
   COALESCE(sum(volume),0) AS volume, COALESCE(sum(buy_volume),0) AS buy_volume,
@@ -87,7 +90,7 @@ def day_bounds(day):
 
 async def ensure_schema(pool):
     async with pool.acquire() as c:
-        for sql in SCHEMA:
+        for sql in SCHEMA + PRUNED_SCHEMA:
             await c.execute(sql)
 
 
@@ -101,6 +104,11 @@ async def compact_day(con, symbol, day):
     from market_math import volume_profile_value_area
 
     start, end = day_bounds(day)
+    await lock_day(con, symbol, day)
+    if await con.fetchval("""SELECT EXISTS(SELECT 1 FROM trade_archive_backfill
+      WHERE symbol=$1 AND archive_date=$2 AND status=ANY($3::text[]))""",
+                          symbol, day, list(PENDING_ARCHIVE)):
+        return "pending_archive"
     existing = await con.fetchrow(
         "SELECT stale, raw_minutes FROM volume_profile_1d WHERE symbol=$1 AND day=$2 FOR UPDATE",
         symbol, day)
@@ -203,7 +211,7 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
                     # Retention also checks each day's record, so a watermark past an
                     # uncompacted day never authorizes deleting that day.
                     through = day_bounds(latest)[1] - timedelta(microseconds=1)
-                    await set_consumer_watermarks(pool, [(DATASET, CONSUMER, symbol, through, True)])
+                    await set_consumer_watermarks(con, [(DATASET, CONSUMER, symbol, through, True)])
         finally:
             await con.execute("SELECT pg_advisory_unlock($1)", LOCK_KEY)
     return out

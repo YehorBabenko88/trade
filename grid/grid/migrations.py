@@ -1,6 +1,6 @@
 import logging
 from .telegram_ingress_migration import MIGRATION49SQL
-from .footprint_compaction import SCHEMA as FOOTPRINT_COMPACTION_SQL
+from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 log=logging.getLogger("migrations")
 
 MIGRATIONS=[
@@ -501,7 +501,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 "CREATE UNIQUE INDEX IF NOT EXISTS ml_data_first_permanent_dedupe ON ml_jobs(dedupe_key) WHERE job_type='stratt_data_first_v1'"
 ]),
 (49,"telegram_durable_actor_admission",MIGRATION49SQL),
-(50,"footprint_profile_compaction",FOOTPRINT_COMPACTION_SQL)
+(50,"footprint_profile_compaction",FOOTPRINT_COMPACTION_SQL),
+(51,"footprint_pruned_day_seal",PRUNED_SCHEMA)
 ]
 
 async def apply_migrations(pool):

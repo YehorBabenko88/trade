@@ -1,6 +1,7 @@
 import asyncio
 import weakref
 import hashlib
+import logging
 import asyncpg
 from datetime import datetime,timezone
 import json
@@ -9,6 +10,10 @@ from .write_queue import BoundedWriteQueue
 from .segment_wal import SegmentWAL
 from .unified_features import UnifiedFeatureBuilder
 from .derived_pipeline import DerivedPipeline
+from .footprint_compaction import mark_stale
+from .footprint_lock import lock_day, raw_day_pruned
+
+log = logging.getLogger("storage")
 from .resources import NODE_ID
 import os
 import aiohttp
@@ -212,6 +217,11 @@ class Storage:
         ts=datetime.fromtimestamp(row["start_ms"]/1000,tz=timezone.utc)
         async with self.pool.acquire() as c:
             async with c.transaction():
+                await lock_day(c, row["symbol"], ts.date())
+                if await raw_day_pruned(c, row["symbol"], ts.date()):
+                    log.warning("late minute ignored for pruned footprint day",
+                                extra={"event": "footprint_late_pruned", "symbol": row["symbol"], "minute": ts.isoformat()})
+                    return "pruned"
                 accepted=await c.fetchval("""INSERT INTO candles_1m(symbol,ts,open,high,low,close,buy_volume,sell_volume,delta,trade_count,poc_price,quality_status,quality_reasons)
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
                 ON CONFLICT(symbol,ts) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
@@ -239,6 +249,7 @@ class Storage:
                     ON CONFLICT(symbol,ts,price) DO UPDATE SET buy_volume=EXCLUDED.buy_volume,sell_volume=EXCLUDED.sell_volume,
                     delta=EXCLUDED.delta,volume=EXCLUDED.volume,buy_count=EXCLUDED.buy_count,sell_count=EXCLUDED.sell_count""",
                     [(row["symbol"],ts,x["price"],x["buy_volume"],x["sell_volume"],x["delta"],x["volume"],x["buy_count"],x["sell_count"]) for x in row["levels"]])
+                    await mark_stale(c, row["symbol"], ts)
                 else:
                     current_trade_count=await c.fetchval(
                         "SELECT trade_count FROM candles_1m WHERE symbol=$1 AND ts=$2",
@@ -268,6 +279,5 @@ class Storage:
             # the canonical candle/feature transaction that already succeeded.
             try:self.scientific.ingest_feature_row(feature_row,built)
             except Exception:
-                import logging
-                logging.getLogger("storage").exception("scientific feature ingest failed")
+                log.exception("scientific feature ingest failed")
         await self.derived.on_candle(feature_row,built)

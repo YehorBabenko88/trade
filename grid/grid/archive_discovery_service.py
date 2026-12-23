@@ -37,7 +37,7 @@ async def scan_symbol(pool,base_url,symbol,probe_days=30):
                       (symbol,archive_date,status,source_uri) VALUES($1,$2,'queued',$3)
                       ON CONFLICT(symbol,archive_date) DO UPDATE SET
                         source_uri=EXCLUDED.source_uri,
-                        status=CASE WHEN trade_archive_backfill.status IN ('done','running')
+                        status=CASE WHEN trade_archive_backfill.status IN ('done','running','failed')
                           THEN trade_archive_backfill.status ELSE 'queued' END""",symbol,d,url)
                 await c.execute("""UPDATE trade_archive_discovery SET status=$2,mode=$3,
                   earliest_date=$4,latest_date=$5,discovered_files=$6,last_scan_at=now(),

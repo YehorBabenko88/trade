@@ -1,6 +1,12 @@
+from datetime import timezone
 from .footprint_compaction import mark_stale
+from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
 
 async def store_derived_minute(conn,row):
+    day = row["ts"].astimezone(timezone.utc).date()
+    await lock_day(conn, row["symbol"], day)
+    if await raw_day_pruned(conn, row["symbol"], day):
+        raise PrunedFootprintDay("archive day was pruned; restore the complete raw day before rewriting")
     # Once downstream features exist, the candle is an immutable consumed
     # source. Replacing it would desynchronize features/models from raw truth.
     consumed=await conn.fetchval(

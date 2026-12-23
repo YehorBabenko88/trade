@@ -145,6 +145,46 @@ def test_retention_deletes_only_compacted_days(pool):
     assert [r["d"] for r in run(pool, left())] == [DAY1 + timedelta(days=1)]
 
 
+def test_missing_hourly_rows_block_pruning(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def verify():
+        await pool.execute("DELETE FROM footprint_profile_1h")
+        assert await cleanup_dataset_safe(pool, "footprint_1m", 0) == 0
+        assert await pool.fetchval("SELECT count(*) FROM footprint_1m") == 12
+        assert await pool.fetchval("SELECT stale FROM volume_profile_1d")
+
+    run(pool, verify())
+
+
+def test_footprint_retention_honors_day_budget(pool):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, seed(pool, "BTCUSDT", DAY1 + timedelta(days=1)))
+    run(pool, fc.compact_once(pool, NOW))
+    assert run(pool, cleanup_dataset_safe(pool, "footprint_1m", 0, max_batches=1)) == 12
+    assert run(pool, pool.fetchval("SELECT count(*) FROM footprint_1m")) == 12
+
+
+def test_pruned_day_rejects_late_archive_write_without_recreating_rows(pool):
+    from grid.archive_materializer import store_derived_minute
+    from grid.footprint_lock import PrunedFootprintDay
+
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, fc.compact_once(pool, NOW))
+
+    async def verify():
+        assert await cleanup_dataset_safe(pool, "footprint_1m", 0) == 12
+        async with pool.acquire() as con:
+            async with con.transaction():
+                with pytest.raises(PrunedFootprintDay):
+                    await store_derived_minute(con, {"symbol": "BTCUSDT", "ts": at(DAY1, 0)})
+        assert await pool.fetchval("SELECT count(*) FROM footprint_1m") == 0
+        assert await pool.fetchval("SELECT raw_pruned AND NOT stale FROM volume_profile_1d")
+
+    run(pool, verify())
+
+
 def test_rewritten_minutes_mark_the_day_stale_and_recompute(pool):
     run(pool, seed(pool, "BTCUSDT", DAY1))
     run(pool, fc.compact_once(pool, NOW))

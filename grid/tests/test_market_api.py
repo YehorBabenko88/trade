@@ -166,7 +166,8 @@ def test_endpoints_against_postgres():
             assert c[1]["poc"] == "105"  # equal volumes: lowest price
             daily = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "1d", "limit": 9},
                                headers=h).json()["candles"]
-            assert [x["poc"] for x in daily] == ["1", "7", "102"]
+            # Hourly rows without a verified daily record are not served.
+            assert [x["poc"] for x in daily] == ["1", None, "102"]
             levels = client.get("/market/v1/volume-profile", params={"symbol": "BTCUSDT"}, headers=h).json()["days"]
             assert [(x["day"], x["poc"], x["vah"], x["val"], x["stale"]) for x in levels] == [
                 (old_day, "1", "1", "1", False)]

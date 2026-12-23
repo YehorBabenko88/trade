@@ -64,10 +64,11 @@ GROUP BY bucket, price
 # Hourly profiles (grid.footprint_compaction) keep rolled-up POCs for buckets of
 # one hour or longer once the minute footprint is past retention.
 HOURLY_PROFILE_SQL = """
-SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
-       price, sum(volume) AS volume
-FROM footprint_profile_1h
-WHERE symbol=$1 AND ts >= $3 AND ts < $4
+SELECT date_bin($2::interval, h.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+       h.price, sum(h.volume) AS volume
+FROM footprint_profile_1h h
+JOIN volume_profile_1d d ON d.symbol=h.symbol AND d.day=(h.ts AT TIME ZONE 'UTC')::date AND NOT d.stale
+WHERE h.symbol=$1 AND h.ts >= $3 AND h.ts < $4
 GROUP BY bucket, price
 """
 MAX_DAILY_LEVELS = 1000

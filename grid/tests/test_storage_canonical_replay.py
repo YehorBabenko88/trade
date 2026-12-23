@@ -17,9 +17,14 @@ class Connection:
         yield self
 
     async def fetchval(self, sql, *args):
+        if "volume_profile_1d" in sql:
+            return False
         if "INSERT INTO candles_1m" in sql:
             return None
         return 12
+
+    async def execute(self, sql, *args):
+        return None
 
     async def fetchrow(self, sql, *args):
         return self.canonical

@@ -5,6 +5,7 @@ from .archive_worker import process_archive
 from .archive_download import ArchiveUnavailable
 from .download_retry import provider_unavailable,retry_delay,wait_or_stop
 from .runtime_gate import market_work_allowed
+from .footprint_lock import PrunedFootprintDay
 
 log=logging.getLogger("archive_pipeline")
 
@@ -47,6 +48,9 @@ async def run_archive_worker(pool,archive_root,tick_sizes,max_attempts=5,stop_ev
               last_error='remote archive not found',updated_at=now()
               WHERE symbol=$1 AND archive_date=$2""",symbol,job["archive_date"])
             unavailable+=1
+        except PrunedFootprintDay as exc:
+            await fail_archive_job(pool,job,exc,max_attempts=1)
+            failed+=1
         except asyncio.CancelledError:
             raise
         except Exception as exc:

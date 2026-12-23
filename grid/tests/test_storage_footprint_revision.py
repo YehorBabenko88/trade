@@ -67,6 +67,7 @@ def test_accepted_revision_replaces_stale_footprint_levels_in_transaction():
         assert len(deletes) == 1
         assert len(inserts) == 1
         assert deletes[0] < inserts[0]
+        assert any("UPDATE volume_profile_1d SET stale=true" in sql for sql in sql_order)
         assert connection.statements[deletes[0]][2][0] == "BTCUSDT"
         assert connection.statements[deletes[0]][2][1] == datetime.fromtimestamp(
             0, tz=timezone.utc
@@ -94,6 +95,8 @@ def test_rejected_older_revision_does_not_delete_footprint():
         )
         async def old_count(sql, *args):
             connection.statements.append(("fetchval", sql, args))
+            if "volume_profile_1d" in sql:
+                return False
             if sql.lstrip().startswith("INSERT INTO candles_1m"):
                 return None
             return 2

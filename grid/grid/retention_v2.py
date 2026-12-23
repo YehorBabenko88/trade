@@ -1,5 +1,6 @@
 import asyncio,logging
 from datetime import datetime,time,timedelta,timezone
+from .footprint_lock import lock_day
 log=logging.getLogger("retention_v2")
 
 TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"ts",
@@ -7,6 +8,7 @@ TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"
 
 FOOTPRINT_DELETE_LOCK=0x46504432  # one footprint deletion at a time across the fleet
 DAY=timedelta(days=1)
+FOOTPRINT_DELETE_DAYS_PER_PASS=20
 
 async def register_consumer(pool,dataset,consumer,required=True,active=True):
     await pool.execute("""INSERT INTO retention_consumers(dataset,consumer,required,active)
@@ -19,7 +21,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
     if any(type(x) is not int for x in (retention_days,batch_size,max_batches)) or retention_days<0 or batch_size<1 or max_batches<1:
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
     if dataset=="footprint_1m":
-        return await delete_compacted_days(pool,retention_days)
+        return await delete_compacted_days(pool,retention_days,max_days=min(max_batches,FOOTPRINT_DELETE_DAYS_PER_PASS))
     ts=TABLE_TS[dataset]; deleted=0
     sql=f"""WITH safe AS (
       SELECT cw.symbol,min(cw.consumed_through) AS safe_through
@@ -71,7 +73,7 @@ class FootprintDayChanged(Exception):
     """The stored minutes no longer match what was compacted."""
 
 
-async def delete_compacted_days(pool,retention_days,now=None):
+async def delete_compacted_days(pool,retention_days,now=None,*,max_days=FOOTPRINT_DELETE_DAYS_PER_PASS):
     """Delete minute footprint of whole UTC days past ``retention_days``.
 
     A day goes only when its compaction record is current and still matches the
@@ -85,6 +87,8 @@ async def delete_compacted_days(pool,retention_days,now=None):
     async with pool.acquire() as c:
         symbols=[r["symbol"] for r in await c.fetch("SELECT DISTINCT symbol FROM volume_profile_1d ORDER BY symbol")]
         for symbol in symbols:
+            if days >= max_days:
+                break
             current={r["day"] for r in await c.fetch(
                 "SELECT day FROM volume_profile_1d WHERE symbol=$1 AND NOT stale",symbol)}
             cursor=datetime(1970,1,1,tzinfo=timezone.utc)
@@ -100,13 +104,17 @@ async def delete_compacted_days(pool,retention_days,now=None):
                     async with c.transaction():
                         n=await _delete_compacted_day(c,symbol,day,start,cursor)
                 except FootprintDayChanged:
-                    await c.execute("UPDATE volume_profile_1d SET stale=true WHERE symbol=$1 AND day=$2",symbol,day)
+                    async with c.transaction():
+                        await lock_day(c, symbol, day)
+                        await c.execute("UPDATE volume_profile_1d SET stale=true WHERE symbol=$1 AND day=$2 AND NOT raw_pruned",symbol,day)
                     log.warning("stored footprint differs from its compaction record; day kept",
                                 extra={"event":"footprint_day_changed","component":f"{symbol} {day}"})
                     continue
                 if n is None:return deleted
                 if n:
                     deleted+=n;days+=1
+                    if days >= max_days:
+                        break
                     await asyncio.sleep(.02)
     if deleted:
         log.info("compacted footprint deleted",extra={"event":"footprint_deleted",
@@ -117,6 +125,7 @@ async def delete_compacted_days(pool,retention_days,now=None):
 async def _delete_compacted_day(c,symbol,day,start,end):
     """Rows deleted, 0 when the day must stay, None when no consumer is registered."""
     await c.execute("SELECT pg_advisory_xact_lock($1)",FOOTPRINT_DELETE_LOCK)
+    await lock_day(c, symbol, day)
     await c.execute("LOCK TABLE retention_consumers, consumer_watermarks, retention_holds IN SHARE MODE")
     gate=await c.fetchrow("""SELECT count(*) AS required,
       count(*) FILTER (WHERE cw.consumed_through>=$2) AS passed
@@ -128,6 +137,9 @@ async def _delete_compacted_day(c,symbol,day,start,end):
                  extra={"event":"retention_blocked","dataset":"footprint_1m"})
         return None
     if gate["passed"]<gate["required"]:return 0
+    if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM trade_archive_backfill
+      WHERE symbol=$1 AND archive_date=$2 AND status IN ('queued','retry','running'))""",symbol,day):
+        return 0
     if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM retention_holds
       WHERE dataset='footprint_1m' AND (symbol IS NULL OR symbol=$1)
       AND (expires_at IS NULL OR expires_at>now())
@@ -140,10 +152,18 @@ async def _delete_compacted_day(c,symbol,day,start,end):
       SELECT count(*) AS rows,count(DISTINCT ts) AS minutes,COALESCE(sum(volume),0) AS volume FROM gone""",
       symbol,start,end)
     if not gone["rows"]:return 0
-    record=await c.fetchrow("""SELECT raw_rows,raw_minutes,volume FROM volume_profile_1d
-      WHERE symbol=$1 AND day=$2 AND NOT stale FOR UPDATE""",symbol,day)
+    record=await c.fetchrow("""SELECT raw_rows,raw_minutes,volume,profile_rows,buy_volume,sell_volume
+      FROM volume_profile_1d WHERE symbol=$1 AND day=$2 AND NOT stale AND NOT raw_pruned FOR UPDATE""",symbol,day)
     if record is None or (gone["rows"],gone["minutes"],gone["volume"])!=(record["raw_rows"],record["raw_minutes"],record["volume"]):
         raise FootprintDayChanged  # rolls the deletion back
+    profile=await c.fetchrow("""SELECT count(*) AS rows,COALESCE(sum(volume),0) AS volume,
+      COALESCE(sum(buy_volume),0) AS buy_volume,COALESCE(sum(sell_volume),0) AS sell_volume
+      FROM footprint_profile_1h WHERE symbol=$1 AND ts>=$2 AND ts<$3""",symbol,start,end)
+    if (profile["rows"],profile["volume"],profile["buy_volume"],profile["sell_volume"]) != (
+        record["profile_rows"],record["volume"],record["buy_volume"],record["sell_volume"]
+    ):
+        raise FootprintDayChanged
+    await c.execute("UPDATE volume_profile_1d SET raw_pruned=true WHERE symbol=$1 AND day=$2",symbol,day)
     return gone["rows"]
 
 
