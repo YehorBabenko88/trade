@@ -9,7 +9,7 @@ from .public_trade_validation import (decode_frame,parse_trades,MAX_FRAME_BYTES,
     MAX_ACK_BYTES,MAX_OPEN_MINUTES,PERSIST_TIMEOUT_SECONDS,validated_tick,preflight_footprint,preflight_tape)
 from .cluster import FootprintBuilder
 from .storage import Storage
-from .bybit import linear_symbols
+from .bybit import configured_linear_symbols as linear_symbols
 from .service import prepare_database, bootstrap_logging, health_monitor
 from .microstructure import MicrostructureCollector
 from .micro_event_storage import MicroEventStorage

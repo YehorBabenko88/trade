@@ -1,7 +1,7 @@
 import asyncio,os,logging
 from .service import prepare_database,bootstrap_logging
 from .config import settings
-from .bybit import linear_symbols
+from .bybit import configured_linear_symbols as linear_symbols
 from .archive_discovery_service import seed_discovery
 from .market_backfill import seed_backfill,run_backfill_worker
 from . import derivatives_backfill

@@ -101,3 +101,17 @@ async def linear_symbols(base_url: str, *, max_attempts: int = 8):
         # Preserve the last known universe instead of mass-retiring instruments.
         raise RuntimeError("Bybit discovery returned an empty active linear universe")
     return list(unique.values())
+
+
+async def configured_linear_symbols(base_url: str):
+    """Apply the same market universe on control, collection and archive nodes."""
+    from .config import settings
+
+    instruments = await linear_symbols(base_url)
+    if not settings.market_symbols:
+        return instruments
+    allowed = set(settings.market_symbols)
+    selected = [instrument for instrument in instruments if instrument["symbol"] in allowed]
+    if not selected:
+        raise RuntimeError("none of the configured market symbols is active")
+    return selected

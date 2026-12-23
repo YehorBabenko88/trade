@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from .coordination import coordinator_authority, floating_leader_guard
 from .floating_leader import FloatingLeader
 from .config import settings
-from .bybit import linear_symbols
+from .bybit import configured_linear_symbols as linear_symbols
 from .resources import capacity_score,node_accepts_work
 from .service import prepare_database,bootstrap_logging
 from .db import validate_event_milliseconds

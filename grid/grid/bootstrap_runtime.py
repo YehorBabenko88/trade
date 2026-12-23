@@ -1,5 +1,5 @@
 import asyncio,logging
-from .bybit import linear_symbols
+from .bybit import configured_linear_symbols as linear_symbols
 from .cold_start import readiness,research_allowed
 from .migrations import apply_migrations
 

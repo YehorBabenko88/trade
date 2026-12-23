@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
+import re
 
 class Settings(BaseSettings):
     grid_coordination_mode: str = 'legacy'
@@ -31,6 +32,17 @@ class Settings(BaseSettings):
     postgres_dsn: str = ""
     bybit_ws_url: str = "wss://stream.bybit.com/v5/public/linear"
     bybit_rest_url: str = "https://api.bybit.com"
+    market_symbols: tuple[str, ...] = ()
+
+    @field_validator("market_symbols")
+    @classmethod
+    def validate_market_symbols(cls, symbols):
+        if len(set(symbols)) != len(symbols) or any(
+            not re.fullmatch(r"[A-Z0-9]{2,30}", symbol) for symbol in symbols
+        ):
+            raise ValueError("market_symbols must contain unique uppercase instrument symbols")
+        return symbols
+
     bybit_archive_base_url: str = "https://public.bybit.com/trading"
     archive_root: str = "C:/ProgramData/BybitClusterGrid/archive-cache"
     archive_probe_days: int = 30

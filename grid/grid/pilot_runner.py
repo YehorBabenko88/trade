@@ -3,7 +3,7 @@ import argparse,asyncio,json,os,sqlite3
 from pathlib import Path
 from .service import prepare_database,bootstrap_logging
 from .config import settings
-from .bybit import linear_symbols
+from .bybit import configured_linear_symbols as linear_symbols
 from .pilot_checkpoint import PilotCheckpoint
 from .pilot_inventory import inventory,verified_inventory
 from .legacy_gap_repair import repair_gaps
