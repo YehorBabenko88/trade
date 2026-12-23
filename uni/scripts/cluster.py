@@ -33,8 +33,10 @@ Every PC needs an OpenSSH server and key login (``ssh-copy-id`` or the key in
     python uni/scripts/cluster.py --inventory cluster.json install --from db --to config
     python uni/scripts/cluster.py --inventory cluster.json resume|pause|state
     python uni/scripts/cluster.py --inventory cluster.json check
-    python uni/scripts/cluster.py --inventory cluster.json deploy [--dry-run]
-    python uni/scripts/cluster.py --inventory cluster.json start|stop|status [--hosts pc2,pc3]
+    python uni/scripts/cluster.py --inventory cluster.json deploy [--ref <commit|branch>] [--dry-run]
+    python uni/scripts/cluster.py --inventory cluster.json rollback
+    python uni/scripts/cluster.py --inventory cluster.json start|stop|restart|status [--hosts pc2,pc3]
+    python uni/scripts/cluster.py --inventory cluster.json uninstall [--purge-data]
     python uni/scripts/cluster.py --inventory cluster.json run -- git -C C:/trade log -1
 
 ``install`` stages: check, deploy, db, config, control, network, workers, terminan, verify.
@@ -58,6 +60,22 @@ The system installs paused (INFRA_ONLY): nothing is downloaded or computed until
 ``resume``. ``pause`` stops all new downloads, live collection and Math jobs on
 every PC at once; ``resume`` continues. Terminan has the same two buttons.
 
+On Windows every role is a Scheduled Task (``\\TradeCluster\\<role>-<checkout hash>``,
+SYSTEM, at startup, restarted on failure) registered by ``config``; inside it
+``uni/scripts/run_service.py`` restarts a crashed service. ``start``/``stop``/``status``
+use the tasks; ``stop`` asks each service to finish (Ctrl+C), waits, then forces it,
+and disables the tasks until the next ``start``.
+
+``deploy`` resolves ``--ref`` (default: HEAD of this checkout) to one exact commit
+here; every PC fetches and checks out exactly that commit. The running roles are
+stopped before ``pip install`` and started again afterwards; the commit before is
+kept in ``.git/trade-deploy-previous`` for ``rollback``. A failed PC is named with
+its step. ``check`` fails when the PCs run different commits.
+
+``uninstall`` stops and unregisters the role tasks, removes the journalled firewall
+rules and the generated ``.env`` files; logs and the archive cache stay unless
+``--purge-data``. PostgreSQL databases are never touched.
+
 ``check`` reports per PC: reachability, cores, RAM, free disk, Python, the trade
 commit, whether the PC reaches the coordinator port, and the PC's share of the
 cluster capacity (the same formula the coordinator uses to place work).
@@ -66,6 +84,7 @@ import argparse
 import base64
 import concurrent.futures
 import getpass
+import hashlib
 import ipaddress
 import json
 import os
@@ -303,35 +322,83 @@ def remote_script(host, lines):
     return "set -e; " + "; ".join(lines)
 
 
-def start_lines(inv, host, role):
+# One Windows Scheduled Task per role and checkout: started at boot, restarted by
+# Task Scheduler if the runner itself fails, run whether or not anyone is logged
+# on. run_service.py inside it restarts a crashed service and stops it politely.
+TASK_PATH = "\\TradeCluster\\"
+TASK_ACCOUNT = "SYSTEM"   # as grid/installer/install.ps1; the generated .env files grant SYSTEM read access
+STOP_GRACE_SECONDS = 30   # run_service: polite stop before the service is killed
+STOP_WAIT_HALF_SECONDS = 90   # stop: how long (x 0.5 s) the tasks get before Stop-ScheduledTask
+STOP_TIMEOUT = 180        # ssh timeout for a stop, covering both waits above
+
+
+def task_name(inv, host, role):
+    """The role's task name, unique per checkout so two checkouts never share a task."""
+    repo = repo_of(inv, host).rstrip("/\\").replace("\\", "/").lower()
+    return f"{role}-{hashlib.sha256(repo.encode()).hexdigest()[:8]}"
+
+
+def role_log(inv, host, role):
+    return repo_of(inv, host).rstrip("/\\") + f"/logs/{role}.log"
+
+
+def service_argv(inv, host, role):
+    """The runner command line of one role and its working directory."""
     folder, args, _ = ROLE_COMMANDS[role]
+    repo = repo_of(inv, host).rstrip("/\\")
     py = venv_python(inv, host)
-    cwd = repo_of(inv, host).rstrip("/\\") + "/" + folder
-    log = repo_of(inv, host).rstrip("/\\") + f"/logs/{role}.log"
-    envfile = cwd + "/.env"   # written by ``config``; loaded into the process environment
-    args=[repo_of(inv,host).rstrip('/\\')+'/uni/scripts/run_service.py','--log',log,'--',py,*args]
+    cwd = repo + "/" + folder
+    argv = [py, repo + "/uni/scripts/run_service.py", "--log", role_log(inv, host, role), "--restart",
+            "--grace", str(STOP_GRACE_SECONDS)]
     if host.get("os", "windows") == "windows":
-        env = (f"if (Test-Path {ps_quote(envfile)}) {{ Get-Content {ps_quote(envfile)} | ForEach-Object {{ "
-               "if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] } } }; ")
+        # Written by ``config``; on Linux the shell reads it (values there are shell-quoted).
+        argv += ["--env-file", cwd + "/.env"]
         if role == "terminan":
-            env += (f"$env:TERMINAN_HOST='0.0.0.0'; $env:TERMINAN_PORT='{inv['terminan_port']}'; "
-                    f"$env:TERMINAN_GRID_URL={ps_quote(grid_url(inv, host))}; ")
-        # Start-Process redirection can keep SSH's output handles alive until
-        # the service exits. Python passes only the explicit log handles and
-        # detaches stdin, so the remote command returns after spawning.
-        # Windows OpenSSH puts the session in a job that is killed when the
-        # connection closes, so the service has to leave that job.
-        launch = ("import subprocess\n"
-                  "def run(extra):\n"
-                  f" return subprocess.Popen({[py, *args]!r},cwd={cwd!r},stdin=subprocess.DEVNULL,"
-                  "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True,"
-                  "creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP|extra)\n"
-                  "try: p=run(subprocess.CREATE_BREAKAWAY_FROM_JOB)\n"
-                  "except PermissionError:\n"
-                  " p=run(0); print('warning: the service may stop when this session closes')\n"
-                  "print(p.pid)")
-        return [f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
-                env + f"& {ps_quote(py)} -c {ps_quote(launch)}"]
+            argv += ["--set", "TERMINAN_HOST=0.0.0.0", "--set", f"TERMINAN_PORT={inv['terminan_port']}",
+                     "--set", f"TERMINAN_GRID_URL={grid_url(inv, host)}"]
+    return argv + ["--", py, *args], cwd
+
+
+def ps_task(inv, host, role):
+    return f"-TaskPath {ps_quote(TASK_PATH)} -TaskName {ps_quote(task_name(inv, host, role))}"
+
+
+def register_lines(inv, host, role):
+    """Register (or update) the role's Scheduled Task; it is not started here."""
+    argv, cwd = service_argv(inv, host, role)
+    name = task_name(inv, host, role)
+    win = lambda path: path.replace("/", "\\")
+    return [
+        f"New-Item -ItemType Directory -Force {ps_quote(repo_of(inv, host) + '/logs')} | Out-Null",
+        f"$a=New-ScheduledTaskAction -Execute {ps_quote(win(argv[0]))} "
+        f"-Argument {ps_quote(subprocess.list2cmdline(argv[1:]))} -WorkingDirectory {ps_quote(win(cwd))}",
+        f"$p=New-ScheduledTaskPrincipal -UserId {ps_quote(TASK_ACCOUNT)} -LogonType ServiceAccount -RunLevel Highest",
+        "$s=New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) "
+        "-StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew",
+        # Long-running: no 72-hour limit. PT0S is the ISO-8601 "unlimited" Task Scheduler expects.
+        "$s.ExecutionTimeLimit='PT0S'",
+        f"Register-ScheduledTask {ps_task(inv, host, role)} "
+        f"-Description {ps_quote('trade cluster ' + role + ' (uni/scripts/cluster.py) for ' + repo_of(inv, host))} "
+        "-Action $a -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $p -Settings $s -Force | Out-Null",
+        f"$t=Get-ScheduledTask {ps_task(inv, host, role)}; if ($t.Settings.ExecutionTimeLimit -ne 'PT0S' "
+        f"-or $t.Principal.UserId -notlike {ps_quote('*' + TASK_ACCOUNT)}) {{ throw {ps_quote('task ' + name + ' verification failed')} }}",
+        f"Write-Output {ps_quote(f'{role} task {TASK_PATH}{name} registered ({TASK_ACCOUNT}, at startup, restart on failure)')}",
+    ]
+
+
+def start_lines(inv, host, role):
+    if host.get("os", "windows") == "windows":
+        task = ps_task(inv, host, role)
+        missing = f"{role} task is not registered: run  install --from config --to config"
+        ended = f"{role} task is not running (see logs/{role}.log.err), last result "
+        return [f"$t=Get-ScheduledTask {task} -ErrorAction SilentlyContinue; if (!$t) {{ throw {ps_quote(missing)} }}; "
+                "$t | Enable-ScheduledTask | Out-Null; $t | Start-ScheduledTask",
+                f"for ($i=0; $i -lt 20 -and (Get-ScheduledTask {task}).State -ne 'Running'; $i++) "
+                "{ Start-Sleep -Milliseconds 500 }; "
+                f"$t=Get-ScheduledTask {task}; if ($t.State -ne 'Running') "
+                f"{{ throw ({ps_quote(ended)} + ($t | Get-ScheduledTaskInfo).LastTaskResult) }}; "
+                f"Write-Output {ps_quote(role + ' task running')}"]
+    argv, cwd = service_argv(inv, host, role)
     env = ""
     if role == "terminan":
         env = (f"TERMINAN_HOST=0.0.0.0 TERMINAN_PORT={inv['terminan_port']} "
@@ -339,8 +406,15 @@ def start_lines(inv, host, role):
     return [f"mkdir -p {shlex.quote(repo_of(inv, host) + '/logs')}",
             f"cd {shlex.quote(cwd)}",
             "if [ -f .env ]; then set -a; . ./.env; set +a; fi",
-            f"{env}nohup {shlex.quote(py)} {' '.join(shlex.quote(a) for a in args)} "
-            ">/dev/null 2>&1 </dev/null &"]
+            f"{env}nohup {' '.join(shlex.quote(a) for a in argv)} >/dev/null 2>&1 </dev/null &"]
+
+
+def process_pattern(repo, role):
+    """pgrep/pkill pattern for one role's processes of one checkout."""
+    marker = ROLE_COMMANDS[role][2]
+    if repo:
+        return shlex.quote(re.escape(repo.rstrip('/')) + '/[.]venv/bin/python[^ ]* .*' + re.escape(marker))
+    return shlex.quote("[p]ython.* " + marker.replace(".", "[.]"))
 
 
 def match_lines(host, role, action, repo=None):
@@ -359,18 +433,60 @@ def match_lines(host, role, action, repo=None):
                           "-ErrorAction SilentlyContinue }",
                     f"Write-Output ({ps_quote(role + ' stopped: ')} + $p.Count)"]
         return [find, f"Write-Output ({ps_quote(role + ' running: ')} + $p.Count)"]
-    pattern = shlex.quote((re.escape(repo.rstrip('/'))+'/[.]venv/bin/python[^ ]* .*'+re.escape(marker)) if repo else "[p]ython.* " + marker.replace(".", "[.]"))
+    pattern = process_pattern(repo, role)
     if action == "stop":
-        # TERM first; a process that ignores it (e.g. still retrying its startup)
-        # gets KILL after 10 s.
+        # TERM first (run_service passes it on and stops restarting); a process that
+        # ignores it (e.g. still retrying its startup) gets KILL after 10 s.
         return [f"n=$(pgrep -fc {pattern} || true)", f"pkill -f {pattern} || true",
                 f"for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f {pattern} >/dev/null || break; sleep 1; done",
                 f"pkill -9 -f {pattern} || true", f"echo {role} stopped: $n"]
     return [f"echo {role} running: $(pgrep -fc {pattern} || true)"]
 
 
+def task_table(inv, host):
+    """PowerShell: $T maps each role to its task name and stop file; Get-T reads a task."""
+    rows = "; ".join(f"{ps_quote(role)}=@({ps_quote(task_name(inv, host, role))},"
+                     f"{ps_quote(role_log(inv, host, role) + '.stop')})"
+                     for role in roles_in_order(host, True))
+    return [f"$T=[ordered]@{{{rows}}}",
+            f"function Get-T($r) {{ Get-ScheduledTask -TaskPath {ps_quote(TASK_PATH)} -TaskName $T[$r][0] -EA 0 }}"]
+
+
+def task_stop_lines(inv, host, disable=False, remember=None):
+    """First half of a stop: the role tasks of one PC (Windows) end politely.
+
+    The stop file makes run_service end its service with Ctrl+C and wait for it;
+    tasks still running after the wait get Stop-ScheduledTask. ``disable`` keeps
+    the tasks from starting at the next boot (an explicit stop). ``remember`` is a
+    file that receives the roles that were running, unless it already exists (an
+    earlier deploy failed after its stop). On Linux only ``remember`` applies:
+    stop_lines sends TERM, which run_service passes on.
+    """
+    if host.get("os", "windows") != "windows":
+        if not remember:
+            return []
+        q = shlex.quote(remember)
+        found = "; ".join(f"if pgrep -f {process_pattern(repo_of(inv, host), r)} >/dev/null; then echo {r}; fi"
+                          for r in roles_in_order(host, True))
+        return [f"[ -f {q} ] || {{ {found}; }} > {q}"]
+    lines = task_table(inv, host)
+    if remember:
+        lines.append(f"if (!(Test-Path -LiteralPath {ps_quote(remember)})) {{ Set-Content -LiteralPath "
+                     f"{ps_quote(remember)} -Encoding ascii -Value @(@($T.Keys) | Where-Object "
+                     "{ (Get-T $_).State -eq 'Running' }) }")
+    if disable:
+        lines.append("foreach ($r in @($T.Keys)) { $x=Get-T $r; if ($x) { $x | Disable-ScheduledTask | Out-Null } }")
+    lines += ["foreach ($r in @($T.Keys)) { if ((Get-T $r).State -eq 'Running') { "
+              "New-Item -ItemType File -Force -Path $T[$r][1] | Out-Null } }",
+              f"for ($i=0; $i -lt {STOP_WAIT_HALF_SECONDS}; $i++) {{ $run=@(@($T.Keys) | Where-Object "
+              "{ (Get-T $_).State -eq 'Running' }); if (!$run.Count) { break }; Start-Sleep -m 500 }",
+              "foreach ($r in $run) { Get-T $r | Stop-ScheduledTask }",
+              "Write-Output ('tasks stopped: ' + @($T.Keys).Count)"]
+    return ["; ".join(lines)]
+
+
 def stop_lines(inv, host):
-    """Stop every role of one PC; fails when a process survives."""
+    """Second half of a stop: no process of this checkout's roles is left; fails when one survives."""
     lines = [line for role in roles_in_order(host, True)
              for line in match_lines(host, role, "stop", repo_of(inv, host))]
     if host.get("os", "windows") == "windows":
@@ -382,24 +498,190 @@ def stop_lines(inv, host):
     return lines
 
 
-def deploy_lines(inv, host):
+def stop_commands(inv, host, disable=False, remember=None):
+    """A whole stop of one PC: polite task stop, then the process check."""
+    return [task_stop_lines(inv, host, disable, remember), stop_lines(inv, host)]
+
+
+def status_commands(inv, host):
+    """One command per role (task state on Windows, then its processes)."""
+    commands = []
+    for role in roles_in_order(host):
+        lines = []
+        if host.get("os", "windows") == "windows":
+            lines.append(f"$t=Get-ScheduledTask {ps_task(inv, host, role)} -EA 0; "
+                         f"Write-Output ({ps_quote(role + ' task: ')} + $(if ($t) {{ [string]$t.State + ', last result ' "
+                         "+ ($t | Get-ScheduledTaskInfo).LastTaskResult } else { 'not registered' }))")
+        commands.append(lines + match_lines(host, role, "status", repo_of(inv, host)))
+    return commands
+
+
+CLONE_URL = "https://github.com/YehorBabenko88/trade.git"
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# A branch, tag or commit name for git: no leading dash, no revision operators.
+REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+OPERATOR_REPO = pathlib.Path(__file__).resolve().parents[2]
+
+
+def resolve_ref(ref):
+    """One exact commit for ``deploy --ref``, resolved here on the operator machine."""
+    if COMMIT.fullmatch(ref):
+        return ref
+    if not REF.fullmatch(ref) or ".." in ref:
+        raise InventoryError("--ref must be a commit, branch or tag name")
+    try:
+        done = subprocess.run(["git", "-C", str(OPERATOR_REPO), "rev-parse", "--verify", "--quiet",
+                               "--end-of-options", ref + "^{commit}"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InventoryError(f"cannot run git to resolve --ref: {exc}") from None
+    commit = done.stdout.strip()
+    if done.returncode != 0 or not COMMIT.fullmatch(commit):
+        raise InventoryError(f"--ref {ref} is not a commit in {OPERATOR_REPO} (git fetch first, "
+                             "or give origin/<branch> or a full commit id)")
+    return commit
+
+
+def deploy_files(inv, host):
+    """Deployment records inside .git: never part of the checkout."""
+    git = repo_of(inv, host).rstrip("/\\") + "/.git/"
+    return git + "trade-deploy-previous", git + "trade-deploy-running"
+
+
+def deploy_lines(inv, host, commit):
+    """The deploy steps of one PC as (step, lines), run in this order.
+
+    ``prepare`` changes nothing that runs (clone if missing, fetch, venv); ``stop``
+    records the running roles and stops them; ``install`` records the previous
+    commit, checks out exactly ``commit`` and installs the packages into the
+    stopped .venv; ``start`` starts the recorded roles again.
+    """
+    if not COMMIT.fullmatch(commit):
+        raise InventoryError("deploy needs an exact commit")
     repo = repo_of(inv, host)
     py = venv_creator(host)
     vpy = venv_python(inv, host)
+    previous, running = deploy_files(inv, host)
     if host.get("os", "windows") == "windows":
-        return ["$env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='Never'; $env:PIP_NO_INPUT='1'",
-                f"if (!(Test-Path {ps_quote(repo + '/.git')})) {{ git clone https://github.com/YehorBabenko88/trade.git {ps_quote(repo)} }}",
-                f"git -C {ps_quote(repo)} pull --ff-only",
-                f"if (!(Test-Path {ps_quote(vpy)})) {{ {py} -m venv {ps_quote(repo + '/.venv')} }}",
-                f"& {ps_quote(vpy)} -m pip install -q -r {ps_quote(repo + '/grid/requirements.txt')}",
-                f"& {ps_quote(vpy)} -m pip install -q {ps_quote(repo + '/math')} {ps_quote(repo + '/terminan')}"]
+        r, c = ps_quote(repo), ps_quote(commit + "^{commit}")
+        missing = f"commit {commit} is not on origin: push it, then deploy again"
+        steps = [
+            ("prepare", ["$env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='Never'; $env:PIP_NO_INPUT='1'",
+                         f"if (!(Test-Path {ps_quote(repo + '/.git')})) {{ git clone {CLONE_URL} {r} }}",
+                         f"git -C {r} fetch --quiet origin",
+                         f"git -C {r} rev-parse --verify --quiet {c} | Out-Null; if ($LASTEXITCODE -ne 0) "
+                         f"{{ $global:LASTEXITCODE=0; git -C {r} fetch --quiet origin {ps_quote(commit)} }}",
+                         f"git -C {r} rev-parse --verify --quiet {c} | Out-Null; if ($LASTEXITCODE -ne 0) "
+                         f"{{ throw {ps_quote(missing)} }}",
+                         f"if (!(Test-Path {ps_quote(vpy)})) {{ {py} -m venv {ps_quote(repo + '/.venv')} }}"]),
+            ("stop tasks", task_stop_lines(inv, host, remember=running)),
+            ("stop", stop_lines(inv, host)),
+            ("install", ["$env:GIT_TERMINAL_PROMPT='0'; $env:PIP_NO_INPUT='1'",
+                         f"$cur=(git -C {r} rev-parse HEAD); if ($cur -ne {ps_quote(commit)}) "
+                         f"{{ Set-Content -LiteralPath {ps_quote(previous)} -Encoding ascii -Value $cur }}",
+                         f"git -C {r} checkout --quiet --detach {ps_quote(commit)}",
+                         f"& {ps_quote(vpy)} -m pip install -q -r {ps_quote(repo + '/grid/requirements.txt')}",
+                         f"& {ps_quote(vpy)} -m pip install -q {ps_quote(repo + '/math')} {ps_quote(repo + '/terminan')}"]),
+        ]
+        for role in roles_in_order(host):
+            steps.append(("start " + role, [
+                f"if (@(Get-Content -LiteralPath {ps_quote(running)} -ErrorAction SilentlyContinue) -contains "
+                f"{ps_quote(role)}) {{ " + "; ".join(start_lines(inv, host, role)) + " }"]))
+        steps.append(("start", [f"Remove-Item -LiteralPath {ps_quote(running)} -ErrorAction SilentlyContinue; "
+                                f"Write-Output {ps_quote('at ' + commit)}"]))
+        return steps
     q = shlex.quote
-    return ["export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never PIP_NO_INPUT=1",
-            f"[ -d {q(repo + '/.git')} ] || git clone https://github.com/YehorBabenko88/trade.git {q(repo)}",
-            f"git -C {q(repo)} pull --ff-only",
-            f"[ -x {q(vpy)} ] || {py} -m venv {q(repo + '/.venv')}",
-            f"{q(vpy)} -m pip install -q -r {q(repo + '/grid/requirements.txt')}",
-            f"{q(vpy)} -m pip install -q {q(repo + '/math')} {q(repo + '/terminan')}"]
+    steps = [
+        ("prepare", ["export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never PIP_NO_INPUT=1",
+                     f"[ -d {q(repo + '/.git')} ] || git clone {CLONE_URL} {q(repo)}",
+                     f"git -C {q(repo)} fetch --quiet origin",
+                     f"git -C {q(repo)} rev-parse --verify --quiet {q(commit + '^{commit}')} >/dev/null "
+                     f"|| git -C {q(repo)} fetch --quiet origin {commit}",
+                     f"git -C {q(repo)} rev-parse --verify --quiet {q(commit + '^{commit}')} >/dev/null "
+                     f"|| {{ echo {q(f'commit {commit} is not on origin: push it, then deploy again')} >&2; exit 1; }}",
+                     f"[ -x {q(vpy)} ] || {py} -m venv {q(repo + '/.venv')}"]),
+        ("stop tasks", task_stop_lines(inv, host, remember=running)),
+        ("stop", stop_lines(inv, host)),
+        ("install", ["export GIT_TERMINAL_PROMPT=0 PIP_NO_INPUT=1",
+                     f"cur=$(git -C {q(repo)} rev-parse HEAD)",
+                     f"[ \"$cur\" = {commit} ] || printf '%s\\n' \"$cur\" > {q(previous)}",
+                     f"git -C {q(repo)} checkout --quiet --detach {commit}",
+                     f"{q(vpy)} -m pip install -q -r {q(repo + '/grid/requirements.txt')}",
+                     f"{q(vpy)} -m pip install -q {q(repo + '/math')} {q(repo + '/terminan')}"]),
+    ]
+    for role in roles_in_order(host):
+        steps.append(("start " + role, [f"if grep -qx {role} {q(running)} 2>/dev/null; then ( "
+                                        + "; ".join(start_lines(inv, host, role)) + " ); fi"]))
+    steps.append(("start", [f"rm -f {q(running)}", f"echo at {commit}"]))
+    return steps
+
+
+def run_deploy(inv, args, out, commit):
+    """Every selected PC checks out exactly ``commit``; a failed PC is named with its step."""
+    hosts = selected(inv, args)
+    say(out, f"deploy {commit}")
+    plans = {h["name"]: [(step, remote_script(h, lines)) for step, lines in deploy_lines(inv, h, commit) if lines]
+             for h in hosts}
+    if args.dry_run:
+        for host in hosts:
+            for step, command in plans[host["name"]]:
+                say(out, f"{host['name']} [{step}]: ssh {host['ssh']} {command}")
+        return 0
+    timeout = max(args.timeout, 1800)
+
+    def go(host):
+        for step, command in plans[host["name"]]:
+            code, stdout, stderr = ssh(args, host, command, timeout if step in ("prepare", "install")
+                                       else max(args.timeout, STOP_TIMEOUT))
+            if code != 0:
+                return step, (stderr or stdout).strip()[-500:] or f"exit {code}"
+        return None, None
+
+    failed = {}
+    for name, (step, error) in fan_out(hosts, go).items():
+        if step is None:
+            say(out, f"{name:12} ok    at {commit[:12]}")
+            continue
+        failed[name] = step
+        stopped = step != "prepare"
+        say(out, f"{name:12} FAIL  at step {step}: {error}"
+                 + ("\n             its roles stay stopped; fix and run deploy again (they are started"
+                    " again then), or rollback" if stopped else "\n             nothing was changed on this PC"))
+    if failed:
+        say(out, f"deploy of {commit[:12]} failed on {len(failed)}/{len(hosts)} PC(s): "
+                 + ", ".join(f"{n} ({s})" for n, s in sorted(failed.items()))
+                 + "; the PCs may now run different commits (see  check)")
+        return 1
+    say(out, f"all {len(hosts)} PC(s) at {commit}")
+    return 0
+
+
+def run_rollback(inv, args, out):
+    """Deploy the commit every selected PC recorded before its last deploy."""
+    hosts = selected(inv, args)
+    if args.dry_run:
+        say(out, "plan  read .git/trade-deploy-previous on every PC, then deploy that one commit")
+        return 0
+
+    def read(host):
+        previous, _ = deploy_files(inv, host)
+        lines = ([f"Get-Content -LiteralPath {ps_quote(previous)}"] if host.get("os", "windows") == "windows"
+                 else [f"cat {shlex.quote(previous)}"])
+        code, stdout, stderr = ssh(args, host, remote_script(host, lines), args.timeout)
+        value = stdout.strip().splitlines()[-1].strip() if code == 0 and stdout.strip() else ""
+        return value if COMMIT.fullmatch(value) else None
+
+    found = fan_out(hosts, read)
+    missing = sorted(n for n, c in found.items() if c is None)
+    if missing:
+        say(out, "FAIL  no previous deploy recorded on: " + ", ".join(missing) + " (use  deploy --ref <commit>)")
+        return 1
+    commits = set(found.values())
+    if len(commits) != 1:
+        say(out, "FAIL  the PCs recorded different previous commits: "
+                 + ", ".join(f"{n}={c[:12]}" for n, c in sorted(found.items())) + " (use  deploy --ref <commit>)")
+        return 1
+    return run_deploy(inv, args, out, commits.pop())
 
 
 def coordinator(inv):
@@ -452,7 +734,7 @@ def fan_out(hosts, fn):
         return dict(zip([h["name"] for h in hosts], pool.map(fn, hosts)))
 
 
-def cmd_check(inv, args, out, need_coordinator=True, require_install_permissions=False):
+def cmd_check(inv, args, out, need_coordinator=True, require_install_permissions=False, require_same_commit=False):
     def probe(host):
         # The probe goes over stdin: no quoting differences between cmd.exe and sh.
         command = f'{python_cmd(host)} - "{repo_of(inv, host)}" "{grid_host(inv, host)}" {inv["coordinator_port"]}'
@@ -493,6 +775,13 @@ def cmd_check(inv, args, out, need_coordinator=True, require_install_permissions
             if touches_firewall or manages_db:
                 say(out, f"{name:12} FAIL  Windows administrative rights required for database or firewall setup")
                 failed += 1
+    commits = {name: row.get("commit") for name, row in rows.items()
+               if row.get("reachable") and not row.get("error") and row.get("commit")}
+    if len(set(commits.values())) > 1:
+        say(out, f"{'commits':12} {'FAIL ' if require_same_commit else 'note '} the PCs run different commits: "
+                 + ", ".join(f"{n}={c[:8]}" for n, c in sorted(commits.items()))
+                 + " (deploy --ref <commit> puts all on one)")
+        failed += require_same_commit
     if args.json:
         print(json.dumps({"hosts": rows, "capacity_share": {n: (s / total if total else 0.0)
                                                             for n, s in scores.items()}}), file=out)
@@ -1069,6 +1358,15 @@ def stage_config(inv, args, out):
             if code != 0:
                 return {"ok": False, "error": "firewall: " + (stderr or stdout).strip()[-300:]}
             res["notes"].append(stdout.strip())
+        if host.get("os", "windows") == "windows":
+            for role in roles_in_order(host):
+                if args.dry_run:
+                    continue
+                code, stdout, stderr = ssh(args, host, remote_script(host, register_lines(inv, host, role)),
+                                           args.timeout)
+                if code != 0:
+                    return {"ok": False, "error": f"{role} task: " + (stderr or stdout).strip()[-300:]}
+            res["notes"].append(f"{len(roles_in_order(host))} scheduled task(s)")
         return res
 
     hosts = selected(inv, args)
@@ -1544,11 +1842,64 @@ def accept_installation(inv, args, out):
     return 0 if ok else 1
 
 
+# Data the services write; kept by uninstall unless --purge-data. PostgreSQL
+# databases are never touched by any command here.
+WINDOWS_ARCHIVE_CACHE = "C:/ProgramData/BybitClusterGrid/archive-cache"   # grid config archive_root default
+
+
+def env_paths(inv, host):
+    """The settings files ``config`` writes on one PC (see env_files)."""
+    repo = repo_of(inv, host).rstrip("/\\")
+    paths = [repo + "/grid/.env"]
+    if "terminan" in host.get("roles", ["worker"]):
+        paths += [repo + "/math/.env", repo + "/terminan/.env"]
+    return paths
+
+
+def data_paths(inv, host):
+    repo = repo_of(inv, host).rstrip("/\\")
+    paths = [repo + "/logs", repo + "/grid/runtime_strategies"]
+    if host.get("os", "windows") == "windows":
+        paths.append(WINDOWS_ARCHIVE_CACHE)
+    return paths
+
+
+def uninstall_lines(inv, host, purge_data=False):
+    """Stop and remove the services of one PC; settings go, data stays unless purged."""
+    _, running = deploy_files(inv, host)
+    if host.get("os", "windows") == "windows":
+        remove = [*env_paths(inv, host), running] + (data_paths(inv, host) if purge_data else [])
+        tasks = [f"$x=Get-ScheduledTask {ps_task(inv, host, role)} -ErrorAction SilentlyContinue; "
+                 f"if ($x) {{ Unregister-ScheduledTask {ps_task(inv, host, role)} -Confirm:$false }}"
+                 for role in roles_in_order(host)]
+        files = [f"if (Test-Path -LiteralPath {ps_quote(path)}) {{ Remove-Item -LiteralPath {ps_quote(path)} "
+                 f"-Recurse -Force; Write-Output {ps_quote('removed ' + path)} }}" for path in remove]
+        # Separate commands: each stays under the cmd.exe command line limit.
+        return [*stop_commands(inv, host, disable=True), tasks, *([f] for f in files)]
+    q = shlex.quote
+    remove = [*env_paths(inv, host), running] + (data_paths(inv, host) if purge_data else [])
+    return [*stop_commands(inv, host), [f"if [ -e {q(p)} ]; then rm -rf -- {q(p)}; echo removed {q(p)}; fi"
+                                    for p in remove]]
+
+
+def cmd_uninstall(inv, args, out):
+    failed = run_each(inv, args, out, lambda h: uninstall_lines(inv, h, args.purge_data), max(args.timeout, STOP_TIMEOUT))
+    journal = pathlib.Path(args.inventory).with_name(pathlib.Path(args.inventory).stem + ".firewall.json")
+    if args.dry_run or journal.exists():
+        failed = cleanup_firewall(inv, args, out) or failed
+    elif any(firewall_ports(inv, h, db_settings(inv)) for h in selected(inv, args)):
+        say(out, "firewall: no ownership journal (install --journal-firewall), so the allow rules "
+                 "trade-grid-coordinator, trade-postgresql and trade-terminan were left; remove them by hand if unused")
+    say(out, "kept: PostgreSQL databases" + ("" if args.purge_data else ", archive cache and logs (--purge-data removes them)")
+             + f"; secrets stay in {secrets_path(args)}")
+    return failed
+
+
 STAGES = (
     ("check", "PCs reachable, Python 3.13, disk, capacity"),
     ("deploy", "trade checkout and .venv on every PC"),
     ("db", "PostgreSQL role and database with a generated password"),
-    ("config", "settings files, firewall ports, database login from archive PCs"),
+    ("config", "settings files, firewall ports, a scheduled task per role, database login from archive PCs"),
     ("control", "start the coordinator and wait for it"),
     ("network", "validate authenticated Grid connectivity from each PC"),
     ("workers", "start workers and downloaders, wait for every heartbeat"),
@@ -1583,12 +1934,13 @@ def cmd_install(inv, args, out):
     if (args.unattended and not args.dry_run and plans_to_check_existing_db
             and not secrets_path(args).is_file() and not os.environ.get("TRADE_CLUSTER_DB_PASSWORD")):
         raise InventoryError("existing database setup requires a saved or supplied application password")
+    commit = resolve_ref(args.ref or "HEAD") if first <= names.index("deploy") <= last else None
     run = {
         "check": lambda: 0 if args.dry_run else (
             (check_network_policy(inv, args, out) if args.unattended else 0)
             or cmd_check(inv, args, out, need_coordinator=False, require_install_permissions=args.unattended)
         ),
-        "deploy": lambda: run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800)),
+        "deploy": lambda: run_deploy(inv, args, out, commit),
         "db": lambda: stage_db(inv, args, out),
         "config": lambda: stage_config(inv, args, out),
         "control": lambda: stage_control(inv, args, out),
@@ -1626,11 +1978,14 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--json", action="store_true", help="check: also print JSON")
     parser.add_argument("--from", dest="from_stage", help="install: first stage")
     parser.add_argument("--to", dest="to_stage", help="install: last stage")
+    parser.add_argument("--ref", help="deploy/install: commit, branch or tag to put on every PC (default: HEAD here)")
+    parser.add_argument("--purge-data", action="store_true",
+                        help="uninstall: also delete logs and the archive cache (never PostgreSQL)")
     parser.add_argument("--wait", type=int, default=120,
                         help="seconds to wait for coordinator, heartbeats, Math or Terminan readiness")
     parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
                                             "run", "pause", "resume", "state", "network", "network-policy", "accept",
-                                            "cleanup-firewall", "discover"))
+                                            "cleanup-firewall", "discover", "rollback", "uninstall"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
@@ -1638,6 +1993,10 @@ def main(argv=None, out=sys.stdout):
     try:
         if (args.activate or args.accept or args.journal_firewall) and args.command != "install":
             raise InventoryError("--activate, --accept and --journal-firewall are only available with install")
+        if args.ref is not None and args.command not in ("install", "deploy"):
+            raise InventoryError("--ref is only available with deploy and install")
+        if args.purge_data and args.command != "uninstall":
+            raise InventoryError("--purge-data is only available with uninstall")
         if args.command == "discover":
             return discover_tailscale(args, out)
         if not args.inventory:
@@ -1648,7 +2007,7 @@ def main(argv=None, out=sys.stdout):
         if args.command in ("pause", "resume", "state"):
             return fleet_command(inv, args, out, args.command)
         if args.command == "check":
-            return cmd_check(inv, args, out)
+            return cmd_check(inv, args, out, require_same_commit=True)
         if args.command == "network":
             return stage_network(inv, args, out)
         if args.command == "network-policy":
@@ -1658,10 +2017,14 @@ def main(argv=None, out=sys.stdout):
         if args.command == "cleanup-firewall":
             return cleanup_firewall(inv, args, out)
         if args.command == "deploy":
-            return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
+            return run_deploy(inv, args, out, resolve_ref(args.ref or "HEAD"))
+        if args.command == "rollback":
+            return run_rollback(inv, args, out)
+        if args.command == "uninstall":
+            return cmd_uninstall(inv, args, out)
         if args.command in ("start","restart"):
             if args.command=='restart':
-                failed=run_each(inv,args,out,lambda h:[stop_lines(inv,h)],args.timeout)
+                failed=run_each(inv,args,out,lambda h:stop_commands(inv,h),max(args.timeout,STOP_TIMEOUT))
                 if failed:return failed
             hosts = selected(inv, args)
             if coordinator(inv) in hosts and stage_control(inv, args, out):
@@ -1672,11 +2035,10 @@ def main(argv=None, out=sys.stdout):
             terminal_failed = stage_terminan(inv, args, out, hosts)
             return failed or terminal_failed
         if args.command == "stop":
-            return run_each(inv, args, out, lambda h: [stop_lines(inv, h)], args.timeout)
+            return run_each(inv, args, out, lambda h: stop_commands(inv, h, disable=True),
+                            max(args.timeout, STOP_TIMEOUT))
         if args.command == "status":
-            return run_each(inv, args, out,
-                            lambda h: [[line for r in roles_in_order(h)
-                                        for line in match_lines(h, r, "status", repo_of(inv, h))]], args.timeout)
+            return run_each(inv, args, out, lambda h: status_commands(inv, h), args.timeout)
         if not rest:
             raise InventoryError("run needs a command after --")
         return run_each(inv, args, out, lambda h: [[" ".join(rest)]], args.timeout)

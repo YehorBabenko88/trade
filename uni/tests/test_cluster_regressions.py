@@ -112,20 +112,29 @@ class ClusterRegressions(unittest.TestCase):
             self.assertGreaterEqual(len(upgraded['math_service_token']), 32)
             self.assertEqual(cluster.load_secrets(args), upgraded)
 
-    def test_windows_services_leave_the_ssh_session_job(self):
-        # Windows OpenSSH kills the session's job when the connection closes.
+    def test_windows_services_run_as_scheduled_tasks_outside_the_ssh_session(self):
+        # Windows OpenSSH kills the session's job when the connection closes: the
+        # services belong to Task Scheduler, the session only starts the task.
         inv = self.inventory()
         for host, role in ((inv["hosts"][0], "control"), (inv["hosts"][1], "math"), (inv["hosts"][1], "terminan")):
             command = cluster.remote_script(host, cluster.start_lines(inv, host, role))
             script = base64.b64decode(command.split("-EncodedCommand ", 1)[1]).decode("utf-16-le")
-            self.assertIn("CREATE_BREAKAWAY_FROM_JOB", script)
+            self.assertIn("Start-ScheduledTask", script)
+            self.assertNotIn("Popen", script)
+            self.assertNotIn("Start-Process", script)
             self.assertLess(len(command), 8191)  # cmd.exe command line limit
+            self.assertLess(len(cluster.remote_script(host, cluster.register_lines(inv, host, role))), 8191)
 
     def test_status_and_stop_fit_the_windows_command_line(self):
         host = {"name": "pc1", "ssh": "u@pc1", "roles": list(cluster.ROLES)}
-        status = [line for role in cluster.roles_in_order(host)
-                  for line in cluster.match_lines(host, role, "status", "C:/trade")]
-        for lines in (status, cluster.stop_lines({"repo": "C:/trade"}, host)):
+        inv = {"repo": "C:/Users/A Rather Long User Name/Documents/trade", "terminan_port": 8770,
+               "coordinator": "pc1", "coordinator_port": 8765, "hosts": [host]}
+        running = inv["repo"] + "/.git/trade-deploy-running"
+        commands = [*cluster.status_commands(inv, host),
+                    *cluster.stop_commands(inv, host, disable=True, remember=running),
+                    *cluster.uninstall_lines(inv, host, purge_data=True),
+                    *(lines for _, lines in cluster.deploy_lines(inv, host, "a" * 40))]
+        for lines in commands:
             self.assertLess(len(cluster.remote_script(host, lines)), 8191)
 
     def test_each_pc_can_use_its_own_ssh_key(self):
@@ -346,13 +355,17 @@ class ClusterRegressions(unittest.TestCase):
         sec = {key: "x" * 40 for key in (*cluster.SECRET_KEYS, "math_service_token")}
         firewall = []
 
-        def apply_firewall(*_args):
-            firewall.append(True)
+        tasks = []
+
+        def apply_firewall(_args, _host, command, _timeout):
+            script = base64.b64decode(command.split("-EncodedCommand ", 1)[1]).decode("utf-16-le")
+            (tasks if "Register-ScheduledTask" in script else firewall).append(True)
             return 0, "configured", ""
 
         def probe(_args, _inv, _host, _script, params, _timeout):
             if params.get("dsn"):
                 self.assertEqual(len(firewall), 3)
+                self.assertEqual(len(tasks), 4)   # control; Math, Terminan and archive on pc2
                 return 0, '{"ok":true,"files":[],"database":"login ok"}'
             return 0, '{"ok":true,"files":["grid/.env"]}'
 
@@ -450,48 +463,3 @@ class ClusterRegressions(unittest.TestCase):
                     exec(cluster.CONFIG_SCRIPT, {'P': {'files': {str(path): 'new-secret'}, 'dsn': None},
                                                   'json': __import__('json')})
             self.assertEqual(path.read_text(), 'old-private-settings')
-
-    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows launcher required")
-    def test_windows_launcher_releases_ssh_pipes_before_child_exit(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / 'math').mkdir()
-            runner=root/'uni/scripts/run_service.py';runner.parent.mkdir(parents=True)
-            runner.write_bytes((Path(__file__).resolve().parents[1]/'scripts/run_service.py').read_bytes())
-            release = root / 'release'
-            (root / 'math/wait.py').write_text(
-                "import pathlib,time\n"
-                f"release=pathlib.Path({str(release)!r})\n"
-                "deadline=time.monotonic()+10\n"
-                "while not release.exists() and time.monotonic()<deadline: time.sleep(.05)\n")
-            host = {'os': 'windows'}
-            with mock.patch.object(cluster, 'venv_python', return_value=sys.executable), \
-                    mock.patch.dict(cluster.ROLE_COMMANDS, {'math': ('math', ['wait.py'], 'wait.py')}):
-                command = cluster.remote_script(host, cluster.start_lines({'repo': temp}, host, 'math'))
-            process = subprocess.Popen(command.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            child_pid = None
-            try:
-                try:
-                    stdout, _ = process.communicate(timeout=3)
-                    child_pid = int(stdout.strip().splitlines()[-1])
-                except subprocess.TimeoutExpired:
-                    self.fail('launcher kept SSH output pipes open until the service exited')
-                self.assertEqual(process.returncode, 0)
-            finally:
-                release.touch()
-                process.communicate(timeout=15)
-                if child_pid is not None:
-                    # The SSH pipe must close first, but the fixture's child
-                    # must exit before TemporaryDirectory removes its logs.
-                    import ctypes
-                    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-                    kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
-                    kernel.OpenProcess.restype = ctypes.c_void_p
-                    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-                    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-                    handle = kernel.OpenProcess(0x100000, 0, child_pid)
-                    if handle:
-                        try:
-                            self.assertEqual(kernel.WaitForSingleObject(handle, 5000), 0)
-                        finally:
-                            kernel.CloseHandle(handle)

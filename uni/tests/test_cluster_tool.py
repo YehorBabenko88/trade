@@ -12,9 +12,11 @@ import json
 import os
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("cluster_tool", ROOT / "scripts" / "cluster.py")
@@ -112,9 +114,11 @@ class ClusterToolTests(unittest.TestCase):
         code,out=self.run_tool('--dry-run','restart','--hosts','pc3')
         self.assertEqual(code,0,out)
         scripts=[base64.b64decode(line.split('-EncodedCommand ',1)[1]).decode('utf-16-le') for line in out.splitlines()]
-        self.assertEqual(len(scripts),4)
-        self.assertIn('Stop-Process',scripts[0])
-        self.assertTrue(all('subprocess.Popen' in line for line in scripts[1:]))
+        self.assertEqual(len(scripts),5)  # polite task stop, process check, then worker, Math, Terminan
+        self.assertIn('Stop-ScheduledTask',scripts[0])
+        self.assertIn('Stop-Process',scripts[1])
+        self.assertNotIn('Disable-ScheduledTask',scripts[0])  # a restart keeps the tasks enabled for boot
+        self.assertTrue(all('Start-ScheduledTask' in line for line in scripts[2:]))
 
     def test_windows_commands_are_encoded_powershell(self):
         code, out = self.run_tool("--dry-run", "start", "--hosts", "pc3")
@@ -124,11 +128,18 @@ class ClusterToolTests(unittest.TestCase):
             encoded = line.rsplit("-EncodedCommand ", 1)[1]
             scripts.append(base64.b64decode(encoded).decode("utf-16-le"))
         self.assertEqual(len(scripts), 3)  # worker, local Math service, Terminan
-        self.assertIn("math_service", scripts[1])
-        terminan = [s for s in scripts if "'terminan'" in s]
-        self.assertTrue(any("subprocess.Popen" in s and "run_worker.py" in s for s in scripts))
-        self.assertTrue(terminan and "TERMINAN_HOST='0.0.0.0'" in terminan[0])
-        self.assertIn("TERMINAN_GRID_URL='http://pc1:9'", terminan[0])
+        inv = cluster.load_inventory(self.inventory())
+        pc3 = inv["hosts"][2]
+        for script, role in zip(scripts, ("worker", "math", "terminan")):
+            self.assertIn(f"-TaskName '{cluster.task_name(inv, pc3, role)}'", script)
+            self.assertIn("Start-ScheduledTask", script)
+            self.assertNotIn("Popen", script)       # nothing is launched from the SSH session
+        # What the tasks run is fixed when config registers them.
+        register = {role: "; ".join(cluster.register_lines(inv, pc3, role)) for role in ("worker", "math", "terminan")}
+        self.assertIn("run_worker.py", register["worker"])
+        self.assertIn("math_service", register["math"])
+        self.assertIn("--set TERMINAN_HOST=0.0.0.0", register["terminan"])
+        self.assertIn("--set TERMINAN_GRID_URL=http://pc1:9", register["terminan"])
 
     @POSIX
     def test_status_and_stop_run_on_linux_hosts(self):
@@ -316,6 +327,203 @@ class InstallStageTests(unittest.TestCase):
                          [("POST", "/fleet/pause"), ("POST", "/fleet/resume"), ("GET", "/fleet/state")])
         self.assertEqual({t for _, _, t in seen}, {"T" * 40})
         self.assertEqual({c["target"] for c in self.calls()}, {"u@pc1"})   # only the coordinator PC
+
+
+def decoded(line):
+    """The PowerShell text of one dry-run line."""
+    return base64.b64decode(line.rsplit("-EncodedCommand ", 1)[1].split()[0]).decode("utf-16-le")
+
+
+COMMIT_A, COMMIT_B = "a" * 40, "b" * 40
+
+
+class ServiceDeploymentTests(unittest.TestCase):
+    """Scheduled tasks, pinned deploys, rollback and uninstall (no network)."""
+
+    setUp = ClusterToolTests.setUp
+    inventory = ClusterToolTests.inventory
+    run_tool = ClusterToolTests.run_tool
+    calls = ClusterToolTests.calls
+
+    def loaded(self, **overrides):
+        return cluster.load_inventory(self.inventory(**overrides))
+
+    def args(self, **values):
+        base = {"dry_run": False, "hosts": None, "timeout": 12, "ssh": "ssh", "json": False,
+                "inventory": str(self.tmp / "inv.json"), "purge_data": False}
+        return type("Args", (), {**base, **values})()
+
+    def test_each_role_is_a_boot_task_that_restarts_and_runs_without_a_logon(self):
+        inv = self.loaded(repo="C:/Users/RUNNER~1/My Trade")
+        pc3 = inv["hosts"][2]
+        script = "; ".join(cluster.register_lines(inv, pc3, "worker"))
+        for part in ("New-ScheduledTaskTrigger -AtStartup", "-RestartCount 999",
+                     "-RestartInterval (New-TimeSpan -Minutes 1)", "-UserId 'SYSTEM' -LogonType ServiceAccount",
+                     "-MultipleInstances IgnoreNew", "$s.ExecutionTimeLimit='PT0S'",
+                     "-WorkingDirectory 'C:\\Users\\RUNNER~1\\My Trade\\grid'",
+                     "-Execute 'C:\\Users\\RUNNER~1\\My Trade\\.venv\\Scripts\\python.exe'",
+                     f"-TaskPath '\\TradeCluster\\' -TaskName '{cluster.task_name(inv, pc3, 'worker')}'",
+                     "throw 'task "):
+            self.assertIn(part, script)
+        argument = script.split("-Argument '", 1)[1].split("' -WorkingDirectory", 1)[0]
+        self.assertIn('"C:/Users/RUNNER~1/My Trade/uni/scripts/run_service.py"', argument)
+        self.assertIn("--restart", argument)
+        self.assertIn('--env-file "C:/Users/RUNNER~1/My Trade/grid/.env"', argument)
+        self.assertTrue(argument.endswith('-- "C:/Users/RUNNER~1/My Trade/.venv/Scripts/python.exe" run_worker.py'))
+        self.assertNotIn("Start-ScheduledTask", script)        # config registers, start starts
+        # Each checkout has its own tasks; the name never carries inventory text.
+        other = self.loaded(repo="D:/trade")
+        self.assertNotEqual(cluster.task_name(other, other["hosts"][2], "worker"),
+                            cluster.task_name(inv, pc3, "worker"))
+        self.assertRegex(cluster.task_name(inv, pc3, "terminan"), r"^terminan-[0-9a-f]{8}$")
+
+    def test_stop_is_polite_first_then_forced_and_disables_boot_start(self):
+        code, out = self.run_tool("--dry-run", "stop", "--hosts", "pc3")
+        self.assertEqual(code, 0, out)
+        tasks, processes = (decoded(line) for line in out.splitlines())
+        polite, forced = tasks.index("New-Item -ItemType File"), tasks.index("Stop-ScheduledTask")
+        self.assertLess(tasks.index("Disable-ScheduledTask"), polite)
+        self.assertLess(polite, tasks.index("Start-Sleep"))
+        self.assertLess(tasks.index("Start-Sleep"), forced)
+        self.assertIn(f"{self.repo}/logs/worker.log.stop", tasks)
+        self.assertIn("Stop-Process", processes)                 # leftovers of this checkout only
+        self.assertIn("throw ('still running: '", processes)
+
+    def test_status_reads_the_task_state(self):
+        code, out = self.run_tool("--dry-run", "status", "--hosts", "pc3")
+        self.assertEqual(code, 0, out)
+        scripts = [decoded(line) for line in out.splitlines()]
+        self.assertEqual(len(scripts), 3)
+        self.assertTrue(all("Get-ScheduledTaskInfo" in s and "'not registered'" in s for s in scripts))
+
+    def test_deploy_puts_one_exact_commit_on_every_pc_with_services_stopped_during_install(self):
+        code, out = self.run_tool("--dry-run", "deploy", "--ref", COMMIT_A)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"deploy {COMMIT_A}", out)
+        self.assertNotIn("pull", out)
+        for name in ("pc1", "pc2", "pc3"):
+            steps = [line.split("]", 1)[0].split("[", 1)[1] for line in out.splitlines() if line.startswith(name + " [")]
+            # Linux PCs have no tasks: their "stop tasks" only records the running roles.
+            self.assertEqual(steps[:4], ["prepare", "stop tasks", "stop", "install"])
+            self.assertEqual(steps[-1], "start")
+            self.assertTrue(all(s.startswith("start") for s in steps[4:]))
+        linux = [line for line in out.splitlines() if line.startswith("pc1 [install]")][0]
+        self.assertIn(f"checkout --quiet --detach {COMMIT_A}", linux)
+        self.assertIn(".git/trade-deploy-previous", linux)
+        windows = {line.split("]", 1)[0] + "]": decoded(line) for line in out.splitlines() if line.startswith("pc3 [")}
+        self.assertIn(f"checkout --quiet --detach '{COMMIT_A}'", windows["pc3 [install]"])
+        self.assertIn("pip install", windows["pc3 [install]"])
+        self.assertIn(f"throw 'commit {COMMIT_A} is not on origin", windows["pc3 [prepare]"])
+        self.assertIn("trade-deploy-running", windows["pc3 [stop tasks]"])
+        self.assertIn("Start-ScheduledTask", windows["pc3 [start worker]"])
+        self.assertIn("-contains 'worker'", windows["pc3 [start worker]"])   # only what was running
+
+    def test_deploy_ref_is_resolved_here_and_validated(self):
+        with mock.patch.object(cluster.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, COMMIT_B + "\n", "")) as git:
+            self.assertEqual(cluster.resolve_ref("origin/main"), COMMIT_B)
+        argv = git.call_args.args[0]
+        self.assertEqual(argv[-2:], ["--end-of-options", "origin/main^{commit}"])
+        with mock.patch.object(cluster.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, "", "")):
+            with self.assertRaisesRegex(cluster.InventoryError, "not a commit"):
+                cluster.resolve_ref("no-such-branch")
+        for bad in ("--upload-pack=x", "a..b", "HEAD^{tree}", "main;calc", "x y", "-x"):
+            code, _ = self.run_tool("--dry-run", "deploy", f"--ref={bad}")
+            self.assertEqual(code, 2, bad)
+        self.assertEqual(self.calls(), [])
+        for argv in (("--ref", COMMIT_A, "stop"), ("--purge-data", "stop")):
+            code, _ = self.run_tool("--dry-run", *argv)
+            self.assertEqual(code, 2, argv)
+
+    def test_failed_pc_is_reported_with_its_step(self):
+        inv = self.loaded()
+
+        def fake(_args, host, command, _timeout):
+            if host["name"] == "pc2" and "pip install" in command:
+                return 1, "", "pip: no matching distribution"
+            return 0, "ok", ""
+
+        out = io.StringIO()
+        with mock.patch.object(cluster, "ssh", side_effect=fake) as ssh:
+            self.assertEqual(cluster.run_deploy(inv, self.args(), out, COMMIT_A), 1)
+        text = out.getvalue()
+        self.assertIn("pc2          FAIL  at step install: pip: no matching distribution", text)
+        self.assertIn("its roles stay stopped", text)
+        self.assertIn("pc1          ok    at aaaaaaaaaaaa", text)
+        self.assertIn("failed on 1/3 PC(s): pc2 (install)", text)
+        pc2 = [c.args[2] for c in ssh.call_args_list if c.args[1]["name"] == "pc2"]
+        self.assertFalse(any("nohup" in c for c in pc2))   # nothing started on top of a broken install
+
+    def probe_rows(self, commits):
+        def fake(_args, host, _command, _timeout, stdin_text=None):
+            row = {"cpu_count": 4, "python": "3.13", "python313": True, "coordinator_reachable": True,
+                   "commit": commits[host["name"]]}
+            return 0, json.dumps(row), ""
+        return fake
+
+    def test_check_fails_when_pcs_run_different_commits(self):
+        inv = self.loaded()
+        out = io.StringIO()
+        with mock.patch.object(cluster, "ssh", side_effect=self.probe_rows({"pc1": COMMIT_A, "pc2": COMMIT_A,
+                                                                            "pc3": COMMIT_B})):
+            self.assertEqual(cluster.cmd_check(inv, self.args(), out, require_same_commit=True), 1)
+            self.assertIn("the PCs run different commits: pc1=aaaaaaaa, pc2=aaaaaaaa, pc3=bbbbbbbb", out.getvalue())
+            # Before the first deploy of an install the PCs may differ: reported, not fatal.
+            self.assertEqual(cluster.cmd_check(inv, self.args(), io.StringIO()), 0)
+        with mock.patch.object(cluster, "ssh", side_effect=self.probe_rows(dict.fromkeys(("pc1", "pc2", "pc3"),
+                                                                                         COMMIT_A))):
+            self.assertEqual(cluster.cmd_check(inv, self.args(), io.StringIO(), require_same_commit=True), 0)
+
+    def test_rollback_deploys_the_one_recorded_previous_commit(self):
+        inv = self.loaded()
+        for previous, expected in (({"pc1": COMMIT_B, "pc2": COMMIT_B, "pc3": COMMIT_B}, 0),
+                                   ({"pc1": COMMIT_B, "pc2": COMMIT_A, "pc3": COMMIT_B}, 1),
+                                   ({"pc1": COMMIT_B, "pc2": "", "pc3": COMMIT_B}, 1)):
+            out = io.StringIO()
+            with mock.patch.object(cluster, "ssh", side_effect=lambda _a, h, _c, _t: (0, previous[h["name"]], "")), \
+                    mock.patch.object(cluster, "run_deploy", return_value=0) as deploy:
+                self.assertEqual(cluster.run_rollback(inv, self.args(), out), expected, out.getvalue())
+            if expected == 0:
+                self.assertEqual(deploy.call_args.args[3], COMMIT_B)
+            else:
+                deploy.assert_not_called()
+
+    def test_uninstall_removes_tasks_and_settings_but_keeps_data_unless_purged(self):
+        code, out = self.run_tool("--dry-run", "uninstall", "--hosts", "pc3")
+        self.assertEqual(code, 0, out)
+        scripts = [decoded(line) for line in out.splitlines() if "-EncodedCommand" in line]
+        text = "\n".join(scripts)
+        self.assertLess(text.index("Disable-ScheduledTask"), text.index("Unregister-ScheduledTask"))
+        self.assertEqual(text.count("Unregister-ScheduledTask"), 3)
+        for path in ("grid/.env", "math/.env", "terminan/.env"):
+            self.assertIn(f"Remove-Item -LiteralPath '{self.repo}/{path}'", text)
+        self.assertNotIn("/logs'", text)
+        self.assertNotIn("archive-cache", text)
+        self.assertIn("kept: PostgreSQL databases, archive cache and logs", out)
+        code, out = self.run_tool("--dry-run", "uninstall", "--purge-data", "--hosts", "pc3")
+        self.assertEqual(code, 0, out)
+        text = "\n".join(decoded(line) for line in out.splitlines() if "-EncodedCommand" in line)
+        self.assertIn(f"Remove-Item -LiteralPath '{self.repo}/logs' -Recurse", text)
+        self.assertIn("C:/ProgramData/BybitClusterGrid/archive-cache", text)
+        for word in ("DROP", "psql", "pg_hba", "postgresql.conf", "Remove-Item -LiteralPath 'C:/Program Files/PostgreSQL"):
+            self.assertNotIn(word, text)
+
+    @POSIX
+    def test_uninstall_on_a_linux_pc_deletes_settings_and_keeps_logs(self):
+        hosts = [{"name": "pc1", "ssh": "u@pc1", "os": "linux", "roles": ["control", "worker"]}]
+        inv = self.inventory(hosts=hosts)
+        (self.repo / "grid" / ".env").write_text("GRID_SHARED_TOKEN=x\n")
+        (self.repo / "logs").mkdir()
+        (self.repo / "logs" / "worker.log").write_text("history")
+        code, out = self.run_tool("uninstall", inventory=inv)
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.repo / "grid" / ".env").exists())
+        self.assertEqual((self.repo / "logs" / "worker.log").read_text(), "history")
+        code, out = self.run_tool("uninstall", "--purge-data", inventory=inv)
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.repo / "logs").exists())
+        self.assertTrue((self.repo / "grid").is_dir())     # the checkout itself stays
 
 
 if __name__ == "__main__":
