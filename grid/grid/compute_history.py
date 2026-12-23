@@ -66,6 +66,24 @@ SELECT ts, open_interest, funding_rate, mark_price, index_price, extra FROM deri
 WHERE symbol=$1 AND ts >= $2 AND ts <= $3 ORDER BY ts LIMIT $4
 """
 _EXTRA_FIELDS = ("premium_index", "long_short_buy_ratio", "long_short_sell_ratio")
+# A minute without any candle is "quiet" (no trades on the exchange) only when
+# that is known, not guessed: its UTC day has a verified archive manifest, i.e.
+# the exchange's complete trade file for the day was materialized. Such a
+# minute becomes a flat candle at the previous close, volume 0, quiet=true. A
+# minute missing for any other reason (collection outage, unverified day) stays
+# missing, so readiness still reports it.
+QUIET_DAYS_SQL = """
+SELECT archive_date FROM archive_compaction_manifests
+WHERE symbol=$1 AND archive_date BETWEEN ($2 AT TIME ZONE 'UTC')::date AND ($3 AT TIME ZONE 'UTC')::date
+  AND status IN ('VERIFIED','COMPACTED')
+"""
+PREV_CLOSE_SQL = """
+SELECT close FROM (
+  (SELECT ts, close FROM ohlcv_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
+  UNION ALL
+  (SELECT ts, close FROM candles_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
+) p ORDER BY ts DESC LIMIT 1
+"""
 
 
 class HistoryError(ValueError):
@@ -141,7 +159,8 @@ def _limited(rows, section):
     return rows
 
 
-def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivative_rows):
+def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivative_rows,
+                      quiet_days=(), prev_close=None):
     """Build the history document from rows of the three Grid tables (pure)."""
     _check_window(symbol, start_ms, end_ms)
 
@@ -168,6 +187,7 @@ def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivati
         if r["turnover"] is not None:
             row["turnover"] = _number(r["turnover"], "turnover")
         candles.append(row)
+    candles = _with_quiet_minutes(candles, start_ms, end_ms, set(quiet_days), prev_close)
     aggregates = []
     for t, r in keyed(trade_rows, "trade_aggregates_1m", True):
         count = r["trade_count"]
@@ -199,6 +219,23 @@ def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivati
             "derivatives": derivatives}
 
 
+def _with_quiet_minutes(candles, start_ms, end_ms, quiet_days, prev_close):
+    if not quiet_days:
+        return candles
+    by_time = {c["open_time"]: c for c in candles}
+    last = None if prev_close is None else _number(prev_close, "close")
+    out = []
+    for t in range(start_ms, end_ms + 1, MINUTE_MS):
+        c = by_time.get(t)
+        if c is not None:
+            out.append(c)
+            last = c["close"]
+        elif last is not None and dt_of(t).date() in quiet_days:
+            out.append({"open_time": t, "open": last, "high": last, "low": last, "close": last,
+                        "volume": "0", "quiet": True})
+    return out
+
+
 async def build_market_history(con, symbol, start_ms, end_ms):
     """Read one symbol's inclusive window from Grid's tables; return the document."""
     _check_window(symbol, start_ms, end_ms)
@@ -208,17 +245,19 @@ async def build_market_history(con, symbol, start_ms, end_ms):
     args = (symbol, dt_of(start_ms), dt_of(end_ms), MAX_ROWS + 1)
 
     async def read():
+        quiet = [r["archive_date"] for r in await con.fetch(QUIET_DAYS_SQL, *args[:3])]
+        prev = await con.fetchval(PREV_CLOSE_SQL, symbol, args[1]) if quiet else None
         return (await con.fetch(OHLCV_SQL, *args), await con.fetch(TRADE_AGG_SQL, *args),
-                await con.fetch(DERIVATIVES_SQL, *args))
+                await con.fetch(DERIVATIVES_SQL, *args), quiet, prev)
     in_tx = getattr(con, "is_in_transaction", None)
     if in_tx is not None and not in_tx():
         # One snapshot for all three tables: a concurrent writer cannot make the
         # document mix candles from one moment with derivatives from another.
         async with con.transaction(isolation="repeatable_read", readonly=True):
-            ohlcv, trades, derivatives = await read()
+            ohlcv, trades, derivatives, quiet, prev = await read()
     else:
-        ohlcv, trades, derivatives = await read()
-    return history_from_rows(symbol, start_ms, end_ms, ohlcv, trades, derivatives)
+        ohlcv, trades, derivatives, quiet, prev = await read()
+    return history_from_rows(symbol, start_ms, end_ms, ohlcv, trades, derivatives, quiet, prev)
 
 
 async def market_history_bytes(con, symbol, start_ms, end_ms):

@@ -197,3 +197,30 @@ def test_materialization_slots_cap_concurrent_archive_writes(env):
         await asyncio.gather(*(job() for _ in range(5)))
     loop.run_until_complete(all_jobs())
     assert peak == 2
+
+
+def test_verified_day_minutes_without_trades_become_quiet_candles(env):
+    """Inside a verified archive day a minute with no candle had no trades: flat, flagged."""
+    loop, pool = env
+    run = loop.run_until_complete
+    from grid.compute_history import build_market_history
+
+    async def seed():
+        await seed_day(pool, DAY1, minutes=5)
+        await seed_day(pool, DAY1 + timedelta(days=1), manifest=None, minutes=5)
+        await pool.execute("DELETE FROM candles_1m WHERE symbol=$1 AND ts=ANY($2::timestamptz[])", SYMBOL,
+                           [at(DAY1, 2), at(DAY1 + timedelta(days=1), 2)])
+    run(seed())
+    start = int(at(DAY1).timestamp() * 1000)
+    doc = run(build_market_history(pool, SYMBOL, start, start + 6 * 60_000))
+    by_time = {c["open_time"]: c for c in doc["candles_1m"]}
+    quiet = by_time[start + 2 * 60_000]
+    assert quiet["quiet"] is True and quiet["volume"] == "0"
+    assert quiet["open"] == quiet["high"] == quiet["low"] == quiet["close"] == by_time[start + 60_000]["close"]
+    # Minutes after the last trade of a verified day are quiet too.
+    assert by_time[start + 6 * 60_000]["quiet"] is True
+    assert sum(1 for c in doc["candles_1m"] if not c.get("quiet")) == 4
+    # An unverified day: the missing minute stays missing.
+    nxt = int(at(DAY1 + timedelta(days=1)).timestamp() * 1000)
+    doc = run(build_market_history(pool, SYMBOL, nxt, nxt + 4 * 60_000))
+    assert [c["open_time"] for c in doc["candles_1m"]] == [nxt + i * 60_000 for i in (0, 1, 3, 4)]

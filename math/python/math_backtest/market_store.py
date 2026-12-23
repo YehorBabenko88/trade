@@ -22,6 +22,8 @@ Datasets (names and row shapes unchanged from Grid):
 """
 from __future__ import annotations
 
+import dataclasses
+
 import math
 from dataclasses import asdict, dataclass
 
@@ -46,6 +48,10 @@ class Candle:
     volume: float
     turnover: float | None = None
     complete: bool = True
+    # A minute with no trades on the exchange, known from a complete source (Grid
+    # marks it): a flat candle at the previous close with volume 0. It covers the
+    # minute for readiness; it is not a fabricated price move.
+    quiet: bool = False
 
 
 def timeframe_ms(timeframe):
@@ -198,7 +204,7 @@ def _rows(history, section, start_ms, end_ms, *, minute):
     for row in rows:
         if not isinstance(row, dict):
             raise MarketHistoryError("INVALID_ROW", section)
-        allowed = {'candles_1m': {'open_time','open','high','low','close','volume','turnover'},
+        allowed = {'candles_1m': {'open_time','open','high','low','close','volume','turnover','quiet'},
                    'trade_aggregates_1m': {'open_time','buy_volume','sell_volume','trade_count'},
                    'derivatives': {'open_time',*_DERIVATIVE_FIELDS}}[section]
         extra=set(row)-allowed
@@ -251,6 +257,13 @@ def load_market_history(history, store=None, *, start_ms=None, end_ms=None):
         candles.append(Candle(symbol, "1m", t, _num(r.get("open"), "open"), _num(r.get("high"), "high"),
                               _num(r.get("low"), "low"), _num(r.get("close"), "close"),
                               _num(r.get("volume"), "volume"), _opt(r.get("turnover"), "turnover")))
+        if "quiet" in r:
+            if r["quiet"] is not True:
+                raise MarketHistoryError("INVALID_QUIET", str(t))
+            if not (candles[-1].open == candles[-1].high == candles[-1].low == candles[-1].close
+                    and candles[-1].volume == 0 and not candles[-1].turnover):
+                raise MarketHistoryError("INVALID_QUIET", f"quiet minute {t} must be flat with volume 0")
+            candles[-1] = dataclasses.replace(candles[-1], quiet=True)
         candle = candles[-1]
         if (not 0 < candle.low <= min(candle.open, candle.close) <= max(candle.open, candle.close) <= candle.high
                 or candle.volume < 0 or (candle.turnover is not None and candle.turnover < 0)):
