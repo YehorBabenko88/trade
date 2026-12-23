@@ -280,9 +280,10 @@ def test_scheduler_compacts_everything_then_deletes(pool, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(fc, "PASS_DAYS", 1)
     once = fc.compact_once
-    monkeypatch.setattr(fc, "compact_once", lambda p: once(p, NOW, max_days=1))
+    monkeypatch.setattr(fc, "compact_once", lambda p, **kw: once(p, NOW, max_days=1, **kw))
     for offset in range(3):
         run(pool, seed(pool, "BTCUSDT", DAY1 - timedelta(days=offset)))
+    run(pool, _set_gate(pool, "ACTIVE"))
 
     async def go():
         settings = SimpleNamespace(retention_enabled=True, retention_footprint_days=30)
@@ -296,6 +297,90 @@ def test_scheduler_compacts_everything_then_deletes(pool, monkeypatch):
         finally:
             task.cancel()
     assert run(pool, go()) == 3
+
+
+async def _set_gate(pool, state):
+    from grid.runtime_gate import ensure_runtime_gate, set_runtime_state
+    await ensure_runtime_gate(pool)
+    await set_runtime_state(pool, state, "test")
+
+
+async def _counts(pool):
+    async with pool.acquire() as c:
+        return (await c.fetchval("SELECT count(*) FROM footprint_1m"),
+                await c.fetchval("SELECT count(*) FROM volume_profile_1d"))
+
+
+def test_scheduler_does_nothing_while_fleet_paused_then_resumes(pool, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(fc, "PAUSED_POLL_SECONDS", .05)
+    calls = []
+    once = fc.compact_once
+
+    def spy(p, **kw):
+        calls.append(kw)
+        return once(p, NOW, **kw)
+    monkeypatch.setattr(fc, "compact_once", spy)
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, _set_gate(pool, "PAUSED"))
+    before = run(pool, _counts(pool))
+
+    async def go():
+        settings = SimpleNamespace(retention_enabled=True, retention_footprint_days=30)
+        task = asyncio.create_task(fc.compaction_scheduler(pool, settings, interval=.05))
+        try:
+            await asyncio.sleep(.5)
+            paused = (list(calls), await _counts(pool))
+            await _set_gate(pool, "ACTIVE")
+            for _ in range(100):
+                await asyncio.sleep(.05)
+                if (await _counts(pool))[1]:
+                    break
+            return paused, await _counts(pool)
+        finally:
+            task.cancel()
+    (paused_calls, paused_counts), resumed = run(pool, go())
+    assert paused_calls == [] and paused_counts == before and before[0] > 0 and before[1] == 0
+    assert resumed[1] == 1
+    assert calls and all(kw.get("gate") is not None for kw in calls)
+
+
+def test_compact_once_stops_between_days_when_gate_closes(pool):
+    for offset in range(3):
+        run(pool, seed(pool, "BTCUSDT", DAY1 - timedelta(days=offset)))
+    answers = iter([True, True, True])  # pass start, symbol, first day; then closed
+
+    async def gate(_executor):
+        return next(answers, False)
+    out = run(pool, fc.compact_once(pool, NOW, gate=gate))
+    assert out["paused"] is True and out["compacted"] == 1
+    assert run(pool, _counts(pool))[1] == 1
+    # A closed gate before the pass does no database work at all.
+    async def closed(_executor):
+        return False
+    out = run(pool, fc.compact_once(pool, NOW, gate=closed))
+    assert out == {"compacted": 0, "current": 0, "empty": 0, "incomplete": 0,
+                   "pending_archive": 0, "failed": 0, "paused": True}
+
+
+def test_retention_stops_between_footprint_days_when_gate_closes(pool):
+    for offset in range(3):
+        run(pool, seed(pool, "BTCUSDT", DAY1 - timedelta(days=offset)))
+    assert run(pool, fc.compact_once(pool, NOW))["compacted"] == 3
+
+    async def closed(_executor):
+        return False
+    later = NOW + timedelta(days=60)
+    total = run(pool, _counts(pool))[0]
+    assert run(pool, delete_compacted_days(pool, 30, later, gate=closed)) == 0
+    assert run(pool, _counts(pool))[0] == total
+    answers = iter([True])
+
+    async def once_open(_executor):
+        return next(answers, False)
+    deleted = run(pool, delete_compacted_days(pool, 30, later, gate=once_open))
+    assert 0 < deleted == total // 3  # exactly one of three equal days went
+    assert run(pool, _counts(pool))[0] == total - deleted
 
 
 def test_binary_float_volumes_compact_exactly(pool):

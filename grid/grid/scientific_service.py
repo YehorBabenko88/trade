@@ -5,6 +5,7 @@ from dataclasses import replace
 from .scientific_orchestrator import ScientificResearchOrchestrator
 from .scientific_event_router import route_market_event
 from .retention_v2 import register_consumer
+from .runtime_gate import market_work_allowed
 from .control_state import set_consumer_watermarks
 from .micro_agents import MicroSignal
 from .scientific_mining_scheduler import ScientificMiningScheduler
@@ -183,10 +184,17 @@ class ScientificResearchService:
         return len(rows)
 
     async def run(self):
-        await self.start()
         while not self.stop_event.is_set():
             try:
+                # Fleet pause/stop: consume no events and run no mining/simulation
+                # until the gate is ACTIVE again.
+                if not await market_work_allowed(self.pool):
+                    try:await asyncio.wait_for(self.stop_event.wait(),timeout=max(1.0,self.poll_seconds))
+                    except asyncio.TimeoutError:pass
+                    continue
                 n=await self.run_once()
+                # Re-check between units: a pause during the batch stops mining/simulation.
+                if not await market_work_allowed(self.pool):continue
                 now=time.monotonic()
                 if now-self.last_mining_check>=3600:
                     # Isolate research failures from the independent simulation queue.

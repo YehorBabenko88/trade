@@ -35,6 +35,7 @@ from decimal import Decimal
 from .control_state import set_consumer_watermarks
 from .footprint_lock import lock_day
 from .retention_v2 import cleanup_dataset_safe, register_consumer
+from .runtime_gate import market_work_allowed
 
 log = logging.getLogger("footprint_compaction")
 
@@ -46,6 +47,7 @@ DAY_TIMEOUT = 900  # one compaction pass at a time across the fleet
 VALUE_AREA_SHARE = Decimal("0.70")
 DAY = timedelta(days=1)
 PASS_DAYS = 200  # one pass; a full pass is followed by the next without waiting
+PAUSED_POLL_SECONDS = 60  # gate re-check interval while the fleet is not ACTIVE
 # A failed day may be partly materialized (batches commit every 30 minutes):
 # never compact or prune it until a retry completes it.
 PENDING_ARCHIVE = ("queued", "retry", "running", "failed")
@@ -176,18 +178,28 @@ async def _days(con, symbol, before):
     return days
 
 
-async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PASS_DAYS):
-    """One pass over settled, uncompacted days. Returns per-outcome counts."""
+async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PASS_DAYS, gate=None):
+    """One pass over settled, uncompacted days. Returns per-outcome counts.
+
+    ``gate`` (``async gate(executor) -> bool``) is checked before each symbol and
+    each day's compaction; a False answer (fleet paused) ends the pass and sets
+    ``out["paused"]``."""
     now = now or datetime.now(timezone.utc)
     # Midnight of the day ``settle`` ago: every earlier day ended at least ``settle`` ago.
     settled_before = datetime.combine((now - settle).astimezone(timezone.utc).date(), time(0), tzinfo=timezone.utc)
     out = {"compacted": 0, "current": 0, "empty": 0, "incomplete": 0, "pending_archive": 0, "failed": 0}
+    if gate is not None and not await gate(pool):
+        out["paused"] = True
+        return out
     await register_consumer(pool, DATASET, CONSUMER, required=True, active=True)
     async with pool.acquire() as con:
         if not await con.fetchval("SELECT pg_try_advisory_lock($1)", LOCK_KEY):
             return out
         try:
             for symbol in await _symbols(con):
+                if gate is not None and not await gate(con):
+                    out["paused"] = True
+                    break
                 done = {r["day"]: r["stale"] for r in await con.fetch(
                     "SELECT day, stale FROM volume_profile_1d WHERE symbol=$1", symbol)}
                 pending = {r["archive_date"] for r in await con.fetch(
@@ -206,6 +218,9 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
                         continue
                     if out["compacted"] >= max_days:
                         break
+                    if gate is not None and not await gate(con):
+                        out["paused"] = True
+                        break
                     try:
                         async with con.transaction():
                             # A day's sort and DISTINCT spill to disk at the default 4 MB.
@@ -223,10 +238,14 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
                     if result in ("compacted", "current"):
                         latest = day
                 if latest is not None:
+                    # Days before ``latest`` are all compacted/current even when the
+                    # pass stopped early for a pause, so the watermark stays exact.
                     # Retention also checks each day's record, so a watermark past an
                     # uncompacted day never authorizes deleting that day.
                     through = day_bounds(latest)[1] - timedelta(microseconds=1)
                     await set_consumer_watermarks(con, [(DATASET, CONSUMER, symbol, through, True)])
+                if out.get("paused"):
+                    break
         finally:
             await con.execute("SELECT pg_advisory_unlock($1)", LOCK_KEY)
     return out
@@ -236,21 +255,32 @@ async def compaction_scheduler(pool, settings, *, interval=3600):
     if not getattr(settings, "footprint_compaction_enabled", True):
         log.info("footprint compaction disabled", extra={"event": "footprint_compaction_disabled"})
         return
-    await ensure_schema(pool)
     compacted = 0
+    schema_ready = False
     while True:
         try:
-            result = await compact_once(pool)
+            # Fleet pause/stop: no compaction or follow-up deletion until ACTIVE.
+            if not await market_work_allowed(pool):
+                await asyncio.sleep(min(interval, PAUSED_POLL_SECONDS))
+                continue
+            if not schema_ready:
+                await ensure_schema(pool)
+                schema_ready = True
+            result = await compact_once(pool, gate=market_work_allowed)
             if result["compacted"] or result["incomplete"]:
                 log.info("footprint compaction pass", extra={
                     "event": "footprint_compaction", "component": str(result)})
             compacted += result["compacted"]
+            if result.get("paused"):
+                await asyncio.sleep(min(interval, PAUSED_POLL_SECONDS))
+                continue
             if result["compacted"] >= PASS_DAYS:
                 await asyncio.sleep(1)
                 continue
             if compacted and getattr(settings, "retention_enabled", True):
                 # Do not leave freshly compacted old days until the next retention run.
-                await cleanup_dataset_safe(pool, DATASET, settings.retention_footprint_days)
+                await cleanup_dataset_safe(pool, DATASET, settings.retention_footprint_days,
+                                           gate=market_work_allowed)
             compacted = 0
         except asyncio.CancelledError:
             raise

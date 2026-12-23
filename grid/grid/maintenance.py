@@ -6,6 +6,7 @@ import pathlib
 import time
 
 from .ml_reservations import purge_expired
+from .runtime_gate import market_work_allowed
 from .disk_guard import DiskWatermarks,disk_state
 from .ml_artifact_store import LocalArtifactStore
 from .ml_artifact_gc import drain_owned_artifacts
@@ -146,10 +147,16 @@ async def maintain_postgres_statistics(pool):
     return out
 
 
+PAUSED_POLL_SECONDS=60  # gate re-check interval while the fleet is not ACTIVE
+
 async def maintenance_scheduler(pool,settings):
     root=pathlib.Path(os.environ.get("ProgramData",r"C:\ProgramData"))/"BybitClusterGrid"
     while True:
         try:
+            # Fleet pause/stop: no control-side cleanup/VACUUM work until ACTIVE.
+            if not await market_work_allowed(pool):
+                await asyncio.sleep(PAUSED_POLL_SECONDS)
+                continue
             policy=DiskWatermarks(
                 soft_free_gb=float(settings.disk_soft_free_gb),
                 hard_free_gb=float(settings.disk_hard_free_gb),
@@ -168,6 +175,8 @@ async def maintenance_scheduler(pool,settings):
             releases=cleanup_release_storage(install_root,root,keep_recent=2,
                                              older_than_seconds=3600 if aggressive else 86400)
             pglogs=cleanup_owned_postgres_logs(root,3*86400 if aggressive else 14*86400)
+            if not await market_work_allowed(pool):
+                continue
             pgstats=await maintain_postgres_statistics(pool)
             bloated=[{"table":x["relname"],"dead_ratio":x["dead_ratio"],
                       "total_bytes":int(x["total_bytes"])}

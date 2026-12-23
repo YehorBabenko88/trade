@@ -1,6 +1,7 @@
 import asyncio,logging,socket,uuid
 from .ml_concurrency import acquire_service_lease
 from .ml_adaptive_load import AdaptiveConcurrency
+from .runtime_gate import market_work_allowed
 log=logging.getLogger("ml_orchestrator")
 
 STARTING="STARTING"; RECOVERING="RECOVERING"; OBSERVING="OBSERVING"
@@ -86,7 +87,9 @@ class MLOrchestratorService:
 
     async def run(self):
         while not self.stop_event.is_set():
-            try: await self.tick()
+            try:
+                # Fleet pause/stop: no dispatch/recovery until the gate is ACTIVE.
+                if await market_work_allowed(self.pool): await self.tick()
             except Exception:
                 self.state=DEGRADED; log.exception("orchestrator tick failed")
             try: await asyncio.wait_for(self.stop_event.wait(),timeout=self.interval)

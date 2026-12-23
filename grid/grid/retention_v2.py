@@ -18,12 +18,14 @@ async def register_consumer(pool,dataset,consumer,required=True,active=True):
       ON CONFLICT(dataset,consumer) DO UPDATE SET required=EXCLUDED.required,
       active=EXCLUDED.active,updated_at=now()""",dataset,consumer,bool(required),bool(active))
 
-async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_batches=20):
+async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_batches=20,*,gate=None):
+    """``gate``: optional ``async gate(executor) -> bool`` checked before every
+    batch/day; a False answer (fleet not ACTIVE) ends the pass early."""
     if dataset not in TABLE_TS:raise ValueError("unsupported dataset")
     if any(type(x) is not int for x in (retention_days,batch_size,max_batches)) or retention_days<0 or batch_size<1 or max_batches<1:
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
     if dataset=="footprint_1m":
-        return await delete_compacted_days(pool,retention_days,max_days=min(max_batches,FOOTPRINT_DELETE_DAYS_PER_PASS))
+        return await delete_compacted_days(pool,retention_days,max_days=min(max_batches,FOOTPRINT_DELETE_DAYS_PER_PASS),gate=gate)
     ts=TABLE_TS[dataset]; deleted=0
     sql=f"""WITH safe AS (
       SELECT cw.symbol,min(cw.consumed_through) AS safe_through
@@ -52,6 +54,8 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
         # Stabilize required-consumer membership and retention holds for each delete
         # batch. Watermarks only rise, so they need no lock (see _delete_compacted_day).
         for _ in range(int(max_batches)):
+            if gate is not None and not await gate(c):
+                break
             async with c.transaction():
                 await c.execute("LOCK TABLE retention_consumers, retention_holds IN SHARE MODE")
                 required = await c.fetchval(
@@ -73,7 +77,7 @@ class FootprintDayChanged(Exception):
     """The stored minutes no longer match what was compacted."""
 
 
-async def delete_compacted_days(pool,retention_days,now=None,*,max_days=FOOTPRINT_DELETE_DAYS_PER_PASS):
+async def delete_compacted_days(pool,retention_days,now=None,*,max_days=FOOTPRINT_DELETE_DAYS_PER_PASS,gate=None):
     """Delete minute footprint of whole UTC days past ``retention_days``.
 
     A day goes only when its compaction record is current and still matches the
@@ -100,6 +104,8 @@ async def delete_compacted_days(pool,retention_days,now=None,*,max_days=FOOTPRIN
                 start=datetime.combine(day,time(0),tzinfo=timezone.utc);cursor=start+DAY
                 if cursor>cutoff:break
                 if day not in current:continue
+                if gate is not None and not await gate(c):
+                    return deleted
                 try:
                     async with c.transaction():
                         n=await _delete_compacted_day(c,symbol,day,start,cursor)

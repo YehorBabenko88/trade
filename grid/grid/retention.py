@@ -1,7 +1,11 @@
 import asyncio, logging, os
 from datetime import timedelta
 from .retention_v2 import cleanup_dataset_safe,retention_backlog
+from .runtime_gate import market_work_allowed
 log=logging.getLogger("retention")
+
+# While the fleet is not ACTIVE, re-check the gate this often.
+PAUSED_POLL_SECONDS=60
 
 RETENTION_DEFAULTS={
     "market_events": 7,
@@ -43,18 +47,24 @@ async def set_watermark(pool,dataset,symbol,analyzed_through):
           updated_at=now()
         """,dataset,symbol,analyzed_through)
 
-async def cleanup_dataset(pool,dataset,retention_days,batch_size=10000):
+async def cleanup_dataset(pool,dataset,retention_days,batch_size=10000,*,gate=None):
     """Compatibility entry point. All deletion is consumer-safe and hold-aware."""
     if dataset not in RETENTION_DEFAULTS:
         raise ValueError(f"unsupported dataset {dataset}")
-    return await cleanup_dataset_safe(pool,dataset,retention_days,batch_size)
+    if gate is None:
+        return await cleanup_dataset_safe(pool,dataset,retention_days,batch_size)
+    return await cleanup_dataset_safe(pool,dataset,retention_days,batch_size,gate=gate)
 
-async def cleanup_all(pool,overrides=None,*,batch_size=10000):
+async def cleanup_all(pool,overrides=None,*,batch_size=10000,gate=None):
+    """``gate`` (``async gate(executor) -> bool``) is checked before each dataset
+    and between delete batches/days; a pause ends the pass with partial counts."""
     cfg=dict(RETENTION_DEFAULTS)
     if overrides: cfg.update(overrides)
     out={}
     for dataset,days in cfg.items():
-        out[dataset]=await cleanup_dataset(pool,dataset,days,batch_size=batch_size)
+        if gate is not None and not await gate(pool):
+            break
+        out[dataset]=await cleanup_dataset(pool,dataset,days,batch_size=batch_size,gate=gate)
     return out
 
 
@@ -70,9 +80,16 @@ async def retention_scheduler(pool,settings):
     }
     while True:
         try:
-            result=await cleanup_all(pool,overrides,batch_size=settings.retention_batch_size)
+            # Fleet pause/stop: control-side deletion waits for ACTIVE like archive work.
+            if not await market_work_allowed(pool):
+                await asyncio.sleep(PAUSED_POLL_SECONDS)
+                continue
+            result=await cleanup_all(pool,overrides,batch_size=settings.retention_batch_size,
+                                     gate=market_work_allowed)
             backlog={}
             for dataset,days in dict(RETENTION_DEFAULTS,**overrides).items():
+                if not await market_work_allowed(pool):
+                    break
                 backlog[dataset]=await retention_backlog(pool,dataset,days)
             blocked={k:v for k,v in backlog.items() if v>0}
             if blocked:

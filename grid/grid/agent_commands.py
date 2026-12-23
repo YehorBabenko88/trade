@@ -67,8 +67,17 @@ async def _update(payload):
 
 def _grid_log_tail(lines=120,max_bytes=24000):
     _,data_root=_roots()
-    candidates=[data_root/"logs"/"grid.jsonl",pathlib.Path("logs")/"grid.jsonl"]
-    path=next((p for p in candidates if p.exists() and p.is_file()),None)
+    # Each grid process writes its own grid-<role>.jsonl; grid.jsonl is the legacy shared file.
+    candidates=[]
+    for folder in (data_root/"logs",pathlib.Path("logs")):
+        try:
+            found=[p for p in folder.glob("grid*.jsonl") if p.is_file()]
+        except OSError:
+            found=[]
+        if found:
+            candidates=found
+            break
+    path=max(candidates,key=lambda p:p.stat().st_mtime,default=None)
     if not path: return {"lines":[],"message":"grid log not found"}
     lines=max(1,min(int(lines),300))
     with open(path,"rb") as fh:

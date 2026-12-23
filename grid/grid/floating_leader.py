@@ -3,7 +3,8 @@ log=logging.getLogger("leader_election")
 
 class FloatingLeader:
     """DB-backed lease election. Any healthy node may own the control plane."""
-    def __init__(self,pool,node_id=None,lease_seconds=20,renew_seconds=5,*,coordination=None,cleanup_timeout_seconds=5):
+    def __init__(self,pool,node_id=None,lease_seconds=20,renew_seconds=5,*,coordination=None,cleanup_timeout_seconds=5,
+                 statement_timeout_seconds=None):
         self.pool=pool; self.node_id=node_id or socket.gethostname()
         self.coordination=coordination; self.coordination_lease=None; self._coordination_epoch=None
         self.ready=False; self.requires_fencing=False
@@ -13,6 +14,15 @@ class FloatingLeader:
         self.lease_seconds=int(lease_seconds); self.renew_seconds=float(renew_seconds)
         if self.lease_seconds <= 0 or not math.isfinite(self.renew_seconds) or not (0 < self.renew_seconds < self.lease_seconds):
             raise ValueError('leader lease requires 0 < renew_seconds < lease_seconds')
+        # A renewal starts up to renew_seconds after the last successful one, so it
+        # must finish within (lease - renew) or the leader keeps running past expiry.
+        # The pool's command_timeout (30 s) exceeds the 20 s lease, so bound every
+        # campaign/renewal ourselves, with margin, and treat a timeout as lost.
+        margin=self.lease_seconds-self.renew_seconds
+        self.statement_timeout_seconds=(margin/2 if statement_timeout_seconds is None
+                                        else float(statement_timeout_seconds))
+        if not math.isfinite(self.statement_timeout_seconds) or not (0 < self.statement_timeout_seconds < margin):
+            raise ValueError('leader statement timeout must be below lease_seconds - renew_seconds')
         self.is_leader=False; self.epoch=None; self.stop_event=asyncio.Event()
 
     async def campaign(self):
@@ -73,6 +83,16 @@ class FloatingLeader:
         return result
 
     async def _campaign_pg(self):
+        try:
+            return await asyncio.wait_for(self._campaign_pg_once(),timeout=self.statement_timeout_seconds)
+        except asyncio.TimeoutError:
+            # The commit outcome is unknown: never claim leadership. A row that did
+            # commit simply expires; no other node can take it before then.
+            self.is_leader=False; self.epoch=None
+            log.warning("leader campaign timed out",extra={"event":"leader_campaign_timeout","node_id":self.node_id})
+            return False
+
+    async def _campaign_pg_once(self):
         async with self.pool.acquire() as c:
             async with c.transaction():
                 row=await c.fetchrow("""SELECT owner,lease_until,metadata FROM service_leases
@@ -116,6 +136,17 @@ class FloatingLeader:
         return True
 
     async def _renew_pg(self):
+        if not self.is_leader:return False
+        try:
+            return await asyncio.wait_for(self._renew_pg_once(),timeout=self.statement_timeout_seconds)
+        except asyncio.TimeoutError:
+            # A renewal that cannot be confirmed in time is a lost lease: stop
+            # leading before the old lease can expire under a successor.
+            self.is_leader=False; self.epoch=None
+            log.warning("leader renewal timed out",extra={"event":"leader_renew_timeout","node_id":self.node_id})
+            return False
+
+    async def _renew_pg_once(self):
         if not self.is_leader:return False
         r=await self.pool.execute("""UPDATE service_leases SET lease_until=now()+($3*interval '1 second'),
           heartbeat_at=now() WHERE service_key='control-plane-leader' AND owner=$1

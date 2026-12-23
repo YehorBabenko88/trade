@@ -41,6 +41,47 @@ def _log_dir():
     return Path(program_data) / "BybitClusterGrid" / "logs"
 
 
+# Entry points (as launched by uni/scripts/cluster.py ROLE_COMMANDS) -> stable role.
+_ENTRYPOINT_ROLES={
+    "run_coordinator":"control",
+    "coordinator":"control",
+    "run_worker":"worker",
+    "worker":"worker",
+    "archive_service":"archive",
+    "pilot_runner":"pilot",
+    "legacy_bootstrap_import":"legacy-import",
+}
+
+
+def _safe_role(text):
+    role="".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in str(text).strip().lower())
+    return role.strip("-_")[:48]
+
+
+def process_role(argv=None, env=None):
+    """Stable, pid-independent name of this grid process.
+
+    Every grid process on a PC used to share one ``grid.jsonl``; on Windows a
+    rollover cannot rename a file another process holds open, so it grew
+    without bound. ``GRID_LOG_ROLE`` overrides; otherwise the entry point
+    (``run_coordinator.py``, ``run_worker.py``, ``-m grid.archive_service``)
+    names the role.
+    """
+    env=os.environ if env is None else env
+    explicit=_safe_role(env.get("GRID_LOG_ROLE",""))
+    if explicit:
+        return explicit
+    argv=sys.argv if argv is None else argv
+    entry=Path(str(argv[0])).stem if argv and argv[0] else ""
+    if entry in _ENTRYPOINT_ROLES:
+        return _ENTRYPOINT_ROLES[entry]
+    return _safe_role(entry) or "grid"
+
+
+def log_file_name(argv=None, env=None):
+    return f"grid-{process_role(argv, env)}.jsonl"
+
+
 def _same_log_file(handler, target_path):
     if not isinstance(handler, logging.FileHandler):
         return False
@@ -66,7 +107,8 @@ def setup_logging():
     log_dir = _log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    log_path = log_dir / "grid.jsonl"
+    # One file per process role: a shared file never rotates on Windows.
+    log_path = log_dir / log_file_name()
     formatter = JsonFormatter()
 
     # Uvicorn may already have installed console/root handlers.
