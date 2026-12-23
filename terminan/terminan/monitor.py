@@ -9,7 +9,15 @@ def _from_cluster(view):
                 ram_pct=n.get("ram_pct"),disk_free_bytes=n.get("disk_free"),
                 assigned_symbols=int(n.get("assigned_symbols") or 0),cpu_count=n.get("cpu_count"),
                 ram_total_bytes=n.get("ram_total"),capacity_share=n.get("capacity_share"),
-                math_ready=n.get("math_ready"),role=n.get("node_role"))
+                math_ready=n.get("math_ready"),role=n.get("node_role"),
+                uptime_s=n.get("uptime_s"),host_uptime_s=n.get("host_uptime_s"),
+                process_rss=n.get("process_rss"),process_cpu_pct=n.get("process_cpu_pct"),
+                system_process_rss=n.get("system_process_rss"),
+                system_process_cpu_pct=n.get("system_process_cpu_pct"),
+                system_process_count=n.get("system_process_count"),
+                local_data_bytes=n.get("grid_local_data_bytes"),
+                pressure_state=n.get("pressure_state"),platform=n.get("platform"),
+                agent_version=n.get("agent_version"))
            for n in d["nodes"]]
     queues=d.get("queues") or {}
     size=queues.get("database_bytes")

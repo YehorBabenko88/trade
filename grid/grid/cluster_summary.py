@@ -12,7 +12,8 @@ GB = 1024 ** 3
 _NODE_FIELDS = ("hostname", "node_role", "platform", "agent_version", "cpu_count", "cpu_pct",
                 "load_1m", "ram_total", "ram_available", "ram_pct", "disk_total", "disk_free",
                 "disk_pressure_state", "pressure_state", "process_rss", "uptime_s",
-                "grid_local_data_bytes")
+                "grid_local_data_bytes", "process_cpu_pct", "system_process_rss",
+                "system_process_cpu_pct", "system_process_count", "host_uptime_s")
 
 
 def _num(value):

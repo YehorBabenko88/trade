@@ -25,6 +25,29 @@ def _node_id():
 
 NODE_ID = _node_id()
 STARTED_AT=time.time()
+_PROCESS_SAMPLES={}
+_PROCESS_SAMPLE_LOCK=threading.Lock()
+
+def process_tree_usage(proc):
+    """Measured collector process tree only; unrelated services are excluded."""
+    now=time.monotonic();rss=0;cpu=0.0;known=False;samples={}
+    try:processes=[proc,*proc.children(recursive=True)]
+    except (psutil.NoSuchProcess,psutil.AccessDenied):processes=[proc]
+    with _PROCESS_SAMPLE_LOCK:
+        for child in processes:
+            try:
+                key=(child.pid,child.create_time());times=child.cpu_times()
+                total=times.user+times.system
+                rss+=child.memory_info().rss
+                previous=_PROCESS_SAMPLES.get(key)
+                if previous and now>previous[0]:
+                    cpu+=max(0.0,total-previous[1])/(now-previous[0])*100
+                    known=True
+                samples[key]=(now,total)
+            except (psutil.NoSuchProcess,psutil.AccessDenied):continue
+        _PROCESS_SAMPLES.clear();_PROCESS_SAMPLES.update(samples)
+    return {'system_process_rss':rss,'system_process_count':len(samples),
+            'system_process_cpu_pct':min(100.0,cpu/(psutil.cpu_count(logical=True) or 1)) if known else None}
 _RESOURCE_TREND=ResourceTrend()
 _STORAGE_CACHE={"at":0.0,"value":{}}
 _ML_READY_CACHE={"at":0.0,"value":False,"running":False,"journal_signature":None}
@@ -161,6 +184,8 @@ def snapshot():
         "process_rss_sustained_growth":trend["sustained_growth"],
         "process_cpu_pct":proc.cpu_percent(interval=None),
         "uptime_s":int(time.time()-STARTED_AT),
+        "host_uptime_s":max(0,int(time.time()-psutil.boot_time())),
+        **process_tree_usage(proc),
         "agent_version":agent_version(),
         "ml_runtime_ready":ml_runtime_ready(),
         # Capability for math.backtest.v1 jobs: {"ready","entry","job_types"}.
