@@ -1,6 +1,29 @@
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from terminan import data
+
+
+class GridDocumentTests(unittest.TestCase):
+    def test_grid_http_validates_the_document_identity_by_route(self):
+        routes = {
+            "history": ("schema", "math.backtest.market-history.v1"),
+            "observations": ("schema", "grid.market.observations.v1"),
+            "paper-input": ("schema", "grid.paper-input.v1"),
+            "candles": ("api", "grid.market.v1"),
+        }
+        with patch.dict("os.environ", {"TERMINAN_GRID_URL": "http://127.0.0.1:8765"}), \
+                patch.object(data.http.client, "HTTPConnection") as constructor:
+            response = Mock(status=200)
+            constructor.return_value.getresponse.return_value = response
+            for route, (key, identity) in routes.items():
+                with self.subTest(route=route):
+                    body = {key: identity}
+                    response.read.return_value = json.dumps(body).encode()
+                    self.assertEqual(data.grid_get(route), body)
+                    response.read.return_value = b'{"api":"unrelated.api.v1","schema":"unrelated.document.v1"}'
+                    with self.assertRaises(data.GridUnavailable):
+                        data.grid_get(route)
 
 
 class ObservationsTests(unittest.TestCase):

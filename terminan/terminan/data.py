@@ -20,6 +20,11 @@ from urllib.parse import urlencode, urlsplit
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
 TIMEFRAMES = {"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"}
 GRID_API = "grid.market.v1"
+GRID_DOCUMENT_SCHEMAS = {
+    "history": "math.backtest.market-history.v1",
+    "observations": "grid.market.observations.v1",
+    "paper-input": "grid.paper-input.v1",
+}
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 TIMEOUT_SECONDS = 5
 
@@ -126,7 +131,9 @@ def grid_get(path, **params):
         raise GridUnavailable(type(exc).__name__) from None
     finally:
         conn.close()
-    if type(body) is not dict or body.get("api") != GRID_API:
+    schema = GRID_DOCUMENT_SCHEMAS.get(path)
+    identity_key, identity = ("schema", schema) if schema is not None else ("api", GRID_API)
+    if type(body) is not dict or body.get(identity_key) != identity:
         raise GridUnavailable("unexpected Grid API version")
     return body
 
