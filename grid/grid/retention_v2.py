@@ -2,6 +2,8 @@ import asyncio,logging
 from datetime import datetime,time,timedelta,timezone
 from .footprint_lock import lock_day
 log=logging.getLogger("retention_v2")
+# Whole-day footprint deletes can outrun the pool's 30 s command timeout.
+DAY_TIMEOUT=900
 
 TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"ts",
           "candles_1m":"ts","derivatives_metrics":"ts"}
@@ -150,7 +152,7 @@ async def _delete_compacted_day(c,symbol,day,start,end):
     gone=await c.fetchrow("""WITH gone AS (
         DELETE FROM footprint_1m WHERE symbol=$1 AND ts>=$2 AND ts<$3 RETURNING ts,volume)
       SELECT count(*) AS rows,count(DISTINCT ts) AS minutes,COALESCE(sum(volume),0) AS volume FROM gone""",
-      symbol,start,end)
+      symbol,start,end,timeout=DAY_TIMEOUT)
     if not gone["rows"]:return 0
     record=await c.fetchrow("""SELECT raw_rows,raw_minutes,volume,profile_rows,buy_volume,sell_volume
       FROM volume_profile_1d WHERE symbol=$1 AND day=$2 AND NOT stale AND NOT raw_pruned FOR UPDATE""",symbol,day)
@@ -158,7 +160,7 @@ async def _delete_compacted_day(c,symbol,day,start,end):
         raise FootprintDayChanged  # rolls the deletion back
     profile=await c.fetchrow("""SELECT count(*) AS rows,COALESCE(sum(volume),0) AS volume,
       COALESCE(sum(buy_volume),0) AS buy_volume,COALESCE(sum(sell_volume),0) AS sell_volume
-      FROM footprint_profile_1h WHERE symbol=$1 AND ts>=$2 AND ts<$3""",symbol,start,end)
+      FROM footprint_profile_1h WHERE symbol=$1 AND ts>=$2 AND ts<$3""",symbol,start,end,timeout=DAY_TIMEOUT)
     if (profile["rows"],profile["volume"],profile["buy_volume"],profile["sell_volume"]) != (
         record["profile_rows"],record["volume"],record["buy_volume"],record["sell_volume"]
     ):

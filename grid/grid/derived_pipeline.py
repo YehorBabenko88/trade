@@ -21,24 +21,38 @@ class DerivedPipeline:
         self.levels=LevelPipeline(pool)
         self.poc=PocLifecycleTracker(max_open=int(poc_max_open))
         self.warmed=set()
+        self.restored=set()
         self.started=False
 
     async def start(self):
         if self.started:return
-        await self.levels.restore_active()
-        rows=await self.pool.fetch("""WITH ranked AS (
-          SELECT *,row_number() OVER(PARTITION BY symbol ORDER BY source_ts DESC) rn
-          FROM poc_lifecycle WHERE status<>'ACCEPTED')
-          SELECT * FROM ranked WHERE rn<=5000 ORDER BY symbol,source_ts""")
+        # Per-symbol state (active levels, open POCs) is loaded on the symbol's first
+        # minute, so state that the history replay persisted after startup is included.
+        for ds,consumer,required in CONSUMERS:
+            await register_consumer(self.pool,ds,consumer,required=required,active=True)
+        self.started=True
+
+    async def restore_symbol(self,symbol,through=None):
+        """Load one symbol's active levels and open POCs (optionally up to ``through``)."""
+        self.levels.tracker.levels.pop(symbol,None)
+        rows=await self.pool.fetch("""SELECT timeframe,level_kind,source_ts,price,test_count
+          FROM historical_levels WHERE symbol=$1 AND active=true
+            AND ($2::timestamptz IS NULL OR available_ts<=$2)""",symbol,through)
         for r in rows:
+            side="RESISTANCE" if r["level_kind"]=="HIGH" else "SUPPORT"
+            x=self.levels.tracker.register(symbol,r["timeframe"],r["level_kind"],r["source_ts"],r["price"],side)
+            x.tests=int(r["test_count"] or 0)
+        open_=[]
+        for r in await self.pool.fetch("""SELECT * FROM (SELECT * FROM poc_lifecycle
+          WHERE symbol=$1 AND status<>'ACCEPTED' AND ($2::timestamptz IS NULL OR source_ts<=$2)
+          ORDER BY source_ts DESC LIMIT $3) x ORDER BY source_ts""",symbol,through,self.poc.max_open):
             x=PocLevel(r["source_ts"],float(r["poc_price"]),float(r["source_close"] or r["poc_price"]))
             x.status=r["status"];x.first_touch_ts=r["first_touch_ts"];x.first_touch_minutes=r["first_touch_minutes"]
             x.first_touch_kind=r["first_touch_kind"];x.cross_ts=r["cross_ts"];x.acceptance_ts=r["acceptance_ts"]
             x.touch_count=int(r["touch_count"] or 0);x.max_distance_pct=float(r["max_distance_pct"] or 0)
-            self.poc.open.setdefault(r["symbol"],[]).append(x)
-        for ds,consumer,required in CONSUMERS:
-            await register_consumer(self.pool,ds,consumer,required=required,active=True)
-        self.started=True
+            open_.append(x)
+        self.poc.open[symbol]=open_
+        self.restored.add(symbol)
 
     async def _warm_generator(self,symbol,ts):
         if symbol in self.warmed:return
@@ -75,6 +89,7 @@ class DerivedPipeline:
     async def on_candle(self,row,built):
         if not self.started:await self.start()
         symbol=row["symbol"];ts=row["ts"]
+        if symbol not in self.restored:await self.restore_symbol(symbol)
         await self._warm_generator(symbol,ts)
         level_events=await self.levels.on_candle(row,built)
 
@@ -87,17 +102,23 @@ class DerivedPipeline:
 
         new=self.poc.register(symbol,ts,row.get("poc_price"),row["close"])
         if new is not None:
-            features=built.get("features",built)
-            await self.pool.execute("""INSERT INTO poc_lifecycle
-              (symbol,source_ts,poc_price,source_close,source_regime,source_features,status,last_checked_ts)
-              VALUES($1,$2,$3,$4,$5,$6::jsonb,'NAKED',$2)
-              ON CONFLICT(symbol,source_ts) DO UPDATE SET poc_price=EXCLUDED.poc_price,
-              source_close=EXCLUDED.source_close,source_regime=EXCLUDED.source_regime,
-              source_features=EXCLUDED.source_features""",
-              symbol,ts,row["poc_price"],row["close"],built.get("regime"),
-              json.dumps(features,default=str))
+            await self._insert_poc(symbol,ts,row,built)
 
+        await self._set_watermarks(symbol,ts)
+        return {"level_events":len(level_events),"poc_changes":len(changed),"poc_registered":new is not None}
+
+    async def _set_watermarks(self,symbol,ts):
         await set_consumer_watermarks(self.pool,[
             (ds,consumer,symbol,ts,required) for ds,consumer,required in CONSUMERS
         ])
-        return {"level_events":len(level_events),"poc_changes":len(changed),"poc_registered":new is not None}
+
+    async def _insert_poc(self,symbol,ts,row,built):
+        features=built.get("features",built)
+        await self.pool.execute("""INSERT INTO poc_lifecycle
+          (symbol,source_ts,poc_price,source_close,source_regime,source_features,status,last_checked_ts)
+          VALUES($1,$2,$3,$4,$5,$6::jsonb,'NAKED',$2)
+          ON CONFLICT(symbol,source_ts) DO UPDATE SET poc_price=EXCLUDED.poc_price,
+          source_close=EXCLUDED.source_close,source_regime=EXCLUDED.source_regime,
+          source_features=EXCLUDED.source_features""",
+          symbol,ts,row["poc_price"],row["close"],built.get("regime"),
+          json.dumps(features,default=str))

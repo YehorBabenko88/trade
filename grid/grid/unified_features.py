@@ -14,6 +14,7 @@ class UnifiedFeatureBuilder:
         self.micro_max_age_s=int(micro_max_age_s)
         self.started=False
         self.last_ts={}
+        self.read_micro=True
 
     async def start(self,pool):
         if self.started:return
@@ -52,14 +53,17 @@ class UnifiedFeatureBuilder:
             source["quality_reasons"]=reasons
         base=self.engine.on_candle(source)
         self.last_ts[symbol]=ts
-        book=await pool.fetchrow("""SELECT event_ts,payload FROM market_events
-            WHERE symbol=$1 AND event_type='orderbook_snapshot'
-              AND event_ts<=$2 AND event_ts>=$2-($3 * interval '1 second')
-            ORDER BY event_ts DESC LIMIT 1""",symbol,ts,self.micro_max_age_s)
-        deriv=await pool.fetchrow("""SELECT event_ts,payload FROM market_events
-            WHERE symbol=$1 AND event_type='derivatives_ticker'
-              AND event_ts<=$2 AND event_ts>=$2-($3 * interval '1 second')
-            ORDER BY event_ts DESC LIMIT 1""",symbol,ts,self.micro_max_age_s)
+        book=deriv=None
+        # History replays read no microstructure: live events are kept for days, not years.
+        if self.read_micro:
+            book=await pool.fetchrow("""SELECT event_ts,payload FROM market_events
+                WHERE symbol=$1 AND event_type='orderbook_snapshot'
+                  AND event_ts<=$2 AND event_ts>=$2-($3 * interval '1 second')
+                ORDER BY event_ts DESC LIMIT 1""",symbol,ts,self.micro_max_age_s)
+            deriv=await pool.fetchrow("""SELECT event_ts,payload FROM market_events
+                WHERE symbol=$1 AND event_type='derivatives_ticker'
+                  AND event_ts<=$2 AND event_ts>=$2-($3 * interval '1 second')
+                ORDER BY event_ts DESC LIMIT 1""",symbol,ts,self.micro_max_age_s)
         bp=_payload_dict(book["payload"]) if book else {}
         dp=_payload_dict(deriv["payload"]) if deriv else {}
         features=dict(base)

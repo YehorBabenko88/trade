@@ -40,7 +40,9 @@ log = logging.getLogger("footprint_compaction")
 
 CONSUMER = "profile_compaction"
 DATASET = "footprint_1m"
-LOCK_KEY = 0x46504331  # one compaction pass at a time across the fleet
+LOCK_KEY = 0x46504331
+# Whole-day statements can outrun the pool's 30 s command timeout on busy symbols.
+DAY_TIMEOUT = 900  # one compaction pass at a time across the fleet
 VALUE_AREA_SHARE = Decimal("0.70")
 DAY = timedelta(days=1)
 PASS_DAYS = 200  # one pass; a full pass is followed by the next without waiting
@@ -114,7 +116,7 @@ async def compact_day(con, symbol, day):
         symbol, day)
     if existing is not None and not existing["stale"]:
         return "current"
-    raw = await con.fetchrow(RAW_SQL, symbol, start, end)
+    raw = await con.fetchrow(RAW_SQL, symbol, start, end, timeout=DAY_TIMEOUT)
     if not raw["rows"]:
         return "empty"
     if existing is not None and raw["minutes"] < existing["raw_minutes"]:
@@ -122,13 +124,13 @@ async def compact_day(con, symbol, day):
                     extra={"event": "footprint_compaction_incomplete", "component": f"{symbol} {day}"})
         return "incomplete"
     await con.execute("DELETE FROM footprint_profile_1h WHERE symbol=$1 AND ts>=$2 AND ts<$3",
-                      symbol, start, end)
-    inserted = await con.execute(HOURLY_SQL, symbol, start, end)
+                      symbol, start, end, timeout=DAY_TIMEOUT)
+    inserted = await con.execute(HOURLY_SQL, symbol, start, end, timeout=DAY_TIMEOUT)
     profile_rows = int(inserted.split()[-1])
-    rows = await con.fetch(PROFILE_SQL, symbol, start, end)
+    rows = await con.fetch(PROFILE_SQL, symbol, start, end, timeout=DAY_TIMEOUT)
     # Summed by PostgreSQL: its numeric is exact, while Python's default decimal
     # context rounds to 28 digits and float-born volumes carry up to 60 decimals.
-    if await con.fetchval(HOURLY_VOLUME_SQL, symbol, start, end) != raw["volume"]:
+    if await con.fetchval(HOURLY_VOLUME_SQL, symbol, start, end, timeout=DAY_TIMEOUT) != raw["volume"]:
         raise RuntimeError(f"hourly profile volume differs from raw footprint for {symbol} {day}")
     profile = {r["price"]: r["volume"] for r in rows if r["volume"] > 0 and r["price"] > 0}
     area = volume_profile_value_area(profile, share=VALUE_AREA_SHARE) if profile else None
@@ -177,7 +179,7 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
     now = now or datetime.now(timezone.utc)
     # Midnight of the day ``settle`` ago: every earlier day ended at least ``settle`` ago.
     settled_before = datetime.combine((now - settle).astimezone(timezone.utc).date(), time(0), tzinfo=timezone.utc)
-    out = {"compacted": 0, "current": 0, "empty": 0, "incomplete": 0, "pending_archive": 0}
+    out = {"compacted": 0, "current": 0, "empty": 0, "incomplete": 0, "pending_archive": 0, "failed": 0}
     await register_consumer(pool, DATASET, CONSUMER, required=True, active=True)
     async with pool.acquire() as con:
         if not await con.fetchval("SELECT pg_try_advisory_lock($1)", LOCK_KEY):
@@ -202,8 +204,17 @@ async def compact_once(pool, now=None, *, settle=timedelta(hours=6), max_days=PA
                         continue
                     if out["compacted"] >= max_days:
                         break
-                    async with con.transaction():
-                        result = await compact_day(con, symbol, day)
+                    try:
+                        async with con.transaction():
+                            result = await compact_day(con, symbol, day)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # One bad day must not stop every later day, pass after pass.
+                        out["failed"] += 1
+                        log.exception("footprint day compaction failed", extra={
+                            "event": "footprint_compaction_day_failed", "component": f"{symbol} {day}"})
+                        continue
                     out[result] += 1
                     if result in ("compacted", "current"):
                         latest = day

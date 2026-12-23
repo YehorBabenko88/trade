@@ -1,0 +1,171 @@
+"""Downloaded history runs through the live analysis pipeline, in order, up to a settled frontier."""
+import asyncio
+import math
+import os
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from grid.history_analysis import HistoryAnalysis
+
+DAY1 = date(2024, 3, 1)
+NOW = datetime(2024, 3, 10, tzinfo=timezone.utc)
+SYMBOL = "BTCUSDT"
+
+
+def at(day, minute=0):
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(minutes=minute)
+
+
+@pytest.fixture
+def env():
+    dsn = os.environ.get("POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("POSTGRES_DSN required for history analysis test")
+    import asyncpg
+    from grid.db import Database
+    from grid.migrations import apply_migrations
+    from grid.retention import ensure_retention_schema
+    from grid.runtime_gate import ensure_runtime_gate, set_runtime_state
+
+    schema = "history_" + uuid.uuid4().hex[:10]
+    loop = asyncio.new_event_loop()
+
+    async def setup():
+        admin = await asyncpg.connect(dsn)
+        await admin.execute(f'CREATE SCHEMA "{schema}"')
+        await admin.close()
+
+        async def search_path(conn):
+            await conn.execute(f'SET search_path TO "{schema}"')
+        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4, setup=search_path)
+        db = Database(); db.pool = pool
+        await db.ensure_schema()
+        await apply_migrations(pool)
+        await ensure_retention_schema(pool)
+        await ensure_runtime_gate(pool)
+        await set_runtime_state(pool, "ACTIVE", "test")
+        return pool
+
+    pool = loop.run_until_complete(setup())
+    yield loop, pool
+
+    async def teardown():
+        await pool.close()
+        admin = await asyncpg.connect(dsn)
+        await admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        await admin.close()
+    loop.run_until_complete(teardown())
+    loop.close()
+
+
+async def seed_day(pool, day, quality="ARCHIVE", manifest="VERIFIED", archive="done", minutes=1440):
+    rows = []
+    for m in range(minutes):
+        ts = at(day, m)
+        # A slow wave: highs and lows of earlier hours get revisited and crossed.
+        price = 100 + 5 * math.sin((day.toordinal() * 1440 + m) / 180)
+        rows.append((SYMBOL, ts, price, price + .2, price - .2, price + .05, 1, 1, 0, 3, round(price, 1), quality))
+    await pool.executemany("""INSERT INTO candles_1m(symbol,ts,open,high,low,close,buy_volume,sell_volume,
+      delta,trade_count,poc_price,quality_status,quality_reasons) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'[]'::jsonb)""",
+                           rows)
+    if quality == "ARCHIVE":
+        await pool.execute("""INSERT INTO trade_archive_backfill(symbol,archive_date,status) VALUES($1,$2,$3)""",
+                           SYMBOL, day, archive)
+        if manifest:
+            await pool.execute("""INSERT INTO archive_compaction_manifests(symbol,archive_date,source_sha256,
+              source_rows,derived_candles,derived_footprint_rows,status) VALUES($1,$2,'x',1,1,1,$3)""",
+                               SYMBOL, day, manifest)
+
+
+async def counts(pool):
+    return dict(await pool.fetchrow("""SELECT
+      (SELECT count(*) FROM market_features_1m) features,
+      (SELECT count(*) FILTER (WHERE eligible) FROM market_features_1m) eligible,
+      (SELECT count(*) FROM historical_levels) levels,
+      (SELECT count(*) FROM level_events) level_events,
+      (SELECT count(*) FROM poc_lifecycle) pocs,
+      (SELECT count(*) FROM poc_lifecycle WHERE first_touch_ts IS NOT NULL) touched"""))
+
+
+def test_history_is_analyzed_in_order_up_to_the_settled_frontier(env):
+    loop, pool = env
+    run = loop.run_until_complete
+
+    async def seed():
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')", SYMBOL)
+        await seed_day(pool, DAY1)
+        await seed_day(pool, DAY1 + timedelta(days=1))
+        await seed_day(pool, DAY1 + timedelta(days=2), archive="queued", manifest=None)
+    run(seed())
+
+    result = run(HistoryAnalysis(pool).run_once(NOW))
+    assert result[SYMBOL] == (2880, "archive_pending")
+    c = run(counts(pool))
+    # Verified archive minutes are eligible (the first minute has no history yet).
+    assert c["features"] == 2880 and c["eligible"] == 2880
+    assert c["levels"] > 0 and c["level_events"] > 0 and c["touched"] > 0
+    state = run(pool.fetchrow("SELECT * FROM history_analysis_state WHERE symbol=$1", SYMBOL))
+    assert state["analyzed_through"] == at(DAY1, 2879) and state["frontier"] == at(DAY1 + timedelta(days=2))
+    source = run(pool.fetchval("SELECT features->>'source' FROM market_features_1m LIMIT 1"))
+    assert source == "ARCHIVE"
+
+    # The third day lands without a verified manifest: analyzed, but not eligible.
+    run(pool.execute("UPDATE trade_archive_backfill SET status='done' WHERE archive_date=$1", DAY1 + timedelta(days=2)))
+    # A fresh instance resumes from the durable cursor (as after a restart).
+    result = run(HistoryAnalysis(pool).run_once(NOW))
+    assert result[SYMBOL] == (1440, "recent_minutes")
+    c2 = run(counts(pool))
+    assert c2["features"] == 4320 and c2["eligible"] == 2880
+    assert run(HistoryAnalysis(pool).run_once(NOW))[SYMBOL] == (0, "recent_minutes")
+
+
+def test_live_minutes_and_pause_bound_the_replay(env):
+    loop, pool = env
+    run = loop.run_until_complete
+    from grid.runtime_gate import set_runtime_state
+
+    async def seed():
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')", SYMBOL)
+        await seed_day(pool, DAY1, minutes=600)
+        await seed_day(pool, DAY1 + timedelta(days=1), quality="GOOD", minutes=10)
+    run(seed())
+
+    run(set_runtime_state(pool, "STOPPED", "test"))
+    assert run(HistoryAnalysis(pool).run_once(NOW)) == {}
+    run(set_runtime_state(pool, "ACTIVE", "test"))
+    result = run(HistoryAnalysis(pool).run_once(NOW))
+    # The live pipeline owns the symbol from its first live minute on.
+    assert result[SYMBOL] == (600, "live_pipeline")
+
+
+def test_unfinished_discovery_waits(env):
+    loop, pool = env
+    run = loop.run_until_complete
+
+    async def seed():
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'running')", SYMBOL)
+        await seed_day(pool, DAY1, minutes=10)
+    run(seed())
+    assert run(HistoryAnalysis(pool).run_once(NOW))[SYMBOL] == (0, "archive_discovery_running")
+
+
+def test_math_history_takes_candles_when_klines_are_missing(env):
+    """Without REST klines for a window, Math still gets the stored trade candles."""
+    loop, pool = env
+    run = loop.run_until_complete
+    from grid.compute_history import build_market_history
+
+    async def seed():
+        await seed_day(pool, DAY1, minutes=5)
+        # One minute also has an exchange kline: it wins over the trade candle.
+        await pool.execute("""INSERT INTO ohlcv_1m(symbol,ts,open,high,low,close,volume,turnover)
+          VALUES($1,$2,1,2,0.5,1.5,7,10)""", SYMBOL, at(DAY1, 1))
+    run(seed())
+    start = int(at(DAY1).timestamp() * 1000)
+    doc = run(build_market_history(pool, SYMBOL, start, start + 4 * 60_000))
+    candles = doc["candles_1m"]
+    assert [c["open_time"] for c in candles] == [start + i * 60_000 for i in range(5)]
+    assert candles[1]["volume"] == "7" and candles[1]["turnover"] == "10"
+    assert candles[0]["volume"] == "2" and "turnover" not in candles[0]

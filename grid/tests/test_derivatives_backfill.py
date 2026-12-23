@@ -39,8 +39,8 @@ def test_backfill_pages_back_and_merges_datasets_into_one_row():
           CREATE TABLE instruments(symbol text PRIMARY KEY, status text, metadata jsonb);
           CREATE TABLE ohlcv_1m(symbol text, ts timestamptz, open numeric, high numeric, low numeric, close numeric,
             volume numeric, turnover numeric);
-          CREATE TABLE candles_1m(symbol text, ts timestamptz, buy_volume numeric, sell_volume numeric,
-            trade_count integer, close numeric);
+          CREATE TABLE candles_1m(symbol text, ts timestamptz, open numeric, high numeric, low numeric,
+            buy_volume numeric, sell_volume numeric, trade_count integer, close numeric);
           INSERT INTO instruments VALUES ('BTCUSDT','Trading','{"launch_time":"0"}');""")
         try:
             await db.seed(pool, ["BTCUSDT"], datasets=("mark_price", "premium_index"))

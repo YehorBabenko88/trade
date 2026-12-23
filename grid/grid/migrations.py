@@ -1,5 +1,6 @@
 import logging
 from .telegram_ingress_migration import MIGRATION49SQL
+from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 log=logging.getLogger("migrations")
 
@@ -502,7 +503,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 ]),
 (49,"telegram_durable_actor_admission",MIGRATION49SQL),
 (50,"footprint_profile_compaction",FOOTPRINT_COMPACTION_SQL),
-(51,"footprint_pruned_day_seal",PRUNED_SCHEMA)
+(51,"footprint_pruned_day_seal",PRUNED_SCHEMA),
+(52,"history_analysis_state",HISTORY_ANALYSIS_SQL)
 ]
 
 async def apply_migrations(pool):

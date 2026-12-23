@@ -9,7 +9,8 @@ load_market_history`` accepts (closed key sets, inclusive window, 1m sections
 on the minute grid, no duplicates, finite numbers, at most ``MAX_ROWS`` rows
 per section):
 
-- ``candles_1m``          <- ``ohlcv_1m`` (open, high, low, close, volume, turnover)
+- ``candles_1m``          <- ``ohlcv_1m`` (open, high, low, close, volume, turnover),
+  else ``candles_1m`` OHLC with volume = buy + sell
 - ``trade_aggregates_1m`` <- ``candles_1m`` (buy_volume, sell_volume, trade_count)
 - ``derivatives``         <- ``derivatives_metrics`` (open_interest, funding_rate,
   mark_price, index_price, and ``extra`` premium_index / long_short_buy_ratio /
@@ -40,9 +41,21 @@ _MS = timedelta(milliseconds=1)
 
 # Same tables and columns load_from_grid read; LIMIT MAX_ROWS+1 so an
 # over-limit window is refused instead of silently truncated.
+# Exchange klines (ohlcv_1m, REST backfill) first; a minute they lack takes its
+# OHLC from candles_1m, built from the exchange's own trades (archive files or the
+# live stream), with volume buy+sell and no turnover. The REST backfill walks
+# back from its first run and does not follow time forward, so without this the
+# window after that run had no candles at all.
 OHLCV_SQL = """
-SELECT ts, open, high, low, close, volume, turnover FROM ohlcv_1m
-WHERE symbol=$1 AND ts >= $2 AND ts <= $3 ORDER BY ts LIMIT $4
+SELECT DISTINCT ON (ts) ts, open, high, low, close, volume, turnover FROM (
+  SELECT ts, open, high, low, close, volume, turnover, 0 AS pri FROM ohlcv_1m
+  WHERE symbol=$1 AND ts >= $2 AND ts <= $3
+  UNION ALL
+  SELECT ts, open, high, low, close,
+         COALESCE(buy_volume, 0) + COALESCE(sell_volume, 0), NULL::numeric, 1 FROM candles_1m
+  WHERE symbol=$1 AND ts >= $2 AND ts <= $3
+    AND open IS NOT NULL AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+) u ORDER BY ts, pri LIMIT $4
 """
 TRADE_AGG_SQL = """
 SELECT ts, buy_volume, sell_volume, trade_count FROM candles_1m

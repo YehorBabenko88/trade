@@ -34,7 +34,8 @@ def test_concurrent_revisions_never_regress_derived_features():
             async def transaction(self):
                 yield self
             async def fetchval(self, sql, *args):
-                return True
+                # The minute's footprint day is not pruned; every insert is accepted.
+                return "volume_profile_1d" not in sql
             async def execute(self, *args):
                 pass
             async def executemany(self, *args):

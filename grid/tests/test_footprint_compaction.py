@@ -320,3 +320,17 @@ def test_binary_float_volumes_compact_exactly(pool):
             return (await c.fetchval("SELECT sum(volume) FROM footprint_profile_1h"),
                     await c.fetchval("SELECT volume FROM volume_profile_1d"))
     assert run(pool, sums()) == (exact, exact)
+
+
+def test_one_failing_day_does_not_stop_the_pass(pool, monkeypatch):
+    run(pool, seed(pool, "BTCUSDT", DAY1))
+    run(pool, seed(pool, "BTCUSDT", DAY1 + timedelta(days=1)))
+    real = fc.compact_day
+
+    async def flaky(con, symbol, day):
+        if day == DAY1:
+            raise RuntimeError("simulated bad day")
+        return await real(con, symbol, day)
+    monkeypatch.setattr(fc, "compact_day", flaky)
+    out = run(pool, fc.compact_once(pool, NOW))
+    assert out["failed"] == 1 and out["compacted"] == 1
