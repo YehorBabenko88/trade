@@ -5,6 +5,7 @@ Plugin failures are journaled and can quarantine only that plugin.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from copy import deepcopy
 import json,traceback
 
 @dataclass(frozen=True)
@@ -42,7 +43,9 @@ class ScientificMethodRegistry:
             status=await pool.fetchval("SELECT status FROM scientific_methods WHERE method_key=$1",key)
             if status in ("DISABLED","QUARANTINED"):continue
             try:
-                value=m.handler(dict(event))
+                # Plugins may mutate their private copy, including nested JSON;
+                # no method may change the next method's input or core event.
+                value=m.handler(deepcopy(event))
                 if hasattr(value,"__await__"):value=await value
                 payload=value if isinstance(value,dict) else {"result":value}
                 # PostgreSQL jsonb rejects NaN/Infinity: validate before writing,

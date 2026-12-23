@@ -1,6 +1,7 @@
 """Coordinates independent research methods without contaminating live ingestion."""
 from __future__ import annotations
 from collections import defaultdict,deque
+from math import isfinite
 from .scientific_geometry import ScientificGeometryEngine,polynomial_terms3
 from .stochastic_research import lag1_autocorrelation,quadratic_variation
 from .timeseries_research import volatility_regime
@@ -18,10 +19,17 @@ class ScientificDiscoveryEngine:
     def ingest_feature_row(self,symbol,ts_ms,features,quality="GOOD",source="unified"):
         ts=int(ts_ms);prev=self.last_ts.get(symbol)
         if prev is not None and ts<=prev:return {"accepted":False,"reason":"non_monotonic_event_time"}
-        self.last_ts[symbol]=ts
+        try:
+            raw_return=features.get('return_1m',0.0)
+            if isinstance(raw_return,bool):raise ValueError('boolean return')
+            r=float(raw_return)
+            if not isfinite(r):raise ValueError('nonfinite return')
+        except (TypeError,ValueError,OverflowError):
+            return {"accepted":False,"reason":"quality_or_missing_features"}
         p=self.geometry.ingest(symbol,ts,features,source,quality)
         if p is None:return {"accepted":False,"reason":"quality_or_missing_features"}
-        r=float(features.get("return_1m") or 0.0);self.series[symbol].append(r)
+        self.last_ts[symbol]=ts
+        self.series[symbol].append(r)
         diag=self.geometry.diagnostics(symbol)
         s=list(self.series[symbol])
         diag.update({"return_lag1_acf":lag1_autocorrelation(s),

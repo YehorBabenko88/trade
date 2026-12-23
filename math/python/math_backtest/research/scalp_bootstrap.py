@@ -38,13 +38,16 @@ def historical_scalp_events(bars,trade_aggregates=(),*,symbol,bar_ms=60000):
         dist_bps=dist/max(float(b["close"]),1e-12)*10000
         if dist_bps>25:continue
         direction=1 if price>=float(b["close"]) else -1
-        ret=((rows[i+1]["close"]/b["close"])-1)*10000 if i+1<len(rows) and b["close"] else None
+        next_bar=rows[i+1] if i+1<len(rows) and rows[i+1]['t']==b['t']+bar_ms else None
+        ret=((next_bar["close"]/b["close"])-1)*10000 if next_bar is not None and b["close"] else None
         f=flow.get(b["t"]) or {}
         vr=vol_by_t.get(b["t"])
         state="LEVEL_APPROACH"
         if vexp>=1.8:state="IMPULSE_BUILDUP"
+        # A future outcome is a label, never the state available at this close.
+        outcome_state=None
         if ret is not None and abs(ret)>=8:
-            state="BREAKOUT" if ret*direction>0 else "REJECTION"
+            outcome_state="BREAKOUT" if ret*direction>0 else "REJECTION"
         out.append({
           "schema":SCHEMA,"symbol":symbol,"event_ts_ms":int(b["t"]),"known_at_ms":int(b["t"]+bar_ms),
           "level_kind":kind,"level_price":price,"direction":direction,"state":state,
@@ -61,7 +64,8 @@ def historical_scalp_events(bars,trade_aggregates=(),*,symbol,bar_ms=60000):
             "book_imbalance":None,"book_velocity":None,"cancel_rate":None,
             "wall_ratio":None,"wall_replenishment":None,"spread_bps":None,
           },
-          "outcome":{"next_1m_return_bps":ret},
+          "outcome":{"next_1m_return_bps":ret,"state":outcome_state,
+                     "known_at_ms":int(next_bar['t']+bar_ms) if next_bar is not None else None},
           "capability_scope":"HISTORICAL_NO_L2",
         })
     return out

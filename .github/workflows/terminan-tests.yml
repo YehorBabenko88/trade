@@ -198,9 +198,7 @@ jobs:
             echo "Chromium/Chrome unavailable; browser qualification cannot pass"
             exit 1
           fi
-          node --test tests/browser/test_grid_source.cjs
-          node --test tests/browser/test_observations.cjs
-          node --test tests/browser/test_raw_operator_json.cjs
+          node --test tests/browser/*.cjs
 
   canonical-wheel:
     # Canonical initial build cohort (MASTER r87): Ubuntu 24.04 x86_64 CPython 3.13.

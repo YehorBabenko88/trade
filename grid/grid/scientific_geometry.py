@@ -5,7 +5,7 @@ uses the full standardized feature vector. No function in this module can trade.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from math import sqrt
+from math import sqrt,isfinite
 from statistics import mean
 from .scientific_surfaces import PolynomialSurfaceTracker
 
@@ -92,8 +92,12 @@ class ScientificGeometryEngine:
         self.surface2={};self.surface3={};self.surface_state={}
     def ingest(self,symbol,event_ts_ms,features,source="unified",quality="GOOD"):
         if quality!="GOOD":return None
-        try:x=[float(features[n]) for n in self.names]
-        except (KeyError,TypeError,ValueError):return None
+        try:
+            raw=[features[n] for n in self.names]
+            if any(isinstance(v,bool) for v in raw):return None
+            x=[float(v) for v in raw]
+        except (KeyError,TypeError,ValueError,OverflowError):return None
+        if not all(isfinite(v) for v in x):return None
         scaler=self.scalers.setdefault(str(symbol),OnlineStandardizer(self.warmup))
         projection=self.projections.setdefault(str(symbol),StreamingProjection3D(len(self.names),self.projection_lr,self.warmup))
         was_ready=scaler.ready and projection.ready

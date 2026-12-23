@@ -37,7 +37,8 @@ def _trade_aggs(store,symbol,start_ms=None,end_ms=None):
 
 def build_symbol_science(store,symbol,start_ms=None,end_ms=None):
     bars=_bars(store,symbol,start_ms,end_ms)
-    if len(bars)<30:return {"symbol":symbol,"status":"INSUFFICIENT","samples":len(bars)}
+    # Nonlinear diagnostics need 40 returns, hence at least 41 closed bars.
+    if len(bars)<41:return {"symbol":symbol,"status":"INSUFFICIENT","samples":len(bars)}
     trades=_trade_aggs(store,symbol,start_ms,end_ms)
     vol=VolatilityObservatory(window=20,percentile_lookback=252).snapshots(bars,bar_ms=60000)
     flow=cumulative_delta(trades) if trades else ()

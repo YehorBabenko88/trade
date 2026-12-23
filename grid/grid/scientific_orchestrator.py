@@ -41,7 +41,7 @@ class ScientificResearchOrchestrator:
         if not c.get("candidate") or not c.get("direction"):
             return {"candidate":False,"consensus":c,"scheduled":0}
         symbol=str(signal.symbol);ctx=self.latest_context.get(symbol,{})
-        fresh=bool(ctx) and int(signal.ts_ms)-int(ctx.get("ts_ms",0))<=self.max_context_age_ms
+        fresh=bool(ctx) and 0<=int(signal.ts_ms)-int(ctx.get("ts_ms",0))<=self.max_context_age_ms
         regime=str(ctx.get("regime","UNKNOWN")) if fresh else "STALE_CONTEXT"
         geometry_bucket=str(ctx.get("geometry_bucket","UNKNOWN")) if fresh else "STALE_CONTEXT"
         agents=tuple(sorted(c.get("active_agents") or ()))

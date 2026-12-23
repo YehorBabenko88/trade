@@ -35,4 +35,4 @@ jobs:
         run: python -m pytest -q tests/integration/test_data_pipeline.py
       - name: Bounded observations and native storage
         working-directory: grid
-        run: python -m pytest -q tests/test_market_api.py tests/test_footprint_compaction.py tests/test_scheduler.py tests/test_fleet_pause_resume_postgres.py tests/test_observations.py tests/test_trade_tape_connection_context.py tests/test_public_trade_stream_admission.py
+        run: python -m pytest -q tests/test_market_api.py tests/test_footprint_compaction.py tests/test_scheduler.py tests/test_fleet_pause_resume_postgres.py tests/test_observations.py tests/test_trade_tape_connection_context.py tests/test_public_trade_stream_admission.py tests/test_archive_claim_fencing.py tests/test_history_analysis.py tests/test_scientific_composition_boundaries.py

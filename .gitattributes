@@ -1,0 +1,2 @@
+# Vendored assets are pinned to upstream bytes, including line endings.
+terminan/terminan/static/vendor/three/* -text
