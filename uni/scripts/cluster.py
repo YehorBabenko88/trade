@@ -868,7 +868,7 @@ def env_files(inv, host, sec, db):
     return files, dsn
 
 
-def firewall_lines(inv, host, db):
+def firewall_ports(inv, host, db):
     if host.get("os", "windows") != "windows" or not inv.get("manage_windows_firewall", True):
         return []
     ports = []
@@ -878,12 +878,72 @@ def firewall_lines(inv, host, db):
             ports.append(("trade-postgresql", db["port"]))
     if "terminan" in host.get("roles", []):
         ports.append(("trade-terminan", inv["terminan_port"]))
+    return ports
+
+
+def firewall_lines(inv, host, db, owner=None):
     remote = ",".join(db["allow"] + ["LocalSubnet"])
+    if owner:
+        description = ps_quote(f"Trade installer journal {owner}")
+        return [
+            f"$rule = Get-NetFirewallRule -Name {ps_quote(name + '-' + owner)} -ErrorAction SilentlyContinue; "
+            f"if (!$rule) {{ New-NetFirewallRule -Name {ps_quote(name + '-' + owner)} "
+            f"-DisplayName {ps_quote(name + '-' + owner)} -Description {description} "
+            f"-Direction Inbound -Protocol TCP -LocalPort {port} -RemoteAddress {remote} "
+            f"-Action Allow | Out-Null }} elseif ($rule.Description -ne {description}) "
+            f"{{ throw 'Firewall rule ownership mismatch' }}"
+            for name, port in firewall_ports(inv, host, db)
+        ]
     return [f"if (!(Get-NetFirewallRule -DisplayName {ps_quote(name)} -ErrorAction SilentlyContinue)) {{ "
             f"New-NetFirewallRule -DisplayName {ps_quote(name)} -Direction Inbound -Protocol TCP "
             f"-LocalPort {port} -RemoteAddress {remote} -Action Allow | Out-Null }}; "
             f"Write-Output 'firewall allow rule {name} ({port}) configured'"
-            for name, port in ports]
+            for name, port in firewall_ports(inv, host, db)]
+
+
+def firewall_journal(inv, args, create=False):
+    """Persist the rule owner before the first remote creation, including retries."""
+    inventory = pathlib.Path(args.inventory)
+    path = inventory.with_name(inventory.stem + ".firewall.json")
+    if args.dry_run:
+        return "0" * 24
+    try:
+        with path.open(encoding="utf-8") as contents:
+            data = json.load(contents)
+    except FileNotFoundError:
+        if not create:
+            raise InventoryError("firewall journal is missing") from None
+        data = {"owner": secrets.token_hex(12), "inventory": inv}
+        try:
+            with path.open("x", encoding="utf-8") as contents:
+                protect_file(path)
+                json.dump(data, contents, sort_keys=True)
+                contents.flush()
+                os.fsync(contents.fileno())
+        except FileExistsError:
+            return firewall_journal(inv, args)
+        return data["owner"]
+    except (OSError, ValueError):
+        raise InventoryError("cannot read firewall journal") from None
+    if (not isinstance(data, dict) or data.get("inventory") != inv
+            or not isinstance(data.get("owner"), str) or not re.fullmatch(r"[a-f0-9]{24}", data["owner"])):
+        raise InventoryError("firewall journal is invalid or belongs to a different inventory")
+    return data["owner"]
+
+
+def cleanup_firewall(inv, args, out):
+    owner = firewall_journal(inv, args)
+    db = db_settings(inv)
+    description = ps_quote(f"Trade installer journal {owner}")
+
+    def commands(host):
+        return [[
+            f"$rule = Get-NetFirewallRule -Name {ps_quote(name + '-' + owner)} -ErrorAction SilentlyContinue",
+            f"if ($rule) {{ if ($rule.Description -ne {description}) "
+            "{ throw 'Firewall rule ownership mismatch' }; $rule | Remove-NetFirewallRule }",
+        ] for name, _ in firewall_ports(inv, host, db)]
+
+    return run_each(inv, args, out, commands, args.timeout)
 
 
 def say(out, text):
@@ -958,6 +1018,7 @@ def stage_db(inv, args, out):
 def stage_config(inv, args, out):
     db = db_settings(inv)
     sec = load_secrets(args)
+    owner = firewall_journal(inv, args, create=True) if getattr(args, "journal_firewall", False) else None
 
     def go(host):
         files, dsn = env_files(inv, host, sec, db)
@@ -967,7 +1028,7 @@ def stage_config(inv, args, out):
         if not res.get("ok"):
             return res
         res["notes"] = []
-        for line in firewall_lines(inv, host, db):
+        for line in firewall_lines(inv, host, db, owner):
             if args.dry_run:
                 continue
             code, stdout, stderr = ssh(args, host, remote_script(host, [line]), args.timeout)
@@ -1213,6 +1274,37 @@ def check_network_policy(inv, args, out):
     return int(failed)
 
 
+def discover_tailscale(args, out):
+    """Report known peers from the local authenticated client, without probing them."""
+    try:
+        status = subprocess.run(["tailscale", "status", "--json"], capture_output=True,
+                                text=True, errors="replace", timeout=min(args.timeout, 20), check=True)
+        document = json.loads(status.stdout)
+        if document.get("BackendState") != "Running":
+            raise InventoryError("local Tailscale client is not connected")
+        peers = (document.get("Peer") or {}).values()
+        local = document.get("Self")
+        rows = []
+        for node in ([local] if isinstance(local, dict) else []) + list(peers):
+            addresses = [address for address in node.get("TailscaleIPs", [])
+                         if isinstance(address, str) and valid_service_address(address)]
+            if not addresses:
+                continue
+            rows.append({"hostname": node.get("HostName"), "dns": node.get("DNSName"),
+                         "addresses": addresses, "online": node is local or node.get("Online") is True,
+                         "local": node is local})
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:
+        if isinstance(exc, InventoryError):
+            raise
+        raise InventoryError(f"cannot read local Tailscale peer inventory ({type(exc).__name__})") from None
+    for row in sorted(rows, key=lambda node: str(node["hostname"])):
+        say(out, f"{row['hostname']}: {', '.join(row['addresses'])} "
+                 f"({'local' if row['local'] else 'online' if row['online'] else 'offline'})")
+    if args.json:
+        say(out, json.dumps({"candidates": rows}))
+    return 0
+
+
 def stage_workers(inv, args, out):
     if start_roles(inv, args, out, inv["hosts"], ("worker", "archive")):
         return 1
@@ -1355,6 +1447,52 @@ def activate_installation(inv, args, out):
     return 1
 
 
+def accept_installation(inv, args, out):
+    symbols = inv.get("market_symbols", ())
+    if len(symbols) != 50:
+        raise InventoryError("acceptance requires exactly 50 explicit market_symbols")
+    hosts = selected(inv, args)
+    terminals = [host for host in hosts if "terminan" in host.get("roles", ())]
+    workers = [host["name"] for host in hosts if "worker" in host.get("roles", ["worker"])]
+    if not terminals or not workers:
+        raise InventoryError("acceptance requires at least one selected Terminan and worker")
+    if args.dry_run:
+        say(out, "plan  verify history, charts, fresh books and Math readiness for 50 symbols")
+        return 0
+    if check_network_policy(inv, args, out) or stage_network(inv, args, out):
+        return 1
+    script = pathlib.Path(__file__).with_name("cluster_acceptance.py").read_text(encoding="utf-8")
+
+    def probe(host):
+        params = {
+            "repo": repo_of(inv, host), "symbols": symbols, "workers": workers,
+            "terminan_port": inv["terminan_port"], "grid_host": grid_host(inv, host),
+            "grid_port": inv["coordinator_port"],
+            "budget_seconds": max(1, args.timeout - 6),
+        }
+        return parse_result(*run_python(args, inv, host, script, params, args.timeout))
+
+    rows = {}
+
+    def passed():
+        rows.update(fan_out(terminals, probe))
+        return all(result.get("ok") for result in rows.values())
+
+    ok = wait_for(passed, args.wait, every=10)
+    for name, result in rows.items():
+        entries = result.get("instruments", [])
+        passed_count = sum(row["ok"] for row in entries)
+        say(out, f"{name:12} {passed_count}/50 instruments accepted")
+        if result.get("error"):
+            say(out, f"{name:12} FAIL  {result['error']}")
+        for row in entries:
+            if not row["ok"]:
+                say(out, f"  {row['symbol']}: " + ", ".join(f"{key}={value}" for key, value in row["errors"].items()))
+    if args.json:
+        say(out, json.dumps({"ok": bool(ok), "terminals": rows}))
+    return 0 if ok else 1
+
+
 STAGES = (
     ("check", "PCs reachable, Python 3.13, disk, capacity"),
     ("deploy", "trade checkout and .venv on every PC"),
@@ -1379,6 +1517,12 @@ def cmd_install(inv, args, out):
         raise InventoryError("--from stage must not follow --to stage")
     if args.activate and names[last] != "verify":
         raise InventoryError("--activate requires the verify stage")
+    if args.accept and not args.activate:
+        raise InventoryError("--accept requires --activate")
+    if args.accept and (len(inv.get("market_symbols", ())) != 50 or not any(
+        "terminan" in host.get("roles", ()) for host in selected(inv, args)
+    )):
+        raise InventoryError("--accept requires 50 explicit symbols and a selected Terminan")
     db = db_settings(inv)
     plans_to_manage_db = first <= names.index("db") <= last and db.get("mode", "managed") == "managed"
     if (args.unattended and not args.dry_run and plans_to_manage_db
@@ -1408,12 +1552,14 @@ def cmd_install(inv, args, out):
         if run[name]():
             say(out, f"stage {name} failed; fix it and continue with  install --from {name}")
             return 1
-    return activate_installation(inv, args, out) if args.activate else 0
+    if args.activate and activate_installation(inv, args, out):
+        return 1
+    return accept_installation(inv, args, out) if args.accept else 0
 
 
 def main(argv=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--inventory", required=True)
+    parser.add_argument("--inventory")
     parser.add_argument("--hosts", help="comma-separated subset of host names")
     parser.add_argument("--ssh", default="ssh", help="ssh client to use")
     parser.add_argument("--timeout", type=int, default=60)
@@ -1422,20 +1568,29 @@ def main(argv=None, out=sys.stdout):
                         help="require known SSH host keys and provision without prompts")
     parser.add_argument("--activate", action="store_true",
                         help="install: resume market work after verification and wait for ACTIVE")
+    parser.add_argument("--accept", action="store_true",
+                        help="install: after activation, verify real data for exactly 50 configured symbols")
+    parser.add_argument("--journal-firewall", action="store_true",
+                        help="install: label Windows allow rules for ownership-checked cleanup")
     parser.add_argument("--json", action="store_true", help="check: also print JSON")
     parser.add_argument("--from", dest="from_stage", help="install: first stage")
     parser.add_argument("--to", dest="to_stage", help="install: last stage")
     parser.add_argument("--wait", type=int, default=120,
                         help="seconds to wait for coordinator, heartbeats, Math or Terminan readiness")
     parser.add_argument("command", choices=("install", "check", "deploy", "start", "stop", "status", "restart",
-                                            "run", "pause", "resume", "state", "network", "network-policy"))
+                                            "run", "pause", "resume", "state", "network", "network-policy", "accept",
+                                            "cleanup-firewall", "discover"))
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after "--" is the remote command of "run"; options may follow the command.
     rest = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     try:
-        if args.activate and args.command != "install":
-            raise InventoryError("--activate is only available with install")
+        if (args.activate or args.accept or args.journal_firewall) and args.command != "install":
+            raise InventoryError("--activate, --accept and --journal-firewall are only available with install")
+        if args.command == "discover":
+            return discover_tailscale(args, out)
+        if not args.inventory:
+            raise InventoryError("--inventory is required for this command")
         inv = load_inventory(args.inventory)
         if args.command == "install":
             return cmd_install(inv, args, out)
@@ -1447,6 +1602,10 @@ def main(argv=None, out=sys.stdout):
             return stage_network(inv, args, out)
         if args.command == "network-policy":
             return check_network_policy(inv, args, out)
+        if args.command == "accept":
+            return accept_installation(inv, args, out)
+        if args.command == "cleanup-firewall":
+            return cleanup_firewall(inv, args, out)
         if args.command == "deploy":
             return run_each(inv, args, out, lambda h: [deploy_lines(inv, h)], max(args.timeout, 1800))
         if args.command in ("start","restart"):

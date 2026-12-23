@@ -119,6 +119,24 @@ class ClusterRegressions(unittest.TestCase):
                                     {k: "x" * 40 for k in cluster.SECRET_KEYS}, cluster.db_settings(inv))
         self.assertIn("COORDINATOR_PORT=19001\n", files["C:/trade/grid/.env"])
 
+    def test_firewall_cleanup_matches_only_journalled_allow_rules(self):
+        inv = self.inventory()
+        with tempfile.TemporaryDirectory() as temp:
+            args = type("Args", (), {"inventory": str(Path(temp) / "cluster.json"),
+                                     "dry_run": False, "timeout": 12})()
+            owner = cluster.firewall_journal(inv, args, create=True)
+            self.assertEqual(cluster.firewall_journal(inv, args, create=True), owner)
+            added = cluster.firewall_lines(inv, inv["hosts"][0], cluster.db_settings(inv), owner)
+            self.assertIn(f"-Name 'trade-grid-coordinator-{owner}'", added[0])
+            with mock.patch.object(cluster, "run_each", return_value=0) as run:
+                self.assertEqual(cluster.cleanup_firewall(inv, args, io.StringIO()), 0)
+            commands = run.call_args.args[3](inv["hosts"][0])
+            self.assertIn(f"-Name 'trade-grid-coordinator-{owner}'", commands[0][0])
+            self.assertIn(f"Trade installer journal {owner}", commands[0][1])
+            self.assertIn("$rule | Remove-NetFirewallRule", commands[0][1])
+            with self.assertRaisesRegex(cluster.InventoryError, "different inventory"):
+                cluster.firewall_journal({**inv, "coordinator_port": 11111}, args)
+
     def test_inventory_market_symbols_are_validated_and_shared(self):
         inv = self.inventory()
         inv["market_symbols"] = ["BTCUSDT", "ETHUSDT"]

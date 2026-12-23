@@ -5,6 +5,7 @@ build/
 # Per-site PC inventory for uni/scripts/cluster.py (addresses, user names)
 /cluster.json
 /cluster.secrets.json
+/cluster.firewall.json
 
 # Local deployment configuration contains service credentials.
 /grid/.env
