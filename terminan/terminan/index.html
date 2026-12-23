@@ -21,8 +21,8 @@ async function refresh() {
   const load=(path,source)=>api(path,source,signal);
   await Promise.allSettled([
     load('/api/candles?'+selected+'&timeframe='+encodeURIComponent(el('tf').value),GRID).then(rows=>{if(current())draw(rows)}).catch(error=>{if(current())el('error').textContent=error.message}),
-    load('/api/levels?'+selected).then(rows=>{if(current()){currentLevels=rows;el('levels').textContent=rows.length+' активных уровней';draw(chartRows)}}).catch(()=>{if(current())el('levels').textContent='Уровни недоступны'}),
-    load('/api/logs?'+selected).then(logs=>{if(current())el('logs').textContent=logs.state==='SOURCE_ADAPTER_NOT_CONNECTED'?'Источник логов пока не подключён':JSON.stringify(logs.events,null,2)}),
+    load('/api/levels?'+selected).then(rows=>{if(current()){currentLevels=rows;el('levels').textContent=rows.length?rows.length+' активных уровней':'Нет доступных уровней';draw(chartRows)}}).catch(()=>{if(current())el('levels').textContent='Уровни недоступны'}),
+    load('/api/logs?'+selected).then(logs=>{if(current())el('logs').textContent=logs.state==='SOURCE_ADAPTER_NOT_CONNECTED'?'Источник логов пока не подключён':JSON.stringify(logs.events,null,2)}).catch(()=>{if(current())el('logs').textContent='Логи недоступны'}),
     load('/api/grid/footprint?'+selected).then(rows=>{if(current()){el('footprint').textContent=rows.length?rows.slice(0,25).map(r=>r.price+' | Buy '+r.buy+' | Sell '+r.sell+' | Δ '+r.delta).join('\n'):'Нет доступных footprint данных';el('footprint').style.whiteSpace='pre-wrap'}}).catch(()=>{if(current())el('footprint').textContent='Grid недоступен'}),
     load('/api/research?'+selected).then(rows=>{if(current())researchTable(rows)}).catch(()=>{if(current())el('research').textContent='Результаты недоступны'}),
     load('/api/levels/meta?'+selected).then(data=>{if(current())metaLevels(data)}).catch(()=>{if(current())metaLevels(null)})

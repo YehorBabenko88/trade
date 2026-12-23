@@ -71,14 +71,24 @@ test('the terminal shows Grid data, candle POC and fails closed on unmarked data
     const oldest = page.waitForRequest(oldCandle, { timeout: 4000 });
     await page.locator('#refresh').click();
     await oldest;
+    // The superseded 1m request may be cancelled by the page (AbortController)
+    // as soon as 5m is selected, or still answer later; either way it must not
+    // replace the current chart.
+    let staleDone;
+    const staleSettled = new Promise(resolve => { staleDone = resolve; });
+    const onStale = event => { if (oldCandle(event.request ? event.request() : event)) staleDone(); };
+    page.on('response', onStale);
+    page.on('requestfailed', onStale);
     await page.locator('#tf').selectOption('5m');
     const currentChart = page.locator('#chartmsg').filter({ hasText: '2 свечей' });
     await currentChart.waitFor({ timeout: 4000 });
     assert.match(await page.locator('#chartmsg').innerText(), /не закрыта/);
-    const staleResponse = page.waitForResponse(oldCandle, { timeout: 4000 });
     resumeCandle();
     pauseCandle = null;
-    await staleResponse;
+    await Promise.race([staleSettled, new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('stale 1m request neither answered nor cancelled')), 4000))]);
+    page.off('response', onStale);
+    page.off('requestfailed', onStale);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await currentChart.count(), 1);
 
