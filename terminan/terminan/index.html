@@ -4,11 +4,17 @@
 <style>
 :root{color-scheme:dark;--accent:#55d9c0;--line:#25364b}body{background:radial-gradient(ellipse at 75% 0%,#152a3a 0,transparent 55%),#090f18;color:#dce7f3}header{background:#0d1724eF;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;backdrop-filter:blur(16px);min-height:64px}h1{letter-spacing:.08em}h2{font-weight:600;letter-spacing:.06em}a{color:var(--accent);text-decoration:none}section,.card{background:linear-gradient(145deg,#142132,#101b29);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 24px #00000018}button{border:1px solid #34516a;border-radius:8px;transition:background .12s,transform .12s}button:hover:not(:disabled){background:#28516a;transform:translateY(-1px)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input,select,textarea{border-radius:8px}table{font-variant-numeric:tabular-nums}th{position:sticky;top:0;background:#142132}tbody tr:hover{background:#20334655}.bar{height:5px}.bar i{background:linear-gradient(90deg,#4eabd3,#55d9c0)}strong{font-variant-numeric:tabular-nums}.ok{color:#55d9c0}.warn{color:#f2a84b}.bad{color:#ff8797}.instrument.active{border-color:var(--accent);background:#173f45;color:#9af7df}#search{width:100%;min-width:0}textarea{max-width:100%}canvas{border-radius:10px;height:420px}main{gap:16px;padding:18px}pre{line-height:1.55}.cards{gap:14px}section{scrollbar-width:thin;scrollbar-color:#34516a transparent}@media(min-width:1200px){body:has(#chart) main{grid-template-columns:190px minmax(500px,1fr) 280px}}@media(max-width:950px){header{gap:12px;flex-wrap:wrap}main{padding:10px}canvas{height:320px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
-<header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Офлайн-снимок Grid или пользовательские данные. Полнота ленты UNKNOWN: разрыв запрещает новые позиции. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperload" type="button">Загрузить снимок Grid</button> <button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>ПОЛНОТА ДАННЫХ СТРАТЕГИЙ · 60 ЗАКРЫТЫХ МИНУТ</h2><p class="muted">Зарегистрированные стратегии Math. Наличие минут не подтверждает полноту исходного потока. Если живой час неполон, отдельно показан последний проанализированный час истории: он не делает живое окно готовым.</p><pre id="readiness">Нет проверки</pre><h2>АНАЛИЗ ИСТОРИИ</h2><p class="muted">Прогресс прохода Grid по скачанной истории (минуты проанализированы по порядку).</p><div id="historyanalysis" class="muted">Нет данных</div><h2>ДНЕВНЫЕ УРОВНИ · POC / VAH / VAL</h2><p class="muted">Сжатые дни Grid, новые сверху · 70 % value area.</p><div id="dailylevels" class="muted">Нет данных</div><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p id="bookstatus" class="muted">Нет наблюдений</p><pre id="bookrows"></pre><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Сохранённые отдельные исполнения · опрос 2 с</p><p id="tapestatus"></p><pre id="taperows"></pre><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
+<header><h1>TERMINAN <small class="muted">RESEARCH TERMINAL</small></h1><div><a href='/monitor' style='color:#80c6ed;margin-right:16px'>Мониторинг системы</a><strong>NO ORDERS</strong></div></header><main><section><h2>ИНСТРУМЕНТЫ</h2><input id="search" placeholder="Поиск символа"><div id="symbols"></div><p id="source" class="muted"></p></section><section><h2 id="selected">BTCUSDT</h2><select id="tf"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option></select> <button id="refresh">Обновить</button><h2>СВЕЧИ</h2><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><canvas id="chart"></canvas><p id="chartasof" class="muted"></p><div id="levels" class="muted"></div><div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div><p id="chartmsg" class="muted"></p><h2>КЛАСТЕРЫ / FOOTPRINT</h2><p id="footprintasof" class="muted"></p><div id="footprint" class="muted">Нет данных</div><h2>БУМАЖНЫЙ REPLAY · OFFLINE</h2><p class="muted">Офлайн-снимок Grid или пользовательские данные. Полнота ленты UNKNOWN: разрыв запрещает новые позиции. POC и сделки вычисляет сервис Math. При отсутствии подтверждённого источника результат UNATTESTED.</p><textarea id="paperinput" rows="5" style="width:100%;font:11px Consolas,monospace" placeholder="JSON terminan.paper.replay.v1 (локальные тестовые события)"></textarea><p><button id="paperload" type="button">Загрузить снимок Grid</button> <button id="paperrun" type="button">Выполнить офлайн</button></p><pre id="paperresult" aria-live="polite">Нет воспроизведения</pre><h2>ПОЛНОТА ДАННЫХ СТРАТЕГИЙ · 60 ЗАКРЫТЫХ МИНУТ</h2><p class="muted">Зарегистрированные стратегии Math. Наличие минут не подтверждает полноту исходного потока. Если живой час неполон, отдельно показан последний проанализированный час истории: он не делает живое окно готовым.</p><pre id="readiness">Нет проверки</pre><h2>АНАЛИЗ ИСТОРИИ</h2><p class="muted">Прогресс прохода Grid по скачанной истории (минуты проанализированы по порядку).</p><div id="historyanalysis" class="muted">Нет данных</div><h2>ДНЕВНЫЕ УРОВНИ · POC / VAH / VAL</h2><p class="muted">Сжатые дни Grid, новые сверху · 70 % value area.</p><div id="dailylevels" class="muted">Нет данных</div><h2>РЕЗУЛЬТАТЫ БЭКТЕСТОВ (Math / Grid)</h2><div id="research" class="muted">Нет данных</div></section><section><h2>СТАКАН / ORDER BOOK</h2><p id="bookstatus" class="muted">Нет наблюдений</p><pre id="bookrows"></pre><h2>ЛЕНТА СДЕЛОК</h2><p class="muted">Сохранённые отдельные исполнения · опрос 2 с</p><p id="tapestatus"></p><pre id="taperows"></pre><h2>ЛОГИ ИНСТРУМЕНТА</h2><pre id="logs">Ожидание источника</pre><h2>ИСТОЧНИК GRID</h2>
 <div id="grid-quality" class="muted" role="status" aria-atomic="true"></div>
 <p><button id="grid-check" type="button">Проверить Grid</button></p>
 <h2>ПОДКЛЮЧЕНИЯ</h2><pre id="status"></pre><p id="error"></p></section></main><script>
-let symbol='BTCUSDT', all=[], currentLevels=[];const el=id=>document.getElementById(id);const GRID='grid.market.v1';async function api(path,source,signal){const r=await fetch(path,{signal,cache:"no-store"});const v=await r.json();if(!r.ok)throw Error(v.error||'Unavailable');if(source&&(!Array.isArray(v)||r.headers.get('X-Terminan-Data-Status')!==source))throw Error('Происхождение данных не указано');return v}let chartRows=[];function draw(rows){chartRows=rows;const c=el('chart'),dpr=Math.min(devicePixelRatio||1,2),w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);if(!rows.length){el('chartmsg').textContent='Нет свечей в подключённой базе';return}const open=rows.filter(r=>!r.complete).length;el('chartmsg').textContent=rows.length+' свечей · Grid '+GRID+(open?' · последняя свеча не закрыта':'')+' · жёлтая черта — POC свечи (Math)';const hi=Math.max(...rows.map(r=>Number(r.h))),lo=Math.min(...rows.map(r=>Number(r.l)));const y=p=>10+(hi-p)/Math.max(hi-lo,1e-9)*(h-20),dx=w/rows.length;currentLevels.forEach(l=>{if(!el('showlevels').checked||l.price<lo||l.price>hi)return;x.strokeStyle=l.side==='high'?'#f0b66e':'#75a9f5';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y(l.price));x.lineTo(w,y(l.price));x.stroke();x.setLineDash([]);x.fillStyle=x.strokeStyle;x.fillText(l.timeframe+' '+l.side+' '+l.price,5,Math.max(12,y(l.price)-3))});rows.forEach((r,i)=>{let up=Number(r.c)>=Number(r.o);x.strokeStyle=x.fillStyle=up?'#43bea2':'#e0717b';const px=(i+.5)*dx;x.beginPath();x.moveTo(px,y(Number(r.h)));x.lineTo(px,y(Number(r.l)));x.stroke();x.fillRect(px-dx*.28,Math.min(y(Number(r.o)),y(Number(r.c))),Math.max(1,dx*.56),Math.max(1,Math.abs(y(Number(r.o))-y(Number(r.c)))));if(r.poc!=null&&isFinite(Number(r.poc))){x.fillStyle='#f2d14b';x.fillRect(px-Math.max(1,dx*.4),y(Number(r.poc))-1,Math.max(2,dx*.8),2)}})}function list(){el('symbols').replaceChildren();const filter=el('search').value.toUpperCase();all.filter(s=>s.includes(filter)).slice(0,150).forEach(s=>{let b=document.createElement('button');b.className='instrument'+(s===symbol?' active':'');b.textContent=s;b.onclick=()=>{symbol=s;list();refresh()};el('symbols').append(b)})}let refreshGeneration = 0, refreshController;
+let symbol='BTCUSDT', all=[], currentLevels=[];const el=id=>document.getElementById(id);const GRID='grid.market.v1';const API_TIMEOUT_MS=15000,SLOW_API_TIMEOUT_MS=25000;
+async function api(path,source,signal,timeoutMs=API_TIMEOUT_MS){const limit=AbortSignal.timeout(timeoutMs);let r,v;try{r=await fetch(path,{signal:signal?AbortSignal.any([signal,limit]):limit,cache:"no-store"});v=await r.json()}catch(e){if(limit.aborted&&!signal?.aborted)throw Error('Нет ответа за '+timeoutMs/1000+' с');throw e}if(!r.ok)throw Error(v.error||'Unavailable');if(source&&(!Array.isArray(v)||r.headers.get('X-Terminan-Data-Status')!==source))throw Error('Происхождение данных не указано');return v}const TF_MS={'1m':6e4,'3m':18e4,'5m':3e5,'15m':9e5,'30m':18e5,'1h':36e5,'4h':144e5,'1d':864e5};
+function asOf(t,spanMs){if(t==null||!Number.isFinite(t))return null;const iso=new Date(t).toISOString(),day=iso.slice(0,10),stale=Date.now()-t>2*spanMs;return {stale,text:'по состоянию на '+(day===new Date().toISOString().slice(0,10)?'':day+' ')+iso.slice(11,16)+' UTC'+(stale?' · УСТАРЕЛО (старше '+Math.round(2*spanMs/6e4)+' мин)':'')}}
+function showAsOf(id,info){const out=el(id);out.textContent=info?info.text:'';out.className=info?.stale?'warn':'muted';out.dataset.stale=info?String(info.stale):''}
+function updated(id){let s=document.getElementById(id+'-upd');if(!s){s=document.createElement('p');s.id=id+'-upd';s.className='muted';el(id).after(s)}s.textContent='обновлено '+new Date().toTimeString().slice(0,8)}
+let chartRows=[],chartTf='1m';function chartAsOf(rows,tf){if(!rows.length)return null;const last=rows[rows.length-1],span=TF_MS[tf]||6e4,t=Number(last.t);return asOf(last.complete===false?t:t+span,span)}
+function draw(rows){chartRows=rows;showAsOf('chartasof',chartAsOf(rows,chartTf));const c=el('chart'),dpr=Math.min(devicePixelRatio||1,2),w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);if(!rows.length){el('chartmsg').textContent='Нет свечей в подключённой базе';return}const open=rows.filter(r=>!r.complete).length;el('chartmsg').textContent=rows.length+' свечей · Grid '+GRID+(open?' · последняя свеча не закрыта':'')+' · жёлтая черта — POC свечи (Math)';const hi=Math.max(...rows.map(r=>Number(r.h))),lo=Math.min(...rows.map(r=>Number(r.l)));const y=p=>10+(hi-p)/Math.max(hi-lo,1e-9)*(h-20),dx=w/rows.length;currentLevels.forEach(l=>{if(!el('showlevels').checked||l.price<lo||l.price>hi)return;x.strokeStyle=l.side==='high'?'#f0b66e':'#75a9f5';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y(l.price));x.lineTo(w,y(l.price));x.stroke();x.setLineDash([]);x.fillStyle=x.strokeStyle;x.fillText(l.timeframe+' '+l.side+' '+l.price,5,Math.max(12,y(l.price)-3))});rows.forEach((r,i)=>{let up=Number(r.c)>=Number(r.o);x.strokeStyle=x.fillStyle=up?'#43bea2':'#e0717b';const px=(i+.5)*dx;x.beginPath();x.moveTo(px,y(Number(r.h)));x.lineTo(px,y(Number(r.l)));x.stroke();x.fillRect(px-dx*.28,Math.min(y(Number(r.o)),y(Number(r.c))),Math.max(1,dx*.56),Math.max(1,Math.abs(y(Number(r.o))-y(Number(r.c)))));if(r.poc!=null&&isFinite(Number(r.poc))){x.fillStyle='#f2d14b';x.fillRect(px-Math.max(1,dx*.4),y(Number(r.poc))-1,Math.max(2,dx*.8),2)}})}function list(){el('symbols').replaceChildren();const filter=el('search').value.toUpperCase();all.filter(s=>s.includes(filter)).slice(0,150).forEach(s=>{let b=document.createElement('button');b.className='instrument'+(s===symbol?' active':'');b.textContent=s;b.onclick=()=>{symbol=s;list();refresh()};el('symbols').append(b)})}let refreshGeneration = 0, refreshController;
 new ResizeObserver(()=>requestAnimationFrame(()=>draw(chartRows))).observe(el('chart'));
 
 const CAPTURE_REASONS={capture_restarted:'переподключение или смена сборщика',capture_started_inside_window:'захват начат внутри окна',
@@ -34,9 +40,10 @@ async function refreshObservations(){
   const d=await api('/api/observations?symbol='+encodeURIComponent(request.symbol),null,
    AbortSignal.any([request.controller.signal,AbortSignal.timeout(5500)]));
   if(observationsRequest!==request||request.symbol!==symbol)return;
-  const age=d.book?Math.max(0,Date.now()-d.book.t):null;
-  el('bookstatus').textContent=age===null?'Нет сохранённого стакана':'Снимок L2 · '+(age/1000).toFixed(1)+' с назад · '+(age>15000?'УСТАРЕЛ':'наблюдение');
-  el('tapestatus').textContent=coverageText(d);el('tapestatus').className=d.coverage==='CONTINUOUS'?'ok':'warn';
+  // Ages come from Grid's clock (book_age_ms); the browser clock is only a fallback.
+  const age=d.book?(Number.isInteger(d.book_age_ms)?d.book_age_ms:Math.max(0,Date.now()-d.book.t)):null;
+  el('bookstatus').textContent=(age===null?'Нет сохранённого стакана':'Снимок L2 · '+(age/1000).toFixed(1)+' с назад · '+(age>15000?'УСТАРЕЛ':'наблюдение'))+(d.dropped_levels?' · отброшено некорректных уровней: '+d.dropped_levels:'');
+  el('tapestatus').textContent=coverageText(d)+(Number.isInteger(d.trades_age_ms)?' · последняя сделка '+(d.trades_age_ms/1000).toFixed(1)+' с назад':'')+(d.dropped_trades?' · отброшено некорректных исполнений: '+d.dropped_trades:'');el('tapestatus').className=d.coverage==='CONTINUOUS'?'ok':'warn';
   el('bookrows').textContent=d.book&&age<=15000?['BID qty @ price | ASK price @ qty',...Array.from({length:Math.min(15,Math.max(d.book.bids.length,d.book.asks.length))},(_,i)=>{const b=d.book.bids[i],a=d.book.asks[i];return (b?b[1]+' @ '+b[0]:'—')+' | '+(a?a[0]+' @ '+a[1]:'—')})].join('\n'):'';
   el('taperows').textContent=d.trades.slice(-30).reverse().map(t=>new Date(t.t).toISOString().slice(11,23)+' '+t.side+' '+t.v+' @ '+t.p).join('\n')||'Нет отдельных исполнений за последнюю минуту';
   if(d.truncated)el('taperows').textContent+='\nВыборка ограничена';
@@ -45,32 +52,64 @@ async function refreshObservations(){
 }
 setInterval(()=>{if(!document.hidden)refreshObservations()},2000);
 
+let chartGeneration=0,chartController,lightController,refreshBusy=false;
+async function loadChart(quiet){
+  chartController?.abort();
+  const controller=chartController=new AbortController();
+  const generation=++chartGeneration,tf=el('tf').value,chosen=symbol;
+  if(!quiet){el('error').textContent='';chartTf=tf;draw([])}
+  try{
+    const rows=await api('/api/candles?symbol='+encodeURIComponent(chosen)+'&timeframe='+encodeURIComponent(tf),GRID,controller.signal);
+    if(generation===chartGeneration){chartTf=tf;el('error').textContent='';draw(rows);updated('chart')}
+  }catch(error){if(generation===chartGeneration&&!controller.signal.aborted){el('error').textContent=error.message;if(quiet){chartTf=tf;draw([])}}}
+}
+function footprintView(rows){
+  const newest=rows.reduce((m,r)=>Number.isFinite(r.t)&&r.t>m?r.t:m,-Infinity);
+  // Grid anchors the footprint to its newest stored minute: say as of when.
+  showAsOf('footprintasof',Number.isFinite(newest)?asOf(newest+6e4,6e4):null);
+  el('footprint').textContent=rows.length?rows.slice(0,25).map(r=>r.price+' | Buy '+r.buy+' | Sell '+r.sell+' | Δ '+r.delta).join('\n'):'Нет доступных footprint данных';el('footprint').style.whiteSpace='pre-wrap';
+}
+function panel(current,id,promise,render,fail){return promise.then(v=>{if(current()){render(v);updated(id)}}).catch(()=>{if(current()){el(id).textContent=fail;if(id==='footprint')showAsOf('footprintasof',null)}})}
+// Panels cheap enough to re-read every LIGHT_REFRESH_MS without a click.
+function lightPanels(load,selected,current){return [
+  panel(current,'historyanalysis',load('/api/history-analysis'),historyAnalysisTable,'Прогресс анализа истории недоступен'),
+  panel(current,'dailylevels',load('/api/volume-profile?'+selected+'&days=7'),dailyLevelsTable,'Дневные уровни недоступны'),
+  panel(current,'footprint',load('/api/grid/footprint?'+selected),footprintView,'Grid недоступен'),
+  panel(current,'research',load('/api/research?'+selected),researchTable,'Результаты недоступны')]}
+async function refreshLight(){
+  if(refreshBusy)return;
+  lightController?.abort();
+  const controller=lightController=new AbortController(),chosen=symbol;
+  const current=()=>lightController===controller&&chosen===symbol&&!controller.signal.aborted;
+  const load=path=>api(path,null,controller.signal);
+  await Promise.allSettled([loadChart(true),...lightPanels(load,'symbol='+encodeURIComponent(chosen),current)]);
+}
 async function refresh() {
-  refreshController?.abort();
+  refreshController?.abort();lightController?.abort();
   refreshController=new AbortController();
   const generation=++refreshGeneration, signal=refreshController.signal;
   const selected='symbol='+encodeURIComponent(symbol);
   const current=()=>generation===refreshGeneration;
+  refreshBusy=true;
   el('selected').textContent=symbol;
   el('bookstatus').textContent='Загрузка снимка';
   el('tapestatus').textContent='';el('bookrows').textContent='';el('taperows').textContent='';refreshObservations();
   for(const id of ['levels','footprint','research','logs','historyanalysis','dailylevels'])el(id).textContent='Загрузка…';
+  showAsOf('footprintasof',null);
   metaLevels(null);
-  el('error').textContent='';currentLevels=[];draw([]);
-  const load=(path,source)=>api(path,source,signal);
+  currentLevels=[];
+  const load=(path,source,timeoutMs)=>api(path,source,signal,timeoutMs);
   el('readiness').textContent='Проверка...';
-  await Promise.allSettled([
-    load('/api/strategy-readiness?'+selected).then(d=>{if(current())el('readiness').textContent=readinessText(d)}).catch(()=>{if(current())el('readiness').textContent='Проверка недоступна: нужен Grid и Math'}),
-    load('/api/history-analysis').then(rows=>{if(current())historyAnalysisTable(rows)}).catch(()=>{if(current())el('historyanalysis').textContent='Прогресс анализа истории недоступен'}),
-    load('/api/volume-profile?'+selected+'&days=7').then(rows=>{if(current())dailyLevelsTable(rows)}).catch(()=>{if(current())el('dailylevels').textContent='Дневные уровни недоступны'}),
-    load('/api/candles?'+selected+'&timeframe='+encodeURIComponent(el('tf').value),GRID).then(rows=>{if(current())draw(rows)}).catch(error=>{if(current())el('error').textContent=error.message}),
-    load('/api/levels?'+selected).then(rows=>{if(current()){currentLevels=rows;el('levels').textContent=rows.length?rows.length+' активных уровней':'Нет доступных уровней';draw(chartRows)}}).catch(()=>{if(current())el('levels').textContent='Уровни недоступны'}),
-    load('/api/logs?'+selected).then(logs=>{if(current())el('logs').textContent=logs.state==='SOURCE_ADAPTER_NOT_CONNECTED'?'Источник логов пока не подключён':JSON.stringify(logs.events,null,2)}).catch(()=>{if(current())el('logs').textContent='Логи недоступны'}),
-    load('/api/grid/footprint?'+selected).then(rows=>{if(current()){el('footprint').textContent=rows.length?rows.slice(0,25).map(r=>r.price+' | Buy '+r.buy+' | Sell '+r.sell+' | Δ '+r.delta).join('\n'):'Нет доступных footprint данных';el('footprint').style.whiteSpace='pre-wrap'}}).catch(()=>{if(current())el('footprint').textContent='Grid недоступен'}),
-    load('/api/research?'+selected).then(rows=>{if(current())researchTable(rows)}).catch(()=>{if(current())el('research').textContent='Результаты недоступны'}),
+  try{await Promise.allSettled([
+    loadChart(false),
+    ...lightPanels(load,selected,current),
+    panel(current,'readiness',load('/api/strategy-readiness?'+selected,null,SLOW_API_TIMEOUT_MS),d=>{el('readiness').textContent=readinessText(d)},'Проверка недоступна: нужен Grid и Math'),
+    loadLevels(load,selected,current),
+    panel(current,'logs',load('/api/logs?'+selected),logs=>{el('logs').textContent=logs.state==='SOURCE_ADAPTER_NOT_CONNECTED'?'Источник логов пока не подключён':JSON.stringify(logs.events,null,2)},'Логи недоступны'),
     load('/api/levels/meta?'+selected).then(data=>{if(current())metaLevels(data)}).catch(()=>{if(current())metaLevels(null)})
-  ]);
+  ])}finally{if(current())refreshBusy=false}
 }
+function loadLevels(load,selected,current){return panel(current,'levels',load('/api/levels?'+selected,null,SLOW_API_TIMEOUT_MS),rows=>{currentLevels=rows;el('levels').textContent=rows.length?rows.length+' активных уровней':'Нет доступных уровней';draw(chartRows)},'Уровни недоступны')}
 const FRONTIER_REASONS={archive_pending:'ждёт докачки архива',live_pipeline:'дальше живой поток',recent_minutes:'догнал историю'};
 function frontierText(reason){
   if(reason==null)return '—';
@@ -83,7 +122,7 @@ function strategiesText(report){
   return report.strategies.map(s=>s.strategy_id+' @ '+s.version+' · '+(s.ready?'ДАННЫЕ ДОСТУПНЫ':'НЕДОСТАТОЧНО ДАННЫХ')+'\n'+s.requirements.map(r=>'  '+r.dataset+' '+r.timeframe+' · '+(r.ready?'есть':'нет / неполные')+(r.required?' · обязательно':' · необязательно')).join('\n')).join('\n\n');
 }
 const HISTORY_STATES={NOT_ANALYZED:'история ещё не проанализирована',SAME_AS_LIVE:'анализ истории догнал живое окно',
-  GRID_UNAVAILABLE:'Grid недоступен',GRID_REFUSED:'Grid отклонил окно истории',MATH_UNAVAILABLE:'Math недоступен',MATH_REFUSED:'Math отклонил окно истории'};
+  GRID_UNAVAILABLE:'Grid недоступен',DEADLINE_EXCEEDED:'истекло время проверки',GRID_REFUSED:'Grid отклонил окно истории',MATH_UNAVAILABLE:'Math недоступен',MATH_REFUSED:'Math отклонил окно истории'};
 function readinessText(d){
   const live='ЖИВОЕ ОКНО · '+utcMinute(d.end_ms)+'\n'+strategiesText(d);
   const h=d.history;
@@ -140,7 +179,21 @@ function metaLevels(meta) {
   if (!meta.data.levels.length) { const tr = document.createElement('tr'); cell(tr, 'Нет импортированных уровней для ' + meta.symbol); cell(tr, ''); body.append(tr); return; }
   meta.data.levels.slice(0, 500).forEach(l => { const tr = document.createElement('tr'); cell(tr, l.signature); cell(tr, l.metascalp_id); body.append(tr); });
 }
-el('paperload').onclick=async()=>{const chosen=symbol;try{const d=await api('/api/paper-input?symbol='+encodeURIComponent(chosen));if(chosen!==symbol)return;el('paperinput').value=JSON.stringify(d.request,null,2);el('paperresult').textContent='Снимок Grid · '+coverageText(d)+' · '+(d.truncated?'выборка ограничена':'ограниченное окно')+' · нажмите Выполнить офлайн'}catch(e){el('paperinput').value='';el('paperresult').textContent='Снимок недоступен: '+e.message}};el('paperrun').onclick=async()=>{const out=el('paperresult');out.textContent='Проверка офлайн-запроса...';try{const raw=el('paperinput').value;if(!raw||raw.length>262144)throw Error('Неверный размер запроса');const response=await fetch('/api/paper/replay',{method:'POST',headers:{'Content-Type':'application/json'},body:raw});const result=await response.json();if(!response.ok)throw Error(result.error||'Офлайн-симуляция недоступна');out.textContent='OFFLINE / UNATTESTED · без торговых ордеров\\n'+JSON.stringify(result,null,2)}catch(err){out.textContent='OFFLINE недоступен: '+err.message}};el('search').oninput=list;el('refresh').onclick=refresh;el('tf').onchange=refresh;el('showlevels').onchange=()=>draw(chartRows);(async()=>{try{el('status').textContent=JSON.stringify(await api('/api/status'),null,2);all=await api('/api/instruments',GRID);el('source').textContent=all.length?'Список инструментов Grid ('+GRID+')':'Grid не подключён';if(!all.length)all=['BTCUSDT'];symbol=all[0];list();await refresh()}catch(e){el('error').textContent=e.message}})();
+el('paperload').onclick=async()=>{const chosen=symbol;try{const d=await api('/api/paper-input?symbol='+encodeURIComponent(chosen));if(chosen!==symbol)return;el('paperinput').value=JSON.stringify(d.request,null,2);el('paperresult').textContent='Снимок Grid · '+coverageText(d)+' · '+(d.truncated?'выборка ограничена':'ограниченное окно')+' · нажмите Выполнить офлайн'}catch(e){el('paperinput').value='';el('paperresult').textContent='Снимок недоступен: '+e.message}};el('paperrun').onclick=async()=>{const out=el('paperresult');out.textContent='Проверка офлайн-запроса...';try{const raw=el('paperinput').value;if(!raw||raw.length>262144)throw Error('Неверный размер запроса');const response=await fetch('/api/paper/replay',{method:'POST',headers:{'Content-Type':'application/json'},body:raw});const result=await response.json();if(!response.ok)throw Error(result.error||'Офлайн-симуляция недоступна');out.textContent='OFFLINE / UNATTESTED · без торговых ордеров\n'+JSON.stringify(result,null,2)}catch(err){out.textContent='OFFLINE недоступен: '+err.message}};el('search').oninput=list;el('refresh').onclick=refresh;el('tf').onchange=()=>loadChart(false);el('showlevels').onchange=()=>draw(chartRows);
+// Levels do not depend on the chart timeframe: a timeframe change reloads only the candles.
+const LIGHT_REFRESH_MS=45000,INSTRUMENT_RETRY_MS=[2000,4000,8000,16000,32000,60000];let instrumentFailures=0,instrumentsLoaded=false;
+async function loadStatus(){try{el('status').textContent=JSON.stringify(await api('/api/status'),null,2)}catch(e){el('status').textContent='Статус недоступен: '+e.message}}
+async function loadInstruments(){
+  try{const rows=await api('/api/instruments',GRID);instrumentFailures=0;instrumentsLoaded=true;
+    el('source').textContent=rows.length?'Список инструментов Grid ('+GRID+')':'Grid не подключён';
+    all=rows.length?rows:['BTCUSDT'];if(!all.includes(symbol))symbol=all[0];list();return true}
+  catch(e){const wait=INSTRUMENT_RETRY_MS[Math.min(instrumentFailures++,INSTRUMENT_RETRY_MS.length-1)];
+    el('source').textContent='Список инструментов недоступен: '+e.message+' · повтор через '+wait/1000+' с';
+    if(!all.length){all=[symbol];list()}
+    setTimeout(async()=>{if(await loadInstruments()){loadStatus();refresh()}},wait);return false}
+}
+setInterval(()=>{if(!document.hidden&&instrumentsLoaded)refreshLight()},LIGHT_REFRESH_MS);
+(async()=>{loadStatus();await loadInstruments();await refresh()})();
 </script>
 <script>
 (() => {

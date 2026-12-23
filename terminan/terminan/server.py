@@ -246,16 +246,31 @@ def system_view(path, query):
     return None
 
 
+LEVELS_DEADLINE_SECONDS = 15
+
+
 def levels_for(symbol, now_ms=None):
-    """Untouched H1/H4/D1 levels from Grid candles, computed by Math."""
-    import time
+    """Untouched H1/H4/D1 levels from Grid candles, computed by Math.
+
+    Levels use only t/h/l/complete, so Grid is asked to skip the candle POC
+    profiles (``poc=0``). Live results are cached per symbol for
+    ``data.LEVELS_TTL_SECONDS``; the whole computation has an overall deadline
+    and fails fast for a few seconds after Grid or Math was unavailable.
+    """
     from .levels import merge_levels
     data.validate(symbol)
     if data.grid_endpoint() is None:
         return []
-    series = {tf: data.candles(symbol, tf, 1000) for tf in LEVEL_TIMEFRAMES}
-    as_of = int(time.time() * 1000) if now_ms is None else now_ms
-    return merge_levels(series, as_of, tick_size=data.tick_size(symbol))
+
+    def compute(as_of):
+        with data.guarded(LEVELS_DEADLINE_SECONDS):
+            series = {tf: data.candles(symbol, tf, 1000, poc=False) for tf in LEVEL_TIMEFRAMES}
+            return merge_levels(series, as_of, tick_size=data.tick_size(symbol))
+
+    if now_ms is not None:
+        return compute(now_ms)
+    return data.cached("levels", data.LEVELS_TTL_SECONDS,
+                       lambda: compute(int(time.time() * 1000)), symbol)
 
 
 def run():

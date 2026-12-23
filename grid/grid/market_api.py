@@ -345,18 +345,23 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
             for r in rows]}
 
     @router.get("/candles")
-    async def candles(symbol: str, timeframe: str = "1m", limit: int = 300,
+    async def candles(symbol: str, timeframe: str = "1m", limit: int = 300, poc: str = "1",
                       x_grid_token: str = Header(default="")):
+        """``poc=0`` skips the footprint profile queries: rolled-up candles then
+        carry ``poc: null`` (1m candles keep their stored POC). Default ``1``."""
         authenticate(x_grid_token)
         validate_symbol(symbol)
         minutes = validate_timeframe(timeframe)
+        if poc not in ("0", "1"):
+            raise HTTPException(400, "poc must be 0 or 1")
+        with_poc = poc == "1"
         count = bounded(limit, MAX_CANDLES)
         step = timedelta(minutes=minutes)
         async with get_pool().acquire() as con:
             async with con.transaction(isolation="repeatable_read", readonly=True):
                 rows = await fetch_candle_rows(con, symbol, step, count)
                 profiles = None
-                if minutes > 1 and rows:
+                if with_poc and minutes > 1 and rows:
                     end = rows[-1]["bucket"] + step
                     # Trim by whole buckets, including gaps between stored candles.
                     start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))

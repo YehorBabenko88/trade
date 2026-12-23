@@ -195,6 +195,22 @@ def test_endpoints_against_postgres():
             levels = client.get("/market/v1/volume-profile", params={"symbol": "BTCUSDT"}, headers=h).json()["days"]
             assert [(x["day"], x["poc"], x["vah"], x["val"], x["stale"]) for x in levels] == [
                 (old_day, "1", "1", "1", False)]
+            # poc=0 skips the profile queries: same candles, no rolled-up POC.
+            bare = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 3,
+                                                            "poc": "0"}, headers=h).json()["candles"]
+            assert [x["poc"] for x in bare] == [None, None, None]
+            assert [{k: v for k, v in x.items() if k != "poc"} for x in bare] == [
+                {k: v for k, v in x.items() if k != "poc"} for x in c]
+            explicit = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 3,
+                                                                "poc": "1"}, headers=h).json()["candles"]
+            assert explicit == c
+            one_bare = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "limit": 2, "poc": "0"},
+                                  headers=h).json()["candles"]
+            assert [x["poc"] for x in one_bare] == [x["poc"] for x in client.get(
+                "/market/v1/candles", params={"symbol": "BTCUSDT", "limit": 2}, headers=h).json()["candles"]]
+            for bad in ("2", "true", "", "-1"):
+                assert client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "poc": bad},
+                                  headers=h).status_code == 400
             last2 = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 2},
                                headers=h).json()["candles"]
             assert [x["t"] for x in last2] == [x["t"] for x in c[1:]]

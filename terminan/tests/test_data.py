@@ -42,6 +42,7 @@ class FakeGrid:
         self.analysis = []              # history_analysis_state rows
         self.status = 200
         self.oversize = False
+        self.delay = {}                 # path -> seconds to wait before answering
         self.candles = {
             "1m": [{"t": 0, "o": "10", "h": "12", "l": "9", "c": "11", "v": "5", "poc": "10",
                     "minutes": 1, "complete": True}],
@@ -95,6 +96,9 @@ class FakeGrid:
                 url = urlsplit(self.path)
                 fake.requests.append((url.path, self.headers.get("x-grid-token")))
                 fake.queries.append((url.path.removeprefix("/market/v1/"), parse_qs(url.query)))
+                if fake.delay.get(url.path.removeprefix("/market/v1/")):
+                    import time
+                    time.sleep(fake.delay[url.path.removeprefix("/market/v1/")])
                 payload = fake.body(url.path.removeprefix("/market/v1/"), parse_qs(url.query))
                 if payload is None:
                     self.send_response(404); self.end_headers(); return
@@ -105,7 +109,10 @@ class FakeGrid:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
-                self.wfile.write(raw)
+                try:
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the client gave up (deadline tests)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -242,6 +249,96 @@ class HttpRouteTests(unittest.TestCase):
                 self.assertEqual(get(route)[0::2], (503, {"error": "Grid unavailable"}))
             self.assertEqual(get("/api/status")[2]["grid_source"]["connection"], "UNAVAILABLE")
 
+
+
+class LoadAndFreshnessTests(unittest.TestCase):
+    """Levels skip Grid's POC work and are cached; Grid outages fail fast."""
+
+    def setUp(self):
+        data.reset_caches()
+        self.addCleanup(data.reset_caches)
+
+    def test_footprint_keeps_the_newest_minute_per_price(self):
+        grid = FakeGrid()
+        grid.body = lambda path, query: {"rows": [
+            {"t": 60_000, "price": "10", "buy_v": "1", "sell_v": "2"},
+            {"t": 180_000, "price": "10", "buy_v": "4", "sell_v": "1"},
+            {"t": 120_000, "price": "11", "buy_v": "3", "sell_v": "0"},
+            {"t": "late", "price": "12", "buy_v": "1", "sell_v": "0"}]} if path == "footprint" else None
+        with grid.serve():
+            rows = data.footprint("BTCUSDT")
+        self.assertEqual(rows, [{"price": "12", "buy": "1", "sell": "0", "delta": "1"},
+                                {"price": "11", "buy": "3", "sell": "0", "delta": "3", "t": 120_000},
+                                {"price": "10", "buy": "5", "sell": "3", "delta": "2", "t": 180_000}])
+
+    def test_levels_skip_poc_profiles_and_are_cached_per_symbol(self):
+        from terminan.server import levels_for
+        grid = FakeGrid()
+        with grid.serve():
+            first = levels_for("BTCUSDT")
+            asked = [q for p, q in grid.queries if p == "candles"]
+            self.assertEqual(sorted(q["timeframe"][0] for q in asked), ["1d", "1h", "4h"])
+            self.assertTrue(all(q["poc"] == ["0"] and q["limit"] == ["1000"] for q in asked))
+            count = len(grid.queries)
+            self.assertEqual(levels_for("BTCUSDT"), first)
+            self.assertEqual(len(grid.queries), count)  # served from the cache
+            # The chart keeps asking for POCs (no poc parameter at all).
+            data.candles("BTCUSDT", "1h")
+            self.assertNotIn("poc", grid.queries[-1][1])
+
+    def test_instruments_are_cached_and_dropped_on_failure(self):
+        grid = FakeGrid()
+        with grid.serve():
+            self.assertEqual(data.instruments(), ["BTCUSDT"])
+            self.assertEqual(data.tick_size("BTCUSDT"), 0.1)
+            self.assertEqual(data.grid_source_status()["connection"], "CONNECTED")
+            self.assertEqual([p for p, _ in grid.queries].count("instruments"), 1)
+            grid.status = 500
+            with self.assertRaises(data.GridUnavailable):
+                data.candles("BTCUSDT")
+            # Any failed Grid read drops the cache, so status re-checks Grid.
+            self.assertEqual(data.grid_source_status()["connection"], "UNAVAILABLE")
+
+    def test_levels_short_circuit_after_grid_was_unavailable(self):
+        from terminan.server import levels_for
+        grid = FakeGrid()
+        grid.status = 500
+        with grid.serve():
+            with self.assertRaises(data.GridUnavailable):
+                levels_for("BTCUSDT")
+            grid.status = 200
+            count = len(grid.queries)
+            with self.assertRaises(data.GridUnavailable):
+                levels_for("BTCUSDT")
+            with self.assertRaises(data.GridUnavailable):
+                data.strategy_readiness("BTCUSDT")
+            self.assertEqual(len(grid.queries), count)  # no new Grid request
+            data._broken.clear()  # the short circuit lasts BREAKER_SECONDS
+            self.assertTrue(levels_for("BTCUSDT"))
+
+    def test_expired_deadline_makes_no_request(self):
+        from terminan import math_client
+        with mock.patch.dict(os.environ, {"TERMINAN_GRID_URL": "http://127.0.0.1:9"}), \
+                mock.patch("terminan.data.http.client.HTTPConnection") as grid_conn, \
+                mock.patch("terminan.math_client.http.client.HTTPConnection") as math_conn:
+            with data.deadline(0):
+                with self.assertRaises(data.DeadlineExceeded):
+                    data.grid_get("instruments")
+                with self.assertRaises(math_client.MathUnavailable):
+                    math_client.request("GET", "/math/v1/health")
+        grid_conn.assert_not_called()
+        math_conn.assert_not_called()
+
+    def test_readiness_history_stops_at_the_overall_deadline(self):
+        grid = FakeGrid()
+        grid.delay = {"history-analysis": 3}
+        import time
+        with grid.serve(), mock.patch.object(data, "READINESS_DEADLINE_SECONDS", 1.5):
+            started = time.monotonic()
+            report = data.strategy_readiness("BTCUSDT")
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 2.8)
+        self.assertEqual((report["window"], report["history"]["state"]), ("live", "DEADLINE_EXCEEDED"))
 
 
 class HistoryReadinessTests(unittest.TestCase):

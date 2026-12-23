@@ -14,6 +14,9 @@ import json
 import math
 import os
 import re
+import threading
+import time
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode, urlsplit
 
@@ -27,10 +30,17 @@ GRID_DOCUMENT_SCHEMAS = {
 }
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 TIMEOUT_SECONDS = 5
+INSTRUMENTS_TTL_SECONDS = 300
+LEVELS_TTL_SECONDS = 60
+BREAKER_SECONDS = 10
 
 
 class GridUnavailable(Exception):
     """Grid is not configured, unreachable or answered outside the contract."""
+
+
+class DeadlineExceeded(GridUnavailable):
+    """The caller's overall deadline passed before the next request."""
 
 
 class GridRefused(GridUnavailable):
@@ -47,6 +57,96 @@ class GridRefused(GridUnavailable):
 def validate(symbol, timeframe="1m"):
     if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol) or timeframe not in TIMEFRAMES:
         raise ValueError("invalid symbol or timeframe")
+
+
+_local = threading.local()
+_cache_lock = threading.Lock()
+_caches = {}
+_broken = {}
+
+
+def _remaining():
+    """Seconds left of this thread's overall deadline, or None without one."""
+    end = getattr(_local, "deadline", None)
+    return None if end is None else end - time.monotonic()
+
+
+def request_timeout(default):
+    """Per-request timeout bounded by the thread's deadline; raises when it passed."""
+    left = _remaining()
+    if left is None:
+        return default
+    if left <= 0:
+        raise DeadlineExceeded("overall deadline exceeded")
+    return max(0.05, min(default, left))
+
+
+@contextmanager
+def deadline(seconds):
+    """Bound every Grid and Math request made by this thread inside the block."""
+    previous = getattr(_local, "deadline", None)
+    end = time.monotonic() + seconds
+    _local.deadline = end if previous is None else min(previous, end)
+    try:
+        yield
+    finally:
+        _local.deadline = previous
+
+
+def _service_keys():
+    return {"grid": ("grid", os.environ.get("TERMINAN_GRID_URL", "").strip()),
+            "math": ("math", os.environ.get("TERMINAN_MATH_URL", "http://127.0.0.1:18780").strip())}
+
+
+@contextmanager
+def guarded(seconds):
+    """Overall deadline plus a short circuit: for BREAKER_SECONDS after Grid or
+    Math was unavailable inside a guarded call, guarded calls fail at once
+    instead of waiting for the same timeouts again."""
+    from .math_client import MathUnavailable
+    keys = _service_keys()
+    now = time.monotonic()
+    for name, error in (("grid", GridUnavailable), ("math", MathUnavailable)):
+        if _broken.get(keys[name], 0) > now:
+            raise error(f"{name} recently unavailable")
+    try:
+        with deadline(seconds):
+            yield
+    except GridRefused:
+        raise
+    except GridUnavailable:
+        _broken[keys["grid"]] = time.monotonic() + BREAKER_SECONDS
+        raise
+    except MathUnavailable:
+        _broken[keys["math"]] = time.monotonic() + BREAKER_SECONDS
+        raise
+
+
+def _cache_key(*parts):
+    return (os.environ.get("TERMINAN_GRID_URL", "").strip(),
+            os.environ.get("TERMINAN_GRID_TOKEN", ""), *parts)
+
+
+def cached(name, ttl, compute, *parts):
+    """Successful results only, per Grid endpoint/token; failures are never cached."""
+    key = (name, *_cache_key(*parts))
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _caches.get(key)
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    value = compute()
+    with _cache_lock:
+        if len(_caches) > 512:
+            _caches.clear()
+        _caches[key] = (time.monotonic() + ttl, value)
+    return value
+
+
+def reset_caches():
+    with _cache_lock:
+        _caches.clear()
+    _broken.clear()
 
 
 def grid_endpoint():
@@ -78,7 +178,7 @@ def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES):
         raise GridUnavailable("TERMINAN_GRID_URL not set")
     scheme, host, port, base = endpoint
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-    conn = cls(host, port, timeout=TIMEOUT_SECONDS)
+    conn = cls(host, port, timeout=request_timeout(TIMEOUT_SECONDS))
     headers = {"Accept": "application/json", "Connection": "close",
                "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "")}
     body = None
@@ -107,35 +207,53 @@ def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES):
     return result
 
 
+def _drop_endpoint_cache():
+    prefix = _cache_key()
+    with _cache_lock:
+        for key in [k for k in _caches if k[1:1 + len(prefix)] == prefix]:
+            del _caches[key]
+
+
 def grid_get(path, **params):
-    """One GET to Grid's read API. No redirects, bounded size, strict JSON."""
-    endpoint = grid_endpoint()
-    if endpoint is None:
-        raise GridUnavailable("TERMINAN_GRID_URL not set")
-    scheme, host, port, base = endpoint
-    cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-    conn = cls(host, port, timeout=TIMEOUT_SECONDS)
-    target = base + "/market/v1/" + path + ("?" + urlencode(params) if params else "")
+    """One GET to Grid's read API. No redirects, bounded size, strict JSON.
+
+    Any failure drops the cached Grid reads of this endpoint, so status and
+    tick size are re-read from Grid instead of answering from a stale cache.
+    """
     try:
-        conn.request("GET", target, headers={
-            "Accept": "application/json", "Connection": "close",
-            "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "")})
-        response = conn.getresponse()
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
-        if response.status != 200:
-            raise GridUnavailable(f"Grid answered HTTP {response.status}")
-        if len(raw) > MAX_RESPONSE_BYTES:
-            raise GridUnavailable("Grid response too large")
-        body = _decode_response(raw)
-    except (OSError, http.client.HTTPException, UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise GridUnavailable(type(exc).__name__) from None
-    finally:
-        conn.close()
-    schema = GRID_DOCUMENT_SCHEMAS.get(path)
-    identity_key, identity = ("schema", schema) if schema is not None else ("api", GRID_API)
-    if type(body) is not dict or body.get(identity_key) != identity:
-        raise GridUnavailable("unexpected Grid API version")
-    return body
+        endpoint = grid_endpoint()
+        if endpoint is None:
+            raise GridUnavailable("TERMINAN_GRID_URL not set")
+        scheme, host, port, base = endpoint
+        cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        conn = cls(host, port, timeout=request_timeout(TIMEOUT_SECONDS))
+        target = base + "/market/v1/" + path + ("?" + urlencode(params) if params else "")
+        try:
+            conn.request("GET", target, headers={
+                "Accept": "application/json", "Connection": "close",
+                "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "")})
+            response = conn.getresponse()
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if response.status != 200:
+                raise GridUnavailable(f"Grid answered HTTP {response.status}")
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise GridUnavailable("Grid response too large")
+            body = _decode_response(raw)
+        except (OSError, http.client.HTTPException, UnicodeDecodeError, ValueError, RecursionError) as exc:
+            left = _remaining()
+            if left is not None and left < 0.1:  # the bounded timeout ran out
+                raise DeadlineExceeded("overall deadline exceeded") from None
+            raise GridUnavailable(type(exc).__name__) from None
+        finally:
+            conn.close()
+        schema = GRID_DOCUMENT_SCHEMAS.get(path)
+        identity_key, identity = ("schema", schema) if schema is not None else ("api", GRID_API)
+        if type(body) is not dict or body.get(identity_key) != identity:
+            raise GridUnavailable("unexpected Grid API version")
+        return body
+    except GridUnavailable:
+        _drop_endpoint_cache()
+        raise
 
 
 def grid_call(method, path, payload=None, max_bytes=MAX_RESPONSE_BYTES, **params):
@@ -191,15 +309,21 @@ def _list(body, key):
     return value
 
 
+def _instrument_rows():
+    """Grid's instrument list, cached for INSTRUMENTS_TTL_SECONDS (it changes rarely)."""
+    return cached("instruments", INSTRUMENTS_TTL_SECONDS,
+                  lambda: _list(grid_get("instruments"), "instruments"))
+
+
 def instruments():
     if grid_endpoint() is None:
         return []
-    rows = _list(grid_get("instruments"), "instruments")
+    rows = _instrument_rows()
     return [r["symbol"] for r in rows if type(r) is dict and SYMBOL.fullmatch(str(r.get("symbol", "")))]
 
 
 def tick_size(symbol):
-    for r in _list(grid_get("instruments"), "instruments"):
+    for r in _instrument_rows():
         if type(r) is dict and r.get("symbol") == symbol:
             try:
                 value = Decimal(str(r.get("tick_size")))
@@ -209,17 +333,26 @@ def tick_size(symbol):
     return 0
 
 
-def candles(symbol, timeframe="1m", limit=300):
+def candles(symbol, timeframe="1m", limit=300, poc=True):
+    """``poc=False`` asks Grid to skip the footprint profiles (``poc=0``)."""
     validate(symbol, timeframe)
     if grid_endpoint() is None:
         return []
     limit = max(1, min(int(limit), 1000))
-    body = grid_get("candles", symbol=symbol, timeframe=timeframe, limit=limit)
+    params = {"symbol": symbol, "timeframe": timeframe, "limit": limit}
+    if not poc:
+        params["poc"] = 0
+    body = grid_get("candles", **params)
     return _list(body, "candles")
 
 
 def footprint(symbol, minutes=60):
-    """Footprint of the last ``minutes`` summed per price, highest price first."""
+    """Footprint of the last ``minutes`` summed per price, highest price first.
+
+    Grid anchors the window to its newest stored minute, which may be old: each
+    row keeps ``t``, the newest minute (UTC ms) that contributed to it, so the
+    UI can say as of when the data is.
+    """
     validate(symbol)
     if grid_endpoint() is None:
         return []
@@ -231,11 +364,21 @@ def footprint(symbol, minutes=60):
             buy, sell = Decimal(r["buy_v"]), Decimal(r["sell_v"])
         except (KeyError, TypeError, InvalidOperation):
             continue
-        total = levels.setdefault(price, [Decimal(0), Decimal(0)])
+        if not (price.is_finite() and buy.is_finite() and sell.is_finite()):
+            continue
+        total = levels.setdefault(price, [Decimal(0), Decimal(0), None])
         total[0] += buy
         total[1] += sell
-    return [{"price": str(p), "buy": str(b), "sell": str(s), "delta": str(b - s)}
-            for p, (b, s) in sorted(levels.items(), reverse=True)]
+        t = r.get("t")
+        if type(t) is int and t >= 0 and (total[2] is None or t > total[2]):
+            total[2] = t
+    out = []
+    for p, (b, s, t) in sorted(levels.items(), reverse=True):
+        row = {"price": str(p), "buy": str(b), "sell": str(s), "delta": str(b - s)}
+        if t is not None:
+            row["t"] = t
+        out.append(row)
+    return out
 
 
 def research(symbol, limit=50):
@@ -290,10 +433,15 @@ def strategy_readiness(symbol, end_ms=None):
     if end_ms is not None:
         if type(end_ms) is not int or end_ms < 0 or end_ms % MINUTE_MS:
             raise ValueError("end_ms must be a minute-aligned UTC millisecond timestamp")
-        return {**_readiness_report(symbol, end_ms), 'window': 'history'}
-    live = {**_readiness_report(symbol), 'window': 'live'}
-    live['history'] = None if _ready(live) else _history_readiness(symbol, live.get('end_ms'))
-    return live
+    with guarded(READINESS_DEADLINE_SECONDS):
+        if end_ms is not None:
+            return {**_readiness_report(symbol, end_ms), 'window': 'history'}
+        live = {**_readiness_report(symbol), 'window': 'live'}
+        live['history'] = None if _ready(live) else _history_readiness(symbol, live.get('end_ms'))
+        return live
+
+
+READINESS_DEADLINE_SECONDS = 15
 
 
 def _history_readiness(symbol, live_end_ms):
@@ -303,6 +451,8 @@ def _history_readiness(symbol, live_end_ms):
            'frontier_reason': None, 'report': None}
     try:
         rows = history_analysis(symbol)
+    except DeadlineExceeded:
+        return {**out, 'state': 'DEADLINE_EXCEEDED'}
     except GridUnavailable:
         return {**out, 'state': 'GRID_UNAVAILABLE'}
     row = next((r for r in rows if r['symbol'] == symbol and r['analyzed_through'] is not None), None)
@@ -315,12 +465,15 @@ def _history_readiness(symbol, live_end_ms):
         return {**out, 'state': 'SAME_AS_LIVE'}
     try:
         report = _readiness_report(symbol, end)
+    except DeadlineExceeded:
+        return {**out, 'state': 'DEADLINE_EXCEEDED'}
     except GridRefused:
         return {**out, 'state': 'GRID_REFUSED'}
     except GridUnavailable:
         return {**out, 'state': 'GRID_UNAVAILABLE'}
     except math_client.MathUnavailable:
-        return {**out, 'state': 'MATH_UNAVAILABLE'}
+        left = _remaining()
+        return {**out, 'state': 'DEADLINE_EXCEEDED' if left is not None and left <= 0 else 'MATH_UNAVAILABLE'}
     except ValueError:
         return {**out, 'state': 'MATH_REFUSED'}
     return {**out, 'state': 'EVALUATED', 'report': report}
@@ -427,6 +580,16 @@ def observations(symbol):
     def stamp(value):
         if type(value) is not int or value<0:raise GridUnavailable('invalid event time')
         return value
+    def age(key):
+        # Ages are measured by Grid's clock, so a skewed browser clock cannot
+        # make a stale book look fresh (or a fresh one stale).
+        value=body.get(key)
+        if value is None:return None
+        if type(value) is not int or value<0:raise GridUnavailable('invalid age')
+        return value
+    # A malformed row (level or execution) is dropped and counted; it no
+    # longer blanks the whole book or tape. The envelope stays strict.
+    dropped_levels=dropped_trades=0
     book=body.get('book');out=None
     if book is not None:
         if type(book) is not dict:raise GridUnavailable('invalid book')
@@ -436,16 +599,25 @@ def observations(symbol):
             if type(levels) is not list or len(levels)>50:raise GridUnavailable('invalid depth')
             out[side]=[]
             for level in levels:
-                if type(level) not in (tuple,list) or len(level)!=2:raise GridUnavailable('invalid level')
-                out[side].append([positive(level[0]),positive(level[1])])
+                try:
+                    if type(level) not in (tuple,list) or len(level)!=2:raise GridUnavailable('invalid level')
+                    out[side].append([positive(level[0]),positive(level[1])])
+                except GridUnavailable:
+                    dropped_levels+=1
         if out['bids'] and out['asks'] and max(Decimal(x[0]) for x in out['bids'])>=min(Decimal(x[0]) for x in out['asks']):raise GridUnavailable('crossed book')
     rows=body.get('trades')
     if type(rows) is not list or len(rows)>200:raise GridUnavailable('invalid tape')
     trades=[]
     for row in rows:
-        if type(row) is not dict or type(row.get('id')) is not str or not 1<=len(row['id'])<=128 or row.get('side') not in ('Buy','Sell'):raise GridUnavailable('invalid execution')
-        trades.append({'id':row['id'],'t':stamp(row.get('t')),'p':positive(row.get('p')),'v':positive(row.get('v')),'side':row['side']})
+        try:
+            if type(row) is not dict or type(row.get('id')) is not str or not 1<=len(row['id'])<=128 or row.get('side') not in ('Buy','Sell'):raise GridUnavailable('invalid execution')
+            trades.append({'id':row['id'],'t':stamp(row.get('t')),'p':positive(row.get('p')),'v':positive(row.get('v')),'side':row['side']})
+        except GridUnavailable:
+            dropped_trades+=1
     return {'state':'OBSERVED' if out or trades else 'UNAVAILABLE','symbol':symbol,'book':out,'trades':trades,
+            'book_age_ms':age('book_age_ms') if out is not None else None,
+            'trades_age_ms':age('trades_age_ms') if trades else None,
+            'dropped_levels':dropped_levels,'dropped_trades':dropped_trades,
             'coverage':coverage,'capture':capture,'truncated':body.get('truncated') is True,'execution_authority':False}
 
 
@@ -456,6 +628,8 @@ def grid_source_status():
     try:
         if grid_endpoint() is None:
             return {**status, "connection": "NOT_CONFIGURED", "instruments": 0}
+        # Within INSTRUMENTS_TTL_SECONDS of a successful read this answers from
+        # the cached list; any failed Grid read drops the cache (see grid_get).
         count = len(instruments())
     except GridUnavailable:
         return {**status, "connection": "UNAVAILABLE", "instruments": 0}

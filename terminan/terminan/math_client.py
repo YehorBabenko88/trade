@@ -109,7 +109,12 @@ def _loads(raw):
 def request(method, path, payload=None):
     scheme, host, port, base = endpoint()
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-    conn = cls(host, port, timeout=TIMEOUT_SECONDS)
+    from . import data  # overall deadline of the calling view, if any
+    try:
+        timeout = data.request_timeout(TIMEOUT_SECONDS)
+    except data.DeadlineExceeded:
+        raise MathUnavailable("overall deadline exceeded") from None
+    conn = cls(host, port, timeout=timeout)
     headers = {"Accept": "application/json", "Connection": "close",
                "x-math-token": os.environ.get("TERMINAN_MATH_TOKEN", "")}
     body = None
