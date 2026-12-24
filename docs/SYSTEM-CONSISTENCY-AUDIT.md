@@ -269,6 +269,14 @@ Math `load_market_history` → `roll_up`, и `history_analysis` (`range_pct`,
 
 ## 7. Проверки
 
+После исправлений (на `origin/main` 4e7e6ada + исправления):
+
+- Grid целиком: **2285 passed, 34 skipped, 0 failed**.
+- Math: **1680 passed, 41 skipped**.
+- Terminan: **231 тест, OK**; браузерные **24/24**; интеграционные **3 passed**.
+
+Исходный аудит:
+
 - Grid целиком (`grun.sh`, Postgres `/tmp:55432`): **2138 passed, 34 skipped, 0 failed**.
 - Math: **1427 passed, 31 skipped**.
 - Terminan (`unittest discover`, с настоящим Math-сервисом): **229 тестов, OK**.
