@@ -197,3 +197,9 @@ validation**, и лишь три лучших проверяет на test. По
   следующих; при многих попытках «кандидаты» должны встречаться всё реже.
   Тест `test_random_hypotheses_on_random_walks_are_not_promoted` проверяет, что на
   случайных блужданиях ни одна гипотеза не повышается.
+
+## Скриншоты
+
+- ![Выделение траектории](img/selection-trajectory.png)
+- ![Выделение объёма](img/selection-volume.png)
+- ![Похожие участки в истории](img/lab-similar.png)
