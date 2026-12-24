@@ -24,6 +24,10 @@ class GridDocumentTests(unittest.TestCase):
                     response.read.return_value = b'{"api":"unrelated.api.v1","schema":"unrelated.document.v1"}'
                     with self.assertRaises(data.GridUnavailable):
                         data.grid_get(route)
+            # Grid's history document v2 (per-candle quality) is accepted as well.
+            body = {"schema": "math.backtest.market-history.v2"}
+            response.read.return_value = json.dumps(body).encode()
+            self.assertEqual(data.grid_get("history"), body)
 
 
 class ObservationsTests(unittest.TestCase):

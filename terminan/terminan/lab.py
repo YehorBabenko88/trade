@@ -135,16 +135,47 @@ def compose(body):
         return math_client.lab("compose", {"regions": regions, "ops": ops, "series": _series_list(wanted)})
 
 
-def _prior_tests(symbol):
-    """Hypotheses already tested for this symbol (Bonferroni across sessions)."""
+class LabRefused(Exception):
+    """A lab action refused with a fixed code (HTTP ``status``)."""
+
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+MAX_PRIOR_TESTS = 100_000
+
+
+def _prior_tests(symbol, body=None):
+    """Hypotheses already tested for this symbol (Bonferroni across sessions).
+
+    Returns (count, source, override). When Grid's ``/research-lab/stats`` is
+    unavailable the test is refused with ``PRIOR_TESTS_UNAVAILABLE`` (audit
+    T-1): silently using 0 would understate the multiple-testing correction.
+    The operator may instead state the count explicitly with
+    ``prior_tests_override`` (an integer); the result then records it
+    (``prior_tests_source: OPERATOR_OVERRIDE``, ``prior_tests_override``).
+    """
     try:
         stats = data.grid_call("GET", "/research-lab/stats", symbol=symbol)
         tested = stats.get("tested_hypotheses")
-        if type(tested) is int and 0 <= tested <= 100_000:
-            return tested, "GRID_RESEARCH_LAB"
+        if type(tested) is int and 0 <= tested <= MAX_PRIOR_TESTS:
+            return tested, "GRID_RESEARCH_LAB", None
     except data.GridUnavailable:
         pass
-    return 0, "UNAVAILABLE"
+    override = (body or {}).get("prior_tests_override")
+    if override is None:
+        raise LabRefused(409, "PRIOR_TESTS_UNAVAILABLE")
+    if type(override) is not int or not 0 <= override <= MAX_PRIOR_TESTS:
+        raise ValueError("prior_tests_override must be an integer 0..100000")
+    return override, "OPERATOR_OVERRIDE", override
+
+
+def _with_prior(result, source, override):
+    out = {**result, "prior_tests_source": source}
+    if override is not None:
+        out["prior_tests_override"] = override
+    return out
 
 
 def hypothesis_test(body):
@@ -169,11 +200,11 @@ def hypothesis_test(body):
     if "cost_bps" in body:
         payload["cost_bps"] = body["cost_bps"]
     with data.guarded(LAB_DEADLINE_SECONDS):
-        prior, source = _prior_tests(symbol)
+        prior, source, override = _prior_tests(symbol, body)
         payload["prior_tests"] = prior
         payload["series"] = _series_list(wanted)
         result = math_client.lab("hypothesis_test", payload)
-    return {**result, "prior_tests_source": source}
+    return _with_prior(result, source, override)
 
 
 def fantasize(body):
@@ -184,11 +215,11 @@ def fantasize(body):
         if key in body:
             payload[key] = body[key]
     with data.guarded(LAB_DEADLINE_SECONDS):
-        prior, source = _prior_tests(symbol)
+        prior, source, override = _prior_tests(symbol, body)
         payload["prior_tests"] = prior
         payload["series"] = _series_list([{"symbol": symbol, "timeframe": tf}])
         result = math_client.lab("fantasize", payload)
-    return {**result, "prior_tests_source": source}
+    return _with_prior(result, source, override)
 
 
 def _strict_json(text):
@@ -345,22 +376,31 @@ def items(symbol, kind=None, limit=50):
         return data.grid_call("GET", "/research-lab/items", **params)
 
 
+def _operator_token():
+    try:
+        return data.operator_token()
+    except data.OperatorTokenMissing:
+        raise LabRefused(403, data.OperatorTokenMissing.code) from None
+
+
 def save(body):
     if type(body) is not dict or set(body) - {"kind", "symbol", "title", "body"}:
         raise ValueError("kind, symbol, title, body")
     if body.get("kind") not in ITEM_KINDS:
         raise ValueError("unknown kind")
     _symbol(body.get("symbol"))
+    token = _operator_token()
     with data.guarded(20):
-        return data.grid_call("POST", "/research-lab/items", body, token=data.operator_token())
+        return data.grid_call("POST", "/research-lab/items", body, token=token)
 
 
 def delete(body):
     item_id = body.get("item_id")
     if type(item_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", item_id):
         raise ValueError("invalid item_id")
+    token = _operator_token()
     with data.guarded(20):
-        return data.grid_call("POST", "/research-lab/items/delete", {"item_id": item_id}, token=data.operator_token())
+        return data.grid_call("POST", "/research-lab/items/delete", {"item_id": item_id}, token=token)
 
 
 ACTIONS = {"compose": compose, "hypothesis-test": hypothesis_test, "fantasize": fantasize,

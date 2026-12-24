@@ -172,11 +172,21 @@ class LabRouteTests(unittest.TestCase):
             self.assertEqual(status, 200, out)
             self.assertEqual(out["schema"], "math.geometry.compose.result.v1")
             self.assertEqual(out["results"][0]["status"], "OK")
+            # Audit T-1: without Grid's count of earlier tests the test is refused,
+            # not run with 0 prior tests (an understated multiple-testing correction).
             with mock.patch.object(data, "grid_call", side_effect=data.GridUnavailable("x")):
+                status, refused = post("/api/lab/hypothesis-test", {"symbol": "BTCUSDT", "hypotheses": [HYPOTHESIS],
+                                                                     "regions": [region()]})
+                self.assertEqual((status, refused), (409, {"error": "PRIOR_TESTS_UNAVAILABLE"}))
+                status, refused = post("/api/lab/hypothesis-test", {"symbol": "BTCUSDT", "hypotheses": [HYPOTHESIS],
+                                                                     "regions": [region()], "prior_tests_override": -1})
+                self.assertEqual(status, 400, refused)
+                # The operator may state the count explicitly; the result records it.
                 status, tested = post("/api/lab/hypothesis-test", {"symbol": "BTCUSDT", "hypotheses": [HYPOTHESIS],
-                                                                    "regions": [region()]})
+                                                                    "regions": [region()], "prior_tests_override": 12})
             self.assertEqual(status, 200, tested)
-            self.assertEqual(tested["prior_tests_source"], "UNAVAILABLE")
+            self.assertEqual((tested["prior_tests_source"], tested["prior_tests_override"], tested["prior_tests"]),
+                             ("OPERATOR_OVERRIDE", 12, 12))
             self.assertIn(tested["results"][0]["status"], ("NO_PREDICTIVE_EVIDENCE", "INSUFFICIENT_DATA",
                                                            "OOS_RESEARCH_CANDIDATE"))
             self.assertFalse(tested["trading_authorized"])
@@ -185,6 +195,8 @@ class LabRouteTests(unittest.TestCase):
                                                            "regions": [], "horizons": [2]})
             self.assertEqual(status, 200, fant)
             self.assertEqual(fant["prior_tests"], 40)
+            self.assertEqual(fant["prior_tests_source"], "GRID_RESEARCH_LAB")
+            self.assertNotIn("prior_tests_override", fant)
             self.assertEqual(fant["trial_count"], fant["planned_hypotheses"] + 40)
             status, refused = post("/api/lab/compose", {"regions": [region()], "ops": [{"op": "exec"}]})
             self.assertEqual((status, refused["error"]), (400, "UNKNOWN_OP"))
@@ -215,6 +227,18 @@ class LabRouteTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join()
+
+    def test_saves_without_operator_token_are_refused_locally(self):
+        env = {"TERMINAN_GRID_URL": "http://127.0.0.1:9", "TERMINAN_GRID_TOKEN": "read-token-" + "r" * 20,
+               "TERMINAN_GRID_OPERATOR_TOKEN": ""}
+        with mock.patch.dict(os.environ, env), mock.patch.object(data, "grid_call") as grid_call:
+            for action in (lambda: lab.save({"kind": "region", "symbol": "BTCUSDT", "title": "t", "body": region()}),
+                           lambda: lab.delete({"item_id": "a" * 32})):
+                with self.assertRaises(lab.LabRefused) as refused:
+                    action()
+                self.assertEqual((refused.exception.status, refused.exception.code),
+                                 (403, "OPERATOR_TOKEN_NOT_CONFIGURED"))
+        grid_call.assert_not_called()
 
     def test_saves_use_the_operator_token_and_reads_the_read_token(self):
         calls = []

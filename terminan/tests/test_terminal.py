@@ -146,8 +146,9 @@ class TerminalRouteTests(unittest.TestCase):
         grid = FakePaperGrid()
         with grid.serve(operator=False), terminan() as call:
             status, body = call("POST", "/api/paper/orders", ORDER)
-        self.assertEqual((status, body), (403, {"error": "GRID_OPERATOR_TOKEN_REQUIRED"}))
-        self.assertEqual(grid.calls[0][3], READ)  # Grid saw (and refused) the read token
+        # Audit T-2: refused locally; the read token is never sent with an order action.
+        self.assertEqual((status, body), (403, {"error": "OPERATOR_TOKEN_NOT_CONFIGURED"}))
+        self.assertEqual(grid.calls, [])
 
     def test_provenance_and_validation(self):
         grid = FakePaperGrid()

@@ -237,9 +237,13 @@ def validate_job_request(body):
 
 def _grid_post(path, payload):
     # Grid's operator token (audit H1): the read token Terminan uses for its
-    # views cannot pause, resume, submit or cancel anything.
-    return data.grid_call("POST", path, payload, max_bytes=GRID_CONTROL_MAX_BYTES,
-                          token=data.operator_token())
+    # views cannot pause, resume, submit or cancel anything. Without one the
+    # action is refused here (T-2), never sent with the read token.
+    try:
+        token = data.operator_token()
+    except data.OperatorTokenMissing:
+        raise ControlRefused(403, data.OperatorTokenMissing.code) from None
+    return data.grid_call("POST", path, payload, max_bytes=GRID_CONTROL_MAX_BYTES, token=token)
 
 
 def _forward(action, target, body):

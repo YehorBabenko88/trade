@@ -105,7 +105,8 @@ class FakeGrid:
         try:
             with mock.patch.dict(os.environ, {
                     "TERMINAN_GRID_URL": f"http://127.0.0.1:{server.server_port}",
-                    "TERMINAN_GRID_TOKEN": GRID_TOKEN}):
+                    "TERMINAN_GRID_TOKEN": GRID_TOKEN,
+                    "TERMINAN_GRID_OPERATOR_TOKEN": GRID_OPERATOR_TOKEN}):
                 yield
         finally:
             server.shutdown()
@@ -143,6 +144,9 @@ class Client:
                    "Sec-Fetch-Site": "same-origin"}
         headers.update(override)
         return self.request("POST", route, body={} if body is None else body, headers=headers)
+
+
+GRID_OPERATOR_TOKEN = "fake-grid-operator-token-default-0123"
 
 
 @contextmanager
@@ -347,6 +351,18 @@ class ControlTests(unittest.TestCase):
         self.assertIn(("fleet.pause", "ACCEPTED"), events)
         self.assertIn(("fleet.resume", "ACCEPTED"), events)
 
+    def test_without_grid_operator_token_actions_are_refused_locally(self):
+        # Audit T-2: no read-token POST to Grid (401 -> "Grid unavailable"), but a
+        # clear 403 OPERATOR_TOKEN_NOT_CONFIGURED; nothing reaches Grid.
+        grid = FakeGrid()
+        with grid.serve(), mock.patch.dict(os.environ, {"TERMINAN_GRID_OPERATOR_TOKEN": ""}), \
+                terminan() as (client, audit):
+            status_code, body, _ = client.control("/api/control/fleet/pause")
+            events = [(x.get("event"), x.get("reason")) for x in audit_lines(audit)]
+        self.assertEqual((status_code, body), (403, {"error": "OPERATOR_TOKEN_NOT_CONFIGURED"}))
+        self.assertEqual([r for r in grid.requests if r[0] == "POST"], [])
+        self.assertIn(("REFUSED", "OPERATOR_TOKEN_NOT_CONFIGURED"), events)
+
     def test_control_posts_use_grid_operator_token_and_reads_the_read_token(self):
         # Audit H1: TERMINAN_GRID_TOKEN is Grid's read-only token; only the
         # operator buttons carry Grid's operator token.
@@ -383,7 +399,7 @@ class ControlTests(unittest.TestCase):
             lines = audit_lines(audit)
         self.assertEqual(self.posts(grid), [("/nodes/n1/commands", {"action": a})
                                             for a in ("pause", "resume", "restart")])
-        self.assertTrue(all(t == GRID_TOKEN for m, _, t, _ in grid.requests if m == "POST"))
+        self.assertTrue(all(t == GRID_OPERATOR_TOKEN for m, _, t, _ in grid.requests if m == "POST"))
         self.assertEqual([(x["event"], x["action"]) for x in lines], [
             ("REQUESTED", "node.pause"), ("ACCEPTED", "node.pause"),
             ("REQUESTED", "node.resume"), ("ACCEPTED", "node.resume"),
@@ -499,7 +515,8 @@ class ControlTests(unittest.TestCase):
             self.assertEqual((status_code, body), (409, {"error": "GRID_REFUSED"}))
             self.assertNotIn(GRID_TOKEN.encode(), text)
             self.assertEqual(audit_lines(audit)[-1]["event"], "GRID_REFUSED")
-        with mock.patch.dict(os.environ, {"TERMINAN_GRID_URL": "http://127.0.0.1:9"}), \
+        with mock.patch.dict(os.environ, {"TERMINAN_GRID_URL": "http://127.0.0.1:9",
+                                          "TERMINAN_GRID_OPERATOR_TOKEN": GRID_OPERATOR_TOKEN}), \
                 terminan() as (client, audit):
             status_code, body, _ = client.control("/api/control/nodes/n1/pause")
             self.assertEqual((status_code, body), (503, {"error": "Grid unavailable"}))

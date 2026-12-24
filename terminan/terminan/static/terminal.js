@@ -17,6 +17,7 @@ const REASONS = {
   ORDER_NOT_FOUND: 'ордер не найден', ORDER_NOT_WORKING: 'ордер уже не активен', NOTHING_TO_CHANGE: 'нечего менять',
   UNKNOWN_FIELD: 'лишнее поле', INVALID_REQUEST: 'неверный запрос', INVALID_ROLE: 'неверная роль ордера',
   GRID_OPERATOR_TOKEN_REQUIRED: 'Terminan не имеет операторского токена Grid (TERMINAN_GRID_OPERATOR_TOKEN): только просмотр',
+  OPERATOR_TOKEN_NOT_CONFIGURED: 'Операторский токен Grid не настроен (TERMINAN_GRID_OPERATOR_TOKEN): только просмотр',
   GRID_NOT_CONFIGURED: 'Grid не настроен (TERMINAN_GRID_URL)', GRID_UNAVAILABLE: 'Grid недоступен',
   PAPER_PROVENANCE_REFUSED: 'запрос отклонён (происхождение)', GRID_REFUSED_REQUEST: 'Grid отклонил запрос',
 };

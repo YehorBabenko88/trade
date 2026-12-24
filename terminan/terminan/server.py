@@ -149,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
             if type(body) is not dict:
                 raise ValueError("JSON object required")
             status, result = 200, handler(body)
+        except lab.LabRefused as exc:
+            status, result = exc.status, {"error": exc.code}
         except math_client.MathBusy:
             status, result = 503, {"error": "MATH_BUSY"}
         except math_client.MathUnavailable:

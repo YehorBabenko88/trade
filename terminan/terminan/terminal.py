@@ -105,7 +105,11 @@ def _post(path, payload):
     if data.grid_endpoint() is None:
         raise TerminalRefused(503, "GRID_NOT_CONFIGURED")
     try:
-        result = data.grid_call("POST", "/paper/v1/" + path, payload, token=data.operator_token())
+        token = data.operator_token()
+    except data.OperatorTokenMissing:
+        raise TerminalRefused(403, data.OperatorTokenMissing.code) from None
+    try:
+        result = data.grid_call("POST", "/paper/v1/" + path, payload, token=token)
     except data.GridRefused:
         raise TerminalRefused(400, "GRID_REFUSED_REQUEST") from None
     except data.GridUnavailable as exc:

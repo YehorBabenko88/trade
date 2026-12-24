@@ -265,10 +265,20 @@ def grid_get(path, **params):
         raise
 
 
+class OperatorTokenMissing(Exception):
+    """``TERMINAN_GRID_OPERATOR_TOKEN`` is not set: operator actions are refused
+    locally with 403 ``OPERATOR_TOKEN_NOT_CONFIGURED`` (audit T-2) instead of
+    sending the read token, which Grid answers 401 ("Grid unavailable")."""
+
+    code = "OPERATOR_TOKEN_NOT_CONFIGURED"
+
+
 def operator_token():
-    """Grid token for operator control POSTs; falls back to the read token."""
-    return (os.environ.get("TERMINAN_GRID_OPERATOR_TOKEN", "").strip()
-            or os.environ.get("TERMINAN_GRID_TOKEN", ""))
+    """Grid token for operator POSTs; raises :class:`OperatorTokenMissing` when unset."""
+    token = os.environ.get("TERMINAN_GRID_OPERATOR_TOKEN", "").strip()
+    if not token:
+        raise OperatorTokenMissing(OperatorTokenMissing.code)
+    return token
 
 
 def grid_call(method, path, payload=None, max_bytes=MAX_RESPONSE_BYTES, token=None, **params):
