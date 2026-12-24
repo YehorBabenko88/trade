@@ -4,7 +4,7 @@
   here, and the single-key (bigint) lock constants never collide;
 - the series-composition writer does no database work while the fleet is paused;
 - the quiet-minute fill of a Math history document takes the previous close
-  with the same table precedence as the candles themselves (ohlcv_1m first).
+  with the same precedence as the candles themselves (grid.minute_source).
 """
 import asyncio
 import os
@@ -162,15 +162,18 @@ def pg():
     loop.close()
 
 
-def test_leading_quiet_minute_takes_previous_close_with_kline_precedence(pg):
-    """Both tables hold the minute before the window: the quiet fill uses the kline close."""
-    from grid.compute_history import OHLCV_SQL, PREV_CLOSE_SQL, build_market_history
-    # PostgreSQL happens to return the first UNION branch first today; the result
-    # must not depend on that plan detail, so the tie-break is explicit.
-    assert "ORDER BY ts, pri" in OHLCV_SQL and "ORDER BY ts DESC, pri LIMIT 1" in PREV_CLOSE_SQL
+@pytest.mark.parametrize("verified", [True, False])
+def test_leading_quiet_minute_takes_previous_close_with_shared_precedence(pg, verified):
+    """Both tables hold the minute before the window: the quiet fill uses the
+    close that minute_source would pick for that minute (C-2, then S-2): the
+    verified-archive trade candle; the kline when the trade candle's day is not
+    verified (the window's own day is verified either way)."""
+    from grid.compute_history import PREV_CLOSE_SQL, build_market_history
+    # The tie-break is explicit, not a plan detail of the UNION.
+    assert "ORDER BY ts DESC, pri LIMIT 1" in PREV_CLOSE_SQL
     loop, pool = pg
     day = date(2024, 3, 1)
-    t0 = datetime(2024, 3, 1, 0, 10, tzinfo=timezone.utc)
+    t0 = datetime(2024, 3, 1, 0, 0 if not verified else 10, tzinfo=timezone.utc)
     before = t0 - timedelta(minutes=1)
 
     async def scenario():
@@ -180,13 +183,13 @@ def test_leading_quiet_minute_takes_previous_close_with_kline_precedence(pg):
         await pool.execute("""INSERT INTO ohlcv_1m(symbol,ts,open,high,low,close,volume,turnover)
           VALUES('QTUSDT',$1,10,11,9,10.25,2,21)""", before)
         await pool.execute("""INSERT INTO archive_compaction_manifests(symbol,archive_date,source_sha256,
-          source_rows,derived_candles,derived_footprint_rows,status) VALUES('QTUSDT',$1,'x',1,1,1,'VERIFIED')""", day)
+          source_rows,derived_candles,derived_footprint_rows,status) VALUES('QTUSDT',$1,'x',1,0,1,'VERIFIED')""", day)
         start = int(t0.timestamp() * 1000)
         reads = [await build_market_history(pool, "QTUSDT", start, start + 2 * 60_000) for _ in range(5)]
         return reads
     reads = loop.run_until_complete(scenario())
     for doc in reads:
-        assert [c["close"] for c in doc["candles_1m"]] == ["10.25"] * 3
+        assert [c["close"] for c in doc["candles_1m"]] == (["10.5"] if verified else ["10.25"]) * 3
         assert all(c.get("quiet") is True for c in doc["candles_1m"])
 
 
