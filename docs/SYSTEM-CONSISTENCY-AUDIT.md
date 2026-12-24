@@ -170,6 +170,8 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 | `hashtext('grid.paper:'‖symbol)` | xact, один ключ | `paper_trading.match_symbol` |
 | `(hashtext('grid-footprint:'‖symbol), ordinal дня)` | xact, два ключа | `footprint_lock.lock_day` |
 | `hashtextextended(resource_key,0)` | xact try | Math `postgres_state_store` |
+| `hashtext('grid.research.lineage:'‖lineage)` | xact, один ключ | `research_experiments` (одна линия спецификации) |
+| `hashtext('grid.research.campaign.submit')` | xact, один ключ | `research_campaigns` (подача кампаний) |
 
 Константные ключи уникальны и не попадают в диапазон архивных слотов. Тест
 требует регистрировать каждое новое место вызова, иначе новая блокировка

@@ -42,6 +42,8 @@ HASHED_LOCKS = {
     "grid/grid/paper_trading.py": "hashtext('grid.paper:' || symbol), one key per symbol",
     "grid/grid/footprint_lock.py": "(hashtext('grid-footprint:' || symbol), day ordinal): two-key space",
     "math/python/math_backtest/persistence/postgres_state_store.py": "hashtextextended(resource_key, 0)",
+    "grid/grid/research_experiments.py": "hashtext('grid.research.lineage:' || lineage), xact lock per spec lineage",
+    "grid/grid/research_campaigns.py": "hashtext('grid.research.campaign.submit'), one xact key for campaign submission",
 }
 SCANNED = ("grid/grid", "grid/market_data", "grid/lab", "grid/strategies", "grid/scripts",
            "math/python", "uni", "terminan/terminan")
