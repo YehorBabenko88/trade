@@ -6,7 +6,19 @@ log=logging.getLogger("retention_v2")
 DAY_TIMEOUT=900
 
 TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"ts",
-          "candles_1m":"ts","derivatives_metrics":"ts"}
+          "candles_1m":"ts","derivatives_metrics":"ts",
+          # D-2: derived tables written per minute by the feature/level pipelines.
+          # Their required consumer is history_analysis (watermark = analyzed_through).
+          "market_features_1m":"ts","level_events":"event_ts","poc_lifecycle":"source_ts"}
+# Rows a dataset keeps whatever their age: level events that ML samples reference
+# (foreign key), POCs that are still open (restored into the live tracker).
+KEEP_SQL={"level_events":"NOT EXISTS (SELECT 1 FROM ml_event_samples s WHERE s.event_id=t.id)",
+          "poc_lifecycle":"t.status='ACCEPTED'"}
+DERIVED_DATASETS=("market_features_1m","level_events","poc_lifecycle")
+DERIVED_CONSUMER="history_analysis"
+# historical_levels: one row per period and side, small. Active levels are kept;
+# inactive ones beyond the newest LEVELS_MAX_PER_SERIES per (symbol, timeframe) go.
+LEVELS_MAX_PER_SERIES=100_000
 
 FOOTPRINT_DELETE_LOCK=0x46504432  # one footprint deletion at a time across the fleet
 DAY=timedelta(days=1)
@@ -27,6 +39,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
     if dataset=="footprint_1m":
         return await delete_compacted_days(pool,retention_days,max_days=min(max_batches,FOOTPRINT_DELETE_DAYS_PER_PASS),gate=gate)
     ts=TABLE_TS[dataset]; deleted=0
+    keep=f"AND {KEEP_SQL[dataset]}" if dataset in KEEP_SQL else ""
     sql=f"""WITH safe AS (
       SELECT cw.symbol,min(cw.consumed_through) AS safe_through
       FROM retention_consumers rc
@@ -41,6 +54,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
       SELECT t.tableoid,t.ctid FROM {dataset} t
       JOIN safe w ON w.symbol=t.symbol
       WHERE t.{ts}<now()-($1::int*interval '1 day') AND t.{ts}<=w.safe_through
+      {keep}
       AND NOT EXISTS (
         SELECT 1 FROM retention_holds h WHERE h.dataset=$3
         AND (h.symbol IS NULL OR h.symbol=t.symbol)
@@ -175,6 +189,32 @@ async def _delete_compacted_day(c,symbol,day,start,end):
         raise FootprintDayChanged
     await c.execute("UPDATE volume_profile_1d SET raw_pruned=true WHERE symbol=$1 AND day=$2",symbol,day)
     return gone["rows"]
+
+
+BOUND_LEVELS_SQL="""WITH series AS (
+  SELECT DISTINCT symbol,timeframe FROM historical_levels WHERE NOT active),
+doomed AS (
+  SELECT h.ctid FROM series s CROSS JOIN LATERAL (
+    SELECT ctid FROM historical_levels h
+    WHERE h.symbol=s.symbol AND h.timeframe=s.timeframe AND NOT h.active
+    ORDER BY h.source_ts DESC OFFSET $1 LIMIT $2) h)
+DELETE FROM historical_levels t USING doomed d WHERE t.ctid=d.ctid"""
+
+
+async def bound_historical_levels(pool,max_per_series=LEVELS_MAX_PER_SERIES,batch_size=10000,max_batches=20,*,gate=None):
+    """Keep at most ``max_per_series`` inactive levels per (symbol, timeframe), newest
+    first; active levels are never deleted. Returns rows deleted."""
+    if any(type(x) is not int for x in (max_per_series,batch_size,max_batches)) or max_per_series<0 or batch_size<1:
+        raise ValueError("max_per_series nonnegative; batch_size positive")
+    deleted=0
+    for _ in range(max_batches):
+        if gate is not None and not await gate(pool):
+            break
+        n=int((await pool.execute(BOUND_LEVELS_SQL,max_per_series,batch_size)).split()[-1])
+        deleted+=n
+        if n==0:break
+        await asyncio.sleep(.02)
+    return deleted
 
 
 async def retention_backlog(pool,dataset,retention_days):

@@ -39,7 +39,7 @@ SINGLE_KEY_LOCKS = {
 SLOT_FILE, SLOT_NAME, MAX_SLOTS = "grid/grid/archive_worker.py", "SLOT_LOCK_BASE", 256
 # Keys derived from data, not constants: hashtext() of a namespaced text.
 HASHED_LOCKS = {
-    "grid/grid/paper_trading.py": "hashtext('grid.paper:' || symbol), one key per symbol",
+    "grid/grid/paper_trading.py": "(PAPER_LOCK_NAMESPACE, hashtext(symbol)): two-key space (D-3)",
     "grid/grid/footprint_lock.py": "(hashtext('grid-footprint:' || symbol), day ordinal): two-key space",
     "math/python/math_backtest/persistence/postgres_state_store.py": "hashtextextended(resource_key, 0)",
     "grid/grid/research_experiments.py": "hashtext('grid.research.lineage:' || lineage), xact lock per spec lineage",
@@ -75,6 +75,17 @@ def test_every_advisory_lock_call_site_is_registered():
         "new pg_advisory_*lock call site: register its key in SINGLE_KEY_LOCKS/HASHED_LOCKS "
         "and docs/SYSTEM-CONSISTENCY-AUDIT.md so keys stay unique")
     assert registered - found == set(), "registered lock site no longer takes a lock"
+
+
+def test_paper_lock_uses_the_two_key_form_with_a_namespace():
+    """D-3: the per-symbol paper lock is (namespace int, hashtext(symbol)), not a
+    single bigint hash that shares the space with the lock constants."""
+    text = (ROOT / "grid/grid/paper_trading.py").read_text(encoding="utf-8")
+    calls = re.findall(r"pg_advisory_xact_lock\(([^)]*)\)", text)
+    assert calls == ["$1::int, hashtext($2"], calls
+    namespace = _constant("grid/grid/paper_trading.py", "PAPER_LOCK_NAMESPACE")
+    assert 0 < namespace < 2 ** 31
+    assert "grid.paper:" not in text
 
 
 def test_single_key_advisory_locks_are_unique():

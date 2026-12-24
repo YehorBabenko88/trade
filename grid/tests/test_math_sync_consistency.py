@@ -259,6 +259,11 @@ def test_grid_candles_math_rollup_and_history_analysis_agree(env):
     # verified archive day with no trades after 02:59, so its remaining 1260
     # minutes are quiet too (they lie between stored minutes of day 1 and day 2).
     assert result[SYMBOL] == (1440 + MINUTES - len(MISSING), "recent_minutes")
+    # D-2: the replay marks how far its derived rows are final (retention_v2 consumer).
+    marks = run(pool.fetch("""SELECT dataset,consumed_through FROM consumer_watermarks
+      WHERE consumer='history_analysis' AND symbol=$1""", SYMBOL))
+    assert {r["dataset"]: r["consumed_through"] for r in marks} == {
+        ds: at(DAY2, MINUTES - 1) for ds in ("market_features_1m", "level_events", "poc_lifecycle")}
     rows = run(pool.fetch("""SELECT ts,eligible,quality_status,(features->>'range_pct')::float8 r,
       (features->>'return_1m')::float8 ret FROM market_features_1m WHERE symbol=$1 ORDER BY ts""", SYMBOL))
     feats = {r["ts"]: r for r in rows}

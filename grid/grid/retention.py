@@ -1,6 +1,6 @@
 import asyncio, logging, os
 from datetime import timedelta
-from .retention_v2 import cleanup_dataset_safe,retention_backlog
+from .retention_v2 import cleanup_dataset_safe,retention_backlog,bound_historical_levels,LEVELS_MAX_PER_SERIES
 from .runtime_gate import market_work_allowed
 log=logging.getLogger("retention")
 
@@ -13,6 +13,10 @@ RETENTION_DEFAULTS={
     "footprint_1m": 30,
     "candles_1m": 3650,
     "derivatives_metrics": 365,
+    # D-2: derived tables live as long as the trade candles they come from.
+    "market_features_1m": 3650,
+    "level_events": 3650,
+    "poc_lifecycle": 3650,
 }
 
 async def ensure_retention_schema(pool):
@@ -68,6 +72,24 @@ async def cleanup_all(pool,overrides=None,*,batch_size=10000,gate=None):
     return out
 
 
+async def cleanup_bounded(pool,settings,*,gate=None):
+    """Count bound of historical_levels and terminal paper-order retention, both gated."""
+    from .paper_trading import prune_terminal_orders
+    out={}
+    if gate is not None and not await gate(pool):
+        return out
+    if await pool.fetchval("SELECT to_regclass('historical_levels')") is not None:
+        out["historical_levels"]=await bound_historical_levels(
+            pool,getattr(settings,"retention_levels_max_per_series",LEVELS_MAX_PER_SERIES),
+            getattr(settings,"retention_batch_size",10000),gate=gate)
+    if gate is not None and not await gate(pool):
+        return out
+    from .paper_trading import PAPER_ORDER_RETENTION_DAYS
+    out["paper_orders"]=await prune_terminal_orders(
+        pool,getattr(settings,"retention_paper_orders_days",PAPER_ORDER_RETENTION_DAYS),gate=gate)
+    return out
+
+
 async def retention_scheduler(pool,settings):
     if not settings.retention_enabled:
         log.info("retention disabled",extra={"event":"retention_disabled"})
@@ -77,6 +99,9 @@ async def retention_scheduler(pool,settings):
         "orderbook_snapshots":settings.retention_orderbook_snapshots_days,
         "footprint_1m":settings.retention_footprint_days,
         "derivatives_metrics":settings.retention_derivatives_days,
+        "market_features_1m":getattr(settings,"retention_features_days",RETENTION_DEFAULTS["market_features_1m"]),
+        "level_events":getattr(settings,"retention_level_events_days",RETENTION_DEFAULTS["level_events"]),
+        "poc_lifecycle":getattr(settings,"retention_poc_lifecycle_days",RETENTION_DEFAULTS["poc_lifecycle"]),
     }
     while True:
         try:
@@ -86,6 +111,7 @@ async def retention_scheduler(pool,settings):
                 continue
             result=await cleanup_all(pool,overrides,batch_size=settings.retention_batch_size,
                                      gate=market_work_allowed)
+            result.update(await cleanup_bounded(pool,settings,gate=market_work_allowed))
             backlog={}
             for dataset,days in dict(RETENTION_DEFAULTS,**overrides).items():
                 if not await market_work_allowed(pool):

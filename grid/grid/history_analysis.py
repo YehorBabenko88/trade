@@ -38,6 +38,8 @@ from datetime import datetime, time, timedelta, timezone
 
 from . import minute_source
 from .derived_pipeline import DerivedPipeline
+from .control_state import set_consumer_watermarks
+from .retention_v2 import DERIVED_CONSUMER, DERIVED_DATASETS, register_consumer
 from .runtime_gate import market_work_allowed
 from .unified_features import UnifiedFeatureBuilder
 
@@ -260,6 +262,10 @@ class SymbolReplay:
             async with con.transaction():
                 await self.features.flush(con)
                 await self.derived.flush(con)
+                # D-2: the derived rows up to the cursor are final for this job;
+                # retention_v2 may delete them only behind this watermark.
+                await set_consumer_watermarks(con, [
+                    (ds, DERIVED_CONSUMER, self.symbol, self.cursor, True) for ds in DERIVED_DATASETS])
                 await con.execute("""INSERT INTO history_analysis_state
                   (symbol,analyzed_through,minutes,frontier,frontier_reason,updated_at)
                   VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(symbol) DO UPDATE SET
@@ -343,6 +349,8 @@ class HistoryAnalysis:
 
     async def run(self, stop_event=None, idle_seconds=300):
         await ensure_schema(self.pool)
+        for ds in DERIVED_DATASETS:
+            await register_consumer(self.pool, ds, DERIVED_CONSUMER, required=True, active=True)
         while stop_event is None or not stop_event.is_set():
             busy = False
             try:

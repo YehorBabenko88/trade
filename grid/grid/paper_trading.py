@@ -115,6 +115,48 @@ FOR EACH ROW EXECUTE FUNCTION paper_append_only()""",
 ]
 
 
+# Matching of one symbol is serialized with a two-key advisory lock
+# (namespace, hashtext(symbol)) (audit D-3): the two-int key space is separate
+# from the single bigint keys of grid's lock constants, so no constant can
+# collide with a symbol's key. "PAPR".
+PAPER_LOCK_NAMESPACE = 0x50415052
+
+# Retention (audit G-3): fills and audit are append-only and stay. A CANCELLED
+# order that never filled (no fill references it) and is no parent of a kept
+# order is deleted after PAPER_ORDER_RETENTION_DAYS (``retention_paper_orders_days``).
+# Its client_id stays guarded by its audit row (resubmission -> CLIENT_ID_REUSED).
+# FILLED orders stay with their fills: their number is bounded by user activity.
+PAPER_ORDER_RETENTION_DAYS = 730
+PRUNE_ORDERS_SQL = """WITH doomed AS (
+  SELECT o.id FROM paper_orders o
+  WHERE o.status='CANCELLED' AND o.updated_at < now() - ($1::int * interval '1 day')
+    AND NOT EXISTS (SELECT 1 FROM paper_fills f WHERE f.order_id=o.id)
+    AND NOT EXISTS (SELECT 1 FROM paper_orders c WHERE c.parent_id=o.id)
+  ORDER BY o.updated_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+DELETE FROM paper_orders o USING doomed d WHERE o.id=d.id"""
+
+
+async def prune_terminal_orders(pool, keep_days=PAPER_ORDER_RETENTION_DAYS, batch=1000, max_batches=20, *, gate=None):
+    """Delete old never-filled CANCELLED orders in bounded batches; returns rows deleted.
+
+    ``gate`` (``async gate(executor) -> bool``) is checked before every batch:
+    a paused fleet deletes nothing."""
+    if type(keep_days) is not int or keep_days < 1:
+        raise ValueError("keep_days must be a positive integer")
+    deleted = 0
+    for _ in range(int(max_batches)):
+        if gate is not None and not await gate(pool):
+            break
+        async with pool.acquire() as con:
+            if await con.fetchval("SELECT to_regclass('paper_orders')") is None:
+                return deleted
+            n = int((await con.execute(PRUNE_ORDERS_SQL, keep_days, int(batch))).split()[-1])
+        deleted += n
+        if n < batch:
+            break
+    return deleted
+
+
 class Rejected(Exception):
     """A well-formed request the paper engine refuses; ``code`` is a fixed enum."""
 
@@ -523,7 +565,7 @@ async def _save_cursor(con, symbol, through, state, reason, stale_since=None):
 
 async def match_symbol(con, symbol, at_ms, coverage):
     """Match the working orders of one symbol through the stored data (one transaction)."""
-    await con.execute("SELECT pg_advisory_xact_lock(hashtext('grid.paper:' || $1))", symbol)
+    await con.execute("SELECT pg_advisory_xact_lock($1::int, hashtext($2))", PAPER_LOCK_NAMESPACE, symbol)
     rows = await con.fetch("SELECT * FROM paper_orders WHERE symbol=$1 AND status='WORKING' ORDER BY id FOR UPDATE",
                            symbol)
     if not rows:

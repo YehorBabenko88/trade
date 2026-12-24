@@ -534,7 +534,21 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (58,"paper_trading_terminal",PAPER_TRADING_SQL),
 (59,"research_experiment_protocol",RESEARCH_EXPERIMENTS_SQL),
 (60,"strategy_paper_forward",STRATEGY_FORWARD_SQL),
-(61,"research_campaigns",RESEARCH_CAMPAIGNS_SQL)
+(61,"research_campaigns",RESEARCH_CAMPAIGNS_SQL),
+# 64+ reserved.
+# D-2: retention of the derived tables (retention_v2 datasets market_features_1m,
+# level_events, poc_lifecycle; count bound of historical_levels) scans by time.
+(62,"derived_data_retention_indexes",[
+"CREATE INDEX IF NOT EXISTS level_events_event_ts_idx ON level_events(symbol,event_ts)",
+"CREATE INDEX IF NOT EXISTS poc_lifecycle_source_ts_idx ON poc_lifecycle(source_ts)",
+"""CREATE INDEX IF NOT EXISTS historical_levels_bound_idx
+  ON historical_levels(symbol,timeframe,source_ts DESC) WHERE NOT active"""]),
+# G-3: the matcher's positions_of (paper_fills WHERE symbol GROUP BY account, every
+# 2 s per symbol with working orders) is an index-only scan; terminal-order retention.
+(63,"paper_bounds",[
+"CREATE INDEX IF NOT EXISTS paper_fills_symbol_idx ON paper_fills(symbol,account) INCLUDE (side,qty)",
+"""CREATE INDEX IF NOT EXISTS paper_orders_cancelled_idx ON paper_orders(updated_at)
+  WHERE status='CANCELLED'"""])
 ]
 
 async def apply_migrations(pool):

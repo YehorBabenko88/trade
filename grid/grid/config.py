@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     retention_orderbook_snapshots_days: int = 14
     retention_footprint_days: int = 30
     retention_derivatives_days: int = 365
+    # D-2 / G-3 (docs/DB-AUDIT.md): derived tables as long as candles_1m; levels by count.
+    retention_features_days: int = 3650
+    retention_level_events_days: int = 3650
+    retention_poc_lifecycle_days: int = 3650
+    retention_levels_max_per_series: int = 100_000
+    retention_paper_orders_days: int = 730
     strategy_cache_dir: str = "runtime_strategies"
     ml_artifact_root: str = "C:/ProgramData/BybitClusterGrid/ml-artifacts"
     ml_job_timeout_seconds: int = 21600
