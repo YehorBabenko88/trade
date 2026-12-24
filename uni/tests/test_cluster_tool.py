@@ -454,6 +454,22 @@ class ServiceDeploymentTests(unittest.TestCase):
         self.assertIn("Start-ScheduledTask", windows["pc3 [start worker]"])
         self.assertIn("-contains 'worker'", windows["pc3 [start worker]"])   # only what was running
 
+    def test_research_extras_install_math_research_extra_only_where_asked(self):
+        hosts = [{"name": "pc1", "ssh": "u@pc1", "os": "linux", "roles": ["control", "worker"]},
+                 {"name": "pc2", "ssh": "u@pc2", "os": "linux", "roles": ["worker"], "research_extras": True},
+                 {"name": "pc3", "ssh": "u@pc3", "os": "windows", "roles": ["worker"], "research_extras": True}]
+        code, out = self.run_tool("--dry-run", "deploy", "--ref", COMMIT_A, inventory=self.inventory(hosts=hosts))
+        self.assertEqual(code, 0, out)
+        lines = {line.split("]", 1)[0] + "]": decoded(line) if line.startswith("pc3 [") else line
+                 for line in out.splitlines() if "[install]" in line}
+        self.assertNotIn("math[research]", lines["pc1 [install]"])
+        self.assertIn("/math[research]", lines["pc2 [install]"])
+        self.assertIn("/math[research]'", lines["pc3 [install]"])
+        bad = [dict(hosts[1], research_extras="yes")]
+        code, out = self.run_tool("--dry-run", "deploy", "--ref", COMMIT_A,
+                                  inventory=self.inventory(hosts=[hosts[0]] + bad))
+        self.assertEqual(code, 2)
+
     def test_deploy_ref_is_resolved_here_and_validated(self):
         with mock.patch.object(cluster.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 0, COMMIT_B + "\n", "")) as git:

@@ -16,6 +16,10 @@ One inventory file (JSON) describes the PCs::
       ]
     }
 
+A host may set ``"research_extras": true``: deploy then installs Math with its
+optional ``research`` extra (numpy, scipy, pandas, statsmodels, arch, ruptures)
+for research workers. Other PCs keep the dependency-free Math core.
+
 Roles and what ``start`` runs on the PC (from ``<repo>/grid``, with the PC's own
 ``grid/.env`` holding ``COORDINATOR_URL``, ``NODE_ROLE``, ``POSTGRES_DSN`` where needed,
 and its credential: ``NODE_CREDENTIAL`` (this PC's own, issued by the coordinator) on
@@ -216,6 +220,8 @@ def load_inventory(path):
         if "python" in h and (type(h["python"]) is not str
                               or not re.fullmatch(r"[A-Za-z0-9:/\\._ -]{1,200}", h["python"])):
             raise InventoryError(f"{h['name']}: bad python command")
+        if "research_extras" in h and type(h["research_extras"]) is not bool:
+            raise InventoryError(f"{h['name']}: research_extras must be true or false")
         if h.get("os", "windows") not in ("windows", "linux"):
             raise InventoryError(f"{h['name']}: os must be windows or linux")
         roles = h.get("roles", ["worker"])
@@ -570,6 +576,8 @@ def deploy_lines(inv, host, commit):
     py = venv_creator(host)
     vpy = venv_python(inv, host)
     previous, running = deploy_files(inv, host)
+    # Research workers get Math's optional numerical extra; others the bare core.
+    math_pkg = repo + ("/math[research]" if host.get("research_extras") else "/math")
     if host.get("os", "windows") == "windows":
         r, c = ps_quote(repo), ps_quote(commit + "^{commit}")
         missing = f"commit {commit} is not on origin: push it, then deploy again"
@@ -589,7 +597,7 @@ def deploy_lines(inv, host, commit):
                          f"{{ Set-Content -LiteralPath {ps_quote(previous)} -Encoding ascii -Value $cur }}",
                          f"git -C {r} checkout --quiet --detach {ps_quote(commit)}",
                          f"& {ps_quote(vpy)} -m pip install -q -r {ps_quote(repo + '/grid/requirements.txt')}",
-                         f"& {ps_quote(vpy)} -m pip install -q {ps_quote(repo + '/math')} {ps_quote(repo + '/terminan')}"]),
+                         f"& {ps_quote(vpy)} -m pip install -q {ps_quote(math_pkg)} {ps_quote(repo + '/terminan')}"]),
         ]
         for role in roles_in_order(host):
             steps.append(("start " + role, [
@@ -615,7 +623,7 @@ def deploy_lines(inv, host, commit):
                      f"[ \"$cur\" = {commit} ] || printf '%s\\n' \"$cur\" > {q(previous)}",
                      f"git -C {q(repo)} checkout --quiet --detach {commit}",
                      f"{q(vpy)} -m pip install -q -r {q(repo + '/grid/requirements.txt')}",
-                     f"{q(vpy)} -m pip install -q {q(repo + '/math')} {q(repo + '/terminan')}"]),
+                     f"{q(vpy)} -m pip install -q {q(math_pkg)} {q(repo + '/terminan')}"]),
     ]
     for role in roles_in_order(host):
         steps.append(("start " + role, [f"if grep -qx {role} {q(running)} 2>/dev/null; then ( "

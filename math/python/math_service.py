@@ -16,6 +16,9 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   POST /math/v1/geometry/hypothesis/validate   validate a (Claude) reply against the DSL
   POST /math/v1/geometry/fantasize             bounded local enumeration of hypotheses
   POST /math/v1/geometry/lab/brief             compact analysis request + prompt for Claude
+  GET  /math/v1/methods            typed method registry: types, versions, qualification digests
+  POST /math/v1/methods/chains     type-valid method chains under a budget (with the total count)
+  POST /math/v1/methods/evaluate   one method chain on a market-history document as of t
 
 Geometry results are RESEARCH_DIAGNOSTIC: they never feed trading,
 simulation, readiness or acceptance decisions.
@@ -49,7 +52,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
-LIMITS = {"/math/v1/research/compose": 8 << 20, "/math/v1/geometry/compose": 4 << 20,
+LIMITS = {"/math/v1/research/compose": 8 << 20, "/math/v1/methods/evaluate": 8 << 20,
+          "/math/v1/methods/chains": 16384, "/math/v1/geometry/compose": 4 << 20,
           "/math/v1/geometry/hypothesis/test": 4 << 20, "/math/v1/geometry/fantasize": 4 << 20,
           "/math/v1/geometry/hypothesis/validate": 256 << 10, "/math/v1/geometry/lab/brief": 1 << 20,"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
           "/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
@@ -60,7 +64,8 @@ MAX_DEPTH = 32
 HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
                           "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose",
                           "/math/v1/geometry/compose", "/math/v1/geometry/hypothesis/test",
-                          "/math/v1/geometry/fantasize"))
+                          "/math/v1/geometry/fantasize", "/math/v1/methods", "/math/v1/methods/chains",
+                          "/math/v1/methods/evaluate"))
 HEAVY_CONCURRENCY = 4
 HEAVY_WAIT_SECONDS = 5.0
 _HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
@@ -386,6 +391,21 @@ def series_composition(request):
     from market_compute_api import compose_price_series
     return compose_price_series(request)
 
+def methods_list(request=None):
+    from math_research_methods.service import methods_list as run
+    return run(request)
+
+
+def methods_chains(request):
+    from math_research_methods.service import methods_chains as run
+    return run(request)
+
+
+def methods_evaluate(request):
+    from math_research_methods.service import methods_evaluate as run
+    return run(request)
+
+
 def geometry_compose(request):
     from math_geometry.lab import compose
     return compose(request)
@@ -414,9 +434,13 @@ def geometry_lab_brief(request):
 ROUTES = {"/math/v1/geometry/compose": geometry_compose, "/math/v1/geometry/hypothesis/test": geometry_hypothesis_test,
           "/math/v1/geometry/hypothesis/validate": geometry_hypothesis_validate,
           "/math/v1/geometry/fantasize": geometry_fantasize, "/math/v1/geometry/lab/brief": geometry_lab_brief,
-          "/math/v1/research/compose":series_composition,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
+          "/math/v1/research/compose":series_composition, "/math/v1/methods/chains": methods_chains,
+          "/math/v1/methods/evaluate": methods_evaluate,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
           "/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
+
+
+GET_ROUTES = {"/math/v1/methods": methods_list}
 
 
 def _version():
@@ -478,11 +502,32 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(10)
 
     def do_GET(self):
+        if self.path in GET_ROUTES:
+            return self._get_authorized(self.path)
         if self.path != "/math/v1/health":
             return self._send(404, {"error": "UNKNOWN_ROUTE"})
         return self._send(200, {"api": API, "ready": True, "version": _version(), "abis": ABIS,
                                 "kernels": sorted(KERNELS), "execution_authority": False,
                                 "trading_authorized": False})
+
+    def _get_authorized(self, route):
+        started = time.monotonic()
+        if not self._authorized():
+            _log("refused", route=route, reason="AUTHORIZATION_REQUIRED")
+            return self._send(401, {"error": "AUTHORIZATION_REQUIRED"})
+        status, reason = 200, "OK"
+        if not _HEAVY_SLOTS.acquire(timeout=HEAVY_WAIT_SECONDS):
+            status, reason, body = 503, "MATH_BUSY", {"error": "REQUEST_REFUSED", "reason": "MATH_BUSY"}
+        else:
+            try:
+                body = GET_ROUTES[route]()
+            except Exception as exc:
+                status, reason, body = 500, type(exc).__name__, {"error": "MATH_INTERNAL_ERROR"}
+            finally:
+                _HEAVY_SLOTS.release()
+        _log("request", route=route, status=status, reason=reason,
+             ms=round((time.monotonic() - started) * 1000, 2))
+        return self._send(status, body)
 
     def do_POST(self):
         started = time.monotonic()

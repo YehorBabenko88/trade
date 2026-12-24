@@ -15,13 +15,17 @@ research-oracles = ["numpy>=2,<3", "torch>=2,<3"]
 backtest-postgres = ["psycopg>=3.1,<4"]
 # Host resource sampling for the backtest worker (math_backtest.runtime.system_resources).
 backtest-worker = ["psutil>=6,<8"]
+# Research workers only (math_research_methods): optional speed/cross-check
+# libraries. Every method also runs in pure Python without them; the
+# regime.ruptures_prefix node is NOT_AVAILABLE when ruptures is missing.
+research = ["numpy>=2,<3", "scipy>=1.13,<2", "pandas>=2.2,<3", "statsmodels>=0.14,<1", "arch>=7,<9", "ruptures>=1.1,<2"]
 
 [project.scripts]
 math-service = "math_service:main"
 
 [tool.setuptools]
 package-dir = {"" = "python"}
-packages = ["math_backtest", "math_backtest.engine", "math_backtest.persistence", "math_backtest.research", "math_backtest.runtime", "math_backtest.strategies", "math_backtest.strategies.builtin", "math_formal", "math_geometry", "math_paper", "math_research", "math_research.alphafold_training", "math_research.mwi_offline", "math_research.oracles"]
+packages = ["math_backtest", "math_backtest.engine", "math_backtest.persistence", "math_backtest.research", "math_backtest.runtime", "math_backtest.strategies", "math_backtest.strategies.builtin", "math_formal", "math_geometry", "math_paper", "math_research", "math_research.alphafold_training", "math_research.mwi_offline", "math_research.oracles", "math_research_methods", "math_research_methods.nodes"]
 include-package-data = false
 py-modules = [
   "financial_structure",
