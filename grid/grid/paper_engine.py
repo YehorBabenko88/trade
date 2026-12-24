@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 D = Decimal
 BOOK_MAX_AGE_MS = 15_000
@@ -289,29 +290,48 @@ def session_of(ms):
     return next(name for name, lo, hi in SESSIONS if lo <= hour < hi)
 
 
+def _exact(value):
+    """A Fraction as Decimal: exact when it terminates, else 28 significant digits.
+
+    Accounting runs in exact rationals (cost basis = sum of qty x price, fee
+    shares, realized PnL); this is the only rounding, at the output boundary.
+    """
+    value = Fraction(value)
+    if value.denominator == 1:
+        return D(value.numerator)
+    return D(value.numerator) / D(value.denominator)
+
+
 def round_trips(fills):
     """Closed trades (flat -> position -> flat) per symbol from time-ordered fills.
 
     Each fill: symbol, side, qty, price, fee, exchange_ts_ms, order_id, role.
     Returns (trips, open_positions).
+
+    Average cost is kept as the exact total cost of the open quantity (sum of
+    qty x price, a ``Fraction``); the average price is divided out only for
+    display. Buy 1@10, buy 2@11, sell 3@12 realizes exactly 4 (Lean vector
+    ``average_cost_divides_by_three``), not 3.99..9 as 28-digit Decimal
+    division of a running average gave.
     """
     trips, state = [], {}
     for f in sorted(fills, key=lambda x: (x["exchange_ts_ms"], x.get("id") or 0)):
         sym = f["symbol"]
-        q = dec(f["qty"]); p = dec(f["price"]); fee = dec(f["fee"])
+        q = dec(f["qty"]); p = dec(f["price"]); fee = Fraction(dec(f["fee"]))
         signed = _signed(f["side"], q)
         s = state.get(sym)
         while q > 0:
             if s is None or s["qty"] == 0:
-                s = state[sym] = {"qty": D(0), "avg": D(0), "entry_ts": f["exchange_ts_ms"],
+                s = state[sym] = {"qty": D(0), "cost": Fraction(0), "avg": Fraction(0), "entry_ts": f["exchange_ts_ms"],
                                   "side": "long" if signed > 0 else "short", "max_qty": D(0),
-                                  "gross": D(0), "fees": D(0), "exit_cost": D(0), "exit_qty": D(0),
-                                  "entries": [], "exits": []}
+                                  "gross": Fraction(0), "fees": Fraction(0), "exit_cost": D(0),
+                                  "exit_qty": D(0), "entries": [], "exits": []}
             same = (s["qty"] >= 0 and signed > 0) or (s["qty"] <= 0 and signed < 0)
             if same:
-                total = abs(s["qty"]) + q
-                s["avg"] = (s["avg"] * abs(s["qty"]) + p * q) / total
+                s["cost"] += Fraction(p) * Fraction(q)
                 s["qty"] += _signed(f["side"], q)
+                # Average entry price (exact); reductions do not change it.
+                s["avg"] = s["cost"] / Fraction(abs(s["qty"]))
                 s["max_qty"] = max(s["max_qty"], abs(s["qty"]))
                 s["fees"] += fee
                 s["entries"].append({"t": f["exchange_ts_ms"], "price": text(p), "qty": text(q),
@@ -320,8 +340,11 @@ def round_trips(fills):
             else:
                 closed = min(q, abs(s["qty"]))
                 direction = 1 if s["qty"] > 0 else -1
-                s["gross"] += (p - s["avg"]) * closed * direction
-                share = fee * closed / q
+                # Cost of the closed part at the average price, in exact rationals.
+                removed = s["cost"] * Fraction(closed) / Fraction(abs(s["qty"]))
+                s["gross"] += (Fraction(p) * Fraction(closed) - removed) * direction
+                s["cost"] -= removed
+                share = fee * Fraction(closed) / Fraction(q)
                 s["fees"] += share
                 fee -= share
                 s["exit_cost"] += p * closed
@@ -333,17 +356,18 @@ def round_trips(fills):
                 if s["qty"] == 0:
                     net = s["gross"] - s["fees"]
                     trips.append({"symbol": sym, "side": s["side"], "qty": text(s["max_qty"]),
-                                  "entry_ts_ms": s["entry_ts"], "entry_price": text(s["avg"]),
+                                  "entry_ts_ms": s["entry_ts"],
+                                  "entry_price": text(_exact(s["avg"])),
                                   "exit_ts_ms": f["exchange_ts_ms"],
                                   "exit_price": text(s["exit_cost"] / s["exit_qty"]),
-                                  "gross_pnl": text(s["gross"]), "fees": text(s["fees"]),
-                                  "net_pnl": text(net), "session": session_of(s["entry_ts"]),
+                                  "gross_pnl": text(_exact(s["gross"])), "fees": text(_exact(s["fees"])),
+                                  "net_pnl": text(_exact(net)), "session": session_of(s["entry_ts"]),
                                   "exit_role": f.get("role"), "entries": s["entries"], "exits": s["exits"]})
                     s = None
                     state[sym] = None
-    open_positions = {sym: {"qty": text(s["qty"]), "avg_price": text(s["avg"]), "side": s["side"],
-                            "entry_ts_ms": s["entry_ts"], "realized_gross": text(s["gross"]),
-                            "fees": text(s["fees"])}
+    open_positions = {sym: {"qty": text(s["qty"]), "avg_price": text(_exact(s["avg"])),
+                            "side": s["side"], "entry_ts_ms": s["entry_ts"],
+                            "realized_gross": text(_exact(s["gross"])), "fees": text(_exact(s["fees"]))}
                       for sym, s in state.items() if s is not None and s["qty"] != 0}
     return trips, open_positions
 

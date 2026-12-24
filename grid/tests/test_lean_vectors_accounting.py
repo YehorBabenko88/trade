@@ -12,9 +12,10 @@ trade, no book, zero slippage) and accounted by the real ``paper_engine.round_tr
 ``statistics``; unrealized PnL uses the formula of ``paper_trading.statistics``.
 
 Realized PnL: Lean uses FIFO lots (exact in integers), Grid uses average cost. They
-must agree on every completed round trip and on realized + unrealized. Where Grid's
-average-cost division is inexact in ``Decimal`` (28 digits), the comparison is to
-1e-20 and the exact comparison is pinned by a strict xfail below.
+must agree on every completed round trip and on realized + unrealized. Grid keeps
+the cost basis as an exact rational (``paper_engine.round_trips``), so realized PnL
+is exact; only a displayed average price (e.g. 32/3) is rounded to 28 digits, and
+where a vector goes through such a value the comparison is to 1e-20.
 """
 import json
 from decimal import Decimal as D, Inexact, localcontext
@@ -129,11 +130,9 @@ def test_most_vectors_are_compared_exactly():
     assert exact >= len(ACC["cases"]) // 2
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Grid's average cost divides in 28-digit Decimal: buy 1@10, buy 2@11 gives avg 32/3, "
-    "so closing 3@12 realizes 3.999...9 instead of the exact 4 that Lean's FIFO lots give. "
-    "Rounding residue ~1e-26; paper_engine is owned elsewhere and is not changed here."))
 def test_average_cost_rounding_is_exact():
+    # Formerly a strict xfail (3.99..9 from 28-digit Decimal division of a running
+    # average); the exact cost basis now realizes exactly 4.
     case = next(c for c in ACC["cases"] if c["name"] == "average_cost_divides_by_three")
     _, fills, _ = run_grid(case)
     g = grid_accounting(case, fills)
