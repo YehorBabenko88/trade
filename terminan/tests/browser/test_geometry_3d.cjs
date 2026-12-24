@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {test} = require('node:test');
 const {chromium} = require('playwright-core');
+const {openTab} = require('./terminal_helpers.js');
 
 const ROOT = path.join(__dirname, '../../terminan');
 const GRID = {'X-Terminan-Data-Status': 'grid.market.v1'};
@@ -93,6 +94,7 @@ async function openTerminan(launchArgs) {
     return route.fulfill({json, headers: GRID});
   });
   await page.goto('http://127.0.0.1:8765/');
+  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(() => document.querySelector('#readiness').textContent !== 'Проверка...');
   return {browser, page, errors, vendor, geometry};
 }

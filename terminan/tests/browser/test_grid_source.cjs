@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { chromium } = require('playwright-core');
+const {serveStatic, openTab} = require('./terminal_helpers.js');
 
 test('the terminal shows Grid data, candle POC and fails closed on unmarked data', async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
@@ -21,6 +22,7 @@ test('the terminal shows Grid data, candle POC and fails closed on unmarked data
     let pauseCandle = null;
     await page.route('http://127.0.0.1:8765/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
       if (url.pathname === '/') {
         await route.fulfill({ contentType: 'text/html', body: html });
       } else if (url.pathname === '/api/grid/source') {
@@ -48,6 +50,7 @@ test('the terminal shows Grid data, candle POC and fails closed on unmarked data
       timeout: 4000,
     });
     await goto();
+  await openTab(page, 'Система');  // these panels live in a bottom tab of the terminal layout
     await waitForState('unavailable');
     assert.match(await page.locator('#grid-quality').innerText(), /TERMINAN_GRID_URL/);
     await page.locator('#chartmsg').filter({ hasText: 'grid.market.v1' }).waitFor({ timeout: 4000 });

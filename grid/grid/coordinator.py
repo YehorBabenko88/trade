@@ -47,6 +47,8 @@ from .system_lifecycle import get_phase,advance_phase,phase_capabilities,PHASES
 from . import compute_jobs
 from . import market_api
 from . import research_lab
+from . import paper_trading
+from .paper_trading import PaperMatcher
 
 log=logging.getLogger("coordinator")
 app=FastAPI(title="Bybit Cluster Grid Coordinator")
@@ -549,6 +551,11 @@ app.include_router(market_api.build_router(lambda: db.pool, lambda token: read_a
 # token, writes with the operator token. Research only, never read by trading.
 app.include_router(research_lab.build_router(lambda: db.pool, lambda token: read_auth(token),
                                              lambda token: operator_auth(token)))
+
+# Simulated (paper) orders placed in Terminan: reads with the read token,
+# place/modify/cancel/close with the operator token. No exchange path.
+app.include_router(paper_trading.build_router(lambda: db.pool, lambda token: read_auth(token),
+                                              lambda token: operator_auth(token)))
 
 # Math compute jobs (math.backtest.v1) on the ML job queue: Terminan routes
 # under /compute/jobs (shared token) and the leased-node history route.
@@ -1162,6 +1169,7 @@ async def startup():
             asyncio.create_task(maintenance_scheduler(heavy,settings)),
             asyncio.create_task(ml_orchestrator.run()),
             asyncio.create_task(scientific_service.run()),
+            asyncio.create_task(PaperMatcher(db.pool).run()),
         ]
 
     # Configuration and independent-fence readiness precede all DB/writer startup.

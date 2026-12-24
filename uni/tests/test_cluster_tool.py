@@ -511,6 +511,19 @@ class ServiceDeploymentTests(unittest.TestCase):
                                                                                          COMMIT_A))):
             self.assertEqual(cluster.cmd_check(inv, self.args(), io.StringIO(), require_same_commit=True), 0)
 
+    def test_check_prints_where_to_open_terminan(self):
+        inv = self.loaded()
+        out = io.StringIO()
+        with mock.patch.object(cluster, "ssh", side_effect=self.probe_rows(dict.fromkeys(("pc1", "pc2", "pc3"),
+                                                                                         COMMIT_A))):
+            self.assertEqual(cluster.cmd_check(inv, self.args(), out), 0)
+        hosts = [h for h in inv["hosts"] if "terminan" in h.get("roles", ())]
+        self.assertTrue(hosts)
+        for host in hosts:
+            url = f"http://{cluster.url_host(cluster.service_address(host))}:{inv['terminan_port']}/"
+            self.assertIn(f"terminan     {url} ({host['name']}", out.getvalue())
+        self.assertEqual(inv["terminan_port"], 8770)
+
     def test_rollback_deploys_the_one_recorded_previous_commit(self):
         inv = self.loaded()
         for previous, expected in (({"pc1": COMMIT_B, "pc2": COMMIT_B, "pc3": COMMIT_B}, 0),

@@ -36,6 +36,8 @@ MAX_POC_MINUTES = 7 * 1440
 # a ``latest`` CTE instead turns the time bound into a join filter, so PostgreSQL
 # scans every minute of the symbol; as a parameter it is an index range scan.
 LATEST_CANDLE_SQL = "SELECT max(ts) FROM candles_1m WHERE symbol=$1"
+# History scroll (``end_ms``): the newest stored minute at or before the bound.
+LATEST_CANDLE_BEFORE_SQL = "SELECT max(ts) FROM candles_1m WHERE symbol=$1 AND ts<=$2"
 
 CANDLES_SQL = """
 WITH rows AS (
@@ -45,6 +47,7 @@ WITH rows AS (
   FROM candles_1m c
   WHERE c.symbol=$1
     AND c.ts >= date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') - $2::interval * ($3::int - 1)
+    AND c.ts < date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') + $2::interval
 )
 SELECT bucket,
        (array_agg(open ORDER BY ts))[1] AS open,
@@ -58,9 +61,13 @@ FROM rows GROUP BY bucket ORDER BY bucket
 """
 
 
-async def fetch_candle_rows(con, symbol, step, count):
-    """Aggregated buckets ending at the symbol's newest minute ([] if none)."""
-    latest = await con.fetchval(LATEST_CANDLE_SQL, symbol)
+async def fetch_candle_rows(con, symbol, step, count, end=None):
+    """Aggregated buckets ending at the symbol's newest minute, or at the
+    newest minute at or before ``end`` ([] if none)."""
+    if end is None:
+        latest = await con.fetchval(LATEST_CANDLE_SQL, symbol)
+    else:
+        latest = await con.fetchval(LATEST_CANDLE_BEFORE_SQL, symbol, end)
     if latest is None:
         return []
     return await con.fetch(CANDLES_SQL, symbol, step, count, latest)
@@ -354,9 +361,11 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
 
     @router.get("/candles")
     async def candles(symbol: str, timeframe: str = "1m", limit: int = 300, poc: str = "1",
-                      x_grid_token: str = Header(default="")):
+                      end_ms: int | None = None, x_grid_token: str = Header(default="")):
         """``poc=0`` skips the footprint profile queries: rolled-up candles then
-        carry ``poc: null`` (1m candles keep their stored POC). Default ``1``."""
+        carry ``poc: null`` (1m candles keep their stored POC). Default ``1``.
+        ``end_ms`` (UTC ms) pages back through history: the ``limit`` buckets
+        ending with the bucket of the newest stored minute at or before it."""
         authenticate(x_grid_token)
         validate_symbol(symbol)
         minutes = validate_timeframe(timeframe)
@@ -364,10 +373,13 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
             raise HTTPException(400, "poc must be 0 or 1")
         with_poc = poc == "1"
         count = bounded(limit, MAX_CANDLES)
+        if end_ms is not None and not 0 <= end_ms <= 253402300799999:
+            raise HTTPException(400, "invalid end_ms")
+        end = None if end_ms is None else _ts(end_ms)
         step = timedelta(minutes=minutes)
         async with get_pool().acquire() as con:
             async with con.transaction(isolation="repeatable_read", readonly=True):
-                rows = await fetch_candle_rows(con, symbol, step, count)
+                rows = await fetch_candle_rows(con, symbol, step, count, end)
                 profiles = None
                 if with_poc and minutes > 1 and rows:
                     end = rows[-1]["bucket"] + step

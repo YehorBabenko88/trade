@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {test} = require('node:test');
 const {chromium} = require('playwright-core');
+const {serveStatic, openTab} = require('./terminal_helpers.js');
 
 test('persisted depth, tape, completeness and offline snapshot are visible', async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
@@ -12,7 +13,7 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   let stale=false;let tape={coverage:'CONTINUOUS',capture:{reason:null,covered_until_ms:Date.UTC(2026,0,1,12,30,5)}};
   let holdBtc=false;
   await page.route('http://127.0.0.1:8765/**',async route=>{
-   const url=new URL(route.request().url());let json=[];
+   const url=new URL(route.request().url());if (url.pathname.startsWith('/static/')) return serveStatic(route, url);let json=[];
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../../terminan/index.html'),'utf8')});
    if(url.pathname==='/api/instruments')json=['BTCUSDT','ETHUSDT'];
    if(url.pathname==='/api/observations'){
@@ -27,6 +28,7 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
    return route.fulfill({json,headers:{'X-Terminan-Data-Status':'grid.market.v1'}});
   });
   await page.goto('http://127.0.0.1:8765/');
+  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#bookrows').textContent.includes('99'));
   assert.match(await page.locator('#taperows').innerText(),/Buy 1 @ 100/);
   await page.waitForFunction(()=>document.querySelector('#readiness').textContent.includes('НЕДОСТАТОЧНО'));

@@ -343,8 +343,9 @@ def tick_size(symbol):
     return 0
 
 
-def candles(symbol, timeframe="1m", limit=300, poc=True):
-    """``poc=False`` asks Grid to skip the footprint profiles (``poc=0``)."""
+def candles(symbol, timeframe="1m", limit=300, poc=True, end_ms=None):
+    """``poc=False`` asks Grid to skip the footprint profiles (``poc=0``).
+    ``end_ms`` pages back through stored history (the chart's scroll)."""
     validate(symbol, timeframe)
     if grid_endpoint() is None:
         return []
@@ -352,6 +353,10 @@ def candles(symbol, timeframe="1m", limit=300, poc=True):
     params = {"symbol": symbol, "timeframe": timeframe, "limit": limit}
     if not poc:
         params["poc"] = 0
+    if end_ms is not None:
+        if type(end_ms) is not int or not 0 <= end_ms <= 253402300799999:
+            raise ValueError("invalid end_ms")
+        params["end_ms"] = end_ms
     body = grid_get("candles", **params)
     return _list(body, "candles")
 

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {test} = require('node:test');
 const {chromium} = require('playwright-core');
+const {serveStatic, openTab} = require('./terminal_helpers.js');
 
 const strategy=ready=>({strategy_id:'legacy_grid',version:'1.0',ready,requirements:[{dataset:'candles',timeframe:'1m',ready,required:true}]});
 
@@ -16,7 +17,7 @@ test('history readiness, history-analysis progress and daily levels are visible 
   const levels={BTCUSDT:[{day:'2026-01-04',poc:'100.5',vah:'102',val:'99',v:'1234',stale:false},
                          {day:'2026-01-03',poc:'98',vah:'99.5',val:'97',v:'10',stale:true}],ETHUSDT:[]};
   await page.route('http://127.0.0.1:8765/**',async route=>{
-   const url=new URL(route.request().url());let json=[];
+   const url=new URL(route.request().url());if (url.pathname.startsWith('/static/')) return serveStatic(route, url);let json=[];
    const sym=url.searchParams.get('symbol');
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../../terminan/index.html'),'utf8')});
    if(url.pathname==='/api/instruments')json=['BTCUSDT','ETHUSDT'];
@@ -34,6 +35,7 @@ test('history readiness, history-analysis progress and daily levels are visible 
    return route.fulfill({json,headers:{'X-Terminan-Data-Status':'grid.market.v1'}});
   });
   await page.goto('http://127.0.0.1:8765/');
+  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#readiness').textContent.includes('ИСТОРИЯ'));
   const readiness=await page.locator('#readiness').innerText();
   // Live stays not ready; the history hour is a separate, labelled report.

@@ -790,6 +790,11 @@ def cmd_check(inv, args, out, need_coordinator=True, require_install_permissions
                  + ", ".join(f"{n}={c[:8]}" for n, c in sorted(commits.items()))
                  + " (deploy --ref <commit> puts all on one)")
         failed += require_same_commit
+    for host in inv["hosts"]:
+        if "terminan" in host.get("roles", ()) and host["name"] in rows:
+            # Where to open the trading terminal from any PC of the network (LAN or Tailscale).
+            say(out, f"{'terminan':12} http://{url_host(service_address(host))}:{inv['terminan_port']}/ "
+                     f"({host['name']}; login with terminan_access_token)")
     if args.json:
         print(json.dumps({"hosts": rows, "capacity_share": {n: (s / total if total else 0.0)
                                                             for n, s in scores.items()}}), file=out)

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {test} = require('node:test');
 const {chromium} = require('playwright-core');
+const {serveStatic, openTab} = require('./terminal_helpers.js');
 
 const read = name => fs.readFileSync(path.join(__dirname, '../../terminan', name), 'utf8');
 const GRID = {'X-Terminan-Data-Status': 'grid.market.v1'};
@@ -18,6 +19,7 @@ test('stale data is labelled, Grid clock ages are used and startup retries a dow
     const old = Date.UTC(2026, 0, 2, 9, 41);
     await page.route('http://127.0.0.1:8765/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
       calls[url.pathname] = (calls[url.pathname] || 0) + 1;
       if (url.pathname === '/') return route.fulfill({contentType: 'text/html', body: read('index.html')});
       if (url.pathname === '/api/instruments') {
@@ -41,6 +43,7 @@ test('stale data is labelled, Grid clock ages are used and startup retries a dow
       return route.fulfill({json: url.pathname === '/api/status' ? {} : []});
     });
     await page.goto('http://127.0.0.1:8765/');
+    await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
     // Grid down at load: the page still refreshes and retries the instruments.
     await page.locator('#source').filter({hasText: 'повтор через 2 с'}).waitFor({timeout: 4000});
     await page.locator('#footprint').filter({hasText: 'Buy 1'}).waitFor({timeout: 4000});
@@ -89,6 +92,7 @@ test('api() gives up after its timeout and the light panels refresh on their own
     let research = 0;
     await page.route('http://127.0.0.1:8765/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
       if (url.pathname === '/') return route.fulfill({contentType: 'text/html', body: read('index.html')});
       if (url.pathname === '/api/hang') return; // never answered
       if (url.pathname === '/api/research') research++;
@@ -96,6 +100,7 @@ test('api() gives up after its timeout and the light panels refresh on their own
     });
     await page.clock.install();
     await page.goto('http://127.0.0.1:8765/');
+  await openTab(page, 'Стратегии на истории');  // these panels live in a bottom tab of the terminal layout
     await page.locator('#research').filter({hasText: 'Нет результатов'}).waitFor({timeout: 4000});
     const message = page.evaluate(() => api('/api/hang', null, undefined, 1000).then(() => 'answered', e => e.message));
     await page.clock.runFor(1500);
@@ -118,6 +123,7 @@ test('a failed monitor refresh leaves no previous fleet state on screen', async 
     let down = false;
     await page.route('http://127.0.0.1:8765/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
       if (url.pathname === '/monitor') return route.fulfill({contentType: 'text/html', body: read('monitor.html')});
       if (url.pathname === '/api/status') return route.fulfill({json: {control_enabled: true, control_actions: ['pause']}});
       if (url.pathname === '/api/monitor') {

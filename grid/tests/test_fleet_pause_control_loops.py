@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from grid import footprint_compaction, maintenance, retention, retention_v2
+from grid import footprint_compaction, maintenance, paper_trading, retention, retention_v2
 from grid.ml_orchestrator_service import MLOrchestratorService
 from grid.scientific_service import ScientificResearchService
 
@@ -25,6 +25,7 @@ GATED = {
     "maintenance_scheduler(heavy,settings)",
     "ml_orchestrator.run()",
     "scientific_service.run()",
+    "PaperMatcher(db.pool).run()",  # simulated Terminan orders; gated per pass
 }
 
 
@@ -75,7 +76,8 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 
 def test_gated_task_modules_consult_runtime_gate():
     for path in ("retention.py", "footprint_compaction.py", "maintenance.py",
-                 "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py"):
+                 "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
+                 "paper_trading.py"):
         assert "market_work_allowed" in Path("grid", path).read_text(encoding="utf-8"), path
 
 
@@ -273,3 +275,27 @@ def test_non_active_states_all_block(state, monkeypatch):
     calls = _forbid(monkeypatch, retention, "cleanup_all")
     asyncio.run(_run_for(retention.retention_scheduler(GatePool(state), _settings()), .1))
     assert calls == []
+
+
+def test_paper_matcher_matches_nothing_while_paused(monkeypatch):
+    """Simulated orders are not matched while the fleet is paused; on resume
+    matching continues (the paused window is then judged by capture continuity)."""
+    pool = GatePool()
+    passes = []
+
+    async def run_once(p, at_ms=None, coverage=None):
+        passes.append(p)
+        return []
+    monkeypatch.setattr(paper_trading, "run_once", run_once)
+    matcher = paper_trading.PaperMatcher(pool, interval=.01)
+
+    async def go():
+        task = asyncio.create_task(matcher.run())
+        await asyncio.sleep(.2)
+        assert passes == []
+        pool.state = "ACTIVE"
+        await asyncio.sleep(.2)
+        matcher.stop()
+        await asyncio.wait_for(task, 5)
+    asyncio.run(go())
+    assert passes and pool.work == [] and pool.gate_reads > 2

@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {chromium}=require('playwright-core');
+const {serveStatic, openTab} = require('./terminal_helpers.js');
 const fs=require('node:fs');const path=require('node:path');
 test('stored autonomous composition exposes OOS and source lineage',async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
@@ -8,7 +9,7 @@ test('stored autonomous composition exposes OOS and source lineage',async()=>{
   const page=await browser.newPage({viewport:{width:390,height:844}});const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('http://127.0.0.1:8765/**',async route=>{
-   const url=new URL(route.request().url());let json=[];
+   const url=new URL(route.request().url());if (url.pathname.startsWith('/static/')) return serveStatic(route, url);let json=[];
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../../terminan/index.html'),'utf8')});
    if(url.pathname==='/api/instruments')json=['BTCUSDT'];
    if(url.pathname==='/api/status')json={};
@@ -20,6 +21,7 @@ test('stored autonomous composition exposes OOS and source lineage',async()=>{
    return route.fulfill({json,headers:{'X-Terminan-Data-Status':'grid.market.v1'}});
   });
   await page.goto('http://127.0.0.1:8765/');
+  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#compositionruns').textContent.includes('curvature_cycle'));
   assert.match(await page.locator('#compositionstatus').innerText(),/BONFERRONI/);
   assert.match(await page.locator('#compositionruns').innerText(),/NO_PREDICTIVE_EVIDENCE/);

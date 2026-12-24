@@ -1,7 +1,10 @@
-"""Loopback-only static UI, bounded JSON views and the operator control MVP.
+"""Static UI, bounded JSON views, simulated trading and the operator control MVP.
 
-Write routes: ``/api/paper/replay`` (offline), ``/api/lab/*`` (research lab:
-Math region operations, the optional Claude loop and saves to Grid; see
+Write routes: ``/api/paper/replay`` (offline), the simulated orders
+``/api/paper/orders``, ``/api/paper/orders/<id>/modify|cancel`` and
+``/api/paper/close`` (see :mod:`terminan.terminal`; forwarded to Grid's paper
+engine, never to an exchange), ``/api/lab/*`` (research lab: Math region
+operations, the optional Claude loop and saves to Grid; see
 :mod:`terminan.lab`) and ``/api/control/*`` (see :mod:`terminan.control`;
 disabled unless ``TERMINAN_CONTROL_TOKEN`` is set).
 """
@@ -12,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
-from . import access, control, data, lab, math_client, paper, system
+from . import access, control, data, lab, math_client, paper, system, terminal
 from .monitor import fleet_snapshot
 
 _JSON_HEADERS = (
@@ -87,10 +90,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0"); self.end_headers()
 
     def do_POST(self):
-        """Offline paper replay and allowlisted operator control. No order routes."""
+        """Offline paper replay, simulated orders (Grid paper engine) and
+        allowlisted operator control. No exchange order route exists."""
         url = urlsplit(self.path)
         if url.path == "/login":
             return self._login()
+        if url.path.startswith("/api/paper/") and url.path != "/api/paper/replay":
+            if self._remote_refused():
+                return
+            return self._paper_action(url)
         if url.path.startswith("/api/control/") or url.path == "/api/control":
             # Control stays on the Terminan PC itself (loopback, see access.py).
             if access.remote_enabled() and not access.local_request(self.headers, self.client_address[0]):
@@ -153,6 +161,39 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 503, {"error": "LAB_UNAVAILABLE"}
         return self._send_json(status, result)
 
+    def _paper_action(self, url):
+        """Simulated order actions. Same provenance rules as the offline replay
+        plus a custom header (no cross-site form can send it)."""
+        status, result = 400, {"error": "INVALID_REQUEST"}
+        try:
+            self.connection.settimeout(3)
+            host = self.headers.get("Host", "")
+            if (url.query or not (access.loopback_host(host) or access.token_ok(self.headers))
+                    or self.headers.get("Origin") != "http://" + host
+                    or self.headers.get("X-Terminan-Paper") != "1"
+                    or self.headers.get("Sec-Fetch-Site") not in (None, "same-origin")
+                    or self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding")
+                    or (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    != "application/json"):
+                raise terminal.TerminalRefused(403, "PAPER_PROVENANCE_REFUSED")
+            length = self.headers.get("Content-Length", "")
+            if not length.isdecimal() or not 0 < int(length) <= terminal.MAX_BODY_BYTES:
+                raise terminal.TerminalRefused(400, "INVALID_REQUEST")
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                raise terminal.TerminalRefused(400, "INVALID_REQUEST")
+            result = terminal.action(url.path, data._decode_response(raw))
+            status = 200
+        except terminal.TerminalRefused as exc:
+            status, result = exc.status, {"error": exc.code}
+        except data.GridUnavailable:
+            status, result = 503, {"error": "GRID_UNAVAILABLE"}
+        except (ValueError, UnicodeError, RecursionError):
+            pass  # Never leak input or internal errors.
+        except Exception:
+            status, result = 503, {"error": "PAPER_UNAVAILABLE"}
+        self._send_json(status, result)
+
     def _paper_replay(self, url):
         if url.path != "/api/paper/replay" or url.query:
             return self.send_error(404)
@@ -196,7 +237,10 @@ class Handler(BaseHTTPRequestHandler):
         if entry is None:
             return self.send_error(404)
         resource, content_type, cache = entry
-        body = files("terminan").joinpath(resource).read_bytes()
+        target = files("terminan").joinpath(resource)
+        if not target.is_file():  # an optional module (lab.js) not installed
+            return self.send_error(404)
+        body = target.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", cache)
@@ -239,7 +283,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()
-                elif url.path == "/api/candles": result = data.candles(symbol,timeframe)
+                elif url.path == "/api/candles": result = data.candles(symbol,timeframe,end_ms=_int_param(q,'end_ms'))
+                elif url.path == "/api/paper/overview": result = terminal.overview(symbol)
+                elif url.path == "/api/paper/stats": result = terminal.statistics(q["symbol"][0] if "symbol" in q else None)
+                elif url.path == "/api/paper/strategies": result = terminal.strategy_history(symbol)
                 elif url.path == "/api/research": result = data.research(symbol)
                 elif url.path == "/api/levels": result = levels_for(symbol)
                 elif url.path == "/api/logs":
@@ -280,6 +327,7 @@ _JS = "text/javascript; charset=utf-8"
 _VENDOR_CACHE = "public, max-age=604800"  # pinned versions; see static/vendor/README.md
 STATIC_FILES = {
     "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
+    "/static/terminal.js": ("static/terminal.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),

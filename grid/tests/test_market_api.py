@@ -204,6 +204,13 @@ def test_endpoints_against_postgres():
             explicit = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "timeframe": "5m", "limit": 3,
                                                                 "poc": "1"}, headers=h).json()["candles"]
             assert explicit == c
+            # History scroll: end_ms pages back to the bucket of the newest minute <= end_ms.
+            older = client.get("/market/v1/candles", params={
+                "symbol": "BTCUSDT", "timeframe": "5m", "limit": 3,
+                "end_ms": int((T0 + timedelta(minutes=7)).timestamp() * 1000)}, headers=h).json()["candles"]
+            assert older == c[:2]
+            assert client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "end_ms": -1},
+                              headers=h).status_code == 400
             one_bare = client.get("/market/v1/candles", params={"symbol": "BTCUSDT", "limit": 2, "poc": "0"},
                                   headers=h).json()["candles"]
             assert [x["poc"] for x in one_bare] == [x["poc"] for x in client.get(
