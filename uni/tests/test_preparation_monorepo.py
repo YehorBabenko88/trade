@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 
 DRIVER=Path(__file__).resolve().parents[1]/'tools/ci/qualify_preparation_integrity.py'
@@ -32,3 +33,24 @@ class PreparationScopeTests(unittest.TestCase):
             with self.assertRaises(ValueError):driver.snapshot(root,git,head)
     def test_standalone_exact_source(self):self.exercise(False)
     def test_monorepo_scopes_exact_source_to_uni(self):self.exercise(True)
+    def test_crash_fixture_cannot_inherit_the_workers_control_pipe(self):
+        code='''
+import sys,threading,unittest,os,time
+sys.path.insert(0,sys.argv[1])
+ready=threading.Event()
+def control():
+ ready.set();sys.stdin.readline()
+threading.Thread(target=control,daemon=True).start();ready.wait();time.sleep(.05)
+suite=unittest.defaultTestLoader.loadTestsFromName('tests.test_agent5_scheduler_components.DurablePreparationTests.test_process_crash_before_event_commit_recovers_without_partial_hold')
+result=unittest.TextTestRunner().run(suite)
+os._exit(0 if result.wasSuccessful() else 1)
+'''
+        with tempfile.TemporaryFile() as log:
+            process=subprocess.Popen([sys.executable,'-I','-S','-B','-c',code,str(DRIVER.parents[2])],
+                                     stdin=subprocess.PIPE,stdout=log,stderr=log)
+            try:process.wait(timeout=30)
+            finally:
+                if process.poll() is None:process.kill();process.wait(timeout=5)
+                process.stdin.close()
+            log.seek(0)
+            self.assertEqual(process.returncode,0,log.read().decode(errors='replace'))

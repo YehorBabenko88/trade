@@ -157,7 +157,8 @@ store.prepare(scope,[node],100,Policy(10,800000,1,1),quorum_available=True,sched
 """
         import json
         crashed = subprocess.run([sys.executable, '-B', '-c', code, str(self.path), json.dumps(self.scope)],
-                                  cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=20)
+                                  cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=20)
         self.assertEqual(23, crashed.returncode, crashed.stderr.decode(errors='replace'))
         self.assertEqual('QUEUED', self.store.view(self.scope).get('state'))
         self.assertIsNone(self.store.view(self.scope).get('request_id'))
