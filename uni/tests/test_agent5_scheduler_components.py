@@ -146,6 +146,7 @@ class DurablePreparationTests(unittest.TestCase):
         self.enqueue()
         code = """
 import json, os, sys
+assert sys.dont_write_bytecode, 'crash fixture must not mutate source'
 from scheduler_components.durable import PreparationJournal
 from scheduler_components.placement import Candidate, Resources, Policy
 store = PreparationJournal(sys.argv[1])
@@ -155,7 +156,7 @@ node = Candidate('node-a','process-a','process-a',90,'bench-v1',Resources(100,10
 store.prepare(scope,[node],100,Policy(10,800000,1,1),quorum_available=True,schedule_active=True)
 """
         import json
-        crashed = subprocess.run([sys.executable, '-c', code, str(self.path), json.dumps(self.scope)],
+        crashed = subprocess.run([sys.executable, '-B', '-c', code, str(self.path), json.dumps(self.scope)],
                                   cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=20)
         self.assertEqual(23, crashed.returncode, crashed.stderr.decode(errors='replace'))
         self.assertEqual('QUEUED', self.store.view(self.scope).get('state'))

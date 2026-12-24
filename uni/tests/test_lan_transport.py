@@ -32,19 +32,24 @@ class TLSIsolationTests(unittest.TestCase):
         if not cls.openssl:raise RuntimeError('Mandatory isolated TLS tests require OpenSSL executable')
         cls.cluster=str(uuid.uuid4())
         cls.command('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN=Isolated CA','-keyout','ca.key','-out','ca.pem','-days','2',
-                    '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign')
+                    '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign',
+                    '-addext','subjectKeyIdentifier=hash')
         cls.pins={}
         for node in (*NODES,'wronguri','wrongeku','expired'):
             cls.command('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+node,'-keyout',node+'.key','-out',node+'.csr')
             uri_node='PC2' if node=='wronguri' else ('PC1' if node in ('wrongeku','expired') else node)
             eku='codeSigning' if node=='wrongeku' else 'serverAuth,clientAuth'
-            (cls.root/(node+'.ext')).write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage='+eku+'\nsubjectAltName=URI:urn:unified:'+cls.cluster+':'+uri_node+'\n')
+            (cls.root/(node+'.ext')).write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nextendedKeyUsage='+eku+'\nsubjectAltName=URI:urn:unified:'+cls.cluster+':'+uri_node+'\n')
             if node=='expired':
                 (cls.root/'index.txt').write_text('');(cls.root/'serial').write_text('1000\n')
                 (cls.root/'ca.conf').write_text('[ca]\ndefault_ca=local\n[local]\ndatabase=index.txt\nserial=serial\nnew_certs_dir=.\ncertificate=ca.pem\nprivate_key=ca.key\ndefault_md=sha256\npolicy=policy\n[policy]\ncommonName=supplied\n')
                 cls.command('ca','-batch','-notext','-config','ca.conf','-in',node+'.csr','-out',node+'.pem','-startdate','200101000000Z','-enddate','200102000000Z','-extfile',node+'.ext')
             else:
                 cls.command('x509','-req','-in',node+'.csr','-CA','ca.pem','-CAkey','ca.key','-CAcreateserial','-out',node+'.pem','-days','2','-extfile',node+'.ext')
+            if node in NODES:
+                # Git's OpenSSL must emit certificates accepted by Python's
+                # strict verifier too; do not rely on version-specific defaults.
+                cls.command('verify','-x509_strict','-CAfile','ca.pem',node+'.pem')
             pem=(cls.root/(node+'.pem')).read_text()
             cls.pins[node]=hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
 
@@ -91,13 +96,14 @@ class TLSIsolationTests(unittest.TestCase):
         client=self.transport('PC1',PeerRegistry.from_document(doc),cert)
         if change_context:client.client_context=change_context(client.client_context)
         outcome=queue.Queue()
+        deadline=time.monotonic()+5  # Same setup budget as the public connect/accept defaults.
         def accept():
-            try:outcome.put(server.accept(deadline=time.monotonic()+2))
+            try:outcome.put(server.accept(deadline=deadline))
             except Exception as exc:outcome.put(exc)
         thread=threading.Thread(target=accept);thread.start()
         try:
-            c=client.connect('LS5',deadline=time.monotonic()+2)
-        finally:thread.join(3)
+            c=client.connect('LS5',deadline=deadline)
+        finally:thread.join(6)
         s=outcome.get(timeout=1)
         if isinstance(s,Exception):raise s
         return client,server,c,s
