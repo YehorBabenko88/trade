@@ -1,5 +1,14 @@
 # Root component CI source repair — NO_GO
 
+## Roster update, 2026-12-24
+
+The final roster now contains 167 cases: all original 161 plus two historical
+registry scope regressions and four LAN refusal/debit/deadline regressions.
+The preserved 145 prior IDs and the original workflow snapshots are unchanged.
+The calibration checks the discovered final roster against this closed list;
+it still rejects missing, duplicate and extra cases. Counts below describe the
+original 2026-11-20 qualification, not this later extension.
+
 Base f69334874c3d5a40c9fabed0a65925260ae3efa1. The four existing component test families already use canonical four-owner fixtures. No Grid/Meta source checkout/import is added or retained by this workflow set. Physical six-node tests remain physical-fleet-count checks, not a six-owner architecture.
 
 Confirmed defect: final-integration and supervisor-local-integration used wasSuccessful()+count+no-skips, which accepts unittest.expectedFailures. The new qualifier rejects expectedFailures and unexpectedSuccesses as well as failures/errors/skips and exact-ID drift. All original161 final IDs (including145 earlier mandatory IDs) and132 supervisor IDs (including async methods) are preserved exactly in groups.json. Combined2 and fleet15 cases remain exact. Original raw workflow snapshots/hashes retain the old gates and roster lineage. No test-method bodies or core/runtime modules are edited.

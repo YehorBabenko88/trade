@@ -20,6 +20,12 @@
         "tests.test_windows_qualification"
       ],
       "expected_ids": [
+        "tests.test_integration_registry.AcceptanceTests.test_historical_ownership_never_grants_live_scope",
+        "tests.test_integration_registry.AcceptanceTests.test_rehashed_historical_index_cannot_select_six_module_profile",
+        "tests.test_lan_transport.FailureDiagnosticsPureTests.test_pre_registered_stores_on_early_sender_refusal",
+        "tests.test_lan_transport.TLSIsolationTests.test_rx_control_permit_fence_keeps_exact_durable_debit",
+        "tests.test_lan_transport.TLSIsolationTests.test_rx_final_payload_fence_keeps_exact_durable_debit",
+        "tests.test_lan_transport.TLSIsolationTests.test_rx_reader_deadline_survives_cv_and_implicit_response",
         "tests.storage.test_checkpoint_vectors.CheckpointVectorTests.test_confirmed_unknown_time_is_still_only_an_untrusted_claim",
         "tests.storage.test_checkpoint_vectors.CheckpointVectorTests.test_disposable_file_corruption_is_checked_by_real_bytes",
         "tests.storage.test_checkpoint_vectors.CheckpointVectorTests.test_exact_owner_schema_and_mapping_snapshots_are_bound",

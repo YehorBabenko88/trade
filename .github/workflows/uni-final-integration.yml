@@ -1,5 +1,5 @@
 # Converted from uni/.github/workflows/final-integration.yml for the trade monorepo.
-name: 'uni: Source-bound component qualification (161 mandatory cases)'
+name: 'uni: Source-bound component qualification (167 mandatory cases)'
 on:
   pull_request:
   push:
