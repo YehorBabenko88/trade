@@ -244,3 +244,10 @@ API Grid: `/paper/v1/orders`, `/paper/v1/orders/{id}/modify|cancel`,
 * Для сделок научных симуляций на графике известно только время входа и выхода. Цены
   не сохранены, маркеры ставятся по закрытию свечи.
 * Один счёт `default`. Сброса счёта нет: история сделок не удаляется.
+
+## Скриншоты
+
+- ![График и стакан](img/terminal-chart-dom.png)
+- ![Стакан с TP/SL](img/terminal-dom-ladder-tp-sl.png)
+- ![Статистика](img/terminal-statistics.png)
+- ![Ордера](img/terminal-orders.png)
