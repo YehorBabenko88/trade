@@ -77,12 +77,16 @@ SELECT archive_date FROM archive_compaction_manifests
 WHERE symbol=$1 AND archive_date BETWEEN ($2 AT TIME ZONE 'UTC')::date AND ($3 AT TIME ZONE 'UTC')::date
   AND status IN ('VERIFIED','COMPACTED')
 """
+# Same precedence as OHLCV_SQL: when both tables hold the newest earlier minute,
+# the exchange kline (ohlcv_1m) wins. Without ``pri`` the tie was broken by
+# whatever order the UNION happened to produce, so the flat price of a leading
+# quiet minute could differ between two reads of the same stored data.
 PREV_CLOSE_SQL = """
 SELECT close FROM (
-  (SELECT ts, close FROM ohlcv_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
+  (SELECT ts, close, 0 AS pri FROM ohlcv_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
   UNION ALL
-  (SELECT ts, close FROM candles_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
-) p ORDER BY ts DESC LIMIT 1
+  (SELECT ts, close, 1 AS pri FROM candles_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
+) p ORDER BY ts DESC, pri LIMIT 1
 """
 
 

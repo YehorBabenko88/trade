@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import time
 import types
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -30,6 +31,20 @@ MAX_DEPTH = 32
 
 class MathUnavailable(RuntimeError):
     """The Math service is not configured, not reachable or failed."""
+
+
+class MathBusy(MathUnavailable):
+    """Math refused a CPU-heavy call with 503 ``MATH_BUSY`` (all heavy slots taken).
+
+    The service is up; the request was refused before its handler ran, so it
+    is safe to repeat. ``request`` retries it a bounded number of times and
+    then raises this, which callers surface as ``MATH_BUSY`` instead of
+    reporting Math as down (and the view breaker does not trip on it).
+    """
+
+
+# 503 MATH_BUSY: retried after these pauses (seconds), within the caller's deadline.
+BUSY_BACKOFF_SECONDS = (0.25, 0.75)
 
 
 def endpoint():
@@ -107,7 +122,24 @@ def _loads(raw):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
 
 
+def _busy(status, result):
+    return status == 503 and type(result) is dict and result.get("reason") == "MATH_BUSY"
+
+
 def request(method, path, payload=None, timeout_seconds=TIMEOUT_SECONDS):
+    """One Math call; a 503 ``MATH_BUSY`` is retried with backoff, then raised as ``MathBusy``."""
+    from . import data
+    for pause in BUSY_BACKOFF_SECONDS + (None,):
+        try:
+            return _request_once(method, path, payload, timeout_seconds)
+        except MathBusy:
+            left = data._remaining()
+            if pause is None or (left is not None and left <= pause + 0.1):
+                raise
+            time.sleep(pause)
+
+
+def _request_once(method, path, payload=None, timeout_seconds=TIMEOUT_SECONDS):
     scheme, host, port, base = endpoint()
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     from . import data  # overall deadline of the calling view, if any
@@ -138,6 +170,8 @@ def request(method, path, payload=None, timeout_seconds=TIMEOUT_SECONDS):
     if status == 400 or status == 413:
         reason = result.get("reason") if type(result) is dict else None
         raise ValueError(reason if type(reason) is str else "Math refused the request")
+    if _busy(status, result):
+        raise MathBusy("MATH_BUSY")
     if status != 200:
         raise MathUnavailable(f"Math answered HTTP {status}")
     if type(result) is not dict or result.get("execution_authority", False) is not False:

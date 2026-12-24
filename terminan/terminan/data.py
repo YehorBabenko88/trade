@@ -109,7 +109,7 @@ def guarded(seconds):
     """Overall deadline plus a short circuit: for BREAKER_SECONDS after Grid or
     Math was unavailable inside a guarded call, guarded calls fail at once
     instead of waiting for the same timeouts again."""
-    from .math_client import MathUnavailable
+    from .math_client import MathBusy, MathUnavailable
     keys = _service_keys()
     now = time.monotonic()
     for name, error in (("grid", GridUnavailable), ("math", MathUnavailable)):
@@ -120,6 +120,8 @@ def guarded(seconds):
             yield
     except GridRefused:
         raise
+    except MathBusy:
+        raise  # Math is up but saturated: not a reason to short-circuit later calls
     except GridUnavailable:
         _broken[keys["grid"]] = time.monotonic() + BREAKER_SECONDS
         raise

@@ -149,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
             if type(body) is not dict:
                 raise ValueError("JSON object required")
             status, result = 200, handler(body)
+        except math_client.MathBusy:
+            status, result = 503, {"error": "MATH_BUSY"}
         except math_client.MathUnavailable:
             status, result = 503, {"error": "MATH_SERVICE_UNAVAILABLE"}
         except data.GridRefused as exc:
@@ -223,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("JSON object required")
             result = paper.replay_paper(request)
             status = 200
+        except math_client.MathBusy:
+            status, result = 503, {"error": "MATH_BUSY"}
         except math_client.MathUnavailable:
             status, result = 503, {"error": "MATH_SERVICE_UNAVAILABLE"}
         except (ValueError, UnicodeError, RecursionError):
@@ -310,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = b'{"error":"not found"}'; self.send_response(404); self.send_header("Content-Type","application/json")
             except data.GridUnavailable:
                 body = b'{"error":"Grid unavailable"}'; self.send_response(503); self.send_header("Content-Type","application/json")
+            except math_client.MathBusy:
+                body = b'{"error":"MATH_BUSY"}'; self.send_response(503); self.send_header("Retry-After","1"); self.send_header("Content-Type","application/json")
             except math_client.MathUnavailable:
                 body = b'{"error":"Math unavailable"}'; self.send_response(503); self.send_header("Content-Type","application/json")
             except ValueError as exc:
