@@ -1,7 +1,9 @@
 """Loopback-only static UI, bounded JSON views and the operator control MVP.
 
-Write routes: ``/api/paper/replay`` (offline) and ``/api/control/*`` (see
-:mod:`terminan.control`; disabled unless ``TERMINAN_CONTROL_TOKEN`` is set).
+Write routes: ``/api/paper/replay`` (offline), ``/api/lab/*`` (research lab:
+Math region operations, the optional Claude loop and saves to Grid; see
+:mod:`terminan.lab`) and ``/api/control/*`` (see :mod:`terminan.control`;
+disabled unless ``TERMINAN_CONTROL_TOKEN`` is set).
 """
 import json
 import os
@@ -10,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
-from . import access, control, data, math_client, paper, system
+from . import access, control, data, lab, math_client, paper, system
 from .monitor import fleet_snapshot
 
 _JSON_HEADERS = (
@@ -105,7 +107,51 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 status, result = 503, {"error": "CONTROL_UNAVAILABLE"}
             return self._send_json(status, result)
+        if url.path.startswith("/api/lab/"):
+            return self._lab(url)
         return self._paper_replay(url)
+
+    LAB_MAX_BODY = 1 << 20
+
+    def _lab(self, url):
+        """Research-lab actions. Same provenance rules as the offline replay
+        plus the custom header ``X-Terminan-Lab: 1`` (a cross-origin page
+        cannot send it without a preflight Terminan never grants)."""
+        action = url.path.removeprefix("/api/lab/")
+        handler = lab.ACTIONS.get(action)
+        if handler is None or url.query:
+            return self._send_json(404, {"error": "UNKNOWN_LAB_ACTION"})
+        try:
+            self.connection.settimeout(3)
+            host = self.headers.get("Host", "")
+            local = control._loopback_host(host)
+            if (not (local or access.token_ok(self.headers)) or not host.rsplit(":", 1)[-1].isdigit()
+                    or self.headers.get("Origin") not in (None, "http://" + host)
+                    or self.headers.get("X-Terminan-Lab") != "1"
+                    or self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding")
+                    or (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower() != "application/json"):
+                return self._send_json(403, {"error": "LAB_PROVENANCE_REQUIRED"})
+            length = self.headers.get("Content-Length", "")
+            if not length.isdecimal() or not 0 < int(length) <= self.LAB_MAX_BODY:
+                return self._send_json(413, {"error": "LAB_BODY_LIMIT"})
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                raise ValueError("incomplete request")
+            body = data._decode_response(raw)
+            if type(body) is not dict:
+                raise ValueError("JSON object required")
+            status, result = 200, handler(body)
+        except math_client.MathUnavailable:
+            status, result = 503, {"error": "MATH_SERVICE_UNAVAILABLE"}
+        except data.GridRefused as exc:
+            status, result = 400, {"error": "GRID_REFUSED", "status": exc.status}
+        except data.GridUnavailable:
+            status, result = 503, {"error": "GRID_UNAVAILABLE"}
+        except (ValueError, UnicodeError, RecursionError, TypeError) as exc:
+            status, result = 400, {"error": str(exc)[:160] or "INVALID_LAB_REQUEST"}
+        except Exception:
+            status, result = 503, {"error": "LAB_UNAVAILABLE"}
+        return self._send_json(status, result)
 
     def _paper_replay(self, url):
         if url.path != "/api/paper/replay" or url.query:
@@ -187,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
                 elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/series-research':result=data.series_research(symbol)
+                elif url.path == '/api/lab/items':result=lab.items(symbol,q.get('kind',[None])[0],_int_param(q,'limit',50))
+                elif url.path == '/api/lab/status':result=lab.status()
                 elif url.path == '/api/volume-profile':result=data.volume_profile(symbol,_int_param(q,'days',7))
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
@@ -232,6 +280,7 @@ _JS = "text/javascript; charset=utf-8"
 _VENDOR_CACHE = "public, max-age=604800"  # pinned versions; see static/vendor/README.md
 STATIC_FILES = {
     "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
+    "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/OrbitControls.js": ("static/vendor/three/OrbitControls.js", _JS, _VENDOR_CACHE),

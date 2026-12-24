@@ -11,6 +11,11 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   POST /math/v1/geometry/analyze   math_geometry: one causal window plus queued earlier windows
   POST /math/v1/geometry/results   cached geometry results (no computation)
   POST /math/v1/research/compose   bounded causal price-series method graph
+  POST /math/v1/geometry/compose   research lab: operations on regions selected in the 3D view
+  POST /math/v1/geometry/hypothesis/test       DSL hypotheses tested out of sample (research)
+  POST /math/v1/geometry/hypothesis/validate   validate a (Claude) reply against the DSL
+  POST /math/v1/geometry/fantasize             bounded local enumeration of hypotheses
+  POST /math/v1/geometry/lab/brief             compact analysis request + prompt for Claude
 
 Geometry results are RESEARCH_DIAGNOSTIC: they never feed trading,
 simulation, readiness or acceptance decisions.
@@ -44,14 +49,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
-LIMITS = {"/math/v1/research/compose": 8 << 20,"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
+LIMITS = {"/math/v1/research/compose": 8 << 20, "/math/v1/geometry/compose": 4 << 20,
+          "/math/v1/geometry/hypothesis/test": 4 << 20, "/math/v1/geometry/fantasize": 4 << 20,
+          "/math/v1/geometry/hypothesis/validate": 256 << 10, "/math/v1/geometry/lab/brief": 1 << 20,"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
           "/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
 MAX_DEPTH = 32
 # ThreadingHTTPServer spawns one thread per connection with no cap. CPU-heavy
 # routes share a bounded slot pool: excess callers wait briefly, then get 503
 # instead of piling up threads that all compete for the GIL.
 HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
-                          "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose"))
+                          "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose",
+                          "/math/v1/geometry/compose", "/math/v1/geometry/hypothesis/test",
+                          "/math/v1/geometry/fantasize"))
 HEAVY_CONCURRENCY = 4
 HEAVY_WAIT_SECONDS = 5.0
 _HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
@@ -377,7 +386,35 @@ def series_composition(request):
     from market_compute_api import compose_price_series
     return compose_price_series(request)
 
-ROUTES = {"/math/v1/research/compose":series_composition,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
+def geometry_compose(request):
+    from math_geometry.lab import compose
+    return compose(request)
+
+
+def geometry_hypothesis_test(request):
+    from math_geometry.hypothesis import run_hypothesis_test
+    return run_hypothesis_test(request)
+
+
+def geometry_hypothesis_validate(request):
+    from math_geometry.hypothesis import validate_request
+    return validate_request(request)
+
+
+def geometry_fantasize(request):
+    from math_geometry.hypothesis import fantasize
+    return fantasize(request)
+
+
+def geometry_lab_brief(request):
+    from math_geometry.hypothesis import brief
+    return brief(request)
+
+
+ROUTES = {"/math/v1/geometry/compose": geometry_compose, "/math/v1/geometry/hypothesis/test": geometry_hypothesis_test,
+          "/math/v1/geometry/hypothesis/validate": geometry_hypothesis_validate,
+          "/math/v1/geometry/fantasize": geometry_fantasize, "/math/v1/geometry/lab/brief": geometry_lab_brief,
+          "/math/v1/research/compose":series_composition,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
           "/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
 

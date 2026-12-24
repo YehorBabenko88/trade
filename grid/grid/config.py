@@ -113,6 +113,8 @@ class Settings(BaseSettings):
     strategy_poll_seconds: int = 3
     offline_warn_hours: int = 24
     scientific_composition_enabled: bool = True
+    # Research lab (regions/hypotheses/test results from Terminan): newest kept per symbol and kind.
+    research_lab_keep_per_symbol: int = 200
     quarantine_days: int = 3
     decommission_days: int = 7
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

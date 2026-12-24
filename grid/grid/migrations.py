@@ -3,6 +3,7 @@ from .telegram_ingress_migration import MIGRATION49SQL
 from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
+from .research_lab import SCHEMA as RESEARCH_LAB_SQL
 log=logging.getLogger("migrations")
 
 MIGRATIONS=[
@@ -522,7 +523,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
   WHERE eligible AND quality_status='GOOD'"""]),
 (55,"archive_claim_generation",[
 "ALTER TABLE trade_archive_backfill ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"]),
-(56,"series_research_composition",SERIES_RESEARCH_SQL)
+(56,"series_research_composition",SERIES_RESEARCH_SQL),
+(57,"research_lab",RESEARCH_LAB_SQL)
 ]
 
 async def apply_migrations(pool):

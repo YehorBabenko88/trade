@@ -107,12 +107,12 @@ def _loads(raw):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
 
 
-def request(method, path, payload=None):
+def request(method, path, payload=None, timeout_seconds=TIMEOUT_SECONDS):
     scheme, host, port, base = endpoint()
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     from . import data  # overall deadline of the calling view, if any
     try:
-        timeout = data.request_timeout(TIMEOUT_SECONDS)
+        timeout = data.request_timeout(timeout_seconds)
     except data.DeadlineExceeded:
         raise MathUnavailable("overall deadline exceeded") from None
     conn = cls(host, port, timeout=timeout)
@@ -208,6 +208,28 @@ def geometry_results(symbol, end_ms=None, params=None):
     result = request("POST", "/math/v1/geometry/results", payload)
     if result.get("schema") != GEOMETRY_RESULTS or result.get("symbol") != symbol:
         raise MathUnavailable("Math geometry results not admitted")
+    return _research_only(result)
+
+
+LAB_TIMEOUT_SECONDS = 60
+LAB_ROUTES = {
+    "compose": ("/math/v1/geometry/compose", "math.geometry.compose.v1", "math.geometry.compose.result.v1"),
+    "hypothesis_test": ("/math/v1/geometry/hypothesis/test", "math.geometry.hypothesis.test.v1",
+                        "math.geometry.hypothesis.test.result.v1"),
+    "validate": ("/math/v1/geometry/hypothesis/validate", "math.geometry.hypothesis.validate.v1",
+                 "math.geometry.hypothesis.validate.result.v1"),
+    "fantasize": ("/math/v1/geometry/fantasize", "math.geometry.fantasize.v1", "math.geometry.fantasize.result.v1"),
+    "brief": ("/math/v1/geometry/lab/brief", "math.geometry.lab.brief.v1", "math.geometry.lab.brief.result.v1"),
+}
+
+
+def lab(kind, payload):
+    """One research-lab call (region ops, hypothesis tests, DSL validation,
+    local fantasizing, the Claude brief). Results must be research only."""
+    path, schema, result_schema = LAB_ROUTES[kind]
+    result = request("POST", path, {**payload, "schema": schema}, timeout_seconds=LAB_TIMEOUT_SECONDS)
+    if result.get("schema") != result_schema or result.get("qualified") is not False:
+        raise MathUnavailable("Math lab result not admitted")
     return _research_only(result)
 
 

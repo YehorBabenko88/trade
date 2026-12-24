@@ -46,6 +46,7 @@ from .historical_science_import import import_historical_science
 from .system_lifecycle import get_phase,advance_phase,phase_capabilities,PHASES
 from . import compute_jobs
 from . import market_api
+from . import research_lab
 
 log=logging.getLogger("coordinator")
 app=FastAPI(title="Bybit Cluster Grid Coordinator")
@@ -543,6 +544,11 @@ async def issue_credential(node_id:str,payload:dict|None=None,x_grid_token:str=H
 # Read-only market data API consumed by other modules (Terminan) instead of SQL.
 # Live trades stay on market_data.live_gateway, so no live hub is attached here.
 app.include_router(market_api.build_router(lambda: db.pool, lambda token: read_auth(token)))
+
+# Research lab storage (regions, hypotheses, test results): reads with the read
+# token, writes with the operator token. Research only, never read by trading.
+app.include_router(research_lab.build_router(lambda: db.pool, lambda token: read_auth(token),
+                                             lambda token: operator_auth(token)))
 
 # Math compute jobs (math.backtest.v1) on the ML job queue: Terminan routes
 # under /compute/jobs (shared token) and the leased-node history route.
