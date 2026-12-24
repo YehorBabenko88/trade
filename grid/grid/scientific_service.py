@@ -216,6 +216,11 @@ class ScientificResearchService:
                         self.mining_runs+=len(mined.get("runs") or [])
                         cutoff=mined["dataset_cutoff"]
                         await self.simulation.enqueue_validated(cutoff)
+                        # Series-composition / strategy-spec hypotheses go to the
+                        # experiment-protocol adapter (bounded, one run per day).
+                        protocol=getattr(self.simulation,"enqueue_protocol_candidates",None)
+                        if protocol is not None:
+                            await protocol(cutoff)
                     except asyncio.CancelledError:
                         raise
                     except Exception:

@@ -53,10 +53,19 @@ from .compute_history import (MARKET_HISTORY_SCHEMA, MAX_ROWS, MAX_SAFE_INT, SYM
 from .config import settings
 
 JOB_TYPE = "math.backtest.v1"
-COMPUTE_JOB_TYPES = (JOB_TYPE,)
+# One experiment-protocol evaluation (``math_backtest run-experiment``): a
+# walk-forward fold of a StrategySpec on one symbol/timeframe, scheduled by the
+# long historical campaigns of ``grid.research_campaigns``.
+EXPERIMENT_JOB_TYPE = "math.experiment.v1"
+COMPUTE_JOB_TYPES = (JOB_TYPE, EXPERIMENT_JOB_TYPE)
 CAPABILITY = "math_runtime"
 REQUEST_SCHEMA = "math.backtest.job.v1"
 RESULT_SCHEMA = "math.backtest.result.v1"
+EXPERIMENT_REQUEST_SCHEMA = "math.experiment.job.v1"
+EXPERIMENT_RESULT_SCHEMA = "math.experiment.job.result.v1"
+_EXPERIMENT_KEYS = frozenset(("schema", "spec", "symbols", "evaluate", "start_ms", "end_ms", "timeframe",
+                              "protocol", "prior_attempts"))
+MAX_EXPERIMENT_SYMBOLS = 17
 RESULT_ARTIFACT_TYPE = "MATH_BACKTEST_RESULT"
 UPLOAD_ARTIFACT_TYPE = "MATH_BACKTEST_RESULT_UPLOAD"  # until finalize verifies it
 MATH_ENTRY = "math_backtest"
@@ -151,6 +160,65 @@ def validate_submission(body):
     return json.loads(json.dumps(body))
 
 
+def validate_experiment_submission(body):
+    """Grid-side shape check of a ``math.experiment.job.v1`` request (no job_id).
+
+    Strategy and protocol semantics stay Math's (a refused spec finishes the
+    job ``failed`` with Math's code). Grid checks what it needs to schedule and
+    serve history: symbols, the 1m window, the timeframe, and that the holdout
+    is never revealed inside a compute job.
+    """
+    if type(body) is not dict:
+        raise ComputeJobError("INVALID_REQUEST", "body must be a JSON object")
+    if "job_id" in body:
+        raise ComputeJobError("JOB_ID_ASSIGNED_BY_GRID", "omit job_id")
+    keys = set(body) - {"regimes"}
+    if keys != _EXPERIMENT_KEYS:
+        raise ComputeJobError("UNKNOWN_FIELD" if keys - _EXPERIMENT_KEYS else "MISSING_FIELD",
+                              ",".join(sorted(map(str, keys ^ _EXPERIMENT_KEYS))))
+    if "regimes" in body and (type(body["regimes"]) is not dict
+                              or any(s not in body["evaluate"] or type(v) is not list
+                                     for s, v in body["regimes"].items())):
+        raise ComputeJobError("INVALID_REQUEST", "regimes must be {evaluated SYMBOL: [{t, label}]}")
+    if body["schema"] != EXPERIMENT_REQUEST_SCHEMA:
+        raise ComputeJobError("UNSUPPORTED_SCHEMA", repr(body["schema"]))
+    symbols, evaluate = body["symbols"], body["evaluate"]
+    if (type(symbols) is not list or not 1 <= len(symbols) <= MAX_EXPERIMENT_SYMBOLS
+            or any(type(s) is not str or not SYMBOL_RE.fullmatch(s) for s in symbols)
+            or len(set(symbols)) != len(symbols)):
+        raise ComputeJobError("INVALID_SYMBOLS", f"1..{MAX_EXPERIMENT_SYMBOLS} unique symbols")
+    if type(evaluate) is not list or not evaluate or any(s not in symbols for s in evaluate):
+        raise ComputeJobError("INVALID_SYMBOLS", "evaluate must be a non-empty subset of symbols")
+    if type(body["spec"]) is not dict or type(body["protocol"]) is not dict:
+        raise ComputeJobError("INVALID_REQUEST", "spec and protocol must be objects")
+    if body["protocol"].get("reveal_holdout") or "reveal_holdout" in body["protocol"]:
+        raise ComputeJobError("HOLDOUT_SEALED", "compute jobs never reveal the holdout")
+    if body["timeframe"] not in TIMEFRAME_MS:
+        raise ComputeJobError("INVALID_TIMEFRAME", repr(body["timeframe"]))
+    if type(body["prior_attempts"]) is not int or body["prior_attempts"] < 0:
+        raise ComputeJobError("INVALID_REQUEST", "prior_attempts")
+    start_ms, end_ms = body["start_ms"], body["end_ms"]
+    for v in (start_ms, end_ms):
+        if type(v) is not int or not 0 <= v <= MAX_SAFE_INT:
+            raise ComputeJobError("INVALID_WINDOW", "start_ms/end_ms must be integer milliseconds")
+    if end_ms <= start_ms or start_ms % 60_000 or end_ms % 60_000:
+        raise ComputeJobError("INVALID_WINDOW", "1m-aligned window with end_ms after start_ms")
+    if (end_ms - start_ms) // 60_000 + 1 > MAX_ROWS:
+        raise ComputeJobError("INVALID_WINDOW", "window exceeds the history row limit")
+    try:
+        canonical_json(body)
+    except (TypeError, ValueError) as exc:
+        raise ComputeJobError("INVALID_REQUEST", "request is not canonical JSON") from exc
+    return json.loads(json.dumps(body))
+
+
+def validate_any_submission(body):
+    """Either request schema; returns (job_type, validated copy)."""
+    if type(body) is dict and body.get("schema") == EXPERIMENT_REQUEST_SCHEMA:
+        return EXPERIMENT_JOB_TYPE, validate_experiment_submission(body)
+    return JOB_TYPE, validate_submission(body)
+
+
 def build_request(job_id, body):
     request = validate_submission(body)
     request["job_id"] = str(job_id)
@@ -174,7 +242,10 @@ def job_request(job):
     if type(request) is not dict or str(request.get("job_id")) != str(job["id"]):
         raise ComputeJobError("INVALID_PAYLOAD", "job request missing or job_id mismatch")
     body = {k: v for k, v in request.items() if k != "job_id"}
-    validate_submission(body)
+    job_type, _ = validate_any_submission(body)
+    stored_type = job.get("job_type") if hasattr(job, "get") else None
+    if stored_type is not None and stored_type != job_type:
+        raise ComputeJobError("INVALID_PAYLOAD", "request schema does not match the job type")
     return request
 
 
@@ -182,7 +253,7 @@ def job_request(job):
 
 
 _PROBE_LOCK = threading.Lock()
-_PROBE = {"at": 0.0, "ready": False, "running": False, "python": None}
+_PROBE = {"at": 0.0, "ready": False, "running": False, "python": None, "experiment": False}
 HISTORY_MANIFEST_KEY = "history_manifest"
 PROBE_TTL_SECONDS = 300
 PROBE_GRACE_SECONDS = 30
@@ -192,18 +263,26 @@ def math_python():
     return str(settings.math_python or "").strip() or sys.executable
 
 
-def probe_math_runtime(python=None, timeout=30):
-    """Blocking: does ``<python> -m math_backtest run-job --help`` exit 0?"""
-    python = python or math_python()
+def _probe_command(python, command, timeout):
     try:
-        done = subprocess.run([python, "-m", MATH_ENTRY, "run-job", "--help"],
+        done = subprocess.run([python, "-m", MATH_ENTRY, command, "--help"],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=timeout, check=False)
-        ready = done.returncode == 0
+        return done.returncode == 0
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        ready = False
+        return False
+
+
+def probe_math_runtime(python=None, timeout=30):
+    """Blocking: does ``<python> -m math_backtest run-job --help`` exit 0?
+
+    The experiment command (``run-experiment``) is probed separately: a node
+    with an older Math advertises only ``math.backtest.v1``."""
+    python = python or math_python()
+    ready = _probe_command(python, "run-job", timeout)
+    experiment = ready and _probe_command(python, "run-experiment", timeout)
     with _PROBE_LOCK:
-        _PROBE.update(at=time.monotonic(), ready=ready, running=False, python=python)
+        _PROBE.update(at=time.monotonic(), ready=ready, running=False, python=python, experiment=experiment)
     return ready
 
 
@@ -226,12 +305,21 @@ def math_runtime_status():
         # refresh is pending, still running or its thread could not start. The grace
         # (one probe timeout) keeps a healthy node from flapping during refresh.
         ready = bool(same and age < PROBE_TTL_SECONDS + PROBE_GRACE_SECONDS and _PROBE["ready"])
-    return {"ready": ready, "entry": MATH_ENTRY, "job_types": list(COMPUTE_JOB_TYPES)}
+        experiment = ready and bool(_PROBE["experiment"])
+    return {"ready": ready, "entry": MATH_ENTRY,
+            "job_types": [JOB_TYPE] + ([EXPERIMENT_JOB_TYPE] if experiment else [])}
 
 
-def node_has_math_runtime(node):
+def node_has_math_runtime(node, job_type=JOB_TYPE):
+    """Ready Math runtime; job types other than ``math.backtest.v1`` must also
+    be listed in the node's advertised ``job_types``."""
     cap = node.get(CAPABILITY) if isinstance(node, dict) else None
-    return isinstance(cap, dict) and cap.get("ready") is True
+    if not (isinstance(cap, dict) and cap.get("ready") is True):
+        return False
+    if job_type == JOB_TYPE:
+        return True
+    types = cap.get("job_types")
+    return isinstance(types, list) and job_type in types
 
 
 # ------------------------------------------------------- CONTROL database
@@ -282,6 +370,26 @@ def batch_state(statuses):
     if any(s in ACTIVE_STATES for s in statuses):
         return "running" if any(s != "queued" for s in statuses) else "queued"
     return "done" if all(s == "done" for s in statuses) else "failed"
+
+
+async def insert_experiment_jobs(con, bodies, *, priority=150, group=None):
+    """Queue ``math.experiment.v1`` jobs inside the caller's transaction.
+
+    Returns the job ids in order. ``group`` (a dict) is stored as the
+    payload's ``batch`` so the existing batch view shows a campaign's jobs."""
+    ids = []
+    for index, body in enumerate(bodies):
+        validate_experiment_submission(body)
+        job_id = uuid.uuid4()
+        request = dict(json.loads(json.dumps(body)), job_id=str(job_id))
+        payload = dict(WORKLOAD, request=request)
+        if group is not None:
+            payload["batch"] = dict(group, index=index, size=len(bodies))
+        await con.execute("""INSERT INTO ml_jobs(id,job_type,payload,status,priority,max_attempts)
+          VALUES($1,$2,$3::jsonb,'queued',$4,$5)""", job_id, EXPERIMENT_JOB_TYPE, json.dumps(payload),
+                          int(priority), MAX_ATTEMPTS)
+        ids.append(job_id)
+    return ids
 
 
 async def submit_batch(pool, body, priority=100):
@@ -512,7 +620,9 @@ def validate_result(data, request, history_sha256=None, returncode=None):
         raise ComputeJobError("RESULT_INVALID", "result.json is not JSON") from exc
     if type(result) is not dict or set(result) != _RESULT_KEYS:
         raise ComputeJobError("RESULT_INVALID", "result keys do not match the contract")
-    if result["schema"] != RESULT_SCHEMA:
+    expected_schema = (EXPERIMENT_RESULT_SCHEMA if request.get("schema") == EXPERIMENT_REQUEST_SCHEMA
+                       else RESULT_SCHEMA)
+    if result["schema"] != expected_schema:
         raise ComputeJobError("RESULT_INVALID", "unsupported result schema")
     if result["job_id"] != request["job_id"]:
         raise ComputeJobError("RESULT_INVALID", "job_id mismatch")
@@ -636,9 +746,10 @@ def _workspace_root():
     return root()
 
 
-def math_argv(python, workdir):
+def math_argv(python, workdir, job_type=JOB_TYPE):
     workdir = pathlib.Path(workdir)
-    return [str(python), "-m", MATH_ENTRY, "run-job",
+    command = "run-experiment" if job_type == EXPERIMENT_JOB_TYPE else "run-job"
+    return [str(python), "-m", MATH_ENTRY, command,
             "--request", str(workdir / "request.json"),
             "--history-dir", str(workdir / "history"),
             "--result", str(workdir / "result.json")]
@@ -677,7 +788,7 @@ async def run_math_job(job, fetch_history, lease_runner, *, python=None, workspa
     which leaves recovery to lease expiry (requeue on another node).
     """
     from .ml_process_supervisor import run_supervised_process
-    if job.get("job_type") != JOB_TYPE:
+    if job.get("job_type") not in COMPUTE_JOB_TYPES:
         raise ComputeJobError("UNSUPPORTED_JOB", str(job.get("job_type")))
     payload = payload_dict(job.get("payload"))
     request = job_request(job)
@@ -691,7 +802,7 @@ async def run_math_job(job, fetch_history, lease_runner, *, python=None, workspa
         history_dir = workdir / "history"
         history_dir.mkdir()
         hashes = {}
-        argv = math_argv(python or math_python(), workdir)
+        argv = math_argv(python or math_python(), workdir, job["job_type"])
 
         async def work():
             # History transfer runs under the same lease supervision as Math:

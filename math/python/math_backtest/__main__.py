@@ -5,6 +5,11 @@ see ``math_backtest.contract``)::
 
     python -m math_backtest run-job --request R --history-dir D --result OUT
 
+``run-experiment`` (``math.experiment.job.v1`` -> ``math.experiment.job.result.v1``,
+see ``math_backtest.research.experiment_job``) has the same arguments, files
+and exit codes; it runs one experiment-protocol evaluation (Grid job
+``math.experiment.v1``).
+
 Reads ``R`` and ``D/<SYMBOL>.json`` (regular files, symlinks refused) and writes
 only ``OUT``. Exit codes:
 
@@ -144,7 +149,7 @@ def run_job(request_path, history_dir, result_path):
         definition = validate_request(request)
     except ContractError as exc:
         return refuse(request, exc.code)
-    histories = {}
+    histories, digests = {}, {}
     for symbol in sorted(request['symbols']):
         path = os.path.join(history_dir, f'{symbol}.json')
         try:
@@ -171,6 +176,63 @@ def run_job(request_path, history_dir, result_path):
     return 0
 
 
+def run_experiment(request_path, history_dir, result_path):
+    """Implements ``run-experiment``; returns the process exit code."""
+    from math_resource_budget import BudgetExceeded
+    from .contract import ContractError, canonical_result_bytes, parse_json_strict, sha256_hex, new_job_budget, \
+        _admit_history_rows
+    from .research.experiment_job import envelope, run_experiment_job, validate_job
+    from .research.experiment_protocol import ProtocolError
+    problem = _result_path_problem(result_path, request_path, history_dir)
+    if problem:
+        print(f'run-experiment: refused --result: {problem}', file=sys.stderr)
+        return 2
+
+    def refuse(request, code, **kw):
+        result = envelope(request if type(request) is dict else {}, 'FAILED', code, **kw)
+        if 'request_sha256' in kw:
+            result['request_sha256'] = kw['request_sha256']
+        _write_result(result_path, canonical_result_bytes(result))
+        print(f'run-experiment: FAILED {code}', file=sys.stderr)
+        return 2
+
+    budget = new_job_budget()
+    try:
+        raw = _read_regular(request_path, MAX_REQUEST_BYTES, budget=budget)
+    except (OSError, BudgetExceeded):
+        raw = None
+    if raw is None:
+        return refuse(None, 'REQUEST_UNREADABLE')
+    try:
+        request = parse_json_strict(raw)
+        validate_job(request)
+    except (ContractError, ProtocolError) as exc:
+        return refuse(request if 'request' in locals() else None, getattr(exc, 'code', 'INVALID_REQUEST'))
+    histories, digests = {}, {}
+    for symbol in sorted(request['symbols']):
+        path = os.path.join(history_dir, f'{symbol}.json')
+        try:
+            data = _read_regular(path, MAX_HISTORY_BYTES, budget=budget)
+        except (OSError, BudgetExceeded):
+            return refuse(request, 'HISTORY_UNREADABLE')
+        if data is None:
+            return refuse(request, 'HISTORY_MISSING')
+        digests[symbol] = sha256_hex(data)
+        try:
+            doc = parse_json_strict(data)
+            del data
+            _admit_history_rows(doc, budget)
+        except (ContractError, BudgetExceeded):
+            return refuse(request, 'HISTORY_INVALID')
+        histories[symbol] = doc
+    result = run_experiment_job(request, histories, digests)
+    _write_result(result_path, canonical_result_bytes(result))
+    if result['status'] != 'COMPLETED':
+        print(f"run-experiment: FAILED {result['error']}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m math_backtest")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,7 +240,14 @@ def main(argv=None):
     r.add_argument("--request", required=True)
     r.add_argument("--history-dir", required=True)
     r.add_argument("--result", required=True)
+    e = sub.add_parser("run-experiment",
+                       help="run one math.experiment.job.v1 request (Grid job math.experiment.v1)")
+    e.add_argument("--request", required=True)
+    e.add_argument("--history-dir", required=True)
+    e.add_argument("--result", required=True)
     args = parser.parse_args(argv)
+    if args.command == "run-experiment":
+        return run_experiment(args.request, args.history_dir, args.result)
     return run_job(args.request, args.history_dir, args.result)
 
 

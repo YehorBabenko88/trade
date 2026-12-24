@@ -26,6 +26,9 @@ GATED = {
     "ml_orchestrator.run()",
     "scientific_service.run()",
     "PaperMatcher(db.pool).run()",  # simulated Terminan orders; gated per pass
+    # research experiments + campaign submit/collect; gated per pass
+    "ResearchExperimentService(db.pool,store_factory=lambda:LocalArtifactStore(settings.ml_artifact_root)).run()",
+    "StrategyForwardRunner(db.pool).run()",  # paper-forward of frozen strategies; gated per pass
 }
 
 
@@ -77,7 +80,7 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 def test_gated_task_modules_consult_runtime_gate():
     for path in ("retention.py", "footprint_compaction.py", "maintenance.py",
                  "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
-                 "paper_trading.py"):
+                 "paper_trading.py", "research_experiments.py", "strategy_forward.py"):
         assert "market_work_allowed" in Path("grid", path).read_text(encoding="utf-8"), path
 
 
@@ -296,6 +299,56 @@ def test_paper_matcher_matches_nothing_while_paused(monkeypatch):
         pool.state = "ACTIVE"
         await asyncio.sleep(.2)
         matcher.stop()
+        await asyncio.wait_for(task, 5)
+    asyncio.run(go())
+    assert passes and pool.work == [] and pool.gate_reads > 2
+
+
+def test_research_experiment_service_does_nothing_while_paused(monkeypatch):
+    """No experiment, campaign submission or collection while paused; on
+    resume the loop runs its pass (which then checks background_work_allowed)."""
+    from grid import research_experiments
+    monkeypatch.setattr(research_experiments.ResearchExperimentService, "PAUSED_POLL_SECONDS", .01)
+    pool = GatePool()
+    passes = []
+    svc = research_experiments.ResearchExperimentService(pool, interval=.01)
+
+    async def run_once():
+        passes.append(1)
+        return {"state": "OK"}
+    svc.run_once = run_once
+
+    async def go():
+        task = asyncio.create_task(svc.run())
+        await asyncio.sleep(.2)
+        assert passes == []
+        pool.state = "ACTIVE"
+        await asyncio.sleep(.1)
+        svc.stop()
+        await asyncio.wait_for(task, 5)
+    asyncio.run(go())
+    assert passes and pool.work == [] and pool.gate_reads > 2
+
+
+def test_strategy_forward_runner_places_nothing_while_paused(monkeypatch):
+    from grid import strategy_forward
+    monkeypatch.setattr(strategy_forward, "PAUSED_POLL_SECONDS", .01)
+    pool = GatePool()
+    passes = []
+
+    async def run_once(p, now_ms=None, bars_for=None):
+        passes.append(p)
+        return []
+    monkeypatch.setattr(strategy_forward, "run_once", run_once)
+    runner = strategy_forward.StrategyForwardRunner(pool, interval=.01)
+
+    async def go():
+        task = asyncio.create_task(runner.run())
+        await asyncio.sleep(.2)
+        assert passes == []
+        pool.state = "ACTIVE"
+        await asyncio.sleep(.1)
+        runner.stop()
         await asyncio.wait_for(task, 5)
     asyncio.run(go())
     assert passes and pool.work == [] and pool.gate_reads > 2

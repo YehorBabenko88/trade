@@ -9,6 +9,82 @@ def compose_price_series(request):
     """Versioned bounded exploratory series DAG; grants no execution authority."""
     from math_backtest.research.series_composition import compose
     return compose(request)
+
+
+STRATEGY_SPEC_REQUEST = "math.strategy.spec.request.v1"
+
+
+def strategy_spec(request):
+    """Normalize a StrategySpec, or convert a hypothesis definition into one.
+
+    ``{"schema": "math.strategy.spec.request.v1", "spec": {...}}`` or
+    ``{"schema": ..., "hypothesis": {"method": str, "definition": {...}},
+       "symbols": [...], "peer_symbol": str|None}``.
+    """
+    from math_backtest.research import strategy_spec as ss
+    if type(request) is not dict or request.get("schema") != STRATEGY_SPEC_REQUEST:
+        raise ValueError("STRATEGY_SPEC_SCHEMA")
+    if set(request) - {"schema", "spec", "hypothesis", "symbols", "peer_symbol", "cost_model"}:
+        raise ValueError("STRATEGY_SPEC_FIELDS")
+    try:
+        if "spec" in request:
+            spec = ss.normalize_spec(request["spec"])
+        else:
+            h = request.get("hypothesis") or {}
+            kw = {"symbols": tuple(request.get("symbols") or ())}
+            method = h.get("method")
+            if method in ("series-composition-v1", "geometry-dsl-v1") and request.get("peer_symbol"):
+                kw["peer_symbol"] = request["peer_symbol"]
+            if request.get("cost_model") and method != "strategy-spec-v1":
+                kw["cost_model"] = request["cost_model"]
+            spec = ss.from_hypothesis(method, h.get("definition"),
+                                      **(kw if method != "strategy-spec-v1" else {}))
+    except ss.SpecError as exc:
+        raise ValueError(f"SPEC_{exc.code}") from None
+    return {"schema": "math.strategy.spec.result.v1", "spec": spec.document(), "spec_sha256": spec.spec_sha256,
+            "lineage_sha256": spec.lineage_sha256, "describe": ss.describe(spec),
+            "trading_authorized": False, "execution_authority": False, "qualified": False}
+
+
+def run_strategy_experiment(request):
+    """Full experiment-protocol result (holdout numbers only when revealed)."""
+    from math_backtest.research.experiment_protocol import ProtocolError, run_protocol
+    try:
+        return run_protocol(request)
+    except ProtocolError as exc:
+        raise ValueError(exc.code) from None
+
+
+def experiment_planner_view(result):
+    from math_backtest.research.experiment_protocol import planner_view
+    return planner_view(result)
+
+
+def summarize_experiment_folds(request):
+    """``{"schema": "math.experiment.summarize.v1", "folds": [fold results], "prior_attempts": int}``."""
+    from math_backtest.research.experiment_protocol import ProtocolError, summarize_folds
+    if type(request) is not dict or request.get("schema") != "math.experiment.summarize.v1":
+        raise ValueError("SUMMARIZE_SCHEMA")
+    try:
+        return summarize_folds(request.get("folds") or [], prior_attempts=int(request.get("prior_attempts") or 0))
+    except ProtocolError as exc:
+        raise ValueError(exc.code) from None
+
+
+def strategy_forward_decision(request):
+    """``{"schema": "math.strategy.forward.v1", "spec", "frozen", "bars", "position", "peer"}``."""
+    from math_backtest.research.experiment_protocol import ProtocolError, live_decision
+    from math_backtest.research.strategy_spec import SpecError
+    if type(request) is not dict or request.get("schema") != "math.strategy.forward.v1":
+        raise ValueError("FORWARD_SCHEMA")
+    bars = request.get("bars")
+    if type(bars) is not list or not 1 <= len(bars) <= 5000:
+        raise ValueError("FORWARD_BARS")
+    try:
+        return live_decision(request.get("spec"), request.get("frozen") or {}, bars, request.get("position"),
+                             request.get("peer"))
+    except (ProtocolError, SpecError, KeyError, TypeError) as exc:
+        raise ValueError(f"FORWARD_REFUSED: {exc}"[:120]) from None
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from hashlib import sha256
 import json

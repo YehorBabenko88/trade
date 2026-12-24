@@ -49,6 +49,9 @@ from . import market_api
 from . import research_lab
 from . import paper_trading
 from .paper_trading import PaperMatcher
+from . import research_experiments
+from .research_experiments import ResearchExperimentService
+from .strategy_forward import StrategyForwardRunner
 
 log=logging.getLogger("coordinator")
 app=FastAPI(title="Bybit Cluster Grid Coordinator")
@@ -556,6 +559,13 @@ app.include_router(research_lab.build_router(lambda: db.pool, lambda token: read
 # place/modify/cancel/close with the operator token. No exchange path.
 app.include_router(paper_trading.build_router(lambda: db.pool, lambda token: read_auth(token),
                                               lambda token: operator_auth(token)))
+
+# Research experiments (strict protocol: walk-forward, costs, DSR/SPA, sealed
+# holdout), long campaigns on compute jobs and paper-forward of frozen
+# strategies: reads with the read token (never holdout numbers), operator
+# actions (create, reveal, campaign, start/stop forward) with the operator token.
+app.include_router(research_experiments.build_router(lambda: db.pool, lambda token: read_auth(token),
+                                                     lambda token: operator_auth(token)))
 
 # Math compute jobs (math.backtest.v1) on the ML job queue: Terminan routes
 # under /compute/jobs (shared token) and the leased-node history route.
@@ -1170,6 +1180,9 @@ async def startup():
             asyncio.create_task(ml_orchestrator.run()),
             asyncio.create_task(scientific_service.run()),
             asyncio.create_task(PaperMatcher(db.pool).run()),
+            asyncio.create_task(ResearchExperimentService(db.pool,
+                store_factory=lambda: LocalArtifactStore(settings.ml_artifact_root)).run()),
+            asyncio.create_task(StrategyForwardRunner(db.pool).run()),
         ]
 
     # Configuration and independent-fence readiness precede all DB/writer startup.

@@ -11,6 +11,11 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   POST /math/v1/geometry/analyze   math_geometry: one causal window plus queued earlier windows
   POST /math/v1/geometry/results   cached geometry results (no computation)
   POST /math/v1/research/compose   bounded causal price-series method graph
+  POST /math/v1/research/strategy-spec   normalize a StrategySpec / convert a hypothesis into one
+  POST /math/v1/research/experiment      experiment protocol (walk-forward, costs, DSR, SPA);
+                                         holdout numbers only in an explicit reveal (reveal_holdout)
+  POST /math/v1/research/experiment/summarize   aggregate campaign fold results
+  POST /math/v1/research/forward/decision        paper-forward decision with a frozen spec
   POST /math/v1/geometry/compose   research lab: operations on regions selected in the 3D view
   POST /math/v1/geometry/hypothesis/test       DSL hypotheses tested out of sample (research)
   POST /math/v1/geometry/hypothesis/validate   validate a (Claude) reply against the DSL
@@ -53,7 +58,9 @@ API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
 LIMITS = {"/math/v1/research/compose": 8 << 20, "/math/v1/methods/evaluate": 8 << 20,
-          "/math/v1/methods/chains": 16384, "/math/v1/geometry/compose": 4 << 20,
+          "/math/v1/methods/chains": 16384, "/math/v1/research/experiment": 64 << 20,
+          "/math/v1/research/experiment/summarize": 64 << 20, "/math/v1/research/strategy-spec": 256 << 10,
+          "/math/v1/research/forward/decision": 2 << 20, "/math/v1/geometry/compose": 4 << 20,
           "/math/v1/geometry/hypothesis/test": 4 << 20, "/math/v1/geometry/fantasize": 4 << 20,
           "/math/v1/geometry/hypothesis/validate": 256 << 10, "/math/v1/geometry/lab/brief": 1 << 20,"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
           "/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
@@ -61,7 +68,8 @@ MAX_DEPTH = 32
 # ThreadingHTTPServer spawns one thread per connection with no cap. CPU-heavy
 # routes share a bounded slot pool: excess callers wait briefly, then get 503
 # instead of piling up threads that all compete for the GIL.
-HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
+HEAVY_ROUTES = frozenset(("/math/v1/research/experiment", "/math/v1/research/experiment/summarize",
+                          "/math/v1/research/forward/decision", "/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
                           "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose",
                           "/math/v1/geometry/compose", "/math/v1/geometry/hypothesis/test",
                           "/math/v1/geometry/fantasize", "/math/v1/methods", "/math/v1/methods/chains",
@@ -406,6 +414,29 @@ def methods_evaluate(request):
     return run(request)
 
 
+def research_strategy_spec(request):
+    from market_compute_api import strategy_spec
+    return strategy_spec(request)
+
+
+def research_experiment(request):
+    """The protocol result; a planner view (no holdout numbers) unless this
+    request is the explicit holdout reveal."""
+    from market_compute_api import experiment_planner_view, run_strategy_experiment
+    result = run_strategy_experiment(request)
+    return result if request.get("reveal_holdout") is True else experiment_planner_view(result)
+
+
+def research_experiment_summarize(request):
+    from market_compute_api import summarize_experiment_folds
+    return summarize_experiment_folds(request)
+
+
+def research_forward_decision(request):
+    from market_compute_api import strategy_forward_decision
+    return strategy_forward_decision(request)
+
+
 def geometry_compose(request):
     from math_geometry.lab import compose
     return compose(request)
@@ -435,7 +466,10 @@ ROUTES = {"/math/v1/geometry/compose": geometry_compose, "/math/v1/geometry/hypo
           "/math/v1/geometry/hypothesis/validate": geometry_hypothesis_validate,
           "/math/v1/geometry/fantasize": geometry_fantasize, "/math/v1/geometry/lab/brief": geometry_lab_brief,
           "/math/v1/research/compose":series_composition, "/math/v1/methods/chains": methods_chains,
-          "/math/v1/methods/evaluate": methods_evaluate,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
+          "/math/v1/methods/evaluate": methods_evaluate,
+          "/math/v1/research/strategy-spec": research_strategy_spec, "/math/v1/research/experiment": research_experiment,
+          "/math/v1/research/experiment/summarize": research_experiment_summarize,
+          "/math/v1/research/forward/decision": research_forward_decision,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
           "/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
 

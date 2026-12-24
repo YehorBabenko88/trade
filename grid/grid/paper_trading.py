@@ -330,10 +330,18 @@ async def _instrument_known(con, symbol):
     return await con.fetchval("SELECT EXISTS(SELECT 1 FROM instruments WHERE symbol=$1)", symbol)
 
 
-async def place_order(pool, account, body, at_ms=None, actor="terminal"):
-    """Insert one working order; idempotent by (account, client_id)."""
+ORDER_SOURCES = ("terminal", "strategy-forward")
+
+
+async def place_order(pool, account, body, at_ms=None, actor="terminal", source="terminal"):
+    """Insert one working order; idempotent by (account, client_id).
+
+    ``source`` is ``terminal`` (Terminan) or ``strategy-forward`` (the
+    paper-forward runner of a frozen research strategy, ``grid.strategy_forward``)."""
     if type(account) is not str or not ACCOUNT.fullmatch(account):
         raise Rejected("UNKNOWN_ACCOUNT")
+    if source not in ORDER_SOURCES:
+        raise Rejected("INVALID_SOURCE")
     request = _validate_order(body)
     at_ms = now_ms() if at_ms is None else at_ms
     async with pool.acquire() as con:
@@ -360,12 +368,12 @@ async def place_order(pool, account, body, at_ms=None, actor="terminal"):
             ahead = engine.queue_ahead(book, request["side"], request["price"]) if request["type"] == "limit" else None
             crossing = engine.marketable(book, request["side"], request["price"]) if request["type"] == "limit" else False
             row = await con.fetchrow("""INSERT INTO paper_orders(account,client_id,symbol,side,type,qty,price,tp,sl,
-                reduce_only,role,placed_ms,queue_ahead,marketable,request)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)
+                reduce_only,role,placed_ms,queue_ahead,marketable,request,source)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16)
                 ON CONFLICT(account,client_id) DO NOTHING RETURNING *""",
                 account, request["client_id"], request["symbol"], request["side"], request["type"],
                 request["qty"], request["price"], request["tp"], request["sl"], reduce_only, request["role"],
-                at_ms, ahead, crossing, json.dumps(_canonical(request)))
+                at_ms, ahead, crossing, json.dumps(_canonical(request)), source)
             if row is None:   # a concurrent duplicate won the insert
                 raise Rejected("CLIENT_ID_REUSED")
             await _audit(con, account, row["id"], "place", actor, None,
@@ -454,8 +462,10 @@ async def cancel_order(pool, account, order_id, body, actor="terminal"):
             return {"accepted": True, "idempotent": False, "order": order_json(updated)}
 
 
-async def close_position(pool, account, body, at_ms=None):
+async def close_position(pool, account, body, at_ms=None, actor="terminal", source="terminal"):
     """A reduce-only market order for the whole position of ``symbol``."""
+    if source not in ORDER_SOURCES:
+        raise Rejected("INVALID_SOURCE")
     if type(body) is not dict or set(body) - {"client_id", "symbol", "account"}:
         raise Rejected("INVALID_REQUEST")
     symbol, client_id = body.get("symbol"), body.get("client_id")
@@ -480,10 +490,10 @@ async def close_position(pool, account, body, at_ms=None):
             request = {"client_id": client_id, "symbol": symbol, "side": side, "type": "market",
                        "qty": abs(position), "role": "close"}
             row = await con.fetchrow("""INSERT INTO paper_orders(account,client_id,symbol,side,type,qty,
-                reduce_only,role,placed_ms,request) VALUES($1,$2,$3,$4,'market',$5,true,'close',$6,$7::jsonb)
+                reduce_only,role,placed_ms,request,source) VALUES($1,$2,$3,$4,'market',$5,true,'close',$6,$7::jsonb,$8)
                 RETURNING *""", account, client_id, symbol, side, abs(position), at_ms,
-                json.dumps(_canonical(request)))
-            await _audit(con, account, row["id"], "close", "terminal", None, _canonical(request))
+                json.dumps(_canonical(request)), source)
+            await _audit(con, account, row["id"], "close", actor, None, _canonical(request))
             return {"accepted": True, "idempotent": False, "order": order_json(row)}
 
 

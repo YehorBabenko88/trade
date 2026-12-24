@@ -18,10 +18,13 @@ def cli(*args, root):
 
 
 def test_public_help_lists_only_run_job(tmp_path):
+    # Only one-job computations are public: run-job (math.backtest.v1) and
+    # run-experiment (math.experiment.v1, one experiment-protocol fold). Both
+    # are scheduled by Grid; Math has no scheduler entry point.
     root = tmp_path / 'legacy-state'
     result = cli('--help', root=root)
     assert result.returncode == 0
-    assert '{run-job}' in result.stdout
+    assert '{run-job,run-experiment}' in result.stdout
     assert 'worker' not in result.stdout and 'enqueue' not in result.stdout
     assert not root.exists()
 

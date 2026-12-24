@@ -5,6 +5,9 @@ from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
 from .paper_trading import SCHEMA as PAPER_TRADING_SQL
+from .research_experiments import SCHEMA as RESEARCH_EXPERIMENTS_SQL
+from .strategy_forward import SCHEMA as STRATEGY_FORWARD_SQL
+from .research_campaigns import SCHEMA as RESEARCH_CAMPAIGNS_SQL
 log=logging.getLogger("migrations")
 
 MIGRATIONS=[
@@ -528,7 +531,10 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (57,"research_lab",RESEARCH_LAB_SQL),
 # Terminan's simulated (paper) orders:
 # accounts, orders, append-only fills and audit, matching cursors.
-(58,"paper_trading_terminal",PAPER_TRADING_SQL)
+(58,"paper_trading_terminal",PAPER_TRADING_SQL),
+(59,"research_experiment_protocol",RESEARCH_EXPERIMENTS_SQL),
+(60,"strategy_paper_forward",STRATEGY_FORWARD_SQL),
+(61,"research_campaigns",RESEARCH_CAMPAIGNS_SQL)
 ]
 
 async def apply_migrations(pool):

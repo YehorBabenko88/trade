@@ -123,7 +123,8 @@ class MLDispatcher:
                             elif candidate["job_type"] in COMPUTE_JOB_TYPES:
                                 # Math jobs run only where the heartbeat advertises
                                 # a ready Math runtime (capability math_runtime).
-                                candidate_nodes={k:v for k,v in nodes.items() if node_has_math_runtime(v)}
+                                candidate_nodes={k:v for k,v in nodes.items()
+                                  if node_has_math_runtime(v,candidate["job_type"])}
                                 if not candidate_nodes:continue
                             w=Workload(candidate["job_type"],cpu=float(payload.get("cpu",d["cpu"])),
                               ram_gb=float(payload.get("ram_gb",d["ram_gb"])),
