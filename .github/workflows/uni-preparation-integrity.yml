@@ -89,7 +89,7 @@ jobs:
           head=os.environ['EXPECTED_HEAD']
           assert raw('rev-parse','HEAD').decode().strip()==head
           lock='docs/ci/requirements-unittest.lock'
-          assert (root/lock).read_bytes()==raw('cat-file','blob',head+':'+lock)
+          assert (root/lock).read_bytes()==raw('cat-file','blob',head+':./'+lock)
           pin='1a403fada01ff9221ca8044d701868fa132215d84beb92242d9acd2147f667a8'
           line='tzdata==2025.2 --hash=sha256:'+pin
           assert line in (root/lock).read_text().splitlines()
@@ -147,7 +147,7 @@ jobs:
               info=path.lstat();assert stat.S_ISDIR(info.st_mode) and not path.is_symlink() and not getattr(info,'st_file_attributes',0)&1024
           path=root/name;info=path.lstat()
           assert stat.S_ISREG(info.st_mode) and info.st_nlink==1 and not getattr(info,'st_file_attributes',0)&1024
-          committed=raw('cat-file','blob',head+':'+name);assert path.read_bytes()==committed
+          committed=raw('cat-file','blob',head+':./'+name);assert path.read_bytes()==committed
           print('QUALIFIER_BOOTSTRAP_SHA256',hashlib.sha256(committed).hexdigest(),flush=True)
           base=pathlib.Path(os.environ['QUALIFICATION_BASE'])
           sys.argv=[str(path),'--expected-head',head,'--evidence',str(base/'evidence'),'--zoneinfo',str(base/'dependency/tzdata/zoneinfo'),'--tzdata-wheel',str(base/'wheels/tzdata-2025.2-py2.py3-none-any.whl')]

@@ -1,7 +1,7 @@
 """Additive exact-source Scheduler preparation qualification; no authority.
 
-The legacy crash child retains its command and is not -I/-S isolated. Its scoped
-environment disables bytecode. No Scheduler fixture is imported by pure controls.
+The legacy crash child is not -I/-S isolated and uses -B to prevent source
+bytecode. No Scheduler fixture is imported by pure controls.
 """
 import argparse
 import hashlib
@@ -156,8 +156,11 @@ def snapshot(root,git,expected):
         return subprocess.run([git,'--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',str(root),*args],input=data,capture_output=True,check=True,timeout=30).stdout
     head=call('rev-parse','HEAD').decode().strip()
     if head!=expected:raise ValueError('HEAD mismatch')
-    tree=call('rev-parse','HEAD^{tree}').decode().strip();entries=[];names=[]
-    for row in call('ls-tree','-rlz','--full-tree',head).split(b'\0'):
+    prefix=call('rev-parse','--show-prefix').decode().strip()
+    if prefix not in ('','uni/'):raise ValueError('unsupported source scope')
+    treeish=head+':uni' if prefix else head+'^{tree}'
+    tree=call('rev-parse',treeish).decode().strip();entries=[];names=[]
+    for row in call('ls-tree','-rlz','--full-tree',treeish).split(b'\0'):
         if not row:continue
         meta,name=row.split(b'\t',1);mode,kind,oid,size=meta.split()
         if mode not in (b'100644',b'100755') or kind!=b'blob':raise ValueError('nonordinary committed source')

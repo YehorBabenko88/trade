@@ -4,7 +4,7 @@ Design: preserve the old 30-case inventory byte-for-byte; qualify its exact unio
 with six integrity cases in an additive Windows/Ubuntu CP312 workflow. Bootstrap
 verifies the driver before import; driver batch-verifies all raw Git blobs before
 and after a bounded child suite. Evidence is external. Existing crash child keeps
-its original command (not isolated -I/-S); inherited no-bytecode is scoped locally.
+execution outside -I/-S isolation; -B and scoped environment disable bytecode.
 No qualification receipt grants runtime, native or physical authority.
 """
 import copy
