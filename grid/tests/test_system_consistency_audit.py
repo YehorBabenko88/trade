@@ -205,3 +205,25 @@ def test_paper_cost_model_units_match_math_defaults():
     values = re.search(r"VALUES\('default',([^)]*)\)", seed).group(1).split(",")
     assert [Decimal(v) for v in values] == [Decimal(10000), policy.maker_fee_rate, policy.taker_fee_rate,
                                              policy.fallback_slippage_bps]
+
+
+def test_micro_agent_hydration_horizon_follows_the_data_not_the_db_clock(pg):
+    """K-1: signals of a replayed year-old period hydrate; the 7-day horizon is
+    counted back from the newest checkpointed signal of each (symbol, agent)."""
+    import ast
+    tree = ast.parse((ROOT / "grid/grid/scientific_service.py").read_text(encoding="utf-8"))
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)
+                  and n.name == "_hydrate_micro_agents")
+    sql = next(n for n in ast.walk(method) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "fetch").args[0].value
+    assert "now()" not in sql
+    loop, pool = pg
+    newest = datetime(2025, 1, 10, tzinfo=timezone.utc)
+
+    async def scenario():
+        for days in (0, 3, 6, 8, 20):
+            await pool.execute("""INSERT INTO micro_agent_signals(symbol,event_ts,agent,state,score,direction,features)
+              VALUES('KUSDT',$1,'oi','IDLE',0,0,'{}'::jsonb)""", newest - timedelta(days=days))
+        return await pool.fetch(sql, 0, None)
+    rows = loop.run_until_complete(scenario())
+    assert sorted((newest - r["event_ts"]).days for r in rows) == [0, 3, 6]
