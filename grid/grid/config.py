@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     strategy_db_active_limit: int = 20
     strategy_poll_seconds: int = 3
     offline_warn_hours: int = 24
+    scientific_composition_enabled: bool = True
     quarantine_days: int = 3
     decommission_days: int = 7
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

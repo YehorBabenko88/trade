@@ -15,6 +15,7 @@ import os
 import types
 from decimal import Decimal
 from urllib.parse import urlsplit
+from .http_budget import exchange
 
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
@@ -122,9 +123,7 @@ def request(method, path, payload=None):
         body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode("utf-8")
         headers["Content-Type"] = "application/json"
     try:
-        conn.request(method, base + path, body=body, headers=headers)
-        response = conn.getresponse()
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
+        response,raw=exchange(conn,method,base+path,body=body,headers=headers,timeout=timeout,max_bytes=MAX_RESPONSE_BYTES)
         status = response.status
     except (OSError, http.client.HTTPException) as exc:
         raise MathUnavailable(type(exc).__name__) from None

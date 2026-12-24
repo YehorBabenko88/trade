@@ -311,9 +311,12 @@ class FourModuleBoundaryTests(unittest.TestCase):
 
     def test_grid_client_is_get_only(self):
         from terminan import data
-        source = inspect.getsource(data.grid_get)
-        self.assertIn('conn.request("GET"', source)
-        self.assertNotIn("POST", source)
+        from test_data import FakeGrid
+        grid=FakeGrid()  # serves GET only; a write method answers 501
+        with grid.serve(token='read-fixture'):
+            result=data.grid_get('instruments')
+        self.assertEqual(result['api'],data.GRID_API)
+        self.assertEqual(grid.requests,[('/market/v1/instruments','read-fixture')])
 
     def test_math_sdk_is_optional_and_no_strategy_code_lives_in_math(self):
         from terminan.paper import PaperEngine

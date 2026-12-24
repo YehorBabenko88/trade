@@ -13,6 +13,7 @@ from .scientific_simulation_gate import ScientificSimulationGate
 from .scientific_method_registry import ScientificMethodRegistry,ScientificMethod
 from .book_tape_research import VERSION as BOOK_TAPE_VERSION
 from .book_tape_paper import BookTapePaperLearner
+from .series_research import SeriesResearch
 
 log=logging.getLogger("scientific_service")
 
@@ -24,6 +25,7 @@ class ScientificResearchService:
         self.errors=0;self.last_event_ts=None;self.started=False
         self.mining=ScientificMiningScheduler(pool);self.simulation=ScientificSimulationGate(pool)
         self.methods=ScientificMethodRegistry()
+        self.series_research=SeriesResearch(pool);self.last_series_check=0.0;self.series_research_state={'state':'NOT_RUN'}
         # Isolated observational plugin: writes versioned candidate evidence to
         # scientific_method_events; existing consensus/ML/simulation gates stay intact.
         self.book_tape=BookTapePaperLearner()
@@ -196,6 +198,15 @@ class ScientificResearchService:
                 # Re-check between units: a pause during the batch stops mining/simulation.
                 if not await market_work_allowed(self.pool):continue
                 now=time.monotonic()
+                if now-self.last_series_check>=60:
+                    self.last_series_check=now
+                    try:self.series_research_state=await self.series_research.run_once()
+                    except asyncio.CancelledError:raise
+                    except Exception:
+                        self.errors+=1
+                        self.series_research_state={'state':'ERROR'}
+                        log.exception('series composition failed',extra={'event':'series_composition_failed'})
+                    if not await market_work_allowed(self.pool):continue
                 if now-self.last_mining_check>=3600:
                     # Isolate research failures from the independent simulation queue.
                     # Back off a failed mining attempt rather than retrying in a hot loop.
@@ -210,6 +221,7 @@ class ScientificResearchService:
                     except Exception:
                         self.errors+=1
                         log.exception("scientific mining failed",extra={"event":"scientific_mining_failed"})
+                    if not await market_work_allowed(self.pool):continue
                 if now-self.last_simulation_check>=30:
                     self.last_simulation_check=now
                     try:
@@ -238,6 +250,7 @@ class ScientificResearchService:
                 "processed":int(self.processed),"scheduled_outcomes":int(self.scheduled),
                 "errors":int(self.errors),"mining_runs":int(self.mining_runs),
                 "simulation_runs":int(self.simulation_runs),
+                "series_research":self.series_research_state,
                 "lag_seconds":round(lag,2) if lag is not None else None}
 
 def _split_key(ts):

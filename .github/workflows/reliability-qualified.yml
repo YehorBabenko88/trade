@@ -1,0 +1,55 @@
+name: Qualified TLS LAN and protected deployment
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tls-lan:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: |
+          python -m pip install --only-binary=:all: --require-hashes -r uni/docs/ci/requirements-unittest.lock
+      - name: Native TLS and duplex transport with strict verification
+        working-directory: uni
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p test_gateway_identity.py
+          python -m unittest discover -s tests -p test_serialized_tls_io.py
+          python -m unittest discover -s tests -p test_lan_transport.py
+          python -m unittest discover -s tests -p test_lan_transport_close_fd_reuse.py
+          python -m unittest discover -s tests -p test_lan_mux_channel.py
+  protected-deployment:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GRID_SHARED_TOKEN: qualified-fixture-only
+      UNIFIED_SOURCE_ROOT: ${{ github.workspace }}/uni
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r grid/requirements.txt ./math ./terminan pytest
+      - run: |
+          python -m pip install --only-binary=:all: --require-hashes -r uni/docs/ci/requirements-unittest.lock
+      - name: Existing hosted-only activation and rollback contracts
+        working-directory: grid
+        run: python -m pytest -q tests/test_deployment_agent.py
+      - name: Native Windows HTTP deadline, static asset and API contracts
+        working-directory: terminan
+        env:
+          TERMINAN_REQUIRE_MATH_SERVICE: '1'
+        run: python -m unittest discover -s tests

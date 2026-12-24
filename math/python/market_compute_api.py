@@ -4,6 +4,11 @@ All values are untrusted until independently attested by Grid/Unified.
 No market provider, DB, strategy, service or order execution is introduced.
 """
 from __future__ import annotations
+
+def compose_price_series(request):
+    """Versioned bounded exploratory series DAG; grants no execution authority."""
+    from math_backtest.research.series_composition import compose
+    return compose(request)
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from hashlib import sha256
 import json

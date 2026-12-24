@@ -186,6 +186,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
                 elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
+                elif url.path == '/api/series-research':result=data.series_research(symbol)
                 elif url.path == '/api/volume-profile':result=data.volume_profile(symbol,_int_param(q,'days',7))
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()

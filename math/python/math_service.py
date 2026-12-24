@@ -10,6 +10,7 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   POST /math/v1/paper/session   live paper sessions (create / configure / events / close)
   POST /math/v1/geometry/analyze   math_geometry: one causal window plus queued earlier windows
   POST /math/v1/geometry/results   cached geometry results (no computation)
+  POST /math/v1/research/compose   bounded causal price-series method graph
 
 Geometry results are RESEARCH_DIAGNOSTIC: they never feed trading,
 simulation, readiness or acceptance decisions.
@@ -43,14 +44,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
-LIMITS = {"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
+LIMITS = {"/math/v1/research/compose": 8 << 20,"/math/v1/geometry/analyze": 2 << 20, "/math/v1/geometry/results": 4096,
           "/math/v1/data/readiness": 1 << 20, "/math/v1/paper/session": 262144, "/math/v1/compute": 262144, "/math/v1/paper/replay": 262144, "/math/v1/kernel": 8 << 20}
 MAX_DEPTH = 32
 # ThreadingHTTPServer spawns one thread per connection with no cap. CPU-heavy
 # routes share a bounded slot pool: excess callers wait briefly, then get 503
 # instead of piling up threads that all compete for the GIL.
 HEAVY_ROUTES = frozenset(("/math/v1/kernel", "/math/v1/compute", "/math/v1/paper/replay",
-                          "/math/v1/data/readiness", "/math/v1/geometry/analyze"))
+                          "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose"))
 HEAVY_CONCURRENCY = 4
 HEAVY_WAIT_SECONDS = 5.0
 _HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
@@ -372,7 +373,11 @@ def geometry_results(request):
     return out
 
 
-ROUTES = {"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
+def series_composition(request):
+    from market_compute_api import compose_price_series
+    return compose_price_series(request)
+
+ROUTES = {"/math/v1/research/compose":series_composition,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,
           "/math/v1/data/readiness": data_readiness,"/math/v1/compute": compute, "/math/v1/kernel": call_kernel, "/math/v1/paper/replay": paper_replay,
           "/math/v1/paper/session": paper_session}
 

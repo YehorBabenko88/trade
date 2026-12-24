@@ -45,6 +45,18 @@ def kernel(name, *args, **kwargs):
 
 
 class CodecTests(unittest.TestCase):
+    def test_composition_route_is_authenticated_and_bounded(self):
+        history={'schema':'math.backtest.market-history.v1','symbol':'BTCUSDT','start_ms':0,'end_ms':0,
+                 'candles_1m':[],'trade_aggregates_1m':[],'derivatives':[]}
+        request={'schema':'math.series.composition.v1','histories':[history]}
+        with _Server() as server:
+            self.assertEqual(server.request('POST','/math/v1/research/compose',request,token=None)[0],401)
+            status,result=server.request('POST','/math/v1/research/compose',request)
+            self.assertEqual(status,200)
+            self.assertEqual(result['schema'],'math.series.composition.result.v1')
+            self.assertFalse(result['qualified'])
+            self.assertTrue(all(r['status']=='INSUFFICIENT_DATA' for r in result['runs']))
+
     def test_strategy_readiness_over_http(self):
         history={'schema':'math.backtest.market-history.v1','symbol':'BTCUSDT','start_ms':0,'end_ms':0,
                  'candles_1m':[],'trade_aggregates_1m':[],'derivatives':[]}

@@ -290,6 +290,14 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
     """Routes under /market/v1. ``authenticate(token)`` raises on failure."""
     router = APIRouter(prefix="/market/v1")
 
+    @router.get('/series-research')
+    async def series_research(symbol:str,x_grid_token:str=Header(default='')):
+        authenticate(x_grid_token);validate_symbol(symbol)
+        from .series_research import latest
+        result=await latest(get_pool(),symbol)
+        return {'schema':'grid.series.research.v1','symbol':symbol,'state':'READY' if result else 'WAITING',
+                'result':result,'execution_authority':False}
+
     @router.get('/history')
     async def history(symbol:str,minutes:int=60,end_ms:int|None=None,x_grid_token:str=Header(default='')):
         """The ``minutes`` closed minutes ending at ``end_ms`` (inclusive, default now-1min)."""

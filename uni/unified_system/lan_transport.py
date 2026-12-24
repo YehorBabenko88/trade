@@ -18,6 +18,7 @@ import time
 import uuid
 from types import MappingProxyType
 from .network_budget import BudgetError, NodeBudget, NODES
+from .tls_io import SerializedDuplexSocket
 
 LEGACY_PROTOCOL='unified-lan-v1'
 MUX_PROTOCOL='unified-lan-mux-v1'
@@ -232,6 +233,7 @@ def _write_frame(sock,lock,budget,peer,kind,stream,traffic_class,payload,value,d
         while offset<len(raw):
             _need(time.monotonic()<deadline,'DELIVERY_UNKNOWN')
             if cancel is not None and cancel.is_set(): raise TransportError('DELIVERY_UNKNOWN')
+            if isinstance(sock,SerializedDuplexSocket):sock.settimeout(min(.25,max(0,deadline-time.monotonic())))
             try: sent=sock.send(raw[offset:])
             except socket.timeout: continue
             _need(sent>0,'DELIVERY_UNKNOWN');offset+=sent
@@ -267,6 +269,11 @@ class Connection:
         # From here on this Connection owns the channels: any failure releases
         # them through close(), which waits for already started readers.
         try:
+            # Handshakes and peer admission have completed. Both reader and
+            # writer must serialize access to each SSL object's mutable state;
+            # nonblocking readiness waits must never hold that serialization.
+            for name,sock in tuple(channels.items()):
+                if isinstance(sock,ssl.SSLSocket):channels[name]=SerializedDuplexSocket(sock)
             for name in ('control','data'):
                 thread=threading.Thread(target=self._reader,args=(name,),daemon=True)
                 self.threads.append(thread);self.readers[name]=thread;thread.start()

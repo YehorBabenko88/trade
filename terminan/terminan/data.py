@@ -23,11 +23,13 @@ import time
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode, urlsplit
+from .http_budget import exchange
 
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
 TIMEFRAMES = {"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"}
 GRID_API = "grid.market.v1"
 GRID_DOCUMENT_SCHEMAS = {
+    'series-research':'grid.series.research.v1',
     "history": "math.backtest.market-history.v1",
     "observations": "grid.market.observations.v1",
     "paper-input": "grid.paper-input.v1",
@@ -182,7 +184,8 @@ def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES, to
         raise GridUnavailable("TERMINAN_GRID_URL not set")
     scheme, host, port, base = endpoint
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-    conn = cls(host, port, timeout=request_timeout(TIMEOUT_SECONDS))
+    timeout=request_timeout(TIMEOUT_SECONDS)
+    conn = cls(host, port, timeout=timeout)
     headers = {"Accept": "application/json", "Connection": "close",
                "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "") if token is None else token}
     body = None
@@ -190,9 +193,7 @@ def _grid_request(method, target, payload=None, max_bytes=MAX_RESPONSE_BYTES, to
         body = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode("utf-8")
         headers["Content-Type"] = "application/json"
     try:
-        conn.request(method, base + target, body=body, headers=headers)
-        response = conn.getresponse()
-        raw = response.read(max_bytes + 1)
+        response,raw=exchange(conn,method,base+target,body=body,headers=headers,timeout=timeout,max_bytes=max_bytes)
         if response.status in (400, 404, 409, 422):
             raise GridRefused(response.status)
         if response.status != 200:
@@ -230,14 +231,13 @@ def grid_get(path, **params):
             raise GridUnavailable("TERMINAN_GRID_URL not set")
         scheme, host, port, base = endpoint
         cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-        conn = cls(host, port, timeout=request_timeout(TIMEOUT_SECONDS))
+        timeout=request_timeout(TIMEOUT_SECONDS)
+        conn = cls(host, port, timeout=timeout)
         target = base + "/market/v1/" + path + ("?" + urlencode(params) if params else "")
         try:
-            conn.request("GET", target, headers={
+            response,raw=exchange(conn,"GET",target,timeout=timeout,max_bytes=MAX_RESPONSE_BYTES,headers={
                 "Accept": "application/json", "Connection": "close",
                 "x-grid-token": os.environ.get("TERMINAN_GRID_TOKEN", "")})
-            response = conn.getresponse()
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
             if response.status != 200:
                 raise GridUnavailable(f"Grid answered HTTP {response.status}")
             if len(raw) > MAX_RESPONSE_BYTES:
@@ -543,6 +543,17 @@ def geometry(symbol, end_ms=None):
     if end_ms is not None:
         return compute()
     return cached("geometry", GEOMETRY_TTL_SECONDS, compute, symbol)
+
+
+def series_research(symbol):
+    validate(symbol)
+    body=grid_get('series-research',symbol=symbol)
+    result=body.get('result')
+    if result is not None and (type(result) is not dict or result.get('schema')!='math.series.composition.result.v1'
+                               or result.get('execution_authority') is not False
+                               or result.get('trading_authorized') is not False or result.get('qualified') is not False):
+        raise GridUnavailable('invalid research composition')
+    return body
 
 
 def history_analysis(symbol=None):
