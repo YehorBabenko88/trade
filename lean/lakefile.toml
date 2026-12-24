@@ -1,0 +1,6 @@
+name = "trade_lean"
+defaultTargets = ["TradeLean"]
+
+[[lean_lib]]
+name = "TradeLean"
+globs = ["TradeLean", "TradeLean.+"]

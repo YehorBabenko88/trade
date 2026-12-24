@@ -21,7 +21,7 @@ math-service = "math_service:main"
 
 [tool.setuptools]
 package-dir = {"" = "python"}
-packages = ["math_backtest", "math_backtest.engine", "math_backtest.persistence", "math_backtest.research", "math_backtest.runtime", "math_backtest.strategies", "math_backtest.strategies.builtin", "math_geometry", "math_paper", "math_research", "math_research.alphafold_training", "math_research.mwi_offline", "math_research.oracles"]
+packages = ["math_backtest", "math_backtest.engine", "math_backtest.persistence", "math_backtest.research", "math_backtest.runtime", "math_backtest.strategies", "math_backtest.strategies.builtin", "math_formal", "math_geometry", "math_paper", "math_research", "math_research.alphafold_training", "math_research.mwi_offline", "math_research.oracles"]
 include-package-data = false
 py-modules = [
   "financial_structure",

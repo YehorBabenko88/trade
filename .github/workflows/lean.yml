@@ -1,0 +1,91 @@
+# Lean 4 formal verification: build the proofs, enforce the axiom policy, and
+# regenerate the test vectors that link the proofs to Grid/Math Python.
+# Everything is downloaded from GitHub releases only (elan and the Lean toolchain),
+# pinned by version and SHA-256. Mathlib is not used.
+name: 'lean: formal verification'
+
+on:
+  push:
+    paths:
+      - 'lean/**'
+      - 'math/python/math_formal/**'
+      - '.github/workflows/lean.yml'
+  pull_request:
+    paths:
+      - 'lean/**'
+      - 'math/python/math_formal/**'
+      - '.github/workflows/lean.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ELAN_VERSION: v4.5.0
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+  LEAN_VERSION: '4.24.0'
+  LEAN_SHA256: 8f2ce2aa6de5ede5847a3e9517a930ede3d6954444f44535155da3250ac7f2fc
+
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Check the pinned toolchain matches lean-toolchain
+        run: test "$(cat lean/lean-toolchain)" = "leanprover/lean4:v${LEAN_VERSION}"
+
+      - name: Install elan and the pinned Lean toolchain from GitHub releases
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o elan.tar.gz \
+            "https://github.com/leanprover/elan/releases/download/${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ELAN_SHA256}  elan.tar.gz" | sha256sum -c -
+          tar -xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          curl -sSfL -o lean.zip \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.zip"
+          echo "${LEAN_SHA256}  lean.zip" | sha256sum -c -
+          unzip -q lean.zip
+          # Link the downloaded release under the name lean-toolchain asks for, so elan
+          # never contacts another host.
+          "$HOME/.elan/bin/elan" toolchain link "leanprover/lean4:v${LEAN_VERSION}" "$RUNNER_TEMP/lean-${LEAN_VERSION}-linux"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: lake build
+        working-directory: lean
+        run: |
+          lean --version
+          lake build
+
+      - name: Axiom check (no sorry; only propext, Classical.choice, Quot.sound)
+        working-directory: lean
+        run: lake env lean scripts/check_axioms.lean 2>&1 | tee axioms.log; grep -q AXIOMS_OK axioms.log
+
+      - name: Regenerate test vectors and fail on any difference
+        working-directory: lean
+        run: |
+          lake env lean --run TradeLean/Vectors.lean vectors
+          git diff --exit-code -- vectors
+
+      - name: Research-lemma checker with Lean present
+        run: |
+          PYTHONPATH=math/python python3 - <<'PY'
+          from math_formal import lean_check as c
+          good = "import TradeLean.Transforms\nopen TradeLean.Transforms\n" \
+                 "theorem ci_two (x : Nat → Int) (a : Nat) : sumL (diffs x a 2) = x (a + 2) - x a := sum_diffs x a 2\n"
+          out = c.check_lemma("CiTwo", good, timeout=900)
+          assert out["status"] == c.PROVED, out
+          out = c.check_lemma("CiFalse", "theorem f : (2 : Int) + 2 = 5 := by decide\n", timeout=900)
+          assert out["status"] == c.FAILED, out
+          out = c.check_lemma("CiSorry", "theorem g : 1 = 1 := by sorry\n")
+          assert out["status"] == c.FAILED, out
+          print("lean_check OK")
+          PY

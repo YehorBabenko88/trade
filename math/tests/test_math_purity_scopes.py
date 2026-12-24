@@ -41,6 +41,7 @@ IO_MODULES = {
     'math_backtest/runtime/worker.py': 'worker loop: threads, SQLite error handling, state store',
     'math_research/meta_profiles_ingest.py': 'ingests Meta profile exports from SQLite (sqlite3)',
     'history_scientific_worker.py': 'runs the installed Math scientific Node bundle (subprocess, pinned node, timeout)',
+    'math_formal/lean_check.py': 'runs lake/lean on a proposed lemma (subprocess, timeout); UNAVAILABLE without Lean',
 }
 
 # Pure-scope modules that touch local files only (no BANNED import allowed).
@@ -124,7 +125,8 @@ class PurityScopeTest(unittest.TestCase):
                             or rel in ('math_backtest/__main__.py', 'math_backtest/service.py',
                                        'math_research/meta_profiles_ingest.py',
                                        'math_service.py',
-                                       'history_scientific_worker.py'), rel)
+                                       'history_scientific_worker.py',
+                                       'math_formal/lean_check.py'), rel)
 
     def test_scanner_detects_every_import_form(self):
         cases = {
