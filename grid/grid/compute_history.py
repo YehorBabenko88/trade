@@ -1,4 +1,4 @@
-"""Grid -> Math market history documents (``math.backtest.market-history.v1``).
+"""Grid -> Math market history documents (``math.backtest.market-history.v2``, v1 on request).
 
 Grid owns market data; Math owns the computation. For a ``math.backtest.v1``
 compute job Grid hands Math one history document per symbol, built here from
@@ -9,8 +9,10 @@ load_market_history`` accepts (closed key sets, inclusive window, 1m sections
 on the minute grid, no duplicates, finite numbers, at most ``MAX_ROWS`` rows
 per section):
 
-- ``candles_1m``          <- ``ohlcv_1m`` (open, high, low, close, volume, turnover),
-  else ``candles_1m`` OHLC with volume = buy + sell
+- ``candles_1m``          <- one merged minute per row by the shared source
+  precedence of ``grid.minute_source`` (GOOD or verified-archive trade candle,
+  else exchange kline, else other trade candle), with v2 ``quality``; confirmed
+  quiet minutes are flat candles ``quiet: true`` (quality QUIET)
 - ``trade_aggregates_1m`` <- ``candles_1m`` (buy_volume, sell_volume, trade_count)
 - ``derivatives``         <- ``derivatives_metrics`` (open_interest, funding_rate,
   mark_price, index_price, and ``extra`` premium_index / long_short_buy_ratio /
@@ -31,31 +33,44 @@ import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-MARKET_HISTORY_SCHEMA = "math.backtest.market-history.v1"
+from . import minute_source
+
+MARKET_HISTORY_SCHEMA_V1 = "math.backtest.market-history.v1"
+# v2 adds a per-candle ``quality`` (GOOD / ARCHIVE_VERIFIED / QUIET / KLINE /
+# DEGRADED, see grid.minute_source). Math accepts both. Grid sends v2; a fleet
+# whose Math nodes are older than v2 sets GRID_MARKET_HISTORY_SCHEMA=v1, and a
+# reader can ask ``/market/v1/history?schema=v1``. v1 is the same rows without
+# ``quality``.
+MARKET_HISTORY_SCHEMA_V2 = "math.backtest.market-history.v2"
+MARKET_HISTORY_SCHEMAS = (MARKET_HISTORY_SCHEMA_V1, MARKET_HISTORY_SCHEMA_V2)
+MARKET_HISTORY_SCHEMA = MARKET_HISTORY_SCHEMA_V2
+SCHEMA_ENV = "GRID_MARKET_HISTORY_SCHEMA"
 MINUTE_MS = 60_000
 MAX_ROWS = 2_000_000
 MAX_SAFE_INT = 2 ** 53 - 1
 SYMBOL_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def history_schema(requested=None):
+    """The document schema to emit: ``requested`` ('v1'/'v2' or a full name),
+    else ``GRID_MARKET_HISTORY_SCHEMA``, else v2."""
+    import os
+    value = requested if requested is not None else os.environ.get(SCHEMA_ENV, "").strip() or "v2"
+    names = {"v1": MARKET_HISTORY_SCHEMA_V1, "v2": MARKET_HISTORY_SCHEMA_V2,
+             MARKET_HISTORY_SCHEMA_V1: MARKET_HISTORY_SCHEMA_V1, MARKET_HISTORY_SCHEMA_V2: MARKET_HISTORY_SCHEMA_V2}
+    if value not in names:
+        raise HistoryError("UNSUPPORTED_SCHEMA", repr(value))
+    return names[value]
 _MS = timedelta(milliseconds=1)
 
-# Same tables and columns load_from_grid read; LIMIT MAX_ROWS+1 so an
-# over-limit window is refused instead of silently truncated.
-# Exchange klines (ohlcv_1m, REST backfill) first; a minute they lack takes its
-# OHLC from candles_1m, built from the exchange's own trades (archive files or the
-# live stream), with volume buy+sell and no turnover. The REST backfill walks
-# back from its first run and does not follow time forward, so without this the
-# window after that run had no candles at all.
-OHLCV_SQL = """
-SELECT DISTINCT ON (ts) ts, open, high, low, close, volume, turnover FROM (
-  SELECT ts, open, high, low, close, volume, turnover, 0 AS pri FROM ohlcv_1m
-  WHERE symbol=$1 AND ts >= $2 AND ts <= $3
-  UNION ALL
-  SELECT ts, open, high, low, close,
-         COALESCE(buy_volume, 0) + COALESCE(sell_volume, 0), NULL::numeric, 1 FROM candles_1m
-  WHERE symbol=$1 AND ts >= $2 AND ts <= $3
-    AND open IS NOT NULL AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
-) u ORDER BY ts, pri LIMIT $4
+# One merged minute per row by the shared precedence (grid.minute_source): a
+# GOOD or verified-archive trade candle, else the exchange kline, else any other
+# trade candle (quality DEGRADED). LIMIT MAX_ROWS+1 so an over-limit window is
+# refused instead of silently truncated.
+OHLCV_SQL = f"""
+SELECT ts, open, high, low, close, volume, turnover, quality FROM {minute_source.minutes_sql(inclusive=True)} x
+ORDER BY ts LIMIT $4
 """
 TRADE_AGG_SQL = """
 SELECT ts, buy_volume, sell_volume, trade_count FROM candles_1m
@@ -66,28 +81,10 @@ SELECT ts, open_interest, funding_rate, mark_price, index_price, extra FROM deri
 WHERE symbol=$1 AND ts >= $2 AND ts <= $3 ORDER BY ts LIMIT $4
 """
 _EXTRA_FIELDS = ("premium_index", "long_short_buy_ratio", "long_short_sell_ratio")
-# A minute without any candle is "quiet" (no trades on the exchange) only when
-# that is known, not guessed: its UTC day has a verified archive manifest, i.e.
-# the exchange's complete trade file for the day was materialized. Such a
-# minute becomes a flat candle at the previous close, volume 0, quiet=true. A
-# minute missing for any other reason (collection outage, unverified day) stays
-# missing, so readiness still reports it.
-QUIET_DAYS_SQL = """
-SELECT archive_date FROM archive_compaction_manifests
-WHERE symbol=$1 AND archive_date BETWEEN ($2 AT TIME ZONE 'UTC')::date AND ($3 AT TIME ZONE 'UTC')::date
-  AND status IN ('VERIFIED','COMPACTED')
-"""
-# Same precedence as OHLCV_SQL: when both tables hold the newest earlier minute,
-# the exchange kline (ohlcv_1m) wins. Without ``pri`` the tie was broken by
-# whatever order the UNION happened to produce, so the flat price of a leading
-# quiet minute could differ between two reads of the same stored data.
-PREV_CLOSE_SQL = """
-SELECT close FROM (
-  (SELECT ts, close, 0 AS pri FROM ohlcv_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
-  UNION ALL
-  (SELECT ts, close, 1 AS pri FROM candles_1m WHERE symbol=$1 AND ts < $2 AND close IS NOT NULL ORDER BY ts DESC LIMIT 1)
-) p ORDER BY ts DESC, pri LIMIT 1
-"""
+# Quiet minutes (no trades, known from a verified archive day whose trade
+# candles are still stored) and the previous close: grid.minute_source.
+QUIET_DAYS_SQL = minute_source.QUIET_DAYS_SQL
+PREV_CLOSE_SQL = minute_source.PREV_CLOSE_SQL
 
 
 class HistoryError(ValueError):
@@ -164,9 +161,10 @@ def _limited(rows, section):
 
 
 def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivative_rows,
-                      quiet_days=(), prev_close=None):
+                      quiet_days=(), prev_close=None, schema=None):
     """Build the history document from rows of the three Grid tables (pure)."""
     _check_window(symbol, start_ms, end_ms)
+    schema = history_schema(schema)
 
     def keyed(rows, section, minute):
         out = {}
@@ -190,8 +188,13 @@ def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivati
             row[f] = _number(r[f], f)
         if r["turnover"] is not None:
             row["turnover"] = _number(r["turnover"], "turnover")
+        quality = _quality_of(r)
+        if quality is not None:
+            row["quality"] = quality
         candles.append(row)
     candles = _with_quiet_minutes(candles, start_ms, end_ms, set(quiet_days), prev_close)
+    if schema == MARKET_HISTORY_SCHEMA_V1:
+        candles = [{k: v for k, v in c.items() if k != "quality"} for c in candles]
     aggregates = []
     for t, r in keyed(trade_rows, "trade_aggregates_1m", True):
         count = r["trade_count"]
@@ -218,44 +221,38 @@ def history_from_rows(symbol, start_ms, end_ms, ohlcv_rows, trade_rows, derivati
                 row[f] = _number(extra[f], f)
         if len(row) > 1:
             derivatives.append(row)
-    return {"schema": MARKET_HISTORY_SCHEMA, "symbol": symbol, "start_ms": start_ms,
+    return {"schema": schema, "symbol": symbol, "start_ms": start_ms,
             "end_ms": end_ms, "candles_1m": candles, "trade_aggregates_1m": aggregates,
             "derivatives": derivatives}
 
 
+def _quality_of(row):
+    try:
+        quality = row["quality"]
+    except (KeyError, IndexError):
+        return None
+    if quality is not None and quality not in minute_source.QUALITIES:
+        raise HistoryError("INVALID_QUALITY", repr(quality))
+    return quality
+
+
 def _with_quiet_minutes(candles, start_ms, end_ms, quiet_days, prev_close):
-    if not quiet_days:
-        return candles
-    by_time = {c["open_time"]: c for c in candles}
     last = None if prev_close is None else _number(prev_close, "close")
-    out = []
-    for t in range(start_ms, end_ms + 1, MINUTE_MS):
-        c = by_time.get(t)
-        if c is not None:
-            out.append(c)
-            last = c["close"]
-        elif last is not None and dt_of(t).date() in quiet_days:
-            out.append({"open_time": t, "open": last, "high": last, "low": last, "close": last,
-                        "volume": "0", "quiet": True})
-    return out
+    return minute_source.fill_quiet_rows(candles, start_ms, end_ms, quiet_days, last)
 
 
 async def _quiet_days(con, args):
     """Days of the window whose quiet minutes are known; none if that cannot be read."""
-    # Readers without the archive schema (stripped-down stores) get no quiet minutes:
-    # missing then stays missing, which is the safe side.
-    if not hasattr(con, "fetchval") or not await con.fetchval(
-            "SELECT to_regclass('archive_compaction_manifests') IS NOT NULL"):
-        return []
-    return [r["archive_date"] for r in await con.fetch(QUIET_DAYS_SQL, *args)]
+    return await minute_source.quiet_days(con, args[0], args[1], args[2])
 
 
-async def build_market_history(con, symbol, start_ms, end_ms):
+async def build_market_history(con, symbol, start_ms, end_ms, schema=None):
     """Read one symbol's inclusive window from Grid's tables; return the document."""
     _check_window(symbol, start_ms, end_ms)
+    schema = history_schema(schema)
     if hasattr(con, "acquire"):
         async with con.acquire() as c:
-            return await build_market_history(c, symbol, start_ms, end_ms)
+            return await build_market_history(c, symbol, start_ms, end_ms, schema)
     args = (symbol, dt_of(start_ms), dt_of(end_ms), MAX_ROWS + 1)
 
     async def read():
@@ -271,10 +268,10 @@ async def build_market_history(con, symbol, start_ms, end_ms):
             ohlcv, trades, derivatives, quiet, prev = await read()
     else:
         ohlcv, trades, derivatives, quiet, prev = await read()
-    return history_from_rows(symbol, start_ms, end_ms, ohlcv, trades, derivatives, quiet, prev)
+    return history_from_rows(symbol, start_ms, end_ms, ohlcv, trades, derivatives, quiet, prev, schema)
 
 
-async def market_history_bytes(con, symbol, start_ms, end_ms):
+async def market_history_bytes(con, symbol, start_ms, end_ms, schema=None):
     """Canonical bytes and SHA-256 of one symbol's history document."""
-    data = canonical_json(await build_market_history(con, symbol, start_ms, end_ms))
+    data = canonical_json(await build_market_history(con, symbol, start_ms, end_ms, schema))
     return data, sha256_hex(data)

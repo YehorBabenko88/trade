@@ -48,7 +48,7 @@ import time
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from .compute_history import (MARKET_HISTORY_SCHEMA, MAX_ROWS, MAX_SAFE_INT, SYMBOL_RE,
+from .compute_history import (MARKET_HISTORY_SCHEMAS, MAX_ROWS, MAX_SAFE_INT, SYMBOL_RE,
                               HistoryError, canonical_json, market_history_bytes, sha256_hex)
 from .config import settings
 
@@ -770,7 +770,7 @@ def _check_history(data, symbol, request):
         doc = json.loads(data)
     except (TypeError, ValueError, UnicodeDecodeError) as exc:
         raise ComputeJobError("HISTORY_INVALID", symbol) from exc
-    if (type(doc) is not dict or doc.get("schema") != MARKET_HISTORY_SCHEMA
+    if (type(doc) is not dict or doc.get("schema") not in MARKET_HISTORY_SCHEMAS
             or doc.get("symbol") != symbol or doc.get("start_ms") != request["start_ms"]
             or doc.get("end_ms") != request["end_ms"]):
         raise ComputeJobError("HISTORY_INVALID", symbol)

@@ -36,6 +36,7 @@ import json
 import logging
 from datetime import datetime, time, timedelta, timezone
 
+from . import minute_source
 from .derived_pipeline import DerivedPipeline
 from .runtime_gate import market_work_allowed
 from .unified_features import UnifiedFeatureBuilder
@@ -45,7 +46,7 @@ log = logging.getLogger("history_analysis")
 LOCK_KEY = 0x48414E31  # one replay at a time across the fleet
 PENDING_ARCHIVE = ("queued", "retry", "running", "failed")
 DISCOVERY_FINISHED = ("done", "unavailable")
-VERIFIED_MANIFEST = ("VERIFIED", "COMPACTED")
+VERIFIED_MANIFEST = minute_source.VERIFIED_MANIFEST
 CHECKPOINT_EVERY = 1440
 
 SCHEMA = [
@@ -96,6 +97,37 @@ async def frontier(con, symbol, cursor, now):
     if live is not None and live < end:
         end, reason = live, "live_pipeline"
     return end, reason
+
+
+def with_quiet(symbol, rows, quiet, last_close):
+    """Rows (ascending) with the confirmed quiet minutes between them inserted.
+
+    A minute between two stored minutes whose UTC day is quiet-confirmed
+    (grid.minute_source: verified archive day, trade candles still stored) is
+    a real minute without trades: a flat row at the previous close, zero
+    volume. Feeding it keeps the rolling state continuous (S-4); a missing
+    minute of any other day stays a gap. Only gaps *before* a stored minute
+    are filled: trailing minutes wait for the next stored one.
+    """
+    out, prev_ts, last = [], None, last_close
+    for row in rows:
+        ts = row["ts"]
+        if prev_ts is not None and last is not None:
+            t = prev_ts + minute_source.MINUTE
+            while t < ts:
+                # Same rule as Math's document: per minute, its day must be quiet-confirmed.
+                if minute_source.day_of(t) in quiet:
+                    out.append(dict(minute_source.quiet_trade_row(symbol, t, last), verified_archive=False))
+                t += minute_source.MINUTE
+        out.append(row)
+        prev_ts, last = ts, row["close"]
+    return out
+
+
+async def _quiet_between(pool, symbol, first, last):
+    if first is None or last is None:
+        return set()
+    return await minute_source.quiet_days(pool, symbol, first, last)
 
 
 def _feature_row(row):
@@ -191,6 +223,7 @@ class SymbolReplay:
         self.derived = ReplayDerived(pool)
         self.cursor = None
         self.minutes = 0
+        self.last = None  # (ts, close) of the newest minute fed to the builders
 
     async def restore(self):
         state = await self.pool.fetchrow(
@@ -205,7 +238,16 @@ class SymbolReplay:
         lookback = max(self.features.engine.lookback, self.features.regime.lookback) + 1
         rows = await self.pool.fetch(WARMUP_SQL, self.symbol, self.cursor - timedelta(minutes=lookback),
                                      self.cursor, list(VERIFIED_MANIFEST), lookback)
-        for raw in reversed(rows):
+        rows = list(reversed(rows))
+        quiet = await _quiet_between(self.pool, self.symbol, rows[0]["ts"] if rows else None, self.cursor)
+        if rows and rows[-1]["ts"] < self.cursor:
+            # A checkpoint can land on a quiet minute: rebuild up to the cursor.
+            end = {"ts": self.cursor + timedelta(minutes=1), "close": rows[-1]["close"]}
+            rows = with_quiet(self.symbol, rows + [end], quiet, None)[:-1]
+        else:
+            rows = with_quiet(self.symbol, rows, quiet, None)
+        self.last = (rows[-1]["ts"], rows[-1]["close"]) if rows else None
+        for raw in rows:
             row = _feature_row(raw)
             base = self.features.engine.on_candle(row)
             self.features.regime.update(self.symbol, base, eligible=bool(base["eligible"]))
@@ -230,13 +272,22 @@ class SymbolReplay:
         done = 0
         start = self.cursor or datetime(1970, 1, 1, tzinfo=timezone.utc)
         rows = await self.pool.fetch(CANDLES_SQL, self.symbol, start, end, list(VERIFIED_MANIFEST), limit)
+        if rows:
+            head = [] if self.last is None or self.last[0] != self.cursor else [
+                {"ts": self.last[0], "close": self.last[1]}]
+            quiet = await _quiet_between(self.pool, self.symbol, (head or rows)[0]["ts"], rows[-1]["ts"])
+            rows = with_quiet(self.symbol, head + [dict(r) for r in rows], quiet, None)[len(head):]
         for raw in rows:
             row = _feature_row(raw)
             built = await self.features.build(self.pool, row)
             built["features"]["source"] = row.get("source", "LIVE")
+            if row.get("quiet"):
+                built["features"]["source"] = "ARCHIVE"
+                built["features"]["quiet"] = True
             await self.features.persist(self.pool, built)
             await self.derived.on_candle(row, built)
             self.cursor = row["ts"]; self.minutes += 1; done += 1
+            self.last = (row["ts"], row["close"])
             if done % CHECKPOINT_EVERY == 0:
                 await self.checkpoint(end, reason)
         if done:

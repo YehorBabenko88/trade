@@ -26,13 +26,15 @@ TABLES = """
 CREATE TABLE candles_1m(symbol text NOT NULL, ts timestamptz NOT NULL, open numeric NOT NULL,
   high numeric NOT NULL, low numeric NOT NULL, close numeric NOT NULL, buy_volume numeric NOT NULL,
   sell_volume numeric NOT NULL, delta numeric NOT NULL, trade_count integer NOT NULL, poc_price numeric,
-  quality_status text NOT NULL DEFAULT 'UNKNOWN', PRIMARY KEY(symbol, ts));
+  quality_status text NOT NULL DEFAULT 'UNKNOWN', quality_reasons jsonb, PRIMARY KEY(symbol, ts));
 CREATE TABLE market_features_1m(symbol text NOT NULL, ts timestamptz NOT NULL, eligible boolean NOT NULL,
   quality_status text NOT NULL, features jsonb NOT NULL, capabilities jsonb NOT NULL DEFAULT '{}',
   PRIMARY KEY(symbol, ts));
 CREATE INDEX market_features_1m_eligible_idx ON market_features_1m(eligible, ts DESC);
 CREATE TABLE ohlcv_1m(symbol text NOT NULL, ts timestamptz NOT NULL, close numeric NOT NULL,
-  PRIMARY KEY(symbol, ts));
+  open numeric, high numeric, low numeric, volume numeric, turnover numeric, PRIMARY KEY(symbol, ts));
+CREATE TABLE archive_compaction_manifests(symbol text, archive_date date, status text, derived_candles bigint,
+  PRIMARY KEY(symbol, archive_date));
 CREATE TABLE poc_lifecycle(symbol text NOT NULL, source_ts timestamptz NOT NULL, first_touch_ts timestamptz);
 CREATE TABLE level_events(id bigserial PRIMARY KEY, symbol text NOT NULL);
 CREATE TABLE analysis_watermarks(dataset text, symbol text, analyzed_through timestamptz);
@@ -151,20 +153,25 @@ def test_frontier_live_minute_uses_partial_index():
 
 
 def test_candles_match_old_query_and_bound_is_an_index_condition():
+    """Without klines or quiet days the merged minute source (grid.minute_source)
+    returns exactly the old candles_1m-only roll-up (the old columns)."""
     async def scenario(pool):
         async with pool.acquire() as con:
-            latest = await con.fetchval(market_api.LATEST_CANDLE_SQL, "AAAUSDT")
+            await con.execute("DELETE FROM ohlcv_1m")
+            latest = await con.fetchval(market_api.LATEST_CANDLE_SQL, "AAAUSDT", market_api._FAR_FUTURE)
             text = await plan(con, market_api.CANDLES_SQL, "AAAUSDT", timedelta(minutes=60), 3, latest)
             assert "Index Cond" in text and "ts >=" in text.split("Index Cond", 1)[1], text
-            assert "Seq Scan" not in text, text
+            assert "Seq Scan on candles_1m" not in text and "Seq Scan on ohlcv_1m" not in text, text
             for symbol in SYMBOLS + ("NONEUSDT",):
                 for minutes in (1, 5, 15, 60, 240, 1440):
                     for count in (1, 2, 7, 500):
                         step = timedelta(minutes=minutes)
                         old = await con.fetch(OLD_CANDLES_SQL, symbol, step, count)
                         new = await market_api.fetch_candle_rows(con, symbol, step, count)
-                        assert [tuple(r) for r in new] == [tuple(r) for r in old], (symbol, minutes, count)
-                        assert [list(r.keys()) for r in new[:1]] == [list(r.keys()) for r in old[:1]]
+                        keys = list(old[0].keys()) if old else []
+                        assert [tuple(r[k] for k in keys) for r in new] == [tuple(r) for r in old], (
+                            symbol, minutes, count)
+                        assert all(set(keys) <= set(r) for r in new)
     with_schema(scenario)
 
 

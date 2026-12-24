@@ -193,16 +193,24 @@ def test_math_history_takes_candles_when_klines_are_missing(env):
 
     async def seed():
         await seed_day(pool, DAY1, minutes=5)
-        # One minute also has an exchange kline: it wins over the trade candle.
-        await pool.execute("""INSERT INTO ohlcv_1m(symbol,ts,open,high,low,close,volume,turnover)
-          VALUES($1,$2,1,2,0.5,1.5,7,10)""", SYMBOL, at(DAY1, 1))
+        await seed_day(pool, DAY1 + timedelta(days=1), manifest=None, minutes=5)
+        # Exchange klines for minute 1 of both days (grid.minute_source precedence):
+        # the verified archive candle beats it, the kline beats an unverified one.
+        for day in (DAY1, DAY1 + timedelta(days=1)):
+            await pool.execute("""INSERT INTO ohlcv_1m(symbol,ts,open,high,low,close,volume,turnover)
+              VALUES($1,$2,1,2,0.5,1.5,7,10)""", SYMBOL, at(day, 1))
     run(seed())
     start = int(at(DAY1).timestamp() * 1000)
     doc = run(build_market_history(pool, SYMBOL, start, start + 4 * 60_000))
     candles = doc["candles_1m"]
     assert [c["open_time"] for c in candles] == [start + i * 60_000 for i in range(5)]
-    assert candles[1]["volume"] == "7" and candles[1]["turnover"] == "10"
-    assert candles[0]["volume"] == "2" and "turnover" not in candles[0]
+    assert candles[1]["volume"] == "2" and "turnover" not in candles[1]
+    assert {c["quality"] for c in candles} == {"ARCHIVE_VERIFIED"}
+    nxt = start + 86_400_000
+    doc = run(build_market_history(pool, SYMBOL, nxt, nxt + 4 * 60_000))
+    candles = doc["candles_1m"]
+    assert candles[1]["volume"] == "7" and candles[1]["turnover"] == "10" and candles[1]["quality"] == "KLINE"
+    assert candles[0]["volume"] == "2" and "turnover" not in candles[0] and candles[0]["quality"] == "DEGRADED"
 
 
 def test_materialization_slots_cap_concurrent_archive_writes(env):

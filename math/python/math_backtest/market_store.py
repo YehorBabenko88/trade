@@ -52,6 +52,21 @@ class Candle:
     # marks it): a flat candle at the previous close with volume 0. It covers the
     # minute for readiness; it is not a fabricated price move.
     quiet: bool = False
+    # Source quality from a v2 document (GOOD / ARCHIVE_VERIFIED / QUIET / KLINE /
+    # DEGRADED, Grid ``grid.minute_source``); None for v1. A rolled-up candle
+    # carries the worst quality of its minutes.
+    quality: str | None = None
+
+
+# Ordered best -> worst. DEGRADED minutes are present (coverage, readiness) but
+# are not used to generate signals unless a caller asks (``include_degraded``).
+QUALITIES = ("GOOD", "ARCHIVE_VERIFIED", "QUIET", "KLINE", "DEGRADED")
+_QUALITY_RANK = {q: i for i, q in enumerate(QUALITIES)}
+
+
+def worst_quality(qualities):
+    known = [q for q in qualities if q is not None]
+    return max(known, key=_QUALITY_RANK.__getitem__) if known else None
 
 
 def timeframe_ms(timeframe):
@@ -78,7 +93,8 @@ def roll_up(minutes, timeframe):
                           max(c.high for c in bucket), min(c.low for c in bucket), last.close,
                           sum(c.volume for c in bucket),
                           None if None in turnovers else sum(turnovers),
-                          len(bucket) == step // MINUTE_MS and all(c.complete for c in bucket)))
+                          len(bucket) == step // MINUTE_MS and all(c.complete for c in bucket),
+                          quality=worst_quality(c.quality for c in bucket)))
 
     for candle in minutes:
         if bucket and candle.open_time // step != bucket[0].open_time // step:
@@ -113,12 +129,16 @@ class MemoryMarketStore:
         self._rows[(symbol, dataset, timeframe)] = [merged[t] for t in sorted(merged)]
         return self
 
-    def iter_candles(self, symbol, timeframe="1m", batch_size=None, start_ms=None, end_ms=None):
+    def iter_candles(self, symbol, timeframe="1m", batch_size=None, start_ms=None, end_ms=None,
+                     include_degraded=False):
+        """Complete candles in range. ``DEGRADED`` ones (v2 quality) are skipped
+        unless ``include_degraded``: they are present for coverage, not for signals."""
         candles = self._sorted_candles(symbol, timeframe)
         if candles is None and timeframe != "1m" and (symbol, "1m") in self._candles:
             candles = roll_up(self._sorted_candles(symbol, "1m"), timeframe)
         for candle in candles or ():
-            if candle.complete and _in_range(candle.open_time, start_ms, end_ms):
+            if (candle.complete and _in_range(candle.open_time, start_ms, end_ms)
+                    and (include_degraded or candle.quality != "DEGRADED")):
                 yield candle
 
     def iter_public_trade_aggregates(self, symbol, timeframe="1m", start_ms=None, end_ms=None):
@@ -138,8 +158,9 @@ class MemoryMarketStore:
         completeness. The snapshot builder independently checks quality and grid.
         """
         if dataset == "candles":
-            return [asdict(c) for c in self.iter_candles(
-                symbol, timeframe, start_ms=start_ms, end_ms=end_ms)]
+            # v1 rows keep their former shape (no ``quality`` key).
+            return [{k: v for k, v in asdict(c).items() if k != "quality" or v is not None}
+                    for c in self.iter_candles(symbol, timeframe, start_ms=start_ms, end_ms=end_ms)]
         if dataset == "public_trade_aggregates":
             return list(self.iter_public_trade_aggregates(
                 symbol, timeframe, start_ms=start_ms, end_ms=end_ms))
@@ -148,7 +169,9 @@ class MemoryMarketStore:
     def coverage(self, symbol, dataset="candles", timeframe="1m", step_ms=MINUTE_MS,
                  start_ms=None, end_ms=None):
         if dataset == "candles":
-            times = [c.open_time for c in self.iter_candles(symbol, timeframe, start_ms=start_ms, end_ms=end_ms)]
+            # Coverage counts DEGRADED minutes as present (they exist; only signals skip them).
+            times = [c.open_time for c in self.iter_candles(symbol, timeframe, start_ms=start_ms, end_ms=end_ms,
+                                                             include_degraded=True)]
         else:
             times = [r["open_time"] for r in self.iter_rows(symbol, dataset, timeframe, start_ms, end_ms)]
         if not times:
@@ -158,6 +181,9 @@ class MemoryMarketStore:
 
 
 MARKET_HISTORY_SCHEMA = "math.backtest.market-history.v1"
+# v2 = v1 + an optional per-candle ``quality`` (one of ``QUALITIES``). Both accepted.
+MARKET_HISTORY_SCHEMA_V2 = "math.backtest.market-history.v2"
+MARKET_HISTORY_SCHEMAS = (MARKET_HISTORY_SCHEMA, MARKET_HISTORY_SCHEMA_V2)
 _SECTIONS = ("candles_1m", "trade_aggregates_1m", "derivatives")
 _DERIVATIVE_FIELDS = ("open_interest", "funding_rate", "mark_price", "index_price", "premium_index",
                       "long_short_buy_ratio", "long_short_sell_ratio")
@@ -194,7 +220,7 @@ def _opt(value, field):
     return None if value is None else _num(value, field)
 
 
-def _rows(history, section, start_ms, end_ms, *, minute):
+def _rows(history, section, start_ms, end_ms, *, minute, v2=False):
     rows = history.get(section, [])
     if not isinstance(rows, list):
         raise MarketHistoryError("INVALID_SECTION", section)
@@ -204,7 +230,8 @@ def _rows(history, section, start_ms, end_ms, *, minute):
     for row in rows:
         if not isinstance(row, dict):
             raise MarketHistoryError("INVALID_ROW", section)
-        allowed = {'candles_1m': {'open_time','open','high','low','close','volume','turnover','quiet'},
+        allowed = {'candles_1m': {'open_time','open','high','low','close','volume','turnover','quiet'}
+                                 | ({'quality'} if v2 else set()),
                    'trade_aggregates_1m': {'open_time','buy_volume','sell_volume','trade_count'},
                    'derivatives': {'open_time',*_DERIVATIVE_FIELDS}}[section]
         extra=set(row)-allowed
@@ -224,7 +251,7 @@ def _rows(history, section, start_ms, end_ms, *, minute):
 
 
 def load_market_history(history, store=None, *, start_ms=None, end_ms=None):
-    """Load one symbol's ``math.backtest.market-history.v1`` document into a MemoryMarketStore.
+    """Load one symbol's market-history document (v1 or v2) into a MemoryMarketStore.
 
     Replaces Grid's ``load_from_grid(con, symbol, start_ms, end_ms)``: the same
     conversion per row, but over caller-supplied records instead of Grid's
@@ -233,7 +260,7 @@ def load_market_history(history, store=None, *, start_ms=None, end_ms=None):
     over ``MAX_ROWS`` refuse the whole document (fail closed). ``start_ms`` /
     ``end_ms`` optionally narrow what is loaded (inclusive).
     """
-    if not isinstance(history, dict) or history.get("schema") != MARKET_HISTORY_SCHEMA:
+    if not isinstance(history, dict) or history.get("schema") not in MARKET_HISTORY_SCHEMAS:
         raise MarketHistoryError("UNSUPPORTED_SCHEMA", repr(getattr(history, "get", lambda _k: None)("schema")))
     unknown = set(history) - {"schema", "symbol", "start_ms", "end_ms", *_SECTIONS}
     if unknown:
@@ -253,17 +280,28 @@ def load_market_history(history, store=None, *, start_ms=None, end_ms=None):
         raise MarketHistoryError("INVALID_WINDOW","end_ms precedes start_ms")
     store = store or MemoryMarketStore()
     candles = []
-    for t, r in _rows(history, "candles_1m", None, None, minute=True):
+    v2 = history["schema"] == MARKET_HISTORY_SCHEMA_V2
+    for t, r in _rows(history, "candles_1m", None, None, minute=True, v2=v2):
+        quality = r.get("quality")
+        if quality is not None and quality not in QUALITIES:
+            raise MarketHistoryError("INVALID_QUALITY", str(t))
+        if "quality" in r and quality is None:
+            raise MarketHistoryError("INVALID_QUALITY", str(t))
         candles.append(Candle(symbol, "1m", t, _num(r.get("open"), "open"), _num(r.get("high"), "high"),
                               _num(r.get("low"), "low"), _num(r.get("close"), "close"),
-                              _num(r.get("volume"), "volume"), _opt(r.get("turnover"), "turnover")))
+                              _num(r.get("volume"), "volume"), _opt(r.get("turnover"), "turnover"),
+                              quality=quality))
         if "quiet" in r:
             if r["quiet"] is not True:
                 raise MarketHistoryError("INVALID_QUIET", str(t))
             if not (candles[-1].open == candles[-1].high == candles[-1].low == candles[-1].close
                     and candles[-1].volume == 0 and not candles[-1].turnover):
                 raise MarketHistoryError("INVALID_QUIET", f"quiet minute {t} must be flat with volume 0")
+            if quality not in (None, "QUIET"):
+                raise MarketHistoryError("INVALID_QUIET", f"quiet minute {t} has quality {quality}")
             candles[-1] = dataclasses.replace(candles[-1], quiet=True)
+        elif quality == "QUIET":
+            raise MarketHistoryError("INVALID_QUALITY", f"QUIET minute {t} must be marked quiet")
         candle = candles[-1]
         if (not 0 < candle.low <= min(candle.open, candle.close) <= max(candle.open, candle.close) <= candle.high
                 or candle.volume < 0 or (candle.turnover is not None and candle.turnover < 0)):

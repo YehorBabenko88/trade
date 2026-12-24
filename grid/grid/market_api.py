@@ -20,6 +20,8 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
 
+from . import minute_source
+
 API_VERSION = "grid.market.v1"
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
 TIMEFRAMES = {
@@ -32,45 +34,66 @@ MAX_FOOTPRINT_MINUTES = 240
 # span so one request cannot scan months of footprint data.
 MAX_POC_MINUTES = 7 * 1440
 
-# The newest stored minute is read first and passed to CANDLES_SQL as $4. Joining
-# a ``latest`` CTE instead turns the time bound into a join filter, so PostgreSQL
-# scans every minute of the symbol; as a parameter it is an index range scan.
-LATEST_CANDLE_SQL = "SELECT max(ts) FROM candles_1m WHERE symbol=$1"
-# History scroll (``end_ms``): the newest stored minute at or before the bound.
-LATEST_CANDLE_BEFORE_SQL = "SELECT max(ts) FROM candles_1m WHERE symbol=$1 AND ts<=$2"
+# Minutes come from grid.minute_source (one precedence for every reader: GOOD or
+# verified-archive trade candle, else exchange kline, else other trade candle;
+# confirmed quiet minutes as flat candles). The newest minute is read first and
+# passed to CANDLES_SQL as $4. Joining a ``latest`` CTE instead turns the time
+# bound into a join filter, so PostgreSQL scans every minute of the symbol; as a
+# parameter it is an index range scan.
+LATEST_CANDLE_SQL = minute_source.LATEST_SQL  # $2: upper bound (inclusive)
+_FAR_FUTURE = datetime(9999, 12, 31, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_LO = ("date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00')"
+       " - $2::interval * ($3::int - 1)")
+_HI = "date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') + $2::interval"
 
-CANDLES_SQL = """
+CANDLES_SQL = f"""
 WITH rows AS (
-  SELECT date_bin($2::interval, c.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
-         c.ts, c.open, c.high, c.low, c.close, c.buy_volume, c.sell_volume,
-         c.delta, c.trade_count, c.poc_price
-  FROM candles_1m c
-  WHERE c.symbol=$1
-    AND c.ts >= date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') - $2::interval * ($3::int - 1)
-    AND c.ts < date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') + $2::interval
+  SELECT date_bin($2::interval, m.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket, m.*
+  FROM {minute_source.minutes_sql('$1', _LO, _HI)} m
 )
 SELECT bucket,
        (array_agg(open ORDER BY ts))[1] AS open,
        max(high) AS high, min(low) AS low,
        (array_agg(close ORDER BY ts DESC))[1] AS close,
+       sum(volume) AS volume,
        sum(buy_volume) AS buy_volume, sum(sell_volume) AS sell_volume,
        sum(delta) AS delta, sum(trade_count) AS trade_count,
-       count(*) AS minutes, max(ts) AS last_ts,
-       (array_agg(poc_price ORDER BY ts))[1] AS first_poc
+       count(*) AS minutes, max(ts) AS last_ts, min(ts) AS first_ts,
+       (array_agg(poc_price ORDER BY ts))[1] AS first_poc,
+       max(quality_rank) AS quality_rank
 FROM rows GROUP BY bucket ORDER BY bucket
 """
 
 
+def _bucket_start(ts, step):
+    return _EPOCH + ((ts - _EPOCH) // step) * step
+
+
 async def fetch_candle_rows(con, symbol, step, count, end=None):
     """Aggregated buckets ending at the symbol's newest minute, or at the
-    newest minute at or before ``end`` ([] if none)."""
-    if end is None:
-        latest = await con.fetchval(LATEST_CANDLE_SQL, symbol)
-    else:
-        latest = await con.fetchval(LATEST_CANDLE_BEFORE_SQL, symbol, end)
+    newest minute at or before ``end`` ([] if none), with confirmed quiet
+    minutes folded in (grid.minute_source.apply_quiet_to_buckets)."""
+    latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE if end is None else end)
     if latest is None:
         return []
-    return await con.fetch(CANDLES_SQL, symbol, step, count, latest)
+    rows = [dict(r) for r in await con.fetch(CANDLES_SQL, symbol, step, count, latest)]
+    lo = _bucket_start(latest, step) - step * (count - 1)
+    n = int(step / minute_source.MINUTE)
+    by_bucket = {r["bucket"]: r for r in rows}
+    candidates, b = set(), lo
+    while b <= latest:
+        r = by_bucket.get(b)
+        if r is None or int(r["minutes"]) < minute_source.bucket_minutes(b, n, latest):
+            candidates.add(minute_source.day_of(b))
+        b += step
+    if not candidates:
+        return rows
+    quiet = await minute_source.quiet_days(con, symbol, min(candidates), max(candidates), only=candidates)
+    if not quiet:
+        return rows
+    last = await minute_source.prev_close(con, symbol, lo)
+    return minute_source.apply_quiet_to_buckets(rows, step, lo, latest, quiet, last)
 
 
 FOOTPRINT_PROFILE_SQL = """
@@ -125,12 +148,15 @@ SELECT ts, mark_price, index_price, open_interest, funding_rate, extra FROM (
 ORDER BY ts
 """
 
-OVERVIEW_SQL = """
+# Last price and the price 24h earlier come from the shared minute source (M-1):
+# the newest minute of either table, trade candle or kline, by its precedence.
+# Turnover exists only in exchange klines: ``turnover_24h`` sums the klines of
+# the last 24h (null when none were stored).
+OVERVIEW_SQL = f"""
 SELECT s.symbol, last.ts, last.close, prev.close AS close_24h, vol.turnover, oi.open_interest
 FROM unnest($1::text[]) AS s(symbol)
-LEFT JOIN LATERAL (SELECT ts, close FROM ohlcv_1m o WHERE o.symbol=s.symbol ORDER BY ts DESC LIMIT 1) last ON true
-LEFT JOIN LATERAL (SELECT close FROM ohlcv_1m o WHERE o.symbol=s.symbol AND o.ts <= last.ts - interval '24 hours'
-                   ORDER BY ts DESC LIMIT 1) prev ON true
+LEFT JOIN LATERAL {minute_source.last_minute_sql('s.symbol', "'infinity'::timestamptz", '<=')} last ON true
+LEFT JOIN LATERAL {minute_source.last_minute_sql('s.symbol', "last.ts - interval '24 hours'", '<=')} prev ON true
 LEFT JOIN LATERAL (SELECT sum(turnover) AS turnover FROM ohlcv_1m o
                    WHERE o.symbol=s.symbol AND o.ts > last.ts - interval '24 hours') vol ON true
 LEFT JOIN LATERAL (SELECT open_interest FROM derivatives_metrics d WHERE d.symbol=s.symbol
@@ -174,13 +200,24 @@ def _num(value):
     return None if value is None else str(value)
 
 
+def _field(row, key, default=None):
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
+
 def shape_candles(rows, minutes, profiles=None):
     """Turn aggregated rows into API candles.
 
-    ``complete`` means the bucket is closed in the stored data: a later
-    bucket exists, or the bucket's last minute is stored. Minutes without
-    trades have no 1m row, so ``minutes`` (rows stored) may be below the
-    timeframe length even for a complete candle.
+    ``closed`` means the bucket is closed in the stored data: a later bucket
+    exists, or the bucket's last minute is stored. ``full`` means every minute
+    of the bucket is present (stored or confirmed quiet): this is what Math's
+    ``Candle.complete`` means (audit S-3). ``complete`` is kept as a deprecated
+    alias of ``closed`` for existing clients. ``minutes`` counts stored plus
+    quiet minutes; ``quiet_minutes`` the confirmed quiet ones (a 1m candle that
+    is quiet also has ``quiet: true``). ``quality`` is the worst minute quality
+    of the bucket (grid.minute_source).
     For 1m the stored POC is used; for rolled-up buckets the POC comes from
     ``profiles`` ({bucket: {price: volume}}) via Math, or is null when the
     footprint is missing.
@@ -191,19 +228,23 @@ def shape_candles(rows, minutes, profiles=None):
     last_minute = timedelta(minutes=minutes - 1)
     for index, row in enumerate(rows):
         if index < len(rows) - 1:
-            complete = True
+            closed = True
         else:
             last_ts = row["last_ts"]
-            complete = last_ts is not None and last_ts >= row["bucket"] + last_minute
+            closed = last_ts is not None and last_ts >= row["bucket"] + last_minute
         buy = row["buy_volume"]
         sell = row["sell_volume"]
-        volume = None if buy is None and sell is None else (buy or Decimal(0)) + (sell or Decimal(0))
+        volume = _field(row, "volume")
+        if volume is None:
+            volume = None if buy is None and sell is None else (buy or Decimal(0)) + (sell or Decimal(0))
         if minutes == 1:
             poc = row["first_poc"]
         else:
             profile = (profiles or {}).get(row["bucket"])
             poc = volume_profile_poc(profile) if profile else None
-        out.append({
+        quiet_minutes = int(_field(row, "quiet_minutes", 0) or 0)
+        rank = _field(row, "quality_rank")
+        candle = {
             "t": int(row["bucket"].timestamp() * 1000),
             "o": _num(row["open"]), "h": _num(row["high"]),
             "l": _num(row["low"]), "c": _num(row["close"]),
@@ -211,8 +252,15 @@ def shape_candles(rows, minutes, profiles=None):
             "delta": _num(row["delta"]), "trades": row["trade_count"],
             "poc": _num(poc),
             "minutes": int(row["minutes"]),
-            "complete": complete,
-        })
+            "quiet_minutes": quiet_minutes,
+            "quality": None if rank is None else minute_source.QUALITIES[int(rank)],
+            "closed": closed,
+            "full": int(row["minutes"]) == minutes,
+            "complete": closed,
+        }
+        if minutes == 1 and quiet_minutes:
+            candle["quiet"] = True
+        out.append(candle)
     return out
 
 
@@ -306,16 +354,23 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
                 'result':result,'execution_authority':False}
 
     @router.get('/history')
-    async def history(symbol:str,minutes:int=60,end_ms:int|None=None,x_grid_token:str=Header(default='')):
-        """The ``minutes`` closed minutes ending at ``end_ms`` (inclusive, default now-1min)."""
+    async def history(symbol:str,minutes:int=60,end_ms:int|None=None,schema:str|None=None,
+                      x_grid_token:str=Header(default='')):
+        """The ``minutes`` closed minutes ending at ``end_ms`` (inclusive, default now-1min).
+
+        ``schema`` = ``v1`` or ``v2`` picks the document version (default:
+        ``GRID_MARKET_HISTORY_SCHEMA``, else v2; v1 is for Math older than v2)."""
         authenticate(x_grid_token)
         validate_symbol(symbol)
+        from .compute_history import HistoryError, history_schema
+        try:version=history_schema(schema)
+        except HistoryError:raise HTTPException(400,"schema must be v1 or v2") from None
         span=bounded(minutes,240)
         from .compute_history import build_market_history
         end=history_end(end_ms,datetime.now(timezone.utc))
         start=end-timedelta(minutes=span-1)
         if start<_ts(0):raise HTTPException(400,"history window starts before the epoch")
-        return await build_market_history(get_pool(),symbol,int(start.timestamp()*1000),int(end.timestamp()*1000))
+        return await build_market_history(get_pool(),symbol,int(start.timestamp()*1000),int(end.timestamp()*1000),version)
 
     @router.get("/history-analysis")
     async def history_analysis(symbol: str | None = None, x_grid_token: str = Header(default="")):

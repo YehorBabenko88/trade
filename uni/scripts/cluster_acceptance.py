@@ -87,7 +87,7 @@ def check(params, request=fetch):
             try:
                 value = (grid if label == "history" else terminal)(path + query)
                 if label == "history":
-                    require(value.get("schema") == "math.backtest.market-history.v1"
+                    require(value.get("schema") in ("math.backtest.market-history.v1", "math.backtest.market-history.v2")
                             and value.get("symbol") == symbol, "unexpected history document")
                     checks[label] = len(value["candles_1m"])
                     require(checks[label] > 0, "no persisted OHLCV in the last 60 closed minutes")

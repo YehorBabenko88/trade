@@ -25,7 +25,8 @@ def test_one_minute_candle_keeps_stored_poc_and_sums_volume():
     [c] = market_api.shape_candles([row(T0, "10", "12", "9", "11", "2", "3", 1, poc="10.5")], 1)
     assert c == {"t": int(T0.timestamp() * 1000), "o": "10", "h": "12", "l": "9", "c": "11",
                  "v": "5", "buy_v": "2", "sell_v": "3", "delta": "-1", "trades": 3,
-                 "poc": "10.5", "minutes": 1, "complete": True}
+                 "poc": "10.5", "minutes": 1, "complete": True, "closed": True, "full": True,
+                 "quiet_minutes": 0, "quality": None}
 
 
 def test_rolled_up_candle_poc_comes_from_summed_footprint_and_flags_open_bucket():
@@ -101,7 +102,10 @@ def test_endpoints_against_postgres():
           CREATE SCHEMA {schema};
           CREATE TABLE {schema}.candles_1m(symbol text, ts timestamptz, open numeric, high numeric,
             low numeric, close numeric, buy_volume numeric, sell_volume numeric, delta numeric,
-            trade_count integer, poc_price numeric, PRIMARY KEY(symbol, ts));
+            trade_count integer, poc_price numeric, quality_status text NOT NULL DEFAULT 'GOOD',
+            quality_reasons jsonb NOT NULL DEFAULT '[]', PRIMARY KEY(symbol, ts));
+          CREATE TABLE {schema}.archive_compaction_manifests(symbol text, archive_date date, status text,
+            derived_candles bigint, PRIMARY KEY(symbol, archive_date));
           CREATE TABLE {schema}.footprint_1m(symbol text, ts timestamptz, price numeric,
             buy_volume numeric, sell_volume numeric, delta numeric, volume numeric,
             buy_count integer, sell_count integer, PRIMARY KEY(symbol, ts, price));
@@ -112,8 +116,11 @@ def test_endpoints_against_postgres():
           INSERT INTO {schema}.nodes VALUES ('n1','h',now(),1.5,2.5,100,4);
           CREATE TABLE {schema}.ohlcv_1m(symbol text, ts timestamptz, open numeric, high numeric, low numeric,
             close numeric, volume numeric, turnover numeric, PRIMARY KEY(symbol, ts));
-          INSERT INTO {schema}.ohlcv_1m VALUES ('BTCUSDT','2026-01-01 00:00+00',1,1,1,100,1,10),
-            ('BTCUSDT','2026-01-02 00:00+00',1,1,1,110,1,5),('BTCUSDT','2026-01-02 00:01+00',1,1,1,121,1,7);
+          -- SOLUSDT has only exchange klines (overview, history). BTCUSDT's kline at
+          -- 00:00 loses to the GOOD trade candle of the same minute (grid.minute_source).
+          INSERT INTO {schema}.ohlcv_1m VALUES ('SOLUSDT','2026-01-01 00:00+00',1,1,1,100,1,10),
+            ('SOLUSDT','2026-01-02 00:00+00',1,1,1,110,1,5),('SOLUSDT','2026-01-02 00:01+00',1,1,1,121,1,7),
+            ('BTCUSDT','2026-01-01 00:00+00',1,1,1,1,1,10);
           CREATE TABLE {schema}.derivatives_metrics(symbol text, ts timestamptz, open_interest numeric,
             funding_rate numeric, mark_price numeric, index_price numeric, basis numeric,
             extra jsonb NOT NULL DEFAULT '{{}}', PRIMARY KEY(symbol, ts));
@@ -123,12 +130,12 @@ def test_endpoints_against_postgres():
         # 11 minutes 00:00..00:10; minute i trades at 100+i, footprint at 100+i.
         for i in range(11):
             ts = T0 + timedelta(minutes=i)
-            await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,$2,$3,$4,$5,1,2,-1,3,$2)",
+            await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,$2,$3,$4,$5,1,2,-1,3,$2,'GOOD')",
                               ts, 100 + i, 101 + i, 99 + i, 100.5 + i)
             await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,$2,1,2,-1,$3,1,1)",
                               ts, 100 + i, 3 if i != 2 else 30)
         old = T0 - timedelta(days=8)
-        await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,1,1,1,1,1,2,-1,3,1)", old)
+        await con.execute(f"INSERT INTO {schema}.candles_1m VALUES ('BTCUSDT',$1,1,1,1,1,1,2,-1,3,1,'GOOD')", old)
         await con.execute(f"INSERT INTO {schema}.footprint_1m VALUES ('BTCUSDT',$1,1,1,2,-1,3,1,1)", old)
         # Compacted history: the 8-day-old day keeps its POC through its hourly profile.
         from grid.footprint_compaction import SCHEMA as COMPACTION
@@ -137,7 +144,7 @@ def test_endpoints_against_postgres():
             await con.execute(sql)
         await con.execute("INSERT INTO footprint_profile_1h VALUES ('BTCUSDT',$1,1,1,2,3,1,1,1)", old)
         # A day inside the raw window whose minutes retention has already deleted.
-        await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,7,7,7,7,1,2,-1,3,7)", T0 - timedelta(days=2))
+        await con.execute("INSERT INTO candles_1m VALUES ('BTCUSDT',$1,7,7,7,7,1,2,-1,3,7,'GOOD')", T0 - timedelta(days=2))
         await con.execute("INSERT INTO footprint_profile_1h VALUES ('BTCUSDT',$1,7,1,2,3,1,1,1)", T0 - timedelta(days=2))
         await con.execute("""INSERT INTO volume_profile_1d(symbol,day,poc,vah,val,volume,buy_volume,sell_volume,
           value_area_volume,price_levels,raw_rows,raw_minutes,profile_rows)
@@ -236,19 +243,28 @@ def test_endpoints_against_postgres():
                               headers=h).status_code == 400
             d = client.get("/market/v1/derivatives", params={"symbol": "BTCUSDT"}, headers=h).json()["rows"]
             assert (d[0]["oi"], d[0]["mark"], d[0]["premium"]) == ("50", "120", "0.001")
-            ov = client.get("/market/v1/overview", params={"symbols": "BTCUSDT,ETHUSDT"}, headers=h).json()["symbols"]
+            ov = client.get("/market/v1/overview", params={"symbols": "SOLUSDT,ETHUSDT,BTCUSDT"},
+                            headers=h).json()["symbols"]
+            sol = next(o for o in ov if o["symbol"] == "SOLUSDT")
+            assert (sol["last"], sol["change_24h"], sol["turnover_24h"]) == ("121", "0.21", "12")  # 121 vs 100 at 24h earlier
+            # M-1: the last price follows the shared minute source, so trade candles count.
             btc = next(o for o in ov if o["symbol"] == "BTCUSDT")
-            assert (btc["last"], btc["change_24h"], btc["turnover_24h"], btc["oi"]) == ("121", "0.21", "12", "50")  # 121 vs 100 at 24h earlier
+            assert (btc["last"], btc["t"], btc["oi"]) == ("110.5", int((T0 + timedelta(minutes=10)).timestamp() * 1000), "50")
             assert next(o for o in ov if o["symbol"] == "ETHUSDT")["last"] is None
             nodes = client.get("/market/v1/nodes", headers=h).json()["nodes"]
             assert [n["node_id"] for n in nodes] == ["n1"] and nodes[0]["assigned_symbols"] == 4
             # History window ending at a chosen closed minute.
             end = int(datetime(2026, 1, 2, 0, 1, tzinfo=timezone.utc).timestamp() * 1000)
-            hist = client.get("/market/v1/history", params={"symbol": "BTCUSDT", "minutes": 2, "end_ms": end},
+            hist = client.get("/market/v1/history", params={"symbol": "SOLUSDT", "minutes": 2, "end_ms": end},
                               headers=h).json()
             assert (hist["schema"], hist["start_ms"], hist["end_ms"]) == (
-                "math.backtest.market-history.v1", end - 60_000, end)
-            assert [c["close"] for c in hist["candles_1m"]] == ["110", "121"]
+                "math.backtest.market-history.v2", end - 60_000, end)
+            assert [(c["close"], c["quality"]) for c in hist["candles_1m"]] == [("110", "KLINE"), ("121", "KLINE")]
+            v1 = client.get("/market/v1/history", params={"symbol": "SOLUSDT", "minutes": 2, "end_ms": end,
+                                                          "schema": "v1"}, headers=h).json()
+            assert v1["schema"] == "math.backtest.market-history.v1" and "quality" not in v1["candles_1m"][0]
+            assert client.get("/market/v1/history", params={"symbol": "SOLUSDT", "end_ms": end, "schema": "v9"},
+                              headers=h).status_code == 400
             for bad in (end + 1, int(datetime.now(timezone.utc).timestamp() * 1000) // 60_000 * 60_000, 0):
                 assert client.get("/market/v1/history", params={"symbol": "BTCUSDT", "end_ms": bad},
                                   headers=h).status_code == 400

@@ -5,6 +5,11 @@ from .level_generator import _period
 from .poc_lifecycle import PocLifecycleTracker,PocLevel
 from .control_state import set_consumer_watermarks
 from .retention_v2 import register_consumer
+from .minute_source import minutes_sql
+
+WARM_SQL=f"""SELECT min(ts) min_ts,max(ts) max_ts,max(high) high,min(low) low,
+  (array_agg(open ORDER BY ts))[1] open,(array_agg(close ORDER BY ts DESC))[1] close
+FROM {minutes_sql('$1','$2','$3')} d"""
 
 # (dataset, consumer, required). Both features and POC lifecycle work from the
 # minute being processed and never read stored footprint_1m rows, so they do not
@@ -58,19 +63,9 @@ class DerivedPipeline:
         if symbol in self.warmed:return
         for tf in self.levels.generator.timeframes:
             start,_=_period(ts,tf)
-            row=await self.pool.fetchrow("""WITH u AS (
-              SELECT ts,open,high,low,close,0 pri FROM ohlcv_1m
-                WHERE symbol=$1 AND ts>=$2 AND ts<$3
-              UNION ALL
-              SELECT ts,open,high,low,close,1 pri FROM candles_1m
-                WHERE symbol=$1 AND ts>=$2 AND ts<$3
-            ), d AS (
-              SELECT DISTINCT ON(ts) ts,open,high,low,close FROM u ORDER BY ts,pri DESC
-            )
-            SELECT min(ts) min_ts,max(ts) max_ts,max(high) high,min(low) low,
-              (array_agg(open ORDER BY ts))[1] open,
-              (array_agg(close ORDER BY ts DESC))[1] close
-            FROM d""",symbol,start,ts)
+            # The open period so far, by the shared minute precedence
+            # (grid.minute_source), the same OHLC Math and /candles see.
+            row=await self.pool.fetchrow(WARM_SQL,symbol,start,ts)
             if row and row["min_ts"] is not None:
                 _,end=_period(ts,tf)
                 self.levels.generator.current[(symbol,tf)]={

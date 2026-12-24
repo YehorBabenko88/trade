@@ -30,7 +30,9 @@ TIMEFRAMES = {"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"}
 GRID_API = "grid.market.v1"
 GRID_DOCUMENT_SCHEMAS = {
     'series-research':'grid.series.research.v1',
-    "history": "math.backtest.market-history.v1",
+    # Grid sends v2 (per-candle ``quality``) by default, v1 when configured for
+    # older Math; Terminan forwards the document to Math, which accepts both.
+    "history": ("math.backtest.market-history.v1", "math.backtest.market-history.v2"),
     "observations": "grid.market.observations.v1",
     "paper-input": "grid.paper-input.v1",
 }
@@ -254,7 +256,8 @@ def grid_get(path, **params):
             conn.close()
         schema = GRID_DOCUMENT_SCHEMAS.get(path)
         identity_key, identity = ("schema", schema) if schema is not None else ("api", GRID_API)
-        if type(body) is not dict or body.get(identity_key) != identity:
+        accepted = identity if isinstance(identity, tuple) else (identity,)
+        if type(body) is not dict or body.get(identity_key) not in accepted:
             raise GridUnavailable("unexpected Grid API version")
         return body
     except GridUnavailable:

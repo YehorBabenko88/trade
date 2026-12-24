@@ -18,7 +18,7 @@ def test_document_maps_grid_tables_like_load_from_grid():
     doc = _doc()
     assert set(doc) == {"schema", "symbol", "start_ms", "end_ms", "candles_1m",
                         "trade_aggregates_1m", "derivatives"}
-    assert doc["schema"] == "math.backtest.market-history.v1"
+    assert doc["schema"] == "math.backtest.market-history.v2"  # v1 on request, see below
     assert doc["candles_1m"][0] == {"open_time": T0, "open": "100.5", "high": "101.25",
                                     "low": "99.75", "close": "100.75", "volume": "12.5",
                                     "turnover": "1259.375"}
@@ -90,4 +90,25 @@ def test_build_reads_same_tables_with_inclusive_window_and_overflow_probe():
     data, sha = asyncio.run(ch.market_history_bytes(Con(), "BTCUSDT", T0, T0 + 120_000))
     assert sha == ch.sha256_hex(data)
     assert [c[1] for c in calls] == [("BTCUSDT", ts(T0), ts(T0 + 120_000), ch.MAX_ROWS + 1)] * 3
-    assert all("ts >= $2 AND ts <= $3" in c[0] for c in calls)
+    assert all("ts >= $2 AND ts <= $3" in c[0] or "ts>=$2 AND c.ts<=$3" in c[0] for c in calls)
+    assert "ts>=$2 AND ts<=$3" in calls[0][0]  # the kline side of the merged minutes
+
+
+def test_v1_document_has_no_quality_and_v2_validates_it():
+    o, t, d = sample_rows()
+    o = [dict(r, quality="KLINE") for r in o]
+    v2 = ch.history_from_rows("BTCUSDT", T0, T0 + 120_000, o, t, d)
+    v1 = ch.history_from_rows("BTCUSDT", T0, T0 + 120_000, o, t, d, schema="v1")
+    assert v2["schema"].endswith(".v2") and v1["schema"].endswith(".v1")
+    assert all(c["quality"] == "KLINE" for c in v2["candles_1m"])
+    assert v1["candles_1m"] == [{k: x for k, x in c.items() if k != "quality"} for c in v2["candles_1m"]]
+    with pytest.raises(ch.HistoryError) as e:
+        ch.history_from_rows("BTCUSDT", T0, T0 + 120_000, [dict(o[0], quality="BAD")], t, d)
+    assert e.value.code == "INVALID_QUALITY"
+    with pytest.raises(ch.HistoryError):
+        ch.history_schema("v3")
+
+
+def test_env_flag_selects_v1_for_old_math(monkeypatch):
+    monkeypatch.setenv(ch.SCHEMA_ENV, "v1")
+    assert _doc()["schema"] == "math.backtest.market-history.v1"
