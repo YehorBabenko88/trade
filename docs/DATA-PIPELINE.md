@@ -176,3 +176,44 @@ Grid (`grid/observations.py`, `assess_capture`) выдаёт для окна:
 Тихой минута считается только тогда, когда об этом точно известно: у её UTC-дня есть подтверждённый архивный манифест (`archive_compaction_manifests.status` VERIFIED или COMPACTED), то есть полный файл сделок биржи за день уже записан. Минута, пропавшая по другой причине (сбой сбора, неподтверждённый день, живые минуты), остаётся пропуском, и readiness по-прежнему о ней сообщает.
 
 Math принимает флаг `quiet` только на ровной свече с нулевым объёмом и без turnover; любая другая комбинация отклоняет документ (`INVALID_QUIET`).
+
+Если `candles_1m` подтверждённого дня уже удалены retention (строк меньше, чем
+`derived_candles` в манифесте), день тихим не считается: иначе весь день был бы
+заполнен плоскими свечами (аудит S-6).
+
+## Правило источника минут
+
+Один модуль — `grid/grid/minute_source.py` — определяет, какая строка представляет
+минуту. Его используют `compute_history` (документ для Math), `/market/v1/candles`,
+прогрев уровней `DerivedPipeline`, `/market/v1/overview` (`last`) и `series_research`
+(конец окна). Приоритет для одной минуты:
+
+| # | Строка | `quality` |
+|---|---|---|
+| 1 | `candles_1m` с `quality_status = GOOD` | `GOOD` |
+| 2 | `candles_1m` ARCHIVE дня с манифестом VERIFIED/COMPACTED | `ARCHIVE_VERIFIED` |
+| 3 | kline биржи `ohlcv_1m` | `KLINE` |
+| 4 | любая другая строка `candles_1m` (DEGRADED, неподтверждённый ARCHIVE) | `DEGRADED` |
+| 5 | строки нет, день тихий (см. выше) | `QUIET` |
+| 6 | иначе | минута пропущена |
+
+Поля сделок (число сделок, объёмы покупок и продаж) всегда из `candles_1m`; OHLC,
+объём и оборот — из победившей строки (у сделочной свечи оборота нет).
+
+Документ истории `math.backtest.market-history.v2` несёт `quality` каждой свечи.
+Math (`market_store`) принимает v1 и v2; `iter_candles` по умолчанию не отдаёт
+DEGRADED в сигналы (`include_degraded=True` — явно), а покрытие (readiness) считает
+DEGRADED минуту присутствующей. Свёртка в старший таймфрейм берёт худшее качество
+минут бакета (порядок GOOD, ARCHIVE_VERIFIED, QUIET, KLINE, DEGRADED). Документ v1
+(без качества) — `GET /market/v1/history?schema=v1` или `GRID_MARKET_HISTORY_SCHEMA=v1`.
+
+`/market/v1/candles` отдаёт те же минуты и бакеты: `quiet` (1m), `quiet_minutes`,
+`quality`, `closed` (бакет закрыт в данных), `full` (есть все минуты, совпадает с
+Math `complete`). Поле `complete` — устаревший синоним `closed`.
+
+`history_analysis` вставляет тихие минуты подтверждённого дня как минуты без сделок
+(GOOD, объём 0), поэтому скользящие признаки не сбрасываются. Живой поток тихую
+минуту не достраивает: до подтверждения дня это обычный пропуск.
+
+Тест `grid/tests/test_math_sync_consistency.py` сверяет `/candles`, Math `roll_up`
+и `history_analysis` на 1m/5m/15m/1h, включая тихие и пропущенные минуты.

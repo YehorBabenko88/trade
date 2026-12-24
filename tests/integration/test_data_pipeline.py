@@ -41,7 +41,9 @@ def test_persisted_grid_snapshot_reaches_math_and_terminal(monkeypatch):
             await con.execute(f'CREATE SCHEMA {schema}')
             await con.execute(f'SET search_path TO {schema}')
             await con.execute('''CREATE TABLE market_events(id bigserial,symbol text,event_ts timestamptz,event_type text,payload jsonb);
-                CREATE TABLE candles_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,buy_volume numeric,sell_volume numeric,trade_count integer);
+                CREATE TABLE candles_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,buy_volume numeric,sell_volume numeric,trade_count integer,
+                  delta numeric,poc_price numeric,quality_status text NOT NULL DEFAULT 'GOOD',quality_reasons jsonb NOT NULL DEFAULT '[]');
+                CREATE TABLE archive_compaction_manifests(symbol text,archive_date date,status text,derived_candles integer);
                 CREATE TABLE footprint_1m(symbol text,ts timestamptz,price numeric,volume numeric);
                 CREATE TABLE ohlcv_1m(symbol text,ts timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric,turnover numeric);
                 CREATE TABLE derivatives_metrics(symbol text,ts timestamptz,open_interest numeric,funding_rate numeric,mark_price numeric,index_price numeric,extra jsonb);''')

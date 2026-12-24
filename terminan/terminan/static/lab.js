@@ -59,6 +59,13 @@
   const hm = ms => ms == null ? '—' : new Date(ms).toISOString().slice(5, 16).replace('T', ' ');
   const clean = r => { const {_selected, ...rest} = r; return rest; };
 
+  // Fixed refusal codes shown as text (audit T-1, T-2).
+  const REASONS = {
+    OPERATOR_TOKEN_NOT_CONFIGURED: 'Операторский токен Grid не настроен (TERMINAN_GRID_OPERATOR_TOKEN): сохранение недоступно',
+    PRIOR_TESTS_UNAVAILABLE: 'Grid не сообщил число прежних проверок (/research-lab/stats): проверка отклонена, ' +
+      'чтобы не занизить поправку на множественность. Можно явно задать prior_tests_override',
+  };
+  const reason = code => REASONS[code] || code;
   async function post(action, body, timeoutMs = 95000) {
     const limit = AbortSignal.timeout(timeoutMs);
     let r, v;
@@ -70,7 +77,7 @@
       if (limit.aborted) throw Error('нет ответа за ' + timeoutMs / 1000 + ' с');
       throw e;
     }
-    if (!r.ok) throw Error(v && v.error ? v.error : 'HTTP ' + r.status);
+    if (!r.ok) throw Error(v && v.error ? reason(v.error) : 'HTTP ' + r.status);
     return v;
   }
   async function get(path) {

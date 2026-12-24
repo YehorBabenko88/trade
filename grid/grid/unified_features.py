@@ -7,7 +7,13 @@ from .retention_v2 import register_consumer
 from .control_state import set_consumer_watermark
 
 class UnifiedFeatureBuilder:
-    """Builds one reproducible 1m feature row from candle + nearest prior microstructure."""
+    """Builds one reproducible 1m feature row from candle + nearest prior microstructure.
+
+    A minute absent from the stream is a gap (rolling state resets, next row
+    DEGRADED): live, nobody yet knows whether it was quiet. Quiet minutes of a
+    verified day are supplied as rows by ``history_analysis``
+    (``minute_source.quiet_trade_row``), so a replay does not reset (audit S-4).
+    """
     def __init__(self,lookback=60,micro_max_age_s=5):
         self.engine=FeatureEngine(lookback)
         self.regime=VolatilityRegimeDetector(lookback=max(lookback,120))

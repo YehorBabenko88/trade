@@ -13,6 +13,9 @@
 Исправленные пункты сопровождаются тестами. Остальные пункты остаются открытыми,
 для каждого указана область-владелец.
 
+**Обновление (после аудита):** исправлены S-1…S-6, G-1, G-3, D-2, D-3, T-1, T-2, K-1,
+частично M-1 (миграции 62 и 63). Открыты G-2 (владелец A) и D-1 (I).
+
 ## 1. Сводная таблица находок
 
 Важность: **H** блокирует корректность результатов, **M** даёт расхождение или
@@ -25,22 +28,22 @@
 | C-3 | I | весь репозиторий | Реестра ключей `pg_advisory_*lock` не было, поэтому уникальность ключей ничего не гарантировало. | **страж**: `test_every_advisory_lock_call_site_is_registered`, `test_single_key_advisory_locks_are_unique` (раздел 5). | Grid |
 | C-4 | I | `grid/grid/series_research.py` | В `test_fleet_pause_control_loops.py` writer композиций проверялся только через `ScientificResearchService`. | **страж**: `test_series_composition_does_no_db_work_while_paused`. | Grid |
 | C-5 | I | `paper_engine.Policy`, `paper_trading.SCHEMA`, `math_paper.contracts` | Единицы модели издержек совпадают: комиссия задана долей, проскальзывание — в bps. Совпадение держалось только на комментариях. | **страж**: `test_paper_cost_model_units_match_math_defaults`. | Grid |
-| S-1 | M | `grid/grid/market_api.py` `/candles` | Тихие минуты (день с VERIFIED-манифестом) Math получает плоской свечой `quiet:true`, а `/candles` не возвращает для них строку. Если тихая минута открывает бакет, open (а иногда и high/low) у Grid и Math расходятся. | открыто; расхождение закреплено в `test_math_sync_consistency.py::KNOWN_DAY1` | Grid (market_api) |
-| S-2 | M | `compute_history`, `market_api`, `unified_features`, `derived_pipeline`, `/overview` | Приоритет источников различается. `compute_history`: `ohlcv_1m` > `candles_1m`. `/candles`, `history_analysis` и живые признаки читают только `candles_1m`. Прогрев `DerivedPipeline._warm_generator`: `candles_1m` > `ohlcv_1m` (`pri DESC`, обратный порядок). `/overview` читает только `ohlcv_1m`. Если kline и сделочная свеча за одну минуту различаются, Math видит другой high/low, чем график, признаки и уровни. | открыто; закреплено тестами (`KNOWN_DAY1`, `test_level_warmup_precedence_is_the_reverse_of_compute_history`) | Grid |
-| S-3 | L | `market_api.shape_candles` / Math `roll_up` | Поле `complete` значит разное. Grid: бакет закрыт в данных (есть более поздний бакет). Math: в бакете есть все минуты. При пропущенной минуте Grid отдаёт `complete=true, minutes=4`, Math — `complete=False`, и `iter_candles` такой бакет отбрасывает. | открыто (документация или переименование) | Grid + Math |
-| S-4 | M | `unified_features.UnifiedFeatureBuilder.build` (живой поток и `history_analysis`) | Тихую минуту подтверждённого дня признаки считают разрывом: скользящее состояние сбрасывается, следующая минута становится `DEGRADED` и `eligible=false`. Math считает ту же минуту покрытой. У неликвидных инструментов окно признаков обнуляется после каждой тихой минуты. | открыто; закреплено тестом | Grid (features) |
-| S-5 | M | `compute_history.OHLCV_SQL` | В документ `math.backtest.market-history.v1` попадают строки `candles_1m` любого `quality_status`, включая `DEGRADED` и неподтверждённый `ARCHIVE`, без признака качества. Признаки берут только `GOOD` или подтверждённый архив. Готовность Math (`/math/v1/data/readiness`) может считать покрытыми минуты, которые признаки считают непригодными. | открыто (нужен признак качества в документе v2) | Grid + Math (контракт) |
-| S-6 | L | `compute_history._with_quiet_minutes` | Тихие минуты выводятся только из манифеста VERIFIED/COMPACTED. После удаления `candles_1m` по retention (3650 дней) манифест остаётся, и весь день был бы заполнен плоскими «тихими» свечами. | открыто | Grid (retention) |
-| G-1 | M | `grid/grid/series_research.py` | (1) Конец окна задаётся по стенным часам (`now − 1 мин`), без проверки, что последняя минута уже записана. (2) `compose_price_series` выполняется в `asyncio.to_thread` без ограничения времени, а блокировка `0x53524331` и соединение пула удерживаются всё это время. (3) Первый вызов `psutil.cpu_percent(interval=None)` всегда возвращает 0.0. | открыто | B / Grid |
+| S-1 | M | `grid/grid/market_api.py` `/candles` | Тихие минуты (день с VERIFIED-манифестом) Math получает плоской свечой `quiet:true`, а `/candles` не возвращает для них строку. Если тихая минута открывает бакет, open (а иногда и high/low) у Grid и Math расходятся. | **исправлено**: общий источник минут `grid/grid/minute_source.py`; `/candles` достраивает тихие минуты (`quiet`, `quiet_minutes`) так же, как Math. Тест `test_math_sync_consistency.py` (`KNOWN_DAY1 = {}`) | Grid (market_api) |
+| S-2 | M | `compute_history`, `market_api`, `unified_features`, `derived_pipeline`, `/overview` | Приоритет источников различается. `compute_history`: `ohlcv_1m` > `candles_1m`. `/candles`, `history_analysis` и живые признаки читают только `candles_1m`. Прогрев `DerivedPipeline._warm_generator`: `candles_1m` > `ohlcv_1m` (`pri DESC`, обратный порядок). `/overview` читает только `ohlcv_1m`. Если kline и сделочная свеча за одну минуту различаются, Math видит другой high/low, чем график, признаки и уровни. | **исправлено**: один приоритет для всех читателей (`minute_source.minutes_sql`): `candles_1m` GOOD > ARCHIVE подтверждённого дня > kline `ohlcv_1m` > прочие `candles_1m` (DEGRADED). `compute_history`, `/candles`, прогрев уровней и `/overview` (`last`) читают его. Тесты `test_level_warmup_uses_the_same_precedence_as_compute_history`, `test_system_consistency_audit.py` | Grid |
+| S-3 | L | `market_api.shape_candles` / Math `roll_up` | Поле `complete` значит разное. Grid: бакет закрыт в данных (есть более поздний бакет). Math: в бакете есть все минуты. При пропущенной минуте Grid отдаёт `complete=true, minutes=4`, Math — `complete=False`, и `iter_candles` такой бакет отбрасывает. | **исправлено**: `/candles` отдаёт `closed` (бакет закрыт в данных) и `full` (все минуты есть = Math `complete`); `complete` оставлен как устаревший синоним `closed`. Тест проверяет `full == complete` Math | Grid + Math |
+| S-4 | M | `unified_features.UnifiedFeatureBuilder.build` (живой поток и `history_analysis`) | Тихую минуту подтверждённого дня признаки считают разрывом: скользящее состояние сбрасывается, следующая минута становится `DEGRADED` и `eligible=false`. Math считает ту же минуту покрытой. У неликвидных инструментов окно признаков обнуляется после каждой тихой минуты. | **исправлено для истории**: `history_analysis` вставляет тихие минуты подтверждённого дня (`quiet_trade_row`, GOOD, объём 0), состояние признаков не сбрасывается. Живой поток не меняется: неподтверждённый пропуск остаётся разрывом (подтверждение приходит только с манифестом) | Grid (features) |
+| S-5 | M | `compute_history.OHLCV_SQL` | В документ `math.backtest.market-history.v1` попадают строки `candles_1m` любого `quality_status`, включая `DEGRADED` и неподтверждённый `ARCHIVE`, без признака качества. Признаки берут только `GOOD` или подтверждённый архив. Готовность Math (`/math/v1/data/readiness`) может считать покрытыми минуты, которые признаки считают непригодными. | **исправлено**: документ `math.backtest.market-history.v2` с полем `quality` у каждой свечи (GOOD, ARCHIVE_VERIFIED, QUIET, KLINE, DEGRADED). Math принимает v1 и v2, `iter_candles` исключает DEGRADED по умолчанию, readiness считает его покрытым. v1 по запросу (`?schema=v1`, `GRID_MARKET_HISTORY_SCHEMA=v1`). Тесты `math/tests/test_market_history_v2.py`, `test_history_document_v1_on_request` | Grid + Math (контракт) |
+| S-6 | L | `compute_history._with_quiet_minutes` | Тихие минуты выводятся только из манифеста VERIFIED/COMPACTED. После удаления `candles_1m` по retention (3650 дней) манифест остаётся, и весь день был бы заполнен плоскими «тихими» свечами. | **исправлено**: день тихий только при подтверждённом манифесте **и** если `candles_1m` дня ещё хранятся (число строк ≥ `derived_candles` манифеста). Тест `test_quiet_minutes_need_the_days_candles_still_stored` | Grid (retention) |
+| G-1 | M | `grid/grid/series_research.py` | (1) Конец окна задаётся по стенным часам (`now − 1 мин`), без проверки, что последняя минута уже записана. (2) `compose_price_series` выполняется в `asyncio.to_thread` без ограничения времени, а блокировка `0x53524331` и соединение пула удерживаются всё это время. (3) Первый вызов `psutil.cpu_percent(interval=None)` всегда возвращает 0.0. | **исправлено**: конец окна — последняя записанная минута (`minute_source.LATEST_SQL` ≤ now − 1 мин, иначе `NO_DATA`); композиция в одном рабочем потоке с тайм-аутом `COMPOSE_TIMEOUT_SECONDS`=300 (`TIMEOUT`, пока поток занят — `BUSY`); блокировка и соединение освобождаются на время расчёта, запись повторно берёт блокировку; `cpu_percent(0.2)` в потоке. Тесты в `test_series_research.py` | B / Grid |
 | G-2 | H | `scientific_simulation_gate.py` | Гипотезы `series-composition-v1` не имеют адаптера исполнения: matcher есть только для `combinatorial-v1`. Пункт уже известен владельцу. | открыто | **A** |
-| G-3 | M | `grid/grid/paper_trading.py` `positions_of` | `SELECT … FROM paper_fills WHERE symbol=$1 GROUP BY account` выполняется каждые 2 с для каждого символа с рабочими ордерами. Индекса с `symbol` в начале нет: `paper_fills_account_idx` начинается с `account`. `paper_fills` и `paper_audit` защищены триггером только на добавление, поэтому retention для них невозможен; у `paper_orders` retention нет. | открыто: нужна миграция ≥ 62, номер согласовать с A | Grid + A (нумерация) |
+| G-3 | M | `grid/grid/paper_trading.py` `positions_of` | `SELECT … FROM paper_fills WHERE symbol=$1 GROUP BY account` выполняется каждые 2 с для каждого символа с рабочими ордерами. Индекса с `symbol` в начале нет: `paper_fills_account_idx` начинается с `account`. `paper_fills` и `paper_audit` защищены триггером только на добавление, поэтому retention для них невозможен; у `paper_orders` retention нет. | **исправлено**: миграция 63 `paper_fills_symbol_idx (symbol, account) INCLUDE (side, qty)` — `positions_of` идёт index-only scan (тест EXPLAIN `test_data_bounds.py`); `prune_terminal_orders` удаляет CANCELLED-ордера без исполнений и без дочерних старше `retention_paper_orders_days`=730, под воротами паузы. Fills и audit остаются только на добавление; FILLED-ордера остаются (FK из fills); `client_id` удалённого ордера по-прежнему защищён строкой audit | Grid + A (нумерация) |
 | D-1 | L | миграции 47, 49, 58 | При повторном выполнении SQL вне реестра падают `CREATE FUNCTION`, `CREATE TRIGGER`, `ADD COLUMN` и `CREATE TABLE` без `IF NOT EXISTS`. Это безопасно, пока миграции идут только через `schema_migrations` в транзакции; копировать такие списки в runtime-`ensure_schema` нельзя. | открыто (I) | Grid |
-| D-2 | L | `market_features_1m`, `historical_levels`, `level_events`, `poc_lifecycle` | Retention нет. `history_analysis` пишет одну строку признаков на минуту и символ за годы архива. | открыто | Grid (data lifecycle) |
-| D-3 | L | `paper_trading.match_symbol` | `pg_advisory_xact_lock(hashtext('grid.paper:'‖symbol))` использует то же пространство одноключевых bigint-ключей, что и константы, поэтому теоретическая коллизия возможна (≈ 12/2³² на символ). Безопаснее двухключевая форма `(класс, hashtext(symbol))`. | открыто (I) | Grid |
-| T-1 | L | `terminan/terminan/lab.py` `_prior_tests` | При отказе Grid или 404 на `/research-lab/stats` число предыдущих тестов считается равным 0. Источник помечается `prior_tests_source:"UNAVAILABLE"`, то есть подмена видна, но поправка на множественность занижается. Связано с требованием «учёт всех попыток поиска». | открыто | **A** (протокол) + Terminan |
-| T-2 | I | `terminan/terminan/data.py` `operator_token` | Без `TERMINAN_GRID_OPERATOR_TOKEN` используется токен чтения. Grid отвечает 401 (H1), и пользователь видит недоступность Grid вместо «операторский токен не настроен». Отказ не молчаливый, но сообщение вводит в заблуждение. | открыто (I) | Terminan |
-| M-1 | L | `market_api` `/overview` | `last` и изменение за 24 ч берутся только из `ohlcv_1m`, а REST-дозагрузка не идёт вперёд по времени, поэтому значения могут устаревать. Terminan этот маршрут не вызывает. | открыто | Grid |
-| K-1 | L | `scientific_service.py:77` | Фильтр `micro_agent_signals.event_ts > now() − 7 days` сравнивает биржевое время с часами БД. На исторических или отложенных данных сигналы пропадают. | открыто | Grid (science) |
+| D-2 | L | `market_features_1m`, `historical_levels`, `level_events`, `poc_lifecycle` | Retention нет. `history_analysis` пишет одну строку признаков на минуту и символ за годы архива. | **исправлено**: `market_features_1m`, `level_events` (кроме строк, на которые ссылается `ml_event_samples`), `poc_lifecycle` (кроме открытых POC) — наборы `retention_v2` с обязательным потребителем `history_analysis` (отметка = `analyzed_through`), по умолчанию 3650 дней, как `candles_1m`; `historical_levels` ограничены числом: неактивные сверх новейших 100 000 на (символ, ТФ), активные не удаляются. Всё под воротами паузы. Миграция 62 — индексы. Тесты `test_data_bounds.py` | Grid (data lifecycle) |
+| D-3 | L | `paper_trading.match_symbol` | `pg_advisory_xact_lock(hashtext('grid.paper:'‖symbol))` использует то же пространство одноключевых bigint-ключей, что и константы, поэтому теоретическая коллизия возможна (≈ 12/2³² на символ). Безопаснее двухключевая форма `(класс, hashtext(symbol))`. | **исправлено**: `pg_advisory_xact_lock(PAPER_LOCK_NAMESPACE, hashtext(symbol))`, двухключевое пространство. Тест `test_paper_lock_uses_the_two_key_form_with_a_namespace` | Grid |
+| T-1 | L | `terminan/terminan/lab.py` `_prior_tests` | При отказе Grid или 404 на `/research-lab/stats` число предыдущих тестов считается равным 0. Источник помечается `prior_tests_source:"UNAVAILABLE"`, то есть подмена видна, но поправка на множественность занижается. Связано с требованием «учёт всех попыток поиска». | **исправлено**: без `/research-lab/stats` проверка гипотез и fantasize отказывают `409 PRIOR_TESTS_UNAVAILABLE`; оператор может явно задать `prior_tests_override`, он записывается в результат (`prior_tests_source: OPERATOR_OVERRIDE`). Тест `test_lab.py` | **A** (протокол) + Terminan |
+| T-2 | I | `terminan/terminan/data.py` `operator_token` | Без `TERMINAN_GRID_OPERATOR_TOKEN` используется токен чтения. Grid отвечает 401 (H1), и пользователь видит недоступность Grid вместо «операторский токен не настроен». Отказ не молчаливый, но сообщение вводит в заблуждение. | **исправлено**: без `TERMINAN_GRID_OPERATOR_TOKEN` операторские действия (бумажные ордера, управление, сохранение в лаборатории) отказывают локально `403 OPERATOR_TOKEN_NOT_CONFIGURED`, токен чтения не отправляется; UI показывает это сообщение. Тесты `test_control.py`, `test_terminal.py`, `test_lab.py` | Terminan |
+| M-1 | L | `market_api` `/overview` | `last` и изменение за 24 ч берутся только из `ohlcv_1m`, а REST-дозагрузка не идёт вперёд по времени, поэтому значения могут устаревать. Terminan этот маршрут не вызывает. | **частично**: `last` и закрытие 24 ч берутся из общего источника минут; оборот (`turnover`) по-прежнему только из klines | Grid |
+| K-1 | L | `scientific_service.py:77` | Фильтр `micro_agent_signals.event_ts > now() − 7 days` сравнивает биржевое время с часами БД. На исторических или отложенных данных сигналы пропадают. | **исправлено**: горизонт 7 дней отсчитывается от последнего сигнала символа и агента (`max(event_ts) OVER (…)`), не от часов БД. Тест `test_micro_agent_hydration_horizon_follows_the_data_not_the_db_clock` | Grid (science) |
 
 ## 2. Стыки Grid ↔ Math
 
@@ -140,11 +143,12 @@ Grid не вызывает Math по HTTP. Он импортирует моду�
 
 | Таблица | Граница хранения | Писатель и ворота | Блокировка |
 |---|---|---|---|
-| `paper_orders`, `paper_fills`, `paper_audit`, `paper_cursor` | нет; fills и audit только на добавление (G-3) | `PaperMatcher.run` → `market_work_allowed` на каждом проходе; операторские POST без ворот паузы (действие человека) | `hashtext('grid.paper:'‖symbol)` xact (D-3) |
+| `paper_orders`, `paper_fills`, `paper_audit`, `paper_cursor` | CANCELLED без исполнений старше 730 дней удаляются (`prune_terminal_orders`, ворота паузы); fills и audit только на добавление (G-3) | `PaperMatcher.run` → `market_work_allowed` на каждом проходе; операторские POST без ворот паузы (действие человека) | `(PAPER_LOCK_NAMESPACE, hashtext(symbol))` xact (D-3) |
 | `research_lab_items` | на символ и вид + глобальный `MAX_ITEMS`, удаляется в той же транзакции | только операторский POST | — |
 | `scientific_composition_runs` | 64 на символ + 4096 всего (по 256 за проход) | `SeriesResearch.run_once` → `background_work_allowed` + `runtime_policy` + `ScientificResearchService` | `0x53524331` session |
 | `history_analysis_state` | одна строка на символ | `HistoryAnalysis.run_once` → `market_work_allowed` на каждый символ | `0x48414E31` session |
-| `market_features_1m`, `historical_levels`, `poc_lifecycle` (из history_analysis) | **нет** (D-2) | то же | то же |
+| `market_features_1m`, `level_events`, `poc_lifecycle` (из history_analysis и живого потока) | `retention_v2`, 3650 дней, за отметкой `history_analysis` (D-2) | то же; retention под `market_work_allowed` | то же |
+| `historical_levels` | неактивные сверх 100 000 новейших на (символ, ТФ) (D-2) | retention под `market_work_allowed` | — |
 
 Все фоновые циклы `start_services` проходят через ворота: это закреплено в
 `test_fleet_pause_control_loops.py` (`PaperMatcher`, `HistoryAnalysis`, retention,
@@ -167,7 +171,7 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 | `0x41524D00 + слот` (слот < `archive_materialize_slots`=4) | session try | `archive_worker.SLOT_LOCK_BASE` |
 | `0x4d44415441575231` | session try | `market_data.capture_store` / `cli` |
 | `792315608` | session try | `uni/unified_system/standby_failover` |
-| `hashtext('grid.paper:'‖symbol)` | xact, один ключ | `paper_trading.match_symbol` |
+| `(PAPER_LOCK_NAMESPACE=0x50415052, hashtext(symbol))` | xact, два ключа | `paper_trading.match_symbol` |
 | `(hashtext('grid-footprint:'‖symbol), ordinal дня)` | xact, два ключа | `footprint_lock.lock_day` |
 | `hashtextextended(resource_key,0)` | xact try | Math `postgres_state_store` |
 | `hashtext('grid.research.lineage:'‖lineage)` | xact, один ключ | `research_experiments` (одна линия спецификации) |
@@ -185,19 +189,31 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 Воспроизведение истории (`ReplayFeatures.persist`, `ReplayDerived._set_watermarks`)
 их **не** двигает, и это верно: отметки описывают живой поток. `safe_cutoff` не уходит
 дальше самого медленного обязательного потребителя. Противоречий не найдено.
+`history_analysis` — обязательный потребитель `market_features_1m`, `level_events`,
+`poc_lifecycle` (D-2): на каждой контрольной точке отметка = `analyzed_through`.
 
 ## 5. Синхронность математического аппарата
 
 ### 5.1 Источники минут
 
-| Читатель | Таблицы и приоритет | Фильтр качества | Тихая минута | Пропуск |
+Все читатели берут минуты из одного места — `grid/grid/minute_source.py`
+(подробно в `docs/DATA-PIPELINE.md`, «Правило источника минут»). Приоритет:
+
+1. `candles_1m` с `quality_status = GOOD` → `GOOD`;
+2. `candles_1m` ARCHIVE дня с манифестом VERIFIED/COMPACTED → `ARCHIVE_VERIFIED`;
+3. kline `ohlcv_1m` → `KLINE`;
+4. любая другая строка `candles_1m` → `DEGRADED`;
+5. строки нет, день тихий (манифест подтверждён и `candles_1m` дня хранятся) → `QUIET`;
+6. иначе минута пропущена.
+
+| Читатель | Источник | Качество | Тихая минута | Пропуск |
 |---|---|---|---|---|
-| Grid `/market/v1/candles` | только `candles_1m` | нет | строки нет | строки нет; `minutes` < N, `complete` = «закрыт» |
-| `compute_history` → Math (`/history`, readiness, geometry, compute jobs, series_research) | `ohlcv_1m` > `candles_1m` | нет (S-5) | плоская свеча `quiet:true` (только дни VERIFIED/COMPACTED) | строки нет; Math `complete=False` |
-| `UnifiedFeatureBuilder` (живой поток) | `candles_1m` | `GOOD` | разрыв, сброс состояния (S-4) | разрыв, сброс |
-| `history_analysis` | `candles_1m` + манифесты | `ARCHIVE` → `GOOD`, только если день подтверждён | разрыв, сброс (S-4) | разрыв, сброс |
-| `DerivedPipeline` прогрев уровней | `candles_1m` > `ohlcv_1m` (S-2) | нет | — | — |
-| `/market/v1/overview` | только `ohlcv_1m` (M-1) | нет | — | — |
+| Grid `/market/v1/candles` | `minute_source` | `quality` бакета = худшее из минут | плоская свеча, `quiet`/`quiet_minutes` | строки нет; `closed`, `full=false` |
+| `compute_history` → Math (документ v2) | `minute_source` | `quality` у каждой свечи; DEGRADED не идёт в сигналы | плоская свеча `quiet:true`, `QUIET` | строки нет; Math `complete=False` |
+| `UnifiedFeatureBuilder` (живой поток) | `candles_1m` | `GOOD` | разрыв (подтверждения ещё нет) | разрыв, сброс |
+| `history_analysis` | `candles_1m` + манифесты + тихие минуты | `ARCHIVE` → `GOOD` только в подтверждённый день | минута `GOOD`, объём 0, без сброса | разрыв, сброс |
+| `DerivedPipeline` прогрев уровней | `minute_source` | — | — (ведущие тихие минуты не добавляются) | — |
+| `/market/v1/overview` | `last` из `minute_source`; оборот из `ohlcv_1m` | — | — | — |
 
 Время везде выравнивается одинаково: минута и бакет обозначаются **открытием**,
 бакеты привязаны к эпохе (`date_bin(…, 1970-01-01)` = `open_time // step * step`),
@@ -209,52 +225,45 @@ UTC. Уровни 1H имеют `source_ts` = начало периода и `av
 ### 5.2 Тест `grid/tests/test_math_sync_consistency.py`
 
 Набор: символ SYNCUSDT, минуты 00:00–02:59 двух архивных дней. День 1 подтверждён:
-минуты 01:07 (внутри бакетов) и 01:15 (открывает бакеты 5m и 15m) тихие. День 2 не
-подтверждён: минута 01:07 пропущена. Для минуты 02:10 дня 1 есть kline с завышенным high.
+минуты 01:07 (внутри бакетов) и 01:15 (открывает бакеты 5m и 15m) тихие, остаток
+дня после 02:59 тоже тихий. День 2 не подтверждён: минута 01:07 пропущена. Для
+минуты 02:10 обоих дней есть kline с завышенным high.
 
-Сравнивались три читателя:
+Сравниваются три читателя: Grid `/market/v1/candles`, документ `compute_history` →
+Math `load_market_history` → `roll_up`, и `history_analysis` (`range_pct`,
+`return_1m` каждой минуты и уровни 1H HIGH/LOW завершённых часов).
 
-1. Grid `/market/v1/candles` (вызов обработчика маршрута);
-2. документ `compute_history` → Math `load_market_history` → `roll_up`;
-3. `history_analysis`: `range_pct` и `return_1m` каждой минуты, а также уровни 1H HIGH/LOW завершённых часов.
+| ТФ | Grid `/candles` ↔ Math `roll_up` |
+|---|---|
+| 1m, 5m, 15m, 1h | **полное совпадение** OHLCV и объёма, включая тихие и пропущенные минуты; `full` Grid = `complete` Math; качество совпадает |
+| 02:10 день 1 | побеждает подтверждённая сделочная свеча (у всех читателей) |
+| 02:10 день 2 | побеждает kline (сделочная свеча DEGRADED) |
 
-Результат (2 теста, оба проходят):
+`KNOWN_DAY1 = {}`. `history_analysis` совпадает с обоими; тихие минуты дня 1 не
+сбрасывают признаки, уровни 1H есть для всех 24 часов дня 1. Отдельные тесты:
+прогрев уровней с тем же приоритетом, S-6 (удалённые `candles_1m` → не тихо),
+документ v1 по запросу. Тест задаёт точное множество расхождений (пустое).
 
-| ТФ | Совпадение Grid `/candles` ↔ Math `roll_up` | Расхождения (закреплены) |
-|---|---|---|
-| 1m | все минуты, кроме перечисленных | 01:07, 01:15 есть только у Math (S-1); 02:10 high (S-2) |
-| 5m | все бакеты, кроме перечисленных | 01:15 open/high (S-1); 02:10 high (S-2) |
-| 15m | все бакеты, кроме перечисленных | 01:15 open/high (S-1); 02:00 high (S-2) |
-| 1h | все часы, кроме перечисленного | 02:00 high (S-2) |
-| день 2 (пропуск) | **полное совпадение** OHLCV на всех ТФ | `complete`: Grid `true`, Math `false` (S-3) |
+### 5.3 Остаточные ограничения
 
-`history_analysis` совпадает с Grid `/candles` по всем минутам (`range_pct`,
-`return_1m`) и всем завершённым часам (1H HIGH/LOW): оба читают `candles_1m`.
-С Math он расходится только в часе 02:00 дня 1 (S-2). Минута после тихой
-помечена `DEGRADED` (S-4). Неподтверждённый день остаётся непригодным (`ARCHIVE`).
-
-Тест задаёт точное множество расхождений. Если расхождение исправят или появится
-новое, тест упадёт, и тогда нужно обновить и его, и этот документ.
-
-### 5.3 Рекомендация
-
-Одна SQL-функция или представление `market_minutes_1m(symbol, from, to)` с документированным
-приоритетом, флагом `quiet` и полем качества, общая для `/candles`, `compute_history`,
-прогрева уровней и `/overview`. Вместе с правилом «тихая минута подтверждённого дня не
-является разрывом» для `UnifiedFeatureBuilder` это закрывает S-1, S-2, S-4 и S-5.
-Это изменение публичного API графика и контракта документа истории (v2), поэтому
-оно оставлено открытым.
+- Прогрев уровней не добавляет ведущих тихих минут.
+- Признаки `history_analysis` берутся из сделочной свечи даже там, где побеждает kline
+  (такая минута всё равно непригодна).
+- Оборот в `/overview` только из klines (M-1).
+- Свёрнутый бакет Math с тихими минутами имеет `quiet=False` (качество — худшее из минут).
+- Живой `UnifiedFeatureBuilder` по-прежнему считает тихую минуту разрывом, пока день
+  не подтверждён манифестом; историческая перепроверка это исправляет.
 
 ## 6. Источники времени
 
 | Место | Часы | Решение | Оценка |
 |---|---|---|---|
-| `series_research.run_once` | стенные | конец окна композиции | G-1: нет проверки, что минута записана |
+| `series_research.run_once` | стенные + данные | конец окна = последняя записанная минута ≤ now − 1 мин | ✔ (G-1) |
 | `market_api.history_end` | стенные | граница `/history` (последняя закрытая минута) | допустимо: недостающая минута видна как пропуск в readiness |
 | `market_api` `/observations`, `/paper-input` | стенные | окно «последние N секунд» | допустимо (представление) |
 | `paper_trading.run_once` (`now_ms`) | стенные | `end = now − SETTLE_MS`, ожидание `MAX_STALE_WAIT_MS` | допустимо: исполнение по биржевому времени сделок, покрытие проверяется `capture_coverage` |
 | `history_analysis.frontier` | стенные | `now − 1 ч` как граница «устоявшейся» истории | допустимо |
-| `scientific_service` (`micro_agent_signals`) | часы БД | `event_ts > now() − 7 days` | K-1 |
+| `scientific_service` (`micro_agent_signals`) | биржевые | 7 дней от последнего сигнала символа/агента | ✔ (K-1) |
 | `scientific_simulation_gate` | часы БД | истечение RUNNING через 24 ч | инфраструктура, не данные |
 | `UnifiedFeatureBuilder`, `HistoricalLevelGenerator`, `PocLifecycleTracker`, Math `roll_up` | биржевые (`ts`/`open_time`) | все признаки и уровни | ✔ |
 
