@@ -33,6 +33,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from .control_state import set_consumer_watermarks
+from .db import add_missing_columns
 from .footprint_lock import lock_day
 from .retention_v2 import cleanup_dataset_safe, register_consumer
 from .runtime_gate import market_work_allowed
@@ -96,8 +97,9 @@ def day_bounds(day):
 
 async def ensure_schema(pool):
     async with pool.acquire() as c:
-        for sql in SCHEMA + PRUNED_SCHEMA:
+        for sql in SCHEMA:
             await c.execute(sql)
+        await add_missing_columns(c, PRUNED_SCHEMA)
 
 
 async def compact_day(con, symbol, day):

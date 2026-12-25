@@ -1,5 +1,12 @@
 import asyncio, logging
+from .db import add_missing_columns
 log=logging.getLogger("instrument_lifecycle")
+
+INSTRUMENT_COLUMNS = (
+    "ALTER TABLE instruments ADD COLUMN IF NOT EXISTS missing_since timestamptz",
+    "ALTER TABLE instruments ADD COLUMN IF NOT EXISTS missing_confirmations integer NOT NULL DEFAULT 0",
+)
+
 
 async def ensure_instrument_schema(pool):
     async with pool.acquire() as c:
@@ -15,10 +22,9 @@ async def ensure_instrument_schema(pool):
           missing_since timestamptz,
           missing_confirmations integer NOT NULL DEFAULT 0,
           metadata jsonb NOT NULL DEFAULT '{}'::jsonb
-        );
-        ALTER TABLE instruments ADD COLUMN IF NOT EXISTS missing_since timestamptz;
-        ALTER TABLE instruments ADD COLUMN IF NOT EXISTS missing_confirmations integer NOT NULL DEFAULT 0;
-        """)
+        );""")
+        # Every PC's backfill claim reads instruments: no lock queue at each start.
+        await add_missing_columns(c, INSTRUMENT_COLUMNS)
 
 class UniverseSnapshotError(RuntimeError):
     """Discovery snapshot is too small to be trusted for delisting decisions."""

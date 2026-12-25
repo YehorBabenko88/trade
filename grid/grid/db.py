@@ -1,4 +1,4 @@
-import asyncpg, json, logging
+import asyncpg, json, logging, re
 from .config import settings
 log=logging.getLogger("db")
 
@@ -7,6 +7,26 @@ from .event_clock import validate_event_milliseconds
 INSERT_EVENT="""INSERT INTO market_events(symbol,event_ts,event_type,payload)
     VALUES($1,to_timestamp($2::bigint/1000)+($2::bigint%1000)*interval '1 millisecond',$3,$4::jsonb)
     ON CONFLICT DO NOTHING"""
+
+_ADD_COLUMN=re.compile(r"\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",re.I)
+
+
+async def add_missing_columns(con,statements):
+    """Run each ``ALTER TABLE t ADD COLUMN IF NOT EXISTS c ...`` only while ``c`` is missing.
+
+    The IF NOT EXISTS form still takes ACCESS EXCLUSIVE first. Queued behind any
+    open transaction on the table, it makes every later reader and writer of the
+    table queue behind it, so a process start stalled live writes (every minute
+    touches volume_profile_1d) for as long as that transaction ran."""
+    for sql in statements:
+        m=_ADD_COLUMN.match(sql)
+        if m is None:
+            raise ValueError("not a single ADD COLUMN IF NOT EXISTS statement: "+sql[:80])
+        present=await con.fetchval("""SELECT EXISTS(SELECT 1 FROM pg_attribute
+          WHERE attrelid=to_regclass($1) AND attname=$2 AND NOT attisdropped)""",m.group(1),m.group(2).lower())
+        if not present:
+            await con.execute(sql)
+
 
 class Database:
     def __init__(self): self.pool=None

@@ -39,6 +39,7 @@ from datetime import datetime, time, timedelta, timezone
 from . import minute_source
 from .derived_pipeline import DerivedPipeline
 from .control_state import set_consumer_watermarks
+from .db import add_missing_columns
 from .retention_v2 import DERIVED_CONSUMER, DERIVED_DATASETS, register_consumer
 from .runtime_gate import market_work_allowed
 from .unified_features import UnifiedFeatureBuilder
@@ -79,8 +80,9 @@ WARMUP_SQL = _CANDLES.format(window="c.ts>$2 AND c.ts<=$3", order="DESC")
 
 async def ensure_schema(pool):
     async with pool.acquire() as c:
-        for sql in SCHEMA + RULES_SCHEMA:
+        for sql in SCHEMA:
             await c.execute(sql)
+        await add_missing_columns(c, RULES_SCHEMA)
 
 
 def _day_start(day):
