@@ -59,25 +59,6 @@ def weighted_assign(symbols,node_scores,nodes):
     return result
 
 
-def keep_unplaced(proposed,current,busy,symbols):
-    """Leave a symbol that no node can take with its present owner while that owner is only busy.
-
-    ``busy`` holds the live nodes whose sole problem is the CPU sample of one heartbeat.
-    Taking a symbol away helps when another node collects it instead; with nobody to
-    take over it only stops the collection. Sustained pressure still sheds load
-    (``node_avoids``)."""
-    out={n:list(v) for n,v in proposed.items()}
-    placed={s for v in out.values() for s in v}
-    for n,owned in (current or {}).items():
-        if n not in busy:
-            continue
-        for s in owned:
-            if s in symbols and s not in placed and not node_avoids(busy[n],s):
-                out.setdefault(n,[]).append(s)
-                placed.add(s)
-    return out
-
-
 def stabilize_assignments(proposed,current,nodes,max_churn_fraction=.10):
     """Keep healthy assignments sticky; pressure/offline moves immediately."""
     proposed={n:list(v) for n,v in proposed.items()}

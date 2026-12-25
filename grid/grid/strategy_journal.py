@@ -387,14 +387,18 @@ def build_router(get_pool, read_auth):
           count(*) FILTER (WHERE status='unavailable') AS unavailable,count(*) FILTER (WHERE status='failed') AS failed,
           min(day) FILTER (WHERE status='done') AS first,max(day) FILTER (WHERE status='done') AS last,
           sum(densities) AS densities,sum(reached) AS reached,sum(pulled) AS pulled,max(updated_at) AS updated,
-          count(*) FILTER (WHERE updated_at>now()-interval '1 hour' AND status='done') AS last_hour
+          count(*) FILTER (WHERE updated_at>now()-interval '1 hour' AND status='done') AS recent,
+          extract(epoch FROM now()-min(updated_at) FILTER (WHERE updated_at>now()-interval '1 hour' AND status='done'))
+            ::float8 AS seconds
           FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *key, symbol)
         if not d["done"]:
             return {**base, "status": "NOT_STARTED", "variants": [], "days": {"total": d["total"], "done": 0}}
         left = d["total"] - d["done"] - d["unavailable"] - d["failed"]
         day = lambda x: x.isoformat()
         return {**base, "status": "RUNNING" if left else "CURRENT", "updated_ms": _ms(d["updated"]),
-                "days": {**{k: d[k] for k in ("total", "done", "unavailable", "failed", "last_hour")},
+                "days": {**{k: d[k] for k in ("total", "done", "unavailable", "failed")},
+                         # The oldest of the recent days only marks the start of the measured time.
+                         "per_hour": 3600 * (d["recent"] - 1) / d["seconds"] if d["recent"] > 1 and d["seconds"] else None,
                          "first": day(d["first"]), "last": day(d["last"])},
                 "densities": {k: d[k] for k in ("densities", "reached", "pulled")},
                 "variants": await variants(key, symbol, d["done"])}

@@ -174,6 +174,7 @@ def test_summary_and_pattern_search(env, tmp_path):
             await oa.process(pool, await claim(pool), tmp_path, fake_math(), fetch)
         d = await summary(SYMBOL, DENSITY[0], "")
         assert d["status"] == "RUNNING" and (d["days"]["done"], d["days"]["total"]) == (28, 29)
+        assert d["days"]["per_hour"] > 28                              # all done within seconds
         assert d["densities"] == {"densities": 112, "reached": 56, "pulled": 28}
         assert d["variants"][0]["trades"] == 28 and d["trading_authorized"] is False
         assert await journal.density_report(SYMBOL) and not await journal.density_report(SYMBOL)

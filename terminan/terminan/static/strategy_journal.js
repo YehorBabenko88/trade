@@ -65,7 +65,7 @@
       if (!n.done) return 'Прогон по архиву стаканов ещё не начался';
       return `${d.strategy_id} ${d.strategy_version}: обработано дней ${n.done} из ${n.total} (${n.first} … ${n.last})` +
         (n.unavailable ? ` · нет в архиве биржи: ${n.unavailable}` : '') + (n.failed ? ` · не удалось: ${n.failed}` : '') +
-        (left && n.last_hour ? ` · осталось примерно ${Math.ceil(left / n.last_hour)} ч` : '') +
+        (left && n.per_hour ? ` · осталось примерно ${Math.ceil(left / n.per_hour)} ч` : '') +
         ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
         `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}`;
     }

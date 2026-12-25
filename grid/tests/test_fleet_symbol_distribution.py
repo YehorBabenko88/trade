@@ -104,6 +104,6 @@ def test_the_only_collector_keeps_its_symbol_through_a_cpu_peak(monkeypatch):
                     {"cpu_pct":97,"pressure_state":"CRITICAL"},
                     {"cpu_pct":97,"pressure_state":"REDUCE_LOAD","drained_symbols":["BTCUSDT"]}):
         assert _rebalance(monkeypatch,{"PC1":problem},owned)=={}
-    # A symbol that left the universe is not kept, and a busy machine gets nothing new.
-    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{"PC1":["OLDUSDT"]})=={}
-    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{})=={}
+    # The same after a restart of the coordinator, when nobody owns anything yet.
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{})==owned
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{"PC1":["OLDUSDT"]})==owned
