@@ -155,6 +155,94 @@ def needs_peer(key):
     return False
 
 
+# Registry chains (``math_research_methods``) as strategy features. The
+# sources a spec can feed: bars always; the peer pair only with a peer symbol;
+# the trade tape / book only when the spec declares it requires them.
+CHAIN_BAR_SOURCES = {"PriceSeries": "price", "ReturnSeries": "bps", "OHLCSeries": "price", "VolumeSeries": "volume"}
+MAX_CHAIN_STEPS = 3
+
+
+def chain_sources(has_peer, requires):
+    units = dict(CHAIN_BAR_SOURCES)
+    if has_peer:
+        units["MultiSeries"] = "price"
+    if requires.get("trades"):
+        units["TradeTape"] = "volume"
+    if requires.get("book"):
+        units["BookSnapshotSeries"] = "price"
+    return units
+
+
+def chain_feature(fid, chain, has_peer, requires):
+    """Normalized registry-chain feature ``{"id", "chain": [{method, params}], "chain_id"}``.
+
+    The chain must type-check against the sources the spec provides, end in a
+    numeric ``ScalarFeature`` and use only QUALIFIED methods (causality is part
+    of qualification). Unknown, refused or unavailable methods are refused."""
+    try:
+        from math_research_methods import default_registry
+        from math_research_methods.engine import normalise_chain
+    except ImportError:  # pragma: no cover - the registry ships with math
+        raise SpecError("CHAIN_REGISTRY_UNAVAILABLE") from None
+    try:
+        steps = normalise_chain(chain)
+    except ValueError as exc:
+        raise SpecError("BAD_CHAIN", str(exc)[:60]) from None
+    if len(steps) > MAX_CHAIN_STEPS:
+        raise SpecError("BAD_CHAIN", f"at most {MAX_CHAIN_STEPS} steps")
+    registry = default_registry()
+    for step in steps:
+        if step["method"] not in registry.names():
+            raise SpecError("UNKNOWN_METHOD", step["method"][:40])
+        status = registry.status(step["method"])
+        if status != "QUALIFIED":
+            raise SpecError("METHOD_" + status, step["method"][:40])
+    try:
+        plan = registry.plan(steps, chain_sources(has_peer, requires))
+    except ValueError as exc:
+        raise SpecError("CHAIN_REFUSED", str(exc)[:80]) from None
+    if plan.output_type != "ScalarFeature" or plan.output_unit == "label":
+        raise SpecError("CHAIN_NOT_NUMERIC", f"{plan.output_type}/{plan.output_unit}")
+    return {"id": fid, "chain": [{"method": b.method, "params": b.params} for b in plan.steps],
+            "chain_id": plan.chain_id}
+
+
+CHAIN_EMBARGO_CAP = 512
+
+
+def chain_lookback(f):
+    """Bars of history a chain feature reads at one bar (sum of step lookbacks
+    and lags; full-prefix steps count as ``CHAIN_EMBARGO_CAP``)."""
+    from math_research_methods import default_registry
+    total = 0
+    registry = default_registry()
+    for step in f["chain"]:
+        spec = registry.get(step["method"])
+        lb = spec.lookback_bars(spec.resolve(step["params"]))
+        total += (CHAIN_EMBARGO_CAP if lb is None else lb) + spec.lag_bars
+    return min(CHAIN_EMBARGO_CAP, max(1, total))
+
+
+def feature_identity(f):
+    """Structure of one feature for the lineage (tuned values excluded)."""
+    if "chain" in f:
+        return [f["id"], "chain", f["chain_id"]]
+    return [f["id"], f["method"], f["window"]]
+
+
+def feature_key(f):
+    """Cache key of a feature series (computed once per symbol)."""
+    if "chain" in f:
+        return ("chain", f["chain_id"])
+    return (f["method"], f["window"])
+
+
+def feature_label(f):
+    if "chain" in f:
+        return ">".join(s["method"] for s in f["chain"])
+    return f["method"]
+
+
 @dataclass(frozen=True)
 class StrategySpec:
     """An immutable normalized spec; ``document()`` returns a fresh copy."""
@@ -179,7 +267,7 @@ def lineage_projection(doc):
     """Structure of a spec without tuned values: the hypothesis family."""
     entry = doc["entry"]
     return {"schema": doc["schema"], "source": doc["source"], "timeframe": doc["data"]["timeframe"],
-            "features": [[f["id"], f["method"], f["window"]] for f in doc["features"]],
+            "features": [feature_identity(f) for f in doc["features"]],
             "entry": {"mode": entry["mode"], "side": entry["side"],
                       "conditions": [[c["feature"], c["op"], c["threshold_kind"]]
                                      for c in entry.get("conditions") or []],
@@ -226,10 +314,22 @@ def normalize_spec(raw):
     catalog = method_catalog()
     feats, ids = [], set()
     for f in features:
-        f = _closed(f, ("id", "method", "window"), "feature")
+        if type(f) is dict and "chain" in f:
+            # ``chain_id`` is derived; a normalized document may carry it (re-normalization
+            # is idempotent) but it must match the chain it describes.
+            f = _closed(f, ("id", "chain", "chain_id"), "feature")
+        else:
+            f = _closed(f, ("id", "method", "window"), "feature")
         fid = f.get("id")
         if type(fid) is not str or not _FEATURE_ID.match(fid) or fid in ids:
             raise SpecError("BAD_FEATURE_ID", str(fid)[:20])
+        if "chain" in f:
+            ids.add(fid)
+            cf = chain_feature(fid, f["chain"], peer is not None, requires)
+            if "chain_id" in f and f["chain_id"] != cf["chain_id"]:
+                raise SpecError("CHAIN_ID_MISMATCH", fid)
+            feats.append(cf)
+            continue
         if f.get("method") not in catalog:
             raise SpecError("UNKNOWN_METHOD", str(f.get("method"))[:40])
         if needs_peer(f["method"]) and peer is None:
@@ -504,6 +604,6 @@ def describe(spec):
     s = spec if isinstance(spec, StrategySpec) else normalize_spec(spec)
     return {"spec_sha256": s.spec_sha256, "lineage_sha256": s.lineage_sha256, "name": doc["name"],
             "source": doc["source"], "timeframe": doc["data"]["timeframe"],
-            "features": [f["method"] for f in doc["features"]], "entry_mode": doc["entry"]["mode"],
+            "features": [feature_label(f) for f in doc["features"]], "entry_mode": doc["entry"]["mode"],
             "side": doc["entry"]["side"], "horizon_bars": doc["horizon_bars"],
             "cost_model": doc["cost_model"]["id"]}

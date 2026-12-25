@@ -52,6 +52,7 @@ from .paper_trading import PaperMatcher
 from . import research_experiments
 from .research_experiments import ResearchExperimentService
 from .strategy_forward import StrategyForwardRunner
+from .research_orchestrator import ResearchOrchestratorService
 
 log=logging.getLogger("coordinator")
 app=FastAPI(title="Bybit Cluster Grid Coordinator")
@@ -1183,6 +1184,7 @@ async def startup():
             asyncio.create_task(ResearchExperimentService(db.pool,
                 store_factory=lambda: LocalArtifactStore(settings.ml_artifact_root)).run()),
             asyncio.create_task(StrategyForwardRunner(db.pool).run()),
+            asyncio.create_task(ResearchOrchestratorService(db.pool).run()),
         ]
 
     # Configuration and independent-fence readiness precede all DB/writer startup.

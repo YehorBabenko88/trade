@@ -24,6 +24,7 @@ Routes (all JSON; every route except health needs ``x-math-token``)::
   GET  /math/v1/methods            typed method registry: types, versions, qualification digests
   POST /math/v1/methods/chains     type-valid method chains under a budget (with the total count)
   POST /math/v1/methods/evaluate   one method chain on a market-history document as of t
+  POST /math/v1/methods/contribution  pre-campaign screen: link contributions, simple baseline, leakage canary
 
 Geometry results are RESEARCH_DIAGNOSTIC: they never feed trading,
 simulation, readiness or acceptance decisions.
@@ -58,6 +59,7 @@ API = "math.service.v1"
 KERNEL_CALL = "math.kernel.call.v1"
 KERNEL_RESULT = "math.kernel.result.v1"
 LIMITS = {"/math/v1/research/compose": 8 << 20, "/math/v1/methods/evaluate": 8 << 20,
+          "/math/v1/methods/contribution": 32 << 20,
           "/math/v1/methods/chains": 16384, "/math/v1/research/experiment": 64 << 20,
           "/math/v1/research/experiment/summarize": 64 << 20, "/math/v1/research/strategy-spec": 256 << 10,
           "/math/v1/research/forward/decision": 2 << 20, "/math/v1/geometry/compose": 4 << 20,
@@ -73,7 +75,7 @@ HEAVY_ROUTES = frozenset(("/math/v1/research/experiment", "/math/v1/research/exp
                           "/math/v1/data/readiness", "/math/v1/geometry/analyze", "/math/v1/research/compose",
                           "/math/v1/geometry/compose", "/math/v1/geometry/hypothesis/test",
                           "/math/v1/geometry/fantasize", "/math/v1/methods", "/math/v1/methods/chains",
-                          "/math/v1/methods/evaluate"))
+                          "/math/v1/methods/evaluate", "/math/v1/methods/contribution"))
 HEAVY_CONCURRENCY = 4
 HEAVY_WAIT_SECONDS = 5.0
 _HEAVY_SLOTS = threading.BoundedSemaphore(HEAVY_CONCURRENCY)
@@ -414,6 +416,11 @@ def methods_evaluate(request):
     return run(request)
 
 
+def methods_contribution(request):
+    from math_research_methods.service import methods_contribution as run
+    return run(request)
+
+
 def research_strategy_spec(request):
     from market_compute_api import strategy_spec
     return strategy_spec(request)
@@ -466,7 +473,7 @@ ROUTES = {"/math/v1/geometry/compose": geometry_compose, "/math/v1/geometry/hypo
           "/math/v1/geometry/hypothesis/validate": geometry_hypothesis_validate,
           "/math/v1/geometry/fantasize": geometry_fantasize, "/math/v1/geometry/lab/brief": geometry_lab_brief,
           "/math/v1/research/compose":series_composition, "/math/v1/methods/chains": methods_chains,
-          "/math/v1/methods/evaluate": methods_evaluate,
+          "/math/v1/methods/evaluate": methods_evaluate, "/math/v1/methods/contribution": methods_contribution,
           "/math/v1/research/strategy-spec": research_strategy_spec, "/math/v1/research/experiment": research_experiment,
           "/math/v1/research/experiment/summarize": research_experiment_summarize,
           "/math/v1/research/forward/decision": research_forward_decision,"/math/v1/geometry/analyze": geometry_analyze, "/math/v1/geometry/results": geometry_results,

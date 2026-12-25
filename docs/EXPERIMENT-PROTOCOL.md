@@ -36,7 +36,17 @@ Grid несут `trading_authorized=false`, `execution_authority=false`,
   `requires{candles, book, trades, funding}`.
 - `features`: до 4 признаков `{id, method, window}` из каталога методов
   `series_composition.METHODS`. Каталог читается только через публичный
-  словарь, сам модуль не меняется.
+  словарь, сам модуль не меняется. Признак может быть и цепочкой реестра
+  `math_research_methods`: `{id, chain: [{method, params}]}` (до 3 звеньев).
+  Нормализация берёт только методы со статусом QUALIFIED, проверяет типы
+  цепочки по источникам спецификации (бары; `MultiSeries`, если задан
+  `peer_symbol`; `TradeTape` при `requires.trades`; `BookSnapshotSeries` при
+  `requires.book`), требует числовой `ScalarFeature` на выходе и добавляет
+  `chain_id`. Повторная нормализация документа с `chain_id` даёт тот же
+  `spec_sha256`; чужой `chain_id` отклоняется (`CHAIN_ID_MISMATCH`). Коды
+  отказа: `UNKNOWN_METHOD`, `METHOD_NOT_AVAILABLE`, `METHOD_REFUSED`,
+  `CHAIN_REFUSED`, `CHAIN_NOT_NUMERIC`, `BAD_CHAIN`. Embargo цепочки равен сумме
+  окон и лагов её звеньев (не больше 512 баров).
 - `entry`: режим `threshold` (условия на признаки), `linear_forecast` (прогноз
   линейной регрессии признака и минимальное преимущество в б.п.) или
   `event_tokens` (события комбинаторного майнера); сторона `long|short|both`.
@@ -143,8 +153,15 @@ Grid несут `trading_authorized=false`, `execution_authority=false`,
   стратегии: без позиции, buy-and-hold с управлением волатильностью,
   пересечение скользящих средних с управлением волатильностью.
 - **Абляции**: та же стратегия без одного условия или события, либо с заменой
-  признака на родителя или на простой momentum (до 4 вариантов). Для каждой
-  записывается предельный вклад звена в Sharpe.
+  признака на родителя или на простой momentum (до 4 вариантов). Для цепочки
+  это `drop_link:<признак>:<k>:<метод>` (цепочка без звена k) и
+  `replace:<цепочка>->momentum`. Варианты считаются на тех же фолдах и с тем
+  же embargo, что полная стратегия. Для каждой записываются предельный вклад
+  в Sharpe, `marginal_net_pnl_of_removed_link`,
+  `risk_matched_contribution_annual` (полная минус вариант, обе серии
+  приведены к целевой волатильности, средняя разность за бар в годовом
+  выражении, только общие фолды `common_folds`) и та же величина по режимам
+  `risk_matched_contribution_by_regime`.
 
 ## Вердикты
 

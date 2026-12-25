@@ -125,8 +125,16 @@ async def history_bounds(pool, symbols):
     return (lo, hi) if lo is not None and hi > lo else None
 
 
-async def create_campaign(pool, payload, actor="operator"):
-    """Plan a campaign; returns its public view. Jobs are queued by the loop."""
+async def create_campaign(pool, payload, actor="operator", campaign_id=None):
+    """Plan a campaign; returns its public view. Jobs are queued by the loop.
+
+    ``campaign_id`` (a caller-derived stable UUID, e.g. the research
+    orchestrator's) makes creation idempotent: an existing campaign with that
+    id is returned unchanged (``idempotent: true``)."""
+    if campaign_id is not None:
+        existing = await get_campaign(pool, campaign_id)
+        if existing is not None:
+            return dict(existing, idempotent=True)
     p = dict(payload or {})
     unknown = set(p) - {"name", "spec", "symbols", "timeframes", "start_ms", "end_ms", "protocol", "regimes"}
     if unknown:
@@ -174,10 +182,16 @@ async def create_campaign(pool, payload, actor="operator"):
         raw = json.loads(json.dumps(doc))
         raw["data"]["timeframe"] = tf
         specs[tf] = normalize_spec(raw)
-    campaign_id = uuid.uuid4()
+    stable = campaign_id is not None
+    campaign_id = campaign_id if stable else uuid.uuid4()
     lineage = base["lineage_sha256"]
     async with pool.acquire() as con:
         async with con.transaction():
+            if stable:
+                await con.execute("SELECT pg_advisory_xact_lock(hashtext('grid.research.campaign:' || $1))",
+                                  str(campaign_id))
+                if await con.fetchval("SELECT 1 FROM research_campaigns WHERE campaign_id=$1", campaign_id):
+                    return dict(await get_campaign(pool, campaign_id), idempotent=True)
             prior = await prior_attempts(con, lineage)
             await con.execute("""INSERT INTO research_campaigns(campaign_id,name,spec,lineage_sha256,symbols,
                 peer_symbol,timeframes,start_ms,end_ms,protocol,regimes_sha256,regimes,created_by)

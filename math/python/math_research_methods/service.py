@@ -108,3 +108,92 @@ def _mapping_check(name, values, returns, points):
     return {"status": "SCREENED", "mapping": name, "train_rows": len(train), "test_rows": len(test),
             "test_mse": sum((p - y) ** 2 for p, y in zip(pred, ys)) / len(ys),
             "test_baseline_mse": sum((base - y) ** 2 for y in ys) / len(ys), "model": model}
+
+
+CONTRIBUTION = "math.methods.contribution.v1"
+LEAKAGE_IC = 0.6          # |corr(feature_i, return_{i+1})| above this is implausible for market data
+
+
+def _corr(xs, ys):
+    pairs = [(x, y) for x, y in zip(xs, ys) if x is not None and y is not None and math.isfinite(x)]
+    if len(pairs) < 10:
+        return None
+    mx = sum(x for x, _ in pairs) / len(pairs)
+    my = sum(y for _, y in pairs) / len(pairs)
+    sxx = sum((x - mx) ** 2 for x, _ in pairs)
+    syy = sum((y - my) ** 2 for _, y in pairs)
+    if sxx <= 0 or syy <= 0:
+        return None
+    return sum((x - mx) * (y - my) for x, y in pairs) / math.sqrt(sxx * syy)
+
+
+def methods_contribution(request):
+    """Screen of one chain before a campaign (bounded, train-only mappings).
+
+    ``incremental_contribution`` of every link on walk-forward folds of the
+    history, plus the simple baseline (``composition.momentum``) scored on the
+    same common support, plus a leakage canary: the in-sample correlation of
+    the feature with the NEXT bar's return. A screen, not a significance test.
+    """
+    from .contribution import incremental_contribution, next_returns, walk_forward_folds
+    allowed = {"schema", "history", "peer_history", "book", "chain", "timeframe", "as_of_ms", "max_bars",
+               "folds", "mapping", "cost_bps", "leakage_ic"}
+    if type(request) is not dict or request.get("schema") != CONTRIBUTION or not set(request) <= allowed:
+        raise ValueError("CONTRIBUTION_SCHEMA")
+    history = request.get("history")
+    if type(history) is not dict or type(history.get("candles_1m")) is not list or len(history["candles_1m"]) > 200_000:
+        raise ValueError("CONTRIBUTION_HISTORY")
+    folds = request.get("folds", 4)
+    max_bars = request.get("max_bars", 2048)
+    cost = request.get("cost_bps", 0.0)
+    if type(folds) is not int or not 2 <= folds <= 8 or type(max_bars) is not int or not 256 <= max_bars <= 4096:
+        raise ValueError("CONTRIBUTION_BOUNDS")
+    if type(cost) not in (int, float) or not 0 <= cost <= 100:
+        raise ValueError("CONTRIBUTION_COST")
+    leak = request.get("leakage_ic", LEAKAGE_IC)
+    if type(leak) not in (int, float) or not 0 < leak <= 1:
+        raise ValueError("CONTRIBUTION_LEAKAGE_IC")
+    mapping = request.get("mapping", "linear")
+    mappings.get(mapping)
+    built = build_sources(history, request.get("timeframe", "1m"), request.get("as_of_ms"),
+                          request.get("peer_history"), request.get("book"), max_bars)
+    registry = default_registry()
+    sources = built["sources"]
+    targets = next_returns(sources)
+    n = len(targets)
+    split = walk_forward_folds(n, folds, min_train=min(256, n // 3))
+    report = incremental_contribution(registry, request.get("chain"), sources, targets, split, mapping, float(cost))
+    out = {"schema": CONTRIBUTION + ".result", "symbol": built["symbol"], "timeframe": built["timeframe"],
+           "bars": n, "folds": folds, "report": report, **LABELS}
+    if report.get("status") != "OK":
+        out["status"] = report.get("status")
+        return out
+    _, full = registry.evaluate(report["variants"]["full"]["chain"], sources)
+    out["leakage_ic_next"] = _corr(full, targets)
+    out["leakage_ic_threshold"] = float(leak)
+    out["leakage_suspect"] = out["leakage_ic_next"] is not None and abs(out["leakage_ic_next"]) > leak
+
+    def mean_gain(name):
+        ds = [d for d in report["variants"][name].get("contribution_vs_full") or [] if d]
+        if not ds:
+            return None
+        return {"return_gain_by_link_bps": sum(d["return_gain_by_link_bps"] for d in ds) / len(ds),
+                "mse_reduction_by_link": sum(d["mse_reduction_by_link"] for d in ds) / len(ds), "folds": len(ds)}
+    links = {name: mean_gain(name) for name in report["variants"]
+             if name != "full" and report["variants"][name].get("status") == "EVALUATED"}
+    # Simple baseline on the same rows: momentum of the returns.
+    base = incremental_contribution(registry, [{"method": "composition.momentum"}], sources, targets, split,
+                                    mapping, float(cost))
+    full_scores = [f for f in report["variants"]["full"]["folds"] if f.get("status") == "SCORED"]
+    base_scores = [f for f in (base.get("variants", {}).get("full", {}).get("folds") or [])
+                   if f.get("status") == "SCORED"]
+
+    def avg(rows, key):
+        return sum(r[key] for r in rows) / len(rows) if rows else None
+    out.update(status="OK", links=links,
+               full={"mean_signed_return_after_cost_bps": avg(full_scores, "mean_signed_return_after_cost_bps"),
+                     "skill": avg(full_scores, "skill"), "folds": len(full_scores)},
+               simple_baseline={"chain": "composition.momentum",
+                                "mean_signed_return_after_cost_bps": avg(base_scores, "mean_signed_return_after_cost_bps"),
+                                "skill": avg(base_scores, "skill"), "folds": len(base_scores)})
+    return out

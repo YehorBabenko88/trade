@@ -15,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
-from . import access, control, data, lab, math_client, paper, system, terminal
+from . import access, control, data, lab, math_client, paper, research_reports, system, terminal
 from .monitor import fleet_snapshot
 
 _JSON_HEADERS = (
@@ -299,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/paper/stats": result = terminal.statistics(q["symbol"][0] if "symbol" in q else None)
                 elif url.path == "/api/paper/strategies": result = terminal.strategy_history(symbol)
                 elif url.path == "/api/research": result = data.research(symbol)
+                elif url.path == "/api/research/orchestrations": result = research_reports.orchestrations(_int_param(q,'limit',20))
+                elif url.path == "/api/research/campaign-report": result = research_reports.campaign_report(q.get('id',[''])[0])
                 elif url.path == "/api/levels": result = levels_for(symbol)
                 elif url.path == "/api/logs":
                     data.validate(symbol)
@@ -342,6 +344,7 @@ STATIC_FILES = {
     "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
     "/static/terminal.js": ("static/terminal.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
+    "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/OrbitControls.js": ("static/vendor/three/OrbitControls.js", _JS, _VENDOR_CACHE),

@@ -47,8 +47,8 @@ from ..market_store import TIMEFRAME_MS, load_market_history
 from .protocol_statistics import (annualized_sharpe, deflated_sharpe, max_drawdown, moments,
                                   risk_matched, sharpe, spa_test)
 from .strategy_execution import bar_market_fill, book_at
-from .strategy_spec import (SpecError, apply_params, canonical_bytes, method_closure, normalize_spec,
-                            search_candidates, sha256_of)
+from .strategy_spec import (SpecError, apply_params, canonical_bytes, chain_lookback, feature_key, method_closure,
+                            normalize_spec, search_candidates, sha256_of)
 
 PROTOCOL_VERSION = "math.experiment.protocol.v1"
 REQUEST_SCHEMA = "math.experiment.request.v1"
@@ -128,6 +128,8 @@ class SymbolData:
         self.h = [c.high for c in candles]
         self.l = [c.low for c in candles]
         self.c = [c.close for c in candles]
+        self.v = [getattr(c, "volume", 0.0) for c in candles]
+        self.tape = None      # {open_ms: (buy, sell, count)} complete bars, when the spec requires trades
         n = len(self.t)
         self.r = [0.0] + [(math.log(self.c[i]) - math.log(self.c[i - 1])) * 1e4 for i in range(1, n)]
         self.index = {t: i for i, t in enumerate(self.t)}
@@ -179,13 +181,22 @@ def _rolling_sum(r, w):
 
 
 def compute_features(data, peer, feats):
-    """Causal feature series: value at bar ``i`` uses the ``window`` returns
-    ending at the CLOSE of bar ``i`` (series_composition METHODS)."""
+    """Causal feature series: value at bar ``i`` uses only data up to the CLOSE
+    of bar ``i``. ``series_composition`` METHODS use the ``window`` returns
+    ending at bar ``i``; registry chains are evaluated by the method registry
+    (each step shifted by its availability lag)."""
+    out = {}
+    legacy = [f for f in feats if "chain" not in f]
+    for f in feats:
+        if "chain" in f:
+            out[feature_key(f)] = chain_values(data, peer, f)
+    if not legacy:
+        return out
     from .series_composition import METHODS
     n = len(data)
-    out = {(f["method"], f["window"]): [None] * n for f in feats}
+    out.update({(f["method"], f["window"]): [None] * n for f in legacy})
     windows = {}
-    for f in feats:
+    for f in legacy:
         windows.setdefault(f["window"], []).append(f)
     for w, fs in windows.items():
         order = method_closure(sorted({f["method"] for f in fs}))
@@ -215,11 +226,58 @@ def compute_features(data, peer, feats):
     return out
 
 
+def chain_sources(data, peer):
+    """Typed registry sources on the bars of ``data`` (index = bar).
+
+    A gap in the bar grid is not interpolated: the bar after a gap has no
+    return, and every typed value of a missing peer bar / book / tape bar is
+    ``None``. Book snapshots are used only when taken strictly before the bar
+    close (the same rule as ``math_research_methods.inputs``)."""
+    n = len(data)
+    rets = [None] + [data.r[i] if data.t[i] - data.t[i - 1] == data.step else None for i in range(1, n)]
+    sources = {"PriceSeries": ("price", list(data.c)), "ReturnSeries": ("bps", rets),
+               "OHLCSeries": ("price", [(data.o[i], data.h[i], data.l[i], data.c[i]) for i in range(n)]),
+               "VolumeSeries": ("volume", list(data.v))}
+    if peer is not None:
+        sources["MultiSeries"] = ("price", [None if peer.get(t) is None else (data.c[i], peer[t])
+                                            for i, t in enumerate(data.t)])
+    if data.tape is not None:
+        sources["TradeTape"] = ("volume", [data.tape.get(t) for t in data.t])
+    if data.books:
+        series = [None] * n
+        for b in data.books:
+            k = bisect.bisect_right(data.t, b["t"]) - 1
+            if k >= 0 and b["t"] < data.t[k] + data.step:
+                (bid, bq), (ask, aq) = b["bids"][0], b["asks"][0]
+                series[k] = {"bid": float(bid), "ask": float(ask), "bid_size": float(bq), "ask_size": float(aq)}
+        sources["BookSnapshotSeries"] = ("price", series)
+    return sources
+
+
+def chain_values(data, peer, f):
+    """Lag-shifted chain series over all bars (no bar cap: the protocol bounds bars)."""
+    from math_research_methods import default_registry
+    from math_research_methods.engine import run_method, shift
+    registry = default_registry()
+    sources = chain_sources(data, peer)
+    try:
+        plan = registry.plan(f["chain"], {t: u for t, (u, _) in sources.items()})
+    except ValueError:
+        return [None] * len(data)       # e.g. a book chain on data without books
+    previous = None
+    for b in plan.steps:
+        spec = registry.get(b.method)
+        inputs = [previous if s is None else sources[s][1] for s in b.sources]
+        previous = shift(run_method(spec, inputs, b.params), b.lag_bars)
+    return [float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+            for v in previous]
+
+
 def feature_values(d, doc, fid):
-    """Series of spec feature ``fid`` on ``d`` (computed once per (method, window))."""
+    """Series of spec feature ``fid`` on ``d`` (computed once per feature key)."""
     for f in doc["features"]:
         if f["id"] == fid:
-            key = (f["method"], f["window"])
+            key = feature_key(f)
             if key not in d.features:
                 d.features.update(compute_features(d, d.peer, [f]))
             return d.features[key]
@@ -297,6 +355,10 @@ def load_request(request):
             raise ProtocolError("TOO_MANY_BARS", f"{len(candles)} > {MAX_BARS}")
         data = SymbolData(symbol, candles, step)
         data.peer = peer
+        if doc["data"]["requires"]["trades"]:
+            data.tape = trade_tape(stores[symbol], symbol, step, start_ms, last + step)
+        data.books = [b for b in _series_rows(_check_books(books.get(symbol, []))) if b["t"] < last + step] \
+            if len(books.get(symbol, [])) <= MAX_BOOKS else []
         data.features = compute_features(data, peer, doc["features"]) if doc["features"] else {}
         L = doc["sizing"]["vol_lookback_bars"]
         data.vol = _rolling_std(data.r, L)
@@ -321,6 +383,20 @@ def load_request(request):
         out.append(data)
     return spec, doc, protocol, out, {"start_ms": start_ms, "end_ms": end_ms, "holdout_start_ms": hold,
                                       "last_bar_ms": last, "step": step, "reveal": reveal, "prior_attempts": prior}
+
+
+def trade_tape(store, symbol, step, lo_ms, hi_ms):
+    """Complete bars of 1m public trade aggregates: {bar open: (buy, sell, count)}."""
+    per = step // 60_000
+    acc = {}
+    for r in store.iter_public_trade_aggregates(symbol, "1m", start_ms=lo_ms, end_ms=hi_ms - 60_000):
+        b = int(r["open_time"]) // step * step
+        a = acc.setdefault(b, [0.0, 0.0, 0, 0])
+        a[0] += float(r["buy_volume"])
+        a[1] += float(r["sell_volume"])
+        a[2] += int(r["trade_count"])
+        a[3] += 1
+    return {b: (a[0], a[1], a[2]) for b, a in acc.items() if a[3] == per}
 
 
 def _check_rows(rows, key):
@@ -377,7 +453,7 @@ def purge_bars(doc):
 def embargo_ms(doc, protocol, step):
     bars = protocol["embargo_bars"]
     if bars is None:
-        bars = max([f["window"] for f in doc["features"]] or [1])
+        bars = max([chain_lookback(f) if "chain" in f else f["window"] for f in doc["features"]] or [1])
     return bars * step
 
 
@@ -894,6 +970,9 @@ def ablation_variants(doc):
             v["entry"]["tokens"] = [x for x in entry["tokens"] if x != tok]
             out.append((f"drop_token:{tok}", v))
     for f in doc["features"]:
+        if "chain" in f:
+            out.extend(chain_ablations(doc, f))
+            continue
         parents = [p for p in METHODS[f["method"]].parents if p in METHODS and p != "shape"]
         replaced = False
         for p in parents[:2]:
@@ -915,6 +994,30 @@ def ablation_variants(doc):
             seen.add(name)
             uniq.append((name, v))
     return uniq[:MAX_ABLATIONS]
+
+
+def chain_ablations(doc, f):
+    """Each link of a registry chain removed (when the shorter chain still
+    type-checks), then the simple baseline: the feature replaced by plain
+    momentum. Variant names: ``drop_link:<fid>:<k>:<method>``,
+    ``replace:<chain>->momentum``."""
+    out = []
+    steps = f["chain"]
+    if len(steps) > 1:
+        for k, step in enumerate(steps):
+            v = copy.deepcopy(doc)
+            for g in v["features"]:
+                if g["id"] == f["id"]:
+                    g["chain"] = steps[:k] + steps[k + 1:]
+                    g.pop("chain_id", None)
+            out.append((f"drop_link:{f['id']}:{k}:{step['method']}", v))
+    v = copy.deepcopy(doc)
+    for g in v["features"]:
+        if g["id"] == f["id"]:
+            g.clear()
+            g.update({"id": f["id"], "method": "momentum", "window": 32})
+    out.append((f"replace:{'>'.join(s['method'] for s in steps)}->momentum"[:120], v))
+    return out
 
 
 # ------------------------------------------------------------------ summary
@@ -966,9 +1069,36 @@ def summarize(doc, protocol, meta, folds, ablation_folds, ledger_rows, step):
         aok = [f for f in af if f["status"] == "OK"]
         ar = _concat(aok, "returns")
         sr = annualized_sharpe(ar, bpy)
-        abl_out.append({"variant": name, "folds_evaluated": len(aok), "sharpe_annual": sr,
-                        "trades": sum(len(f.get("trades", [])) for f in aok),
-                        "marginal_sharpe_of_removed_link": full_sr - sr})
+        a_net = math.fsum(t["net_pnl"] for f in aok for t in f.get("trades", []))
+        row = {"variant": name, "folds_evaluated": len(aok), "sharpe_annual": sr,
+               "trades": sum(len(f.get("trades", [])) for f in aok), "net_pnl": a_net,
+               "marginal_sharpe_of_removed_link": full_sr - sr,
+               "marginal_net_pnl_of_removed_link": metrics["net_pnl"] - a_net}
+        # Contribution at matched risk: both series scaled ex post to the spec's
+        # target volatility; the mean difference per bar, annualized. Only on the
+        # bars both evaluated (same folds -> same bar times).
+        # Same folds only (a fold the variant could not evaluate is left out of both).
+        both = sorted({f["fold"] for f in ok} & {f["fold"] for f in aok})
+        fr = _concat([f for f in ok if f["fold"] in both], "returns")
+        vr = _concat([f for f in aok if f["fold"] in both], "returns")
+        fl = _concat([f for f in ok if f["fold"] in both], "regimes")
+        if both and len(fr) == len(vr) and fr:
+            f_scaled, _ = risk_matched(fr, target)
+            a_scaled, _ = risk_matched(vr, target)
+            diff = [x - y for x, y in zip(f_scaled, a_scaled)]
+            row["common_folds"] = both
+            row["risk_matched_contribution_annual"] = math.fsum(diff) / len(diff) * bpy
+            per = {}
+            for d_, label in zip(diff, fl):
+                g = per.setdefault(label, [0.0, 0])
+                g[0] += d_
+                g[1] += 1
+            row["risk_matched_contribution_by_regime"] = {k: {"bars": n_, "annual": v_ / n_ * bpy}
+                                                          for k, (v_, n_) in sorted(per.items())}
+        else:
+            row["risk_matched_contribution_annual"] = None
+            row["risk_matched_contribution_by_regime"] = {}
+        abl_out.append(row)
     regimes = {}
     for f in ok:
         for r, label in zip(f["returns"], f["regimes"]):
@@ -1045,12 +1175,14 @@ def run_protocol(request):
     folds = [run_fold(doc, protocol, datas, meta, k, ledger) for k in fold_ids]
     ablation_folds = []
     if protocol["ablations"]:
+        # Variants are evaluated on the SAME folds: the full spec's embargo.
+        vprotocol = dict(protocol, embargo_bars=embargo_ms(doc, protocol, step) // step)
         for name, variant in ablation_variants(doc):
             try:
                 vdoc = normalize_spec(variant).document()
             except SpecError:
                 continue
-            ablation_folds.append((name, [run_fold(vdoc, protocol, datas, meta, k, ledger, variant=name,
+            ablation_folds.append((name, [run_fold(vdoc, vprotocol, datas, meta, k, ledger, variant=name,
                                                    all_candidates=False, with_baselines=False)
                                           for k in fold_ids]))
     evaluations = sum(1 for r in ledger.rows) + sum(1 for f in folds if f["status"] == "OK")

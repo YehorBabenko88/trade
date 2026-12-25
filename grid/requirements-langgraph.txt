@@ -1,0 +1,6 @@
+# Optional LangGraph engine of the research orchestrator (pilot). Grid has no package metadata of its own
+# (pyproject.toml is the market-data package), so the "langgraph" extra is this file.
+# Installed only on the coordinator host that runs GRID_RESEARCH_ORCHESTRATOR=langgraph.
+# The plain-Python engine is the default and needs none of this.
+langgraph>=1.3,<2
+langgraph-checkpoint>=4.4,<5

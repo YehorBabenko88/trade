@@ -29,6 +29,7 @@ GATED = {
     # research experiments + campaign submit/collect; gated per pass
     "ResearchExperimentService(db.pool,store_factory=lambda:LocalArtifactStore(settings.ml_artifact_root)).run()",
     "StrategyForwardRunner(db.pool).run()",  # paper-forward of frozen strategies; gated per pass
+    "ResearchOrchestratorService(db.pool).run()",  # research orchestrator; gated per pass
 }
 
 
@@ -80,7 +81,8 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 def test_gated_task_modules_consult_runtime_gate():
     for path in ("retention.py", "footprint_compaction.py", "maintenance.py",
                  "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
-                 "paper_trading.py", "research_experiments.py", "strategy_forward.py"):
+                 "paper_trading.py", "research_experiments.py", "strategy_forward.py",
+                 "research_orchestrator.py"):
         assert "market_work_allowed" in Path("grid", path).read_text(encoding="utf-8"), path
 
 
@@ -352,3 +354,45 @@ def test_strategy_forward_runner_places_nothing_while_paused(monkeypatch):
         await asyncio.wait_for(task, 5)
     asyncio.run(go())
     assert passes and pool.work == [] and pool.gate_reads > 2
+
+
+def test_research_orchestrator_service_does_nothing_while_paused(monkeypatch):
+    """No orchestration advances (no Math, LLM, campaign or approval effect)
+    while the fleet is paused; on resume the pass runs."""
+    from grid import research_orchestrator
+    monkeypatch.setattr(research_orchestrator.ResearchOrchestratorService, "PAUSED_POLL_SECONDS", .01)
+    pool = GatePool()
+    passes = []
+    svc = research_orchestrator.ResearchOrchestratorService(pool, interval=.01)
+
+    async def run_once():
+        passes.append(1)
+        return {"state": "OK"}
+    svc.run_once = run_once
+
+    async def go():
+        task = asyncio.create_task(svc.run())
+        await asyncio.sleep(.2)
+        assert passes == []
+        pool.state = "ACTIVE"
+        await asyncio.sleep(.1)
+        svc.stop()
+        await asyncio.wait_for(task, 5)
+    asyncio.run(go())
+    assert passes and pool.work == [] and pool.gate_reads > 2
+
+
+def test_research_orchestrator_pass_respects_background_work_allowed(monkeypatch):
+    from grid import background_guard, research_orchestrator
+    calls = []
+
+    async def denied(pool):
+        return False, ["paused"]
+
+    async def advance(*a, **k):
+        calls.append(a)
+    monkeypatch.setattr(background_guard, "background_work_allowed", denied)
+    monkeypatch.setattr(research_orchestrator, "advance", advance)
+    pool = GatePool("ACTIVE")
+    out = asyncio.run(research_orchestrator.ResearchOrchestratorService(pool).run_once())
+    assert out == {"state": "PAUSED", "reasons": ["paused"]} and calls == [] and pool.work == []

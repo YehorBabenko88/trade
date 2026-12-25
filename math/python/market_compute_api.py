@@ -64,6 +64,18 @@ def normalize_experiment_protocol(protocol=None):
     return normalized
 
 
+def research_method_chains(request):
+    """Typed registry chains under a budget (``math.methods.chains.v1``)."""
+    from math_research_methods.service import methods_chains
+    return methods_chains(request)
+
+
+def research_chain_contribution(request):
+    """Pre-campaign screen of one chain (``math.methods.contribution.v1``)."""
+    from math_research_methods.service import methods_contribution
+    return methods_contribution(request)
+
+
 def run_strategy_experiment(request):
     """Full experiment-protocol result (holdout numbers only when revealed)."""
     from math_backtest.research.experiment_protocol import ProtocolError, run_protocol

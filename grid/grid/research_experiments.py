@@ -777,6 +777,8 @@ def build_router(get_pool, read_auth, operator_auth):
 
     router.include_router(research_campaigns.build_router(get_pool, read_auth, operator_auth))
     router.include_router(strategy_forward.build_router(get_pool, read_auth, operator_auth))
+    from . import research_orchestrator
+    router.include_router(research_orchestrator.build_router(get_pool, read_auth, operator_auth))
     return router
 
 

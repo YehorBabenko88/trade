@@ -8,6 +8,7 @@ from .paper_trading import SCHEMA as PAPER_TRADING_SQL
 from .research_experiments import SCHEMA as RESEARCH_EXPERIMENTS_SQL
 from .strategy_forward import SCHEMA as STRATEGY_FORWARD_SQL
 from .research_campaigns import SCHEMA as RESEARCH_CAMPAIGNS_SQL
+from .research_orchestrator import SCHEMA_64 as RESEARCH_ORCHESTRATOR_SQL, SCHEMA_65 as RESEARCH_ORCHESTRATOR_LLM_SQL
 log=logging.getLogger("migrations")
 
 MIGRATIONS=[
@@ -548,7 +549,11 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (63,"paper_bounds",[
 "CREATE INDEX IF NOT EXISTS paper_fills_symbol_idx ON paper_fills(symbol,account) INCLUDE (side,qty)",
 """CREATE INDEX IF NOT EXISTS paper_orders_cancelled_idx ON paper_orders(updated_at)
-  WHERE status='CANCELLED'"""])
+  WHERE status='CANCELLED'"""]),
+# Research orchestrator: orchestrations, checkpoints, proposals, operator approvals;
+# then the LLM-call cache and the LangGraph pilot checkpointer tables.
+(64,"research_orchestrator",RESEARCH_ORCHESTRATOR_SQL),
+(65,"research_orchestrator_llm_and_graph",RESEARCH_ORCHESTRATOR_LLM_SQL)
 ]
 
 async def apply_migrations(pool):

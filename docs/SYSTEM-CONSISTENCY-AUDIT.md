@@ -178,6 +178,7 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 | `hashtextextended(resource_key,0)` | xact try | Math `postgres_state_store` |
 | `hashtext('grid.research.lineage:'‖lineage)` | xact, один ключ | `research_experiments` (одна линия спецификации) |
 | `hashtext('grid.research.campaign.submit')` | xact, один ключ | `research_campaigns` (подача кампаний) |
+| `hashtext('grid.research.campaign:'‖campaign_id)` | xact, один ключ | `research_campaigns.create_campaign` со стабильным id (оркестратор) |
 
 Константные ключи уникальны и не попадают в диапазон архивных слотов. Тест
 требует регистрировать каждое новое место вызова, иначе новая блокировка

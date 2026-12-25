@@ -79,6 +79,11 @@ PostgreSQL 16 во временных схемах. Пятый агент исп
 | `research_holdout_reveals` | только добавление (триггер), одна строка на эксперимент | одна строка на эксперимент | нет |
 | `strategy_forward_runs` | поля стратегии заморожены, удаление запрещено (триггер) | не больше 16 активных прогонов; статус меняется только из ACTIVE | нет; заявки и сделки прогонов живут в `paper_*` по их правилам |
 | `research_campaigns`, `research_campaign_groups` | оператор / цикл | не больше 512 оценок на кампанию | каскадом с кампанией |
+| `research_orchestrations` | оператор / цикл оркестратора; запись только владельцем аренды (`owner_attempt`, `owner_until`, `FOR UPDATE`) | одна строка на план; состояние — сводка шагов (несколько КБ) | нет |
+| `research_orchestrator_checkpoints`, `research_orchestrator_approvals` | только добавление (триггер) | одна контрольная точка на шаг и проход (десятки строк на оркестрацию); одно одобрение на (действие, цель) | нет |
+| `research_orchestrator_proposals` | владелец аренды, `ON CONFLICT DO NOTHING` по стабильному `proposal_id` | не больше 8 цепочек × 8 узлов + 4 гипотезы LLM на оркестрацию | нет |
+| `research_llm_calls` | владелец аренды; не больше одного вызова на `call_id` (STARTED → DONE/FAILED, брошенный STARTED → ABANDONED) | не больше `budget.max_llm_calls` (≤ 16) вызовов на оркестрацию; промпт хранится целиком | нет |
+| `research_graph_checkpoints`, `research_graph_blobs`, `research_graph_writes` | только движок LangGraph (пилот), `ON CONFLICT DO NOTHING` | десятки строк и около 100 КБ на оркестрацию | нет; при отказе от пилота таблицы можно очистить целиком |
 | `research_campaign_evaluations` | цикл | не больше 512 строк на кампанию; поле `result` (до нескольких МБ побаровых серий) обнуляется после сводки пары, точная копия остаётся в артефакте compute job (`ml_artifacts`, sha256) | каскадом с кампанией |
 
 `paper_orders.source` теперь допускает `strategy-forward` (миграция 60
