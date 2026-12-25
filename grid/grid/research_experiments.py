@@ -402,6 +402,9 @@ async def run_experiment(pool, eid, *, loader=None):
     return await get_experiment(pool, eid)
 
 
+REVEAL_ATTEMPTS = 3
+
+
 async def reveal_holdout(pool, eid, actor, reason=None, *, loader=None):
     """Operator action: compute the sealed holdout once, record it, return it."""
     initial = await pool.fetchrow("SELECT * FROM research_experiments WHERE experiment_id=$1", eid)
@@ -417,45 +420,62 @@ async def reveal_holdout(pool, eid, actor, reason=None, *, loader=None):
     # another connection in load_inputs (even a single reveal deadlocks at size 1).
     histories, books, hashes = await (loader or load_inputs)(pool, dv["symbols"], dv.get("peer_symbol"),
                                                             dv["timeframe"], dv["start_ms"], dv["end_ms"])
-    async with pool.acquire() as con:
-        async with con.transaction():
-            # Same lock and order as creation: overlapping holdouts of a lineage
-            # cannot both be judged independent by concurrent operators.
-            await con.execute("SELECT pg_advisory_xact_lock(hashtext('grid.research.lineage:' || $1))", initial["lineage_sha256"])
-            row = await con.fetchrow("SELECT * FROM research_experiments WHERE experiment_id=$1 FOR UPDATE", eid)
-            if row is None:
-                raise ExperimentRefused("UNKNOWN_EXPERIMENT")
-            if row["holdout_state"] == "REVEALED":
-                return holdout_view(dict(row), idempotent=True)
-            if row["status"] != "DONE":
-                raise ExperimentRefused("NOT_DONE", "reveal only after the development run is DONE")
-            dv = _json(row["data_version"])
-            others = await con.fetchval("""SELECT count(*) FROM research_holdout_reveals WHERE lineage_sha256=$1
-                AND experiment_id<>$2 AND holdout_end_ms>=$3""", row["lineage_sha256"], eid, dv["holdout_start_ms"])
-            contaminated = bool(row["contaminated"]) or bool(others)
-            development = _json(row["result"]) or {}
-            if development.get("history_sha256") != hashes or development.get("books_sha256") != sha256_hex(books):
-                raise ExperimentRefused("INPUT_DATA_CHANGED", "history/book snapshot differs or has no recorded version; run a new experiment")
-            prior = await prior_attempts(con, row["lineage_sha256"], eid)
-            result = await asyncio.to_thread(_math().run_strategy_experiment,
-                                             _request(row, histories, books, prior, reveal=True))
-            holdout = dict(result.get("holdout") or {})
-            dev = row["dev_verdict"]
-            verdict = "HOLDOUT_PASSED" if (dev == "OOS_RESEARCH_CANDIDATE" and holdout.get("passed")
-                                           and not contaminated) else dev
-            holdout.update(final_verdict=verdict, contaminated=contaminated,
-                           final_model=result.get("final_model"), dev_verdict_recomputed=result.get("dev_verdict"))
-            digest = sha256_hex(holdout)
-            await con.execute("""INSERT INTO research_holdout_reveals(experiment_id,lineage_sha256,spec_sha256,
-                holdout_start_ms,holdout_end_ms,revealed_by,reason,contaminated,result_sha256)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)""", eid, row["lineage_sha256"], row["spec_sha256"],
-                              dv["holdout_start_ms"], dv["end_ms"], str(actor)[:64], (reason or "")[:500],
-                              contaminated, digest)
-            updated = await con.fetchrow("""UPDATE research_experiments SET holdout_state='REVEALED',holdout_result=$2::jsonb,
-                verdict=$3,contaminated=$4,contamination_reason=CASE WHEN $4 THEN
-                  COALESCE(contamination_reason,'lineage holdout revealed by another experiment') END,
-                updated_at=now() WHERE experiment_id=$1 RETURNING *""", eid, _dumps(holdout), verdict, contaminated)
-            return holdout_view(dict(updated), idempotent=False)
+    _require_recorded_inputs(initial, histories, books, hashes)
+    # The Math run (minutes on a long window) happens with no transaction open: it
+    # used to hold the lineage lock, the experiment row lock and a pooled
+    # connection idle in transaction for the whole computation, which blocked the
+    # lineage and is killed by idle_in_transaction_session_timeout (DB-AUDIT).
+    # Its only mutable input is the prior-attempt count; the publication below
+    # re-reads it under the lock and computes again if it moved.
+    for _ in range(REVEAL_ATTEMPTS):
+        async with pool.acquire() as con:
+            prior = await prior_attempts(con, initial["lineage_sha256"], eid)
+        result = await asyncio.to_thread(_math().run_strategy_experiment,
+                                         _request(initial, histories, books, prior, reveal=True))
+        async with pool.acquire() as con:
+            async with con.transaction():
+                # Same lock and order as creation: overlapping holdouts of a lineage
+                # cannot both be judged independent by concurrent operators.
+                await con.execute("SELECT pg_advisory_xact_lock(hashtext('grid.research.lineage:' || $1))",
+                                  initial["lineage_sha256"])
+                row = await con.fetchrow("SELECT * FROM research_experiments WHERE experiment_id=$1 FOR UPDATE", eid)
+                if row is None:
+                    raise ExperimentRefused("UNKNOWN_EXPERIMENT")
+                if row["holdout_state"] == "REVEALED":
+                    return holdout_view(dict(row), idempotent=True)
+                if row["status"] != "DONE":
+                    raise ExperimentRefused("NOT_DONE", "reveal only after the development run is DONE")
+                _require_recorded_inputs(row, histories, books, hashes)
+                if await prior_attempts(con, row["lineage_sha256"], eid) != prior:
+                    continue  # attempts were recorded meanwhile: the correction changed
+                dv = _json(row["data_version"])
+                others = await con.fetchval("""SELECT count(*) FROM research_holdout_reveals WHERE lineage_sha256=$1
+                    AND experiment_id<>$2 AND holdout_end_ms>=$3""", row["lineage_sha256"], eid, dv["holdout_start_ms"])
+                contaminated = bool(row["contaminated"]) or bool(others)
+                holdout = dict(result.get("holdout") or {})
+                dev = row["dev_verdict"]
+                verdict = "HOLDOUT_PASSED" if (dev == "OOS_RESEARCH_CANDIDATE" and holdout.get("passed")
+                                               and not contaminated) else dev
+                holdout.update(final_verdict=verdict, contaminated=contaminated,
+                               final_model=result.get("final_model"), dev_verdict_recomputed=result.get("dev_verdict"))
+                digest = sha256_hex(holdout)
+                await con.execute("""INSERT INTO research_holdout_reveals(experiment_id,lineage_sha256,spec_sha256,
+                    holdout_start_ms,holdout_end_ms,revealed_by,reason,contaminated,result_sha256)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)""", eid, row["lineage_sha256"], row["spec_sha256"],
+                                  dv["holdout_start_ms"], dv["end_ms"], str(actor)[:64], (reason or "")[:500],
+                                  contaminated, digest)
+                updated = await con.fetchrow("""UPDATE research_experiments SET holdout_state='REVEALED',
+                    holdout_result=$2::jsonb,verdict=$3,contaminated=$4,contamination_reason=CASE WHEN $4 THEN
+                      COALESCE(contamination_reason,'lineage holdout revealed by another experiment') END,
+                    updated_at=now() WHERE experiment_id=$1 RETURNING *""", eid, _dumps(holdout), verdict, contaminated)
+                return holdout_view(dict(updated), idempotent=False)
+    raise ExperimentRefused("ATTEMPTS_CHANGED", "attempts of the lineage kept changing during the reveal; retry")
+
+
+def _require_recorded_inputs(row, histories, books, hashes):
+    development = _json(row["result"]) or {}
+    if development.get("history_sha256") != hashes or development.get("books_sha256") != sha256_hex(books):
+        raise ExperimentRefused("INPUT_DATA_CHANGED", "history/book snapshot differs or has no recorded version; run a new experiment")
 
 
 async def record_external_attempts(pool, lineage, proposals, *, source, idempotency_key):

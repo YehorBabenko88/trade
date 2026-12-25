@@ -508,3 +508,81 @@ def test_paper_forward_requires_holdout_pass_and_keeps_the_spec_frozen(tmp_path,
             with pytest.raises(Exception, match="cannot be restarted"):
                 await g.pool.execute("UPDATE strategy_forward_runs SET status='ACTIVE'")
     _run(scenario())
+
+
+def test_holdout_math_runs_without_holding_the_lineage_or_an_open_transaction(tmp_path, monkeypatch):
+    """The reveal used to run Math inside its publication transaction: the lineage
+    lock, the experiment row and a pooled connection stayed held (idle in
+    transaction) for the whole computation. A second connection probes both
+    while the computation is running."""
+    async def scenario():
+        import threading
+        from types import SimpleNamespace
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            row, _ = await _experiment(g)
+            eid, lineage = row["experiment_id"], row["lineage_sha256"]
+            histories, books, hashes = await rx.load_inputs(g.pool, ["BTCUSDT"], None, "5m", T0, DEV_END)
+            owner = await rx.claim(g.pool, eid)
+            await rx.publish(g.pool, eid, owner, {
+                "dev_verdict": "OOS_RESEARCH_CANDIDATE", "attempt_ledger": [],
+                "history_sha256": hashes, "books_sha256": rx.sha256_hex(books)})
+            running, finish = threading.Event(), threading.Event()
+
+            def holdout(req):
+                running.set()
+                finish.wait(10)
+                return {"holdout": {"state": "REVEALED", "passed": True}, "dev_verdict": "OOS_RESEARCH_CANDIDATE"}
+            monkeypatch.setattr(rx, "_math", lambda: SimpleNamespace(run_strategy_experiment=holdout))
+            reveal = asyncio.ensure_future(rx.reveal_holdout(g.pool, eid, "test"))
+            while not running.is_set():
+                await asyncio.sleep(0.01)
+            probe = await g.pool.acquire()
+            try:
+                async with probe.transaction():
+                    lineage_free = await probe.fetchval(
+                        "SELECT pg_try_advisory_xact_lock(hashtext('grid.research.lineage:' || $1))", lineage)
+                    row_free = len(await probe.fetch("""SELECT 1 FROM research_experiments
+                        WHERE experiment_id=$1 FOR UPDATE SKIP LOCKED""", eid))
+                idle = await probe.fetchval("""SELECT count(*) FROM pg_stat_activity
+                    WHERE datname=current_database() AND state LIKE 'idle in transaction%'""")
+            finally:
+                await g.pool.release(probe)
+                finish.set()
+            revealed = await asyncio.wait_for(reveal, 10)
+            assert (lineage_free, row_free, idle) == (True, 1, 0)
+            assert revealed["final_verdict"] == "HOLDOUT_PASSED"
+    _run(scenario())
+
+
+def test_holdout_is_recomputed_when_attempts_change_during_the_math_run(tmp_path, monkeypatch):
+    """The multiplicity correction published must match the attempts at commit."""
+    async def scenario():
+        from types import SimpleNamespace
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            row, _ = await _experiment(g)
+            eid, lineage = row["experiment_id"], row["lineage_sha256"]
+            histories, books, hashes = await rx.load_inputs(g.pool, ["BTCUSDT"], None, "5m", T0, DEV_END)
+            owner = await rx.claim(g.pool, eid)
+            await rx.publish(g.pool, eid, owner, {
+                "dev_verdict": "OOS_RESEARCH_CANDIDATE", "attempt_ledger": [],
+                "history_sha256": hashes, "books_sha256": rx.sha256_hex(books)})
+            seen, loop = [], asyncio.get_running_loop()
+
+            def holdout(req):
+                seen.append(req["prior_attempts"])
+                if len(seen) == 1:  # an LLM proposal is counted while the first run is going
+                    asyncio.run_coroutine_threadsafe(rx.record_external_attempts(
+                        g.pool, lineage, [{"kind": "llm_proposal", "params": {"x": 1}}],
+                        source="test", idempotency_key=uuid.uuid4()), loop).result(10)
+                return {"holdout": {"state": "REVEALED", "passed": True, "prior": req["prior_attempts"]},
+                        "dev_verdict": "OOS_RESEARCH_CANDIDATE"}
+            monkeypatch.setattr(rx, "_math", lambda: SimpleNamespace(run_strategy_experiment=holdout))
+            revealed = await asyncio.wait_for(rx.reveal_holdout(g.pool, eid, "test"), 20)
+            final = await rx.prior_attempts(g.pool, lineage, eid)
+            assert len(seen) == 2 and seen[1] == final != seen[0]
+            stored = await g.pool.fetchval("SELECT holdout_result FROM research_experiments WHERE experiment_id=$1", eid)
+            assert json.loads(stored)["prior"] == final
+            assert revealed["final_verdict"] == "HOLDOUT_PASSED"
+    _run(scenario())
