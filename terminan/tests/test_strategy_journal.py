@@ -15,12 +15,14 @@ class StrategyJournalTests(unittest.TestCase):
 
     def test_paths_and_parameters(self):
         data.strategy_journal("BTCUSDT")
-        data.strategy_journal("BTCUSDT", "patterns")
+        data.strategy_journal("BTCUSDT", "patterns", strategy="density_bounce")
         data.strategy_journal("BTCUSDT", "trades", variant="LOW_TP20", start_ms=None, limit=5)
         data.level_reactions("BTCUSDT", 240)
         self.assertEqual(self.calls, [
-            ("strategy-journal", {"symbol": "BTCUSDT"}), ("strategy-journal/patterns", {"symbol": "BTCUSDT"}),
-            ("strategy-journal/trades", {"symbol": "BTCUSDT", "variant": "LOW_TP20", "limit": 5}),
+            ("strategy-journal", {"symbol": "BTCUSDT", "strategy": "legacy_grid", "wait": 20}),
+            ("strategy-journal/patterns", {"symbol": "BTCUSDT", "strategy": "density_bounce", "wait": 5}),
+            ("strategy-journal/trades", {"symbol": "BTCUSDT", "strategy": "legacy_grid", "wait": 5,
+                                         "variant": "LOW_TP20", "limit": 5}),
             ("level-reactions", {"symbol": "BTCUSDT", "horizon": 240})])
 
     def test_refuses_bad_input_and_works_without_grid(self):
@@ -29,6 +31,8 @@ class StrategyJournalTests(unittest.TestCase):
                 data.strategy_journal("BTCUSDT", "trades", variant=variant)
         with self.assertRaises(ValueError):
             data.strategy_journal("../x")
+        with self.assertRaises(ValueError):
+            data.strategy_journal("BTCUSDT", strategy="other")
         self.assertEqual(self.calls, [])
         data.grid_endpoint.return_value = None
         self.assertEqual(data.strategy_journal("BTCUSDT"), {"configured": False, "symbol": "BTCUSDT"})

@@ -10,9 +10,10 @@ see ``math_backtest.research.experiment_job``) has the same arguments, files
 and exit codes; it runs one experiment-protocol evaluation (Grid job
 ``math.experiment.v1``).
 
-``journal-step`` and ``journal-patterns`` (see ``math_backtest.journal``) read
-their input files from ``--dir`` and write their results there, with the same
-exit codes; a refused request writes no ``result.json``.
+``journal-step`` and ``journal-patterns`` (see ``math_backtest.journal``) and
+``journal-density-day`` (see ``math_backtest.density_bounce``) read their input
+files from ``--dir`` and write their results there, with the same exit codes; a
+refused request writes no ``result.json``.
 
 Reads ``R`` and ``D/<SYMBOL>.json`` (regular files, symlinks refused) and writes
 only ``OUT``. Exit codes:
@@ -238,10 +239,12 @@ def run_experiment(request_path, history_dir, result_path):
 
 
 def run_journal(command, directory):
-    """Implements ``journal-step`` and ``journal-patterns``; returns the exit code."""
+    """Implements the ``journal-*`` commands; returns the exit code."""
+    from .density_bounce import day_files
     from .journal import JournalError, pattern_files, step_files
     try:
-        (step_files if command == 'journal-step' else pattern_files)(directory)
+        {'journal-step': step_files, 'journal-patterns': pattern_files, 'journal-density-day': day_files}[command](
+            directory)
     except (OSError, ValueError, JournalError) as exc:
         print(f'{command}: refused: {exc}', file=sys.stderr)
         return 2
@@ -260,8 +263,9 @@ def main(argv=None):
     e.add_argument("--request", required=True)
     e.add_argument("--history-dir", required=True)
     e.add_argument("--result", required=True)
-    for name in ("journal-step", "journal-patterns"):
-        j = sub.add_parser(name, help="strategy trade journal, see math_backtest.journal")
+    for name, module in (("journal-step", "journal"), ("journal-patterns", "journal"),
+                         ("journal-density-day", "density_bounce")):
+        j = sub.add_parser(name, help=f"strategy trade journal, see math_backtest.{module}")
         j.add_argument("--dir", required=True, help="private directory with the input files; outputs go there")
     args = parser.parse_args(argv)
     if args.command.startswith("journal-"):

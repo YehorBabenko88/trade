@@ -1,10 +1,11 @@
 import asyncio,os,logging
+import psutil
 from .service import prepare_database,bootstrap_logging
 from .config import settings
 from .bybit import configured_linear_symbols as linear_symbols
 from .archive_discovery_service import seed_discovery
 from .market_backfill import seed_backfill,run_backfill_worker,reopen_forward_gaps,repair_missing_minutes
-from . import derivatives_backfill
+from . import derivatives_backfill,orderbook_archive
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
@@ -58,6 +59,17 @@ async def service_loop(stop_event=None):
     # in-process cleanup never saw; only this PC writes its archive root.
     swept=cleanup_owned_temp_files(settings.archive_root,3600)+cleanup_orphan_archive_files(settings.archive_root,3600)
     if swept:log.info("archive cache swept",extra={"event":"archive_cache_swept","component":str(swept)})
+    async def book_symbols():
+        return [x["symbol"] for x in await linear_symbols(settings.bybit_rest_url)]
+    # Its own task: replaying the order books takes hours and must not hold up the cycles below.
+    books=asyncio.create_task(orderbook_archive.run(db.pool,settings.archive_root,book_symbols,stop_event))
+    try:
+        await _pipeline_loop(db,stop_event)
+    finally:
+        books.cancel()
+        await asyncio.gather(books,return_exceptions=True)
+
+async def _pipeline_loop(db,stop_event):
     while not stop_event.is_set():
         try:
             allowed,reasons=await background_work_allowed(db.pool)
@@ -97,8 +109,17 @@ async def service_loop(stop_event=None):
         except asyncio.TimeoutError:
             pass
 
+def yield_to_live_work():
+    """Below normal priority, inherited by the Math processes started here: on a PC that
+    also collects live data, history must never delay it."""
+    try:
+        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if os.name=="nt" else 10)
+    except (psutil.Error,OSError):
+        log.warning("process priority unchanged",extra={"event":"archive_priority_unchanged"})
+
 def main():
     bootstrap_logging()
+    yield_to_live_work()
     asyncio.run(service_loop())
 
 if __name__=="__main__":

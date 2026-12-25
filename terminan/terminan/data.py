@@ -434,15 +434,19 @@ def nodes():
         return []
     return [r for r in _list(grid_get("nodes"), "nodes") if type(r) is dict]
 
-def strategy_journal(symbol, part=None, **params):
-    """Entries and exits of the simulated level strategy over the whole history (Grid)."""
+def strategy_journal(symbol, part=None, strategy="legacy_grid", **params):
+    """Entries and exits of one simulated strategy over the whole history (Grid)."""
     validate(symbol)
+    if strategy not in JOURNAL_STRATEGIES:
+        raise ValueError("invalid strategy")
     if grid_endpoint() is None:
         return {"configured": False, "symbol": symbol}
     if part == "trades" and not VARIANT.fullmatch(str(params.get("variant") or "")):
         raise ValueError("invalid variant")
     path = "strategy-journal" + ("/" + part if part else "")
-    return grid_get(path, symbol=symbol, **{k: v for k, v in params.items() if v is not None})
+    # Totals over millions of trades take Grid several seconds when they are not cached there.
+    return grid_get(path, wait=TIMEOUT_SECONDS if part else 20, symbol=symbol, strategy=strategy,
+                    **{k: v for k, v in params.items() if v is not None})
 
 
 def level_reactions(symbol, horizon=60):
@@ -453,6 +457,7 @@ def level_reactions(symbol, horizon=60):
 
 
 VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
+JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

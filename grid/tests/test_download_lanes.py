@@ -67,6 +67,7 @@ def test_archive_service_runs_one_worker_per_lane(monkeypatch):
     monkeypatch.setattr(archive_service.derivatives_backfill, "seed", nothing)
     monkeypatch.setattr(archive_service.derivatives_backfill, "run_worker", nothing)
     monkeypatch.setattr(archive_service, "run_archive_worker", archive_worker)
+    monkeypatch.setattr(archive_service.orderbook_archive, "run", nothing)
     monkeypatch.setattr(archive_service.resources, "snapshot", lambda: pc(32))
     monkeypatch.setattr(archive_service.os, "makedirs", lambda *a, **k: None)
     stop = asyncio.Event()

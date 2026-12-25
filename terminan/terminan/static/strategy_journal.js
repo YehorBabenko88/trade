@@ -1,5 +1,5 @@
-// «Журнал сделок стратегий»: every entry and exit of the simulated level
-// strategy over the whole stored history (Grid /market/v1/strategy-journal).
+// «Журнал сделок стратегий»: every entry and exit of three simulated
+// strategies over the whole stored history (Grid /market/v1/strategy-journal).
 //
 // Shows progress, results per variant and year, the trades of a chosen variant
 // (also drawn on the chart), the search for patterns and how price behaved
@@ -7,13 +7,27 @@
 // All data is rendered with textContent.
 (function () {
   'use strict';
-  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс'};
+  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIME: 'вышло время', END: 'сетка закрыта', WALL_GONE: 'плотность исчезла',
+    GAP: 'разрыв в записи', DAY_END: 'конец дня'};
+  const STRATEGIES = {
+    legacy_grid: ['Уровни', 'Вход от уровней старших таймфреймов.',
+      'Симуляция на 100 $ в сделке, комиссия 0,055 % на вход и на выход. Фандинг и проскальзывание не учтены.'],
+    volatility_harvest: ['Сбор волатильности', 'GRID — сетка лимитных заявок вокруг цены: S — шаг в долях часовой волатильности, ' +
+      'N — заявок в каждую сторону, CALM — только в спокойном рынке. SPIKE — вход против резкого движения за минуту: ' +
+      'K — его размер, HALF и FULL — ждём возврата половины или всего движения.',
+      'Симуляция на 100 $ в сделке, комиссия 0,02 % за лимитную заявку и 0,055 % за рыночную. Фандинг и проскальзывание не учтены.'],
+    density_bounce: ['Отскок от плотностей', 'Вход на шаг перед крупной заявкой (от 500 тыс. $) в записанном стакане: R — её доля от остального ' +
+      'объёма рядом, %, A — сколько секунд она стоит, TP — цель в б.п. Обычные варианты выходят, когда плотность исчезла; HOLD не выходит. ' +
+      'CONTROL — такая же заявка с другой стороны, где плотности нет: если HOLD не лучше CONTROL, плотность ничего не даёт.',
+      'Симуляция на 100 $ в сделке, комиссия 0,02 % за лимитную заявку и 0,055 % за рыночную, задержка 100 мс. Место в очереди учтено ' +
+      'осторожно: вход засчитан, только когда цена дошла до заявки с другой стороны.']};
   const EVENT = {REJECTION: 'отбой', FALSE_BREAK: 'ложный пробой', ACCEPTED_BREAK: 'пробой', RETEST_HOLD: 'ретест удержан'};
   const FEATURE = {level: 'уровень', direction: 'сторона', hour_utc: 'часы UTC', weekend: 'выходные', vol_24h: 'волатильность 24ч',
     trend_7d: 'тренд 7д', funding_rate: 'фандинг', oi_change_24h: 'изм. OI 24ч', taker_imbalance_1h: 'дельта 1ч',
     premium_index: 'премия', long_short_ratio: 'лонг/шорт'};
+  const LEVEL = {BUY: 'покупка', SELL: 'продажа', BID: 'на покупку', ASK: 'на продажу'};
   const VALUE = {low: 'низк.', mid: 'средн.', high: 'высок.', yes: 'да', no: 'нет'};
-  let epoch = 0, chosen = null;
+  let epoch = 0, chosen = null, strategy = 'legacy_grid';
 
   const $ = id => document.getElementById(id);
   const symbol = () => (window.TerminanPage && window.TerminanPage.symbol) || 'BTCUSDT';
@@ -42,10 +56,19 @@
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
-  const q = extra => '?' + new URLSearchParams({symbol: symbol(), ...extra});
+  const q = extra => '?' + new URLSearchParams({symbol: symbol(), strategy, ...extra});
 
   function progress(d) {
     if (d.configured === false) return 'Grid не настроен';
+    if (d.days) {
+      const n = d.days, big = d.densities || {}, left = n.total - n.done - (n.unavailable || 0) - (n.failed || 0);
+      if (!n.done) return 'Прогон по архиву стаканов ещё не начался';
+      return `${d.strategy_id} ${d.strategy_version}: обработано дней ${n.done} из ${n.total} (${n.first} … ${n.last})` +
+        (n.unavailable ? ` · нет в архиве биржи: ${n.unavailable}` : '') + (n.failed ? ` · не удалось: ${n.failed}` : '') +
+        (left && n.last_hour ? ` · осталось примерно ${Math.ceil(left / n.last_hour)} ч` : '') +
+        ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
+        `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}`;
+    }
     if (d.status === 'NOT_STARTED') return 'Прогон начнётся, когда минутные свечи скачаются за всю историю';
     const state = d.status === 'CURRENT' ? 'дошёл до текущей минуты'
       : d.status === 'MISSING_MINUTE' ? 'ждёт пропущенную минуту ' + utc(d.waiting_for_ms) : 'идёт';
@@ -68,7 +91,7 @@
         el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
           (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
         table(['Вход UTC', 'Сторона', 'Уровень', 'Цена уровня', 'Вход', 'TP', 'SL', 'Выход UTC', 'Выход', 'Причина', 'Итог, б.п.', 'Итог, $'],
-          last.trades.map(t => [utc(t.entry_ts_ms), t.direction, t.timeframe + ' ' + t.level_type, num(t.level_price), num(t.entry_price),
+          last.trades.map(t => [utc(t.entry_ts_ms), t.direction, t.timeframe + ' ' + (LEVEL[t.level_type] || t.level_type), num(t.level_price), num(t.entry_price),
             num(t.take_profit), num(t.stop_loss), t.exit_ts_ms == null ? 'открыта' : utc(t.exit_ts_ms), num(t.exit_price),
             REASON[t.exit_reason] || t.exit_reason, num(t.net_bps, 1), num(t.net_pnl)])));
     } catch (e) {
@@ -91,7 +114,8 @@
 
   function patterns(p) {
     const r = p && p.report;
-    if (!r) return [el('p', 'Поиск закономерностей начнётся, когда прогон дойдёт до текущей минуты', 'muted')];
+    if (!r) return [el('p', strategy === 'density_bounce' ? 'Поиск закономерностей начнётся после 28 обработанных дней'
+      : 'Поиск закономерностей начнётся, когда прогон дойдёт до текущей минуты', 'muted')];
     const text = p => Object.entries(p.conditions).map(([k, v]) => `${FEATURE[k] || k}: ${VALUE[v] || v}`).join(', ') || 'без условий';
     return [
       el('p', `Проверено условий: ${r.tested}. Прошли на старой части (до ${utc(r.split_time)}): ${r.discovered}. ` +
@@ -105,9 +129,10 @@
   function render(root, d, p, l) {
     const trades = el('div', 'Нажмите на вариант, чтобы увидеть входы и выходы.', 'muted');
     trades.id = 'strategy-journal-trades';
-    root.replaceChildren(el('p', progress(d)));
+    const [, about, costs] = STRATEGIES[strategy];
+    root.replaceChildren(el('p', about, 'muted'), el('p', progress(d)));
     if (d.variants && d.variants.length) {
-      root.append(el('p', 'Симуляция на 100 $ в сделке, комиссия 0,055 % на вход и на выход. Фандинг и проскальзывание не учтены.', 'muted'),
+      root.append(el('p', costs, 'muted'),
         variants(d, trades), trades, el('h3', 'Поиск закономерностей'), ...patterns(p));
     }
     if (l && l.rows && l.rows.length) {
@@ -119,17 +144,34 @@
     }
   }
 
+  function choice(root) {
+    let bar = $('strategy-journal-choice');
+    if (!bar) {
+      bar = el('div', null, 'toolbar');
+      bar.id = 'strategy-journal-choice';
+      for (const [id, [name]] of Object.entries(STRATEGIES)) {
+        const b = el('button', name);
+        b.type = 'button'; b.dataset.strategy = id;
+        b.addEventListener('click', () => { strategy = id; $('strategy-journal').textContent = 'Загрузка…'; refresh(); });
+        bar.append(b);
+      }
+      root.before(bar);
+    }
+    for (const b of bar.children) b.setAttribute('aria-pressed', String(b.dataset.strategy === strategy));
+  }
+
   async function refresh() {
     const root = $('strategy-journal');
     if (!root) return;
+    choice(root);
     const mine = ++epoch;
     chosen = null;
     if (window.TerminanTerminal && window.TerminanTerminal.journal) window.TerminanTerminal.journal(null);
     const [d, p, l] = await Promise.allSettled(
-      ['', '/patterns'].map(x => getJSON('/api/strategy-journal' + x + q({}))).concat(getJSON('/api/level-reactions' + q({}))));
+      ['', '/patterns'].map(x => getJSON('/api/strategy-journal' + x + q({}))).concat(strategy === 'legacy_grid' ? getJSON('/api/level-reactions?' + new URLSearchParams({symbol: symbol()})) : []));
     if (mine !== epoch) return;
     if (d.status === 'rejected') { root.textContent = 'Журнал недоступен'; return; }
-    render(root, d.value, p.value, l.value);
+    render(root, d.value, p.value, l && l.value);
   }
 
   document.addEventListener('terminan:tab', e => { if (e.detail === 'tab-strategies') refresh(); });

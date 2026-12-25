@@ -82,6 +82,11 @@ class _Context:
             trend = math.log(x[-1] / x[0])
         return [vol, trend]
 
+    def day(self):
+        """Log return over the last 24 closed hours."""
+        x = self.closes
+        return math.log(x[-1] / x[-25]) if len(x) >= 25 else None
+
     def at(self, ts):
         return self.known.get(ts - ts % HOUR_MS, [None, None])
 
@@ -191,6 +196,43 @@ def run_step(request):
                                for tf, b in agg._bars.items()},
                       'context': context.dump([t.entry_time for _, t in opened])},
             **AUTHORITY}
+
+
+def run_harvest_step(request):
+    """``run_step`` for ``volatility_harvest``: same contract, other strategy."""
+    from . import volatility_harvest as vh
+    if type(request) is not dict or request.get('schema') != STEP_SCHEMA:
+        raise JournalError('unsupported schema')
+    symbol, state = request.get('symbol'), request.get('state')
+    if type(symbol) is not str or not symbol:
+        raise JournalError('symbol required')
+    identity = [STATE_SCHEMA, *vh.STRATEGY, symbol, sorted(vh.variants())]
+    if state is not None and state.get('identity') != identity:
+        raise JournalError('state belongs to another strategy version or symbol')
+    raw = state or {'last': None, 'previous': None}
+    machines = vh.machines(raw.get('machines'))
+    context = _Context(raw.get('context'))
+    last, previous, count = raw['last'], raw['previous'], 0
+    hour = known = None
+    for c in _candles(request.get('candles'), last):
+        context.push(c)
+        if context.hour != hour:
+            hour, known = context.hour, (*context.at(c.ts), context.day())
+        row = (c.ts, c.open, c.high, c.low, c.close)
+        for m in machines.values():
+            m.minute(row, previous, known)
+        last, previous = c.ts, c.close
+        count += 1
+    return {'schema': STEP_RESULT_SCHEMA, 'symbol': symbol, 'strategy_id': vh.STRATEGY[0],
+            'strategy_version': vh.STRATEGY[1], 'minutes': count, 'through': last,
+            'closed': [t for m in machines.values() for t in m.closed],
+            'open': [t for m in machines.values() for t in m.trades.values()],
+            'state': {'identity': identity, 'last': last, 'previous': previous,
+                      'machines': {n: m.dump() for n, m in machines.items()}, 'context': context.dump(())},
+            **AUTHORITY}
+
+
+STEPS = {LegacyGridStrategy.id: run_step, 'volatility_harvest': run_harvest_step}
 
 
 # ------------------------------------------------------------- patterns
@@ -373,7 +415,10 @@ def step_files(directory):
         request['candles'] = [[int(r[0]), *map(float, r[1:5])] for r in csv.reader(f)]
     state = root / 'state.in'
     request['state'] = json.loads(zlib.decompress(state.read_bytes())) if state.exists() else None
-    result = run_step(request)
+    step = STEPS.get(request.get('strategy', LegacyGridStrategy.id))
+    if step is None:
+        raise JournalError('unknown strategy')
+    result = step(request)
     with open(root / 'trades.csv', 'w', newline='', encoding='ascii') as f:
         out = csv.writer(f)
         for part in ('closed', 'open'):

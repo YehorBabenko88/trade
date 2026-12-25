@@ -7,11 +7,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from grid.level_reactions import reactions
-from grid.strategy_journal import HOUR_MS, StrategyJournal, build_router, hourly_context
+from fastapi import HTTPException
+
+from grid.strategy_journal import HARVEST, HOUR_MS, STRATEGY, WALKED, StrategyJournal, build_router, hourly_context
 from tests.test_history_analysis import env  # noqa: F401  (disposable schema)
 
 T0 = datetime(2024, 3, 1, tzinfo=timezone.utc)
 SYMBOL = "BTCUSDT"
+KEY = STRATEGY[0], SYMBOL
 
 
 def test_hourly_context_is_known_only_when_the_next_hour_starts():
@@ -60,38 +63,64 @@ def test_journal_resumes_exactly_waits_for_gaps_and_reports(env):
 
     async def go():
         # nothing starts while older candles may still arrive
-        journal = StrategyJournal(pool, step_minutes=1500, lock_key=int.from_bytes(os.urandom(4), "big"))
+        journal = StrategyJournal(pool, step_minutes=1500, lock_key=int.from_bytes(os.urandom(4), "big"), strategies=[STRATEGY])
         await store(pool, rows[:4000] + rows[4001:])
         assert await journal.run_once(now) == {}
         await pool.execute("""INSERT INTO market_backfill_state(symbol,timeframe,status) VALUES($1,'1','done')""", SYMBOL)
-        done = [(await journal.run_once(now))[SYMBOL] for _ in range(4)]
+        done = [(await journal.run_once(now))[KEY] for _ in range(4)]
         assert done == [1500, 1500, 1000, 0]  # stops before the missing minute
         state = await pool.fetchrow("SELECT status,waiting_for,through FROM strategy_journal_state")
         assert state["status"] == "MISSING_MINUTE" and state["waiting_for"] == rows[4000][1]
         await store(pool, [rows[4000]])
-        assert [(await journal.run_once(now))[SYMBOL] for _ in range(3)] == [1500, 500, 0]
+        assert [(await journal.run_once(now))[KEY] for _ in range(3)] == [1500, 500, 0]
         state = await pool.fetchrow("SELECT status,through,minutes FROM strategy_journal_state")
         assert tuple(state) == ("CURRENT", last, 6000)
         resumed = await trades(pool)
 
         # the same history in one step gives the same trades
         await pool.execute("TRUNCATE strategy_journal_state,strategy_journal_trades,strategy_journal_reports")
-        whole = StrategyJournal(pool, step_minutes=10_000, lock_key=journal.lock_key)
-        assert (await whole.run_once(now))[SYMBOL] == 6000
+        whole = StrategyJournal(pool, step_minutes=10_000, lock_key=journal.lock_key, strategies=[STRATEGY])
+        assert (await whole.run_once(now))[KEY] == 6000
         # the pass that catches up already searches: a live symbol never has a pass without new minutes
         assert await pool.fetchval("SELECT count(*) FROM strategy_journal_reports") == 1
         assert await pool.fetchval("SELECT status FROM strategy_journal_state") == "CURRENT"
-        assert (await whole.run_once(now))[SYMBOL] == 0
+        assert (await whole.run_once(now))[KEY] == 0
         assert await trades(pool) == resumed and len(resumed) > 300
         assert any(r[4] is None for r in resumed) and any(r[6] == "TP" for r in resumed)
 
         assert await pool.fetchval("SELECT count(*) FROM strategy_journal_reports") == 1
         routes = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
-        summary = await routes[""](SYMBOL, "")
+        summary = await routes[""](SYMBOL, STRATEGY[0], "")
         closed = [r for r in resumed if r[4] is not None]
         assert sum(v["trades"] for v in summary["variants"]) == len(closed)
         assert sum(v["net_pnl"] for v in summary["variants"]) == pytest.approx(sum(r[7] for r in closed))
-        page = await routes["/trades"](SYMBOL, "BASE", None, None, 5, "")
+        page = await routes["/trades"](SYMBOL, "BASE", None, None, 5, STRATEGY[0], "")
         assert page["truncated"] and len(page["trades"]) == 5 and page["trading_authorized"] is False
-        assert (await routes["/patterns"](SYMBOL, ""))["report"]["trades"] == len(closed)
+        assert (await routes["/patterns"](SYMBOL, STRATEGY[0], ""))["report"]["trades"] == len(closed)
+    loop.run_until_complete(go())
+
+
+def test_both_strategies_are_walked_and_kept_apart(env):
+    pytest.importorskip("math_backtest.volatility_harvest")
+    loop, pool = env
+    rows = candles(3000)
+    now = rows[-1][1] + timedelta(minutes=2)
+
+    async def go():
+        await store(pool, rows)
+        await pool.execute("""INSERT INTO market_backfill_state(symbol,timeframe,status) VALUES($1,'1','done')""", SYMBOL)
+        journal = StrategyJournal(pool, lock_key=int.from_bytes(os.urandom(4), "big"))
+        assert await journal.run_once(now) == {(s[0], SYMBOL): 3000 for s in WALKED}
+        counts = {r["strategy_id"]: r["n"] for r in await pool.fetch(
+            "SELECT strategy_id,count(*) AS n FROM strategy_journal_trades GROUP BY 1")}
+        assert set(counts) == {s[0] for s in WALKED} and min(counts.values()) > 50
+        routes = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
+        for name, n in counts.items():
+            d = await routes[""](SYMBOL, name, "")
+            assert d["strategy_id"] == name and sum(v["trades"] + v["open"] for v in d["variants"]) == n
+        page = await routes["/trades"](SYMBOL, "GRID_S025_N3", None, None, 5, HARVEST[0], "")
+        assert page["trades"] and page["strategy_id"] == HARVEST[0]
+        assert (await routes["/patterns"](SYMBOL, HARVEST[0], ""))["report"]["trades"] > 0
+        with pytest.raises(HTTPException):
+            await routes[""](SYMBOL, "other", "")
     loop.run_until_complete(go())

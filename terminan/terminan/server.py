@@ -286,10 +286,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/paper-input':result=data.paper_input(symbol)
                 elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
-                elif url.path == '/api/strategy-journal':result=data.strategy_journal(symbol)
-                elif url.path == '/api/strategy-journal/patterns':result=data.strategy_journal(symbol,'patterns')
+                elif url.path == '/api/strategy-journal':result=data.strategy_journal(symbol,strategy=journal_strategy(q))
+                elif url.path == '/api/strategy-journal/patterns':result=data.strategy_journal(symbol,'patterns',strategy=journal_strategy(q))
                 elif url.path == '/api/strategy-journal/trades':
-                    result=data.strategy_journal(symbol,'trades',variant=q.get('variant',[''])[0],
+                    result=data.strategy_journal(symbol,'trades',strategy=journal_strategy(q),variant=q.get('variant',[''])[0],
                         start_ms=_int_param(q,'start_ms'),end_ms=_int_param(q,'end_ms'),limit=_int_param(q,'limit',200))
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
                 elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
@@ -365,6 +365,10 @@ _SYSTEM_VIEWS = {
     "/api/grid/lifecycle": system.lifecycle,
     "/api/grid/update/status": system.update_status,
 }
+
+
+def journal_strategy(query):
+    return query.get("strategy", ["legacy_grid"])[0]
 
 
 def _int_param(query, name, default=None):

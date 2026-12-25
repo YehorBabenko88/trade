@@ -2,6 +2,7 @@ import logging
 from .telegram_ingress_migration import MIGRATION49SQL
 from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL, RULES_SCHEMA as HISTORY_RULES_SQL
 from .strategy_journal import SCHEMA as STRATEGY_JOURNAL_SQL
+from .orderbook_archive import SCHEMA as ORDERBOOK_ARCHIVE_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -560,6 +561,7 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Evidence is re-aggregated by hypothesis after every completed label.
 (68,"scientific_outcomes_by_hypothesis",[
 "CREATE INDEX IF NOT EXISTS scientific_outcomes_hypothesis_idx ON scientific_outcome_requests(hypothesis_fingerprint,status)"]),
+(69,"orderbook_archive_days",ORDERBOOK_ARCHIVE_SQL),
 ]
 
 async def apply_migrations(pool):

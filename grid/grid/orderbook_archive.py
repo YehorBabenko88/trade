@@ -1,0 +1,218 @@
+"""Bounce from densities, simulated on Bybit's public order book archive.
+
+The archive has one file per UTC day (about 100-300 MB): the 500 best levels
+every 100 ms from 2023-01-18, the 200 best from 2025-08-21, nothing older. The
+whole range is about 240 GB, so nothing is kept: a day is downloaded into a
+private directory, ``python -m math_backtest journal-density-day`` replays it,
+the simulated trades and the day's totals are stored in one transaction, and
+the file is removed.
+
+Days are independent, so their order is free: every 28th day of the range comes
+first, then every 14th, every 7th and the rest. The first weeks of work already
+cover all years evenly. New days are added every day after the exchange has
+published them.
+
+Runs in the archive service. Simulation only: nothing here creates orders,
+signals or permissions.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import pathlib
+import shutil
+import tempfile
+import time
+from datetime import date, datetime, timedelta, timezone
+
+from .archive_disk_budget import archive_allowed
+from .archive_download import ArchiveUnavailable, download_verified
+from .background_guard import background_work_allowed
+from .config import settings
+from .download_retry import provider_unavailable, retry_delay, wait_or_stop
+from .runtime_gate import market_work_allowed
+from .strategy_journal import DENSITY, run_math, store_trades
+
+log = logging.getLogger("orderbook_archive")
+
+FIRST_DAY = date(2023, 1, 18)
+DEPTH_CHANGED = date(2025, 8, 21)      # 500 levels before, 200 since
+STRIDES = (28, 14, 7)
+MAX_ATTEMPTS = 3
+STALE_MINUTES = 90                     # more than one download and one Math run may take
+DOWNLOAD_SECONDS = 1200
+PUBLISHED_WITHIN = timedelta(days=5)   # a missing file of a newer day is only late
+WORK_PREFIX = "orderbook-day-"
+DAY_MS, HOUR_MS = 86_400_000, 3_600_000
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS orderbook_archive_days(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL, day date NOT NULL,
+    priority int NOT NULL, status text NOT NULL DEFAULT 'pending'
+      CHECK(status IN ('pending','running','done','unavailable','failed')),
+    attempts int NOT NULL DEFAULT 0, retry_at timestamptz, bytes bigint, sha256 text, messages bigint,
+    first_ts timestamptz, last_ts timestamptz, gaps int, densities int, reached int, pulled int, trades int,
+    last_error text, updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(strategy_id,strategy_version,symbol,day))""",
+    """CREATE INDEX IF NOT EXISTS orderbook_archive_days_queue_idx
+    ON orderbook_archive_days(strategy_id,strategy_version,priority,day) WHERE status IN ('pending','running')""",
+]
+# MATERIALIZED: a joined subquery may run once per row, and SKIP LOCKED would claim another day each time.
+CLAIM_SQL = """WITH x AS MATERIALIZED (SELECT symbol,day FROM orderbook_archive_days
+    WHERE strategy_id=$1 AND strategy_version=$2 AND status='pending' AND (retry_at IS NULL OR retry_at<=now())
+    ORDER BY priority,day LIMIT 1 FOR UPDATE SKIP LOCKED)
+  UPDATE orderbook_archive_days d SET status='running',attempts=attempts+1,updated_at=now() FROM x
+  WHERE d.strategy_id=$1 AND d.strategy_version=$2 AND d.symbol=x.symbol AND d.day=x.day
+  RETURNING d.symbol,d.day,d.attempts"""
+_OWNED = """ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND day=$4 AND status='running' AND attempts=$5"""
+# Closed hours only: an hour with a missing minute stays unknown.
+HOURLY_SQL = """SELECT (extract(epoch FROM date_trunc('hour',ts,'UTC'))*1000)::bigint,
+  (array_agg(close ORDER BY ts DESC))[1] FROM ohlcv_1m
+  WHERE symbol=$1 AND ts>=$2 AND ts<$3 GROUP BY 1 HAVING count(*)=60 ORDER BY 1"""
+
+
+def priority(day):
+    n = (day - FIRST_DAY).days
+    return next((i for i, stride in enumerate(STRIDES) if n % stride == 0), len(STRIDES))
+
+
+def urls(symbol, day, base=None):
+    depths = (500, 200) if day < DEPTH_CHANGED else (200, 500)
+    base = (base or settings.bybit_orderbook_base_url).rstrip("/")
+    return [f"{base}/{symbol}/{day}_{symbol}_ob{n}.data.zip" for n in depths]
+
+
+async def seed(pool, symbols, today=None):
+    """Queue every published day that is not known yet."""
+    today = today or datetime.now(timezone.utc).date()
+    days = [FIRST_DAY + timedelta(days=i) for i in range((today - FIRST_DAY).days)]
+    for symbol in symbols:
+        await pool.execute("""INSERT INTO orderbook_archive_days(strategy_id,strategy_version,symbol,day,priority)
+          SELECT $1,$2,$3,* FROM unnest($4::date[],$5::int[]) ON CONFLICT DO NOTHING""",
+                           *DENSITY, symbol, days, [priority(d) for d in days])
+
+
+async def recover_stale(pool):
+    """Requeue days of a stopped process; one that never finishes is given up."""
+    await pool.execute("""UPDATE orderbook_archive_days SET status=CASE WHEN attempts>=$3 THEN 'failed' ELSE 'pending' END,
+      last_error='processing was interrupted',updated_at=now() WHERE strategy_id=$1 AND strategy_version=$2
+      AND status='running' AND updated_at<now()-$4*interval '1 minute'""", *DENSITY, MAX_ATTEMPTS, STALE_MINUTES)
+
+
+async def _settle(pool, job, status, error, *, retry_after=None, refund=False):
+    await pool.execute("UPDATE orderbook_archive_days SET status=$6,last_error=$7,updated_at=now(),"
+                       "attempts=attempts-$9::int,retry_at=now()+$8*interval '1 second'" + _OWNED,
+                       *DENSITY, job["symbol"], job["day"], job["attempts"], status, str(error)[:500], retry_after,
+                       int(refund))
+
+
+async def download(symbol, day, directory):
+    last = None
+    for url in urls(symbol, day):
+        try:
+            return await asyncio.wait_for(download_verified(url, str(directory)), DOWNLOAD_SECONDS)
+        except ArchiveUnavailable as exc:
+            last = exc
+    raise last
+
+
+async def process(pool, job, root, math=run_math, fetch=download):
+    """Download, replay and store one claimed day. Returns Math's totals."""
+    symbol, day = job["symbol"], job["day"]
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    day_ms = int(start.timestamp() * 1000)
+    work = pathlib.Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=root))
+    try:
+        file = await fetch(symbol, day, work)
+        os.replace(file["path"], work / "book.zip")
+        (work / "day.json").write_text(json.dumps({"schema": "math.journal.density-day.v1", "symbol": symbol,
+                                                   "day_ms": day_ms}))
+        async with pool.acquire() as con:
+            await con.copy_from_query(HOURLY_SQL, symbol, start - timedelta(hours=169), start + timedelta(days=1),
+                                      output=str(work / "hourly.csv"), format="csv")
+        r = await math("journal-density-day", work)
+        if (r["strategy_id"], r["strategy_version"]) != DENSITY or (r["symbol"], r["day_ms"]) != (symbol, day_ms):
+            raise RuntimeError("density day answered for another strategy or day")
+        async with pool.acquire() as con:
+            async with con.transaction():
+                await store_trades(con, DENSITY, symbol, work / "trades.csv")
+                done = await con.execute(
+                    """UPDATE orderbook_archive_days SET status='done',last_error=NULL,retry_at=NULL,updated_at=now(),
+                    bytes=$6,sha256=$7,messages=$8,gaps=$9,densities=$10,reached=$11,pulled=$12,trades=$13,
+                    first_ts=to_timestamp($14/1000.0),last_ts=to_timestamp($15/1000.0)""" + _OWNED,
+                    *DENSITY, symbol, day, job["attempts"], file["bytes"], file["sha256"], r["messages"], r["gaps"],
+                    r["densities"], r["reached"], r["pulled"], r["trades"], float(r["first_ms"]), float(r["last_ms"]))
+                if done != "UPDATE 1":
+                    raise RuntimeError("the day was taken over by another process")
+        return r
+    finally:
+        await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
+
+
+async def run_lane(pool, root, stop_event, process_day=process):
+    """Work through the queue until it is empty or work is not allowed. Returns the days done."""
+    done = refused = 0
+    while not stop_event.is_set() and await market_work_allowed(pool):
+        allowed, _ = await background_work_allowed(pool)
+        if not allowed or not archive_allowed(root, 1024 ** 3)[0]:
+            await wait_or_stop(stop_event, 15)
+            continue
+        job = await pool.fetchrow(CLAIM_SQL, *DENSITY)
+        if job is None:
+            break
+        name, began = f"{job['symbol']} {job['day']}", time.monotonic()
+        try:
+            r = await process_day(pool, job, root)
+        except asyncio.CancelledError:
+            raise
+        except ArchiveUnavailable:
+            recent = datetime.now(timezone.utc).date() - job["day"] <= PUBLISHED_WITHIN
+            await _settle(pool, job, "pending" if recent else "unavailable", "no such file in the archive",
+                          retry_after=3600.0 if recent else None, refund=recent)
+        except Exception as exc:
+            if provider_unavailable(exc):
+                refused += 1
+                await _settle(pool, job, "pending", exc or type(exc).__name__, refund=True)
+                log.warning("order book archive unavailable", extra={
+                    "event": "orderbook_provider_unavailable", "component": f"{name} {str(exc)[:200]}"})
+                await wait_or_stop(stop_event, retry_delay(refused))
+                continue
+            last = job["attempts"] >= MAX_ATTEMPTS
+            await _settle(pool, job, "failed" if last else "pending", exc or type(exc).__name__,
+                          retry_after=None if last else 600.0)
+            log.exception("order book day failed", extra={"event": "orderbook_day_failed", "component": name})
+        else:
+            done, refused = done + 1, 0
+            log.info("order book day done", extra={
+                "event": "orderbook_day_done", "component": f"{name} densities={r['densities']} reached={r['reached']} "
+                f"trades={r['trades']} seconds={time.monotonic() - began:.0f}"})
+    return done
+
+
+def sweep(root, older_than_seconds=3 * 3600):
+    """Remove day directories left by a killed process."""
+    removed = 0
+    for p in pathlib.Path(root).glob(WORK_PREFIX + "*"):
+        if p.is_dir() and time.time() - p.stat().st_mtime > older_than_seconds:
+            shutil.rmtree(p, ignore_errors=True)
+            removed += 1
+    return removed
+
+
+async def run(pool, root, symbols, stop_event, idle_seconds=600):
+    """``symbols`` is an async callable. Never raises: other archive work must go on."""
+    while not stop_event.is_set():
+        try:
+            if settings.orderbook_archive_lanes > 0 and await market_work_allowed(pool):
+                sweep(root)
+                await recover_stale(pool)
+                await seed(pool, await symbols())
+                await asyncio.gather(*(run_lane(pool, root, stop_event)
+                                       for _ in range(settings.orderbook_archive_lanes)))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("order book archive cycle failed", extra={"event": "orderbook_archive_failed"})
+        await wait_or_stop(stop_event, idle_seconds)

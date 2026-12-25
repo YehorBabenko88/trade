@@ -1,4 +1,4 @@
-"""Every entry and exit of the level strategy over the whole stored history.
+"""Every entry and exit of the simulated strategies over the whole stored history.
 
 Compute jobs (``math.backtest.v1``) cover one bounded window and return totals.
 This coordinator task walks ``ohlcv_1m`` from its first minute to the present
@@ -14,6 +14,10 @@ append.
   change every later trade.
 * It uses exchange klines only: one source for the whole range. It stops before
   the first missing minute and continues when that minute has been filled.
+* Two strategies are walked this way: ``legacy_grid`` (levels) and
+  ``volatility_harvest``. The trades of ``density_bounce`` come from the order
+  book archive (``orderbook_archive``); they share the tables, the search for
+  patterns and the read API.
 * When the walk is current, ``journal-patterns`` looks for market conditions
   under which a variant made money after fees, found on the older 60 % of the
   history and checked on the newer 40 % (``strategy_journal_reports``).
@@ -29,6 +33,7 @@ import os
 import pathlib
 import shutil
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException
@@ -41,11 +46,18 @@ from .runtime_gate import market_work_allowed
 log = logging.getLogger("strategy_journal")
 
 STRATEGY = ("legacy_grid", "1.0")
+HARVEST = ("volatility_harvest", "1.0")
+DENSITY = ("density_bounce", "1.0")
+WALKED = (STRATEGY, HARVEST)
+VERSIONS = dict((*WALKED, DENSITY))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute
 CLOSED_AFTER = timedelta(minutes=2)
 REPORT_EVERY = timedelta(days=1)       # the archive keeps adding trade-side context to older hours
+DENSITY_REPORT_EVERY = timedelta(hours=6)
+DENSITY_REPORT_DAYS = 28               # fewer days cannot show anything
+SUMMARY_SECONDS = 600                  # totals over millions of trades are not recomputed more often
 MAX_TRADES = 1000
 MINUTE = timedelta(minutes=1)
 AUTHORITY = {"trading_authorized": False, "execution_authority": False, "qualified": False}
@@ -148,24 +160,32 @@ async def run_math(command, directory):
     return json.loads((pathlib.Path(directory) / "result.json").read_bytes())
 
 
+async def store_trades(con, strategy, symbol, path):
+    """Store a ``trades.csv`` of Math; to be called inside a transaction."""
+    await con.execute(STAGE_SQL)
+    await con.copy_to_table("strategy_journal_stage", source=str(path), columns=STAGE, format="csv")
+    await con.execute(STORE_SQL, *strategy, symbol)
+
+
 class StrategyJournal:
-    def __init__(self, pool, step_minutes=STEP_MINUTES, lock_key=LOCK_KEY, math=run_math):
+    def __init__(self, pool, step_minutes=STEP_MINUTES, lock_key=LOCK_KEY, math=run_math, strategies=WALKED):
         self.pool, self.step_minutes, self.lock_key, self.math = pool, int(step_minutes), lock_key, math
+        self.strategies = strategies
 
     async def symbols(self):
         return [r["symbol"] for r in await self.pool.fetch(
             "SELECT symbol FROM market_backfill_state WHERE timeframe='1' AND status='done' ORDER BY symbol")]
 
-    async def _wait(self, symbol, status, waiting_for=None):
+    async def _wait(self, strategy, symbol, status, waiting_for=None):
         await self.pool.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,status,waiting_for)
           VALUES($1,$2,$3,$4,$5) ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE
           SET status=EXCLUDED.status,waiting_for=EXCLUDED.waiting_for,updated_at=now()""",
-                                *STRATEGY, symbol, status, waiting_for)
+                                *strategy, symbol, status, waiting_for)
 
-    async def step(self, symbol, now):
-        """Advance one symbol by at most ``step_minutes``; returns the minutes consumed."""
+    async def step(self, strategy, symbol, now):
+        """Advance one strategy and symbol by at most ``step_minutes``; returns the minutes consumed."""
         row = await self.pool.fetchrow("""SELECT first_ts,through,state FROM strategy_journal_state
-          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *strategy, symbol)
         cursor = row["through"] if row else None
         if cursor is None:
             first = await self.pool.fetchval("SELECT min(ts) FROM ohlcv_1m WHERE symbol=$1", symbol)
@@ -177,89 +197,109 @@ class StrategyJournal:
         usable = int(found["usable"])
         gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
         if usable < MIN_NEW_MINUTES:
-            await self._wait(symbol, "MISSING_MINUTE" if gap else "CURRENT",
+            await self._wait(strategy, symbol, "MISSING_MINUTE" if gap else "CURRENT",
                              cursor + (usable + 1) * MINUTE if gap else None)
             return 0
         through = cursor + usable * MINUTE
         work = pathlib.Path(tempfile.mkdtemp(prefix="strategy-journal-"))
         try:
-            (work / "step.json").write_text(json.dumps({"schema": "math.journal.step.v1", "symbol": symbol}))
+            (work / "step.json").write_text(json.dumps({"schema": "math.journal.step.v1", "symbol": symbol,
+                                                        "strategy": strategy[0]}))
             if row and row["state"]:
                 (work / "state.in").write_bytes(row["state"])
             async with self.pool.acquire() as con:
                 await con.copy_from_query(CANDLES_SQL, symbol, cursor, through, output=str(work / "candles.csv"),
                                           format="csv")
             result = await self.math("journal-step", work)
-            if (result["strategy_id"], result["strategy_version"]) != STRATEGY or dt_of(result["through"]) != through \
+            if (result["strategy_id"], result["strategy_version"]) != strategy or dt_of(result["through"]) != through \
                     or result["minutes"] != usable:
                 raise RuntimeError("journal step answered for another strategy or window")
             async with self.pool.acquire() as con:
                 async with con.transaction():
-                    await con.execute(STAGE_SQL)
-                    await con.copy_to_table("strategy_journal_stage", source=str(work / "trades.csv"),
-                                            columns=STAGE, format="csv")
-                    await con.execute(STORE_SQL, *STRATEGY, symbol)
+                    await store_trades(con, strategy, symbol, work / "trades.csv")
                     await con.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,
                       first_ts,through,minutes,state,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
                       ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET
                       first_ts=COALESCE(strategy_journal_state.first_ts,EXCLUDED.first_ts),through=EXCLUDED.through,
                       minutes=strategy_journal_state.minutes+EXCLUDED.minutes,state=EXCLUDED.state,
                       status=EXCLUDED.status,waiting_for=NULL,updated_at=now()""",
-                                      *STRATEGY, symbol, cursor + MINUTE, through, usable,
+                                      *strategy, symbol, cursor + MINUTE, through, usable,
                                       (work / "state.out").read_bytes(),
                                       "RUNNING" if gap or usable >= self.step_minutes else "CURRENT")
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return usable
 
-    async def report(self, symbol):
+    async def report(self, strategy, symbol):
         """Search for patterns when the last search is ``REPORT_EVERY`` old. True when one was made."""
         through = await self.pool.fetchval("""SELECT through FROM strategy_journal_state
-          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *strategy, symbol)
         latest = await self.pool.fetchval("""SELECT max(through) FROM strategy_journal_reports
-          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *strategy, symbol)
         if through is None or latest is not None and through - latest < REPORT_EVERY:
             return False
+        await self.search(strategy, symbol, through)
+        return True
+
+    async def density_report(self, symbol):
+        """The same search for the order book days, which arrive in no particular order."""
+        days = await self.pool.fetchrow("""SELECT count(*) AS n,max(day) AS newest,max(updated_at) AS changed
+          FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND status='done'""",
+                                        *DENSITY, symbol)
+        if days["n"] < DENSITY_REPORT_DAYS or await self.pool.fetchval("""SELECT EXISTS(
+              SELECT 1 FROM strategy_journal_reports WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3
+              AND (created_at>=$4 OR created_at>now()-$5::interval))""",
+                                                                       *DENSITY, symbol, days["changed"],
+                                                                       DENSITY_REPORT_EVERY):
+            return False
+        end = datetime.combine(days["newest"], datetime.min.time(), timezone.utc) + timedelta(days=1)
+        await self.search(DENSITY, symbol, end)
+        return True
+
+    async def search(self, strategy, symbol, through):
         work = pathlib.Path(tempfile.mkdtemp(prefix="strategy-journal-"))
         try:
             async with self.pool.acquire() as con:
                 derivatives = await con.fetch(HOURLY_SQL, symbol)
                 taker = await con.fetch(TAKER_SQL, symbol)
-                await con.copy_from_query(PATTERN_TRADES_SQL, symbol, *STRATEGY, output=str(work / "trades.csv"),
+                await con.copy_from_query(PATTERN_TRADES_SQL, symbol, *strategy, output=str(work / "trades.csv"),
                                           format="csv")
             hourly = await asyncio.to_thread(hourly_context, derivatives, taker)
             (work / "patterns.json").write_text(json.dumps({"schema": "math.journal.patterns.v1", "hourly": hourly}))
             report = await self.math("journal-patterns", work)
             await self.pool.execute("""INSERT INTO strategy_journal_reports(strategy_id,strategy_version,symbol,
-              through,report) VALUES($1,$2,$3,$4,$5::jsonb)""", *STRATEGY, symbol, through, json.dumps(report))
+              through,report) VALUES($1,$2,$3,$4,$5::jsonb)""", *strategy, symbol, through, json.dumps(report))
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        return True
 
     async def run_once(self, now=None):
-        """One step per symbol. Returns {symbol: minutes consumed}."""
+        """One step per symbol and strategy. Returns {(strategy id, symbol): minutes consumed}."""
         now = now or datetime.now(timezone.utc)
         out = {}
         async with self.pool.acquire() as con:
             if not await con.fetchval("SELECT pg_try_advisory_lock($1)", self.lock_key):
                 return out
             try:
-                for symbol in await self.symbols():
+                for strategy, symbol in [(s, x) for x in await self.symbols() for s in (*self.strategies, DENSITY)]:
                     if not await market_work_allowed(self.pool):
                         break
+                    key = strategy[0], symbol
                     try:
-                        out[symbol] = await self.step(symbol, now)
+                        if strategy == DENSITY:
+                            await self.density_report(symbol)
+                            continue
+                        out[key] = await self.step(strategy, symbol, now)
                         # Caught up: a live symbol has new minutes in every pass, so waiting for
                         # a pass without any would postpone the search forever.
-                        if out[symbol] < self.step_minutes and await self.report(symbol):
+                        if out[key] < self.step_minutes and await self.report(strategy, symbol):
                             log.info("strategy patterns searched", extra={
-                                "event": "strategy_journal_report", "component": symbol})
+                                "event": "strategy_journal_report", "component": " ".join(key)})
                     except asyncio.CancelledError:
                         raise
                     except Exception:
-                        out[symbol] = 0
+                        out[key] = 0
                         log.exception("strategy journal failed for symbol", extra={
-                            "event": "strategy_journal_symbol_failed", "component": symbol})
+                            "event": "strategy_journal_symbol_failed", "component": " ".join(key)})
             finally:
                 await con.execute("SELECT pg_advisory_unlock($1)", self.lock_key)
         return out
@@ -324,32 +364,63 @@ def trade_view(r):
 def build_router(get_pool, read_auth):
     router = APIRouter(prefix="/market/v1/strategy-journal")
     cache = {}
-    base = {"schema": "grid.strategy-journal.v1", "simulation": True, "strategy_id": STRATEGY[0],
-            "strategy_version": STRATEGY[1], **AUTHORITY}
+
+    def identity(strategy, symbol):
+        """The common head of every answer; refuses unknown strategies and symbols."""
+        validate_symbol(symbol)
+        if strategy not in VERSIONS:
+            raise HTTPException(400, "unknown strategy")
+        key = strategy, VERSIONS[strategy]
+        return key, {"schema": "grid.strategy-journal.v1", "simulation": True, "strategy_id": key[0],
+                     "strategy_version": key[1], **AUTHORITY, "symbol": symbol}
+
+    async def variants(key, symbol, mark):
+        """Totals per variant, computed again when ``mark`` moved and they are old enough."""
+        at, seen, rows = cache.get((key, symbol), (0, None, None))
+        if rows is None or seen != mark and time.monotonic() - at > SUMMARY_SECONDS:
+            rows = summarize(await get_pool().fetch(SUMMARY_SQL, symbol, *key))
+            cache[key, symbol] = time.monotonic(), mark, rows
+        return rows
+
+    async def density_summary(key, base, symbol):
+        d = await get_pool().fetchrow("""SELECT count(*) AS total,count(*) FILTER (WHERE status='done') AS done,
+          count(*) FILTER (WHERE status='unavailable') AS unavailable,count(*) FILTER (WHERE status='failed') AS failed,
+          min(day) FILTER (WHERE status='done') AS first,max(day) FILTER (WHERE status='done') AS last,
+          sum(densities) AS densities,sum(reached) AS reached,sum(pulled) AS pulled,max(updated_at) AS updated,
+          count(*) FILTER (WHERE updated_at>now()-interval '1 hour' AND status='done') AS last_hour
+          FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *key, symbol)
+        if not d["done"]:
+            return {**base, "status": "NOT_STARTED", "variants": [], "days": {"total": d["total"], "done": 0}}
+        left = d["total"] - d["done"] - d["unavailable"] - d["failed"]
+        day = lambda x: x.isoformat()
+        return {**base, "status": "RUNNING" if left else "CURRENT", "updated_ms": _ms(d["updated"]),
+                "days": {**{k: d[k] for k in ("total", "done", "unavailable", "failed", "last_hour")},
+                         "first": day(d["first"]), "last": day(d["last"])},
+                "densities": {k: d[k] for k in ("densities", "reached", "pulled")},
+                "variants": await variants(key, symbol, d["done"])}
 
     @router.get("")
-    async def summary(symbol: str, x_grid_token: str = Header(default="")):
+    async def summary(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
         """Progress and results per variant and year of entry."""
         read_auth(x_grid_token)
-        validate_symbol(symbol)
+        key, base = identity(strategy, symbol)
+        if key == DENSITY:
+            return await density_summary(key, base, symbol)
         state = await get_pool().fetchrow("""SELECT first_ts,through,minutes,status,waiting_for,updated_at
-          FROM strategy_journal_state WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+          FROM strategy_journal_state WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *key, symbol)
         if state is None:
-            return {**base, "symbol": symbol, "status": "NOT_STARTED", "variants": []}
-        key = (state["through"], state["minutes"])
-        if cache.get(symbol, (None,))[0] != key:
-            cache[symbol] = key, summarize(await get_pool().fetch(SUMMARY_SQL, symbol, *STRATEGY))
-        return {**base, "symbol": symbol, "status": state["status"], "first_ms": _ms(state["first_ts"]),
+            return {**base, "status": "NOT_STARTED", "variants": []}
+        return {**base, "status": state["status"], "first_ms": _ms(state["first_ts"]),
                 "through_ms": _ms(state["through"]), "minutes": state["minutes"],
                 "waiting_for_ms": _ms(state["waiting_for"]), "updated_ms": _ms(state["updated_at"]),
-                "variants": cache[symbol][1]}
+                "variants": await variants(key, symbol, state["minutes"])}
 
     @router.get("/trades")
     async def trades(symbol: str, variant: str, start_ms: int | None = None, end_ms: int | None = None,
-                     limit: int = 200, x_grid_token: str = Header(default="")):
+                     limit: int = 200, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
         """Entries and exits of one variant, newest entry first, entered in [start_ms, end_ms)."""
         read_auth(x_grid_token)
-        validate_symbol(symbol)
+        key, base = identity(strategy, symbol)
         try:
             lo, hi = dt_of(start_ms or 0), dt_of(end_ms if end_ms is not None else 253_402_214_400_000)
         except (OverflowError, ValueError):
@@ -357,20 +428,20 @@ def build_router(get_pool, read_auth):
         limit = max(1, min(int(limit), MAX_TRADES))
         rows = await get_pool().fetch("""SELECT * FROM strategy_journal_trades WHERE symbol=$1 AND variant=$2
           AND entry_ts>=$3 AND entry_ts<$4 AND strategy_id=$5 AND strategy_version=$6
-          ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *STRATEGY, limit + 1)
-        return {**base, "symbol": symbol, "variant": variant, "truncated": len(rows) > limit,
+          ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *key, limit + 1)
+        return {**base, "variant": variant, "truncated": len(rows) > limit,
                 "trades": [trade_view(r) for r in rows[:limit]]}
 
     @router.get("/patterns")
-    async def patterns(symbol: str, x_grid_token: str = Header(default="")):
+    async def patterns(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
         """The latest search for conditions under which a variant made money."""
         read_auth(x_grid_token)
-        validate_symbol(symbol)
+        key, base = identity(strategy, symbol)
         row = await get_pool().fetchrow("""SELECT through,created_at,report FROM strategy_journal_reports
-          WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3 ORDER BY id DESC LIMIT 1""", symbol, *STRATEGY)
+          WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3 ORDER BY id DESC LIMIT 1""", symbol, *key)
         if row is None:
-            return {**base, "symbol": symbol, "report": None}
-        return {**base, "symbol": symbol, "through_ms": _ms(row["through"]), "created_ms": _ms(row["created_at"]),
+            return {**base, "report": None}
+        return {**base, "through_ms": _ms(row["through"]), "created_ms": _ms(row["created_at"]),
                 "report": json.loads(row["report"]) if isinstance(row["report"], str) else row["report"]}
 
     return router
