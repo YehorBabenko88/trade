@@ -372,7 +372,9 @@ def main(argv=None):
                "protocol": PROTOCOL, "hypotheses": [], "data": {}}
     if os.path.exists(a.out):
         prev = json.load(open(a.out))
-        results["hypotheses"] = [h for h in prev.get("hypotheses", []) if h["id"] not in {x[0] for x in hyps}]
+        rerun = {x[0] for x in hyps} if "run" in steps else set()
+        results["hypotheses"] = [h for h in prev.get("hypotheses", []) if h["id"] not in rerun]
+        results["study"] = prev.get("study")
         results["data"] = prev.get("data", {})
     if "report" in steps and not ({"run", "holdout"} & steps):
         report(results, a.report)
@@ -517,7 +519,9 @@ def report(results, path):
                      "revealed_holdout": h.get("revealed")})
     out = {"schema": "archive-strategies.summary.v1", "trading_authorized": False, "execution_authority": False,
            "cost_model": results["cost_model"], "protocol": results["protocol"], "study": results.get("study"),
-           "data": {k: {kk: vv for kk, vv in v.items() if kk != "sha256_by_file"}
+           # Binance files equal their published .CHECKSUM (count kept); Bybit has no
+           # published checksum, so the SHA-256 of every download is the only identity.
+           "data": {k: {kk: vv for kk, vv in v.items() if kk != "sha256_by_file" or k == "bybit"}
                     for k, v in results.get("data", {}).items()},
            "hypotheses": rows}
     if path:

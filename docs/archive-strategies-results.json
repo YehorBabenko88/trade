@@ -1,0 +1,3142 @@
+{
+ "cost_model": {
+  "fallback_half_spread_bps": 1.0,
+  "fallback_slippage_bps": 2.0,
+  "funding": "data",
+  "id": "archive-research-v1",
+  "latency_bars": 1,
+  "maker_fee_rate": 0.0002,
+  "perpetual": true,
+  "taker_fee_rate": 0.0005
+ },
+ "data": {
+  "binance_proxy": {
+   "all_checksums_verified": true,
+   "files": 2334,
+   "months": "2025-12..2026-11",
+   "symbols": [
+    "BNBUSDT",
+    "BTCUSDT",
+    "DOGEUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "XRPUSDT"
+   ]
+  },
+  "bybit": {
+   "checksum": "none published by Bybit; SHA-256 of every download recorded",
+   "days": "2026-09-25..2026-12-24",
+   "files": 273,
+   "minutes": 393120,
+   "rpi_trades": 0,
+   "sha256_by_file": {
+    "trading/BTCUSDT/BTCUSDT2026-09-25.csv.gz": "f85b28644eb02fb5c7130aee02b43bb430dc5bff80631373d43f56a908d3a784",
+    "trading/BTCUSDT/BTCUSDT2026-09-26.csv.gz": "4fd2e59d3b19108fa39355079ac61523016f5bb72553a0b0d308cf26ee3eb031",
+    "trading/BTCUSDT/BTCUSDT2026-09-27.csv.gz": "a55698b15731f9b6b4b36214a5e08ff9427ba5b53b927d79b28fc4106a75734c",
+    "trading/BTCUSDT/BTCUSDT2026-09-28.csv.gz": "a87248c73305a6e38524f6503945ce7dc437006f06996eff95f6aab85f50022c",
+    "trading/BTCUSDT/BTCUSDT2026-09-29.csv.gz": "205b1c07d194dd7652eae34a002e5b405367ada36de92f643c57e314a814fe1a",
+    "trading/BTCUSDT/BTCUSDT2026-09-30.csv.gz": "b899b828e619293d39543b903fe2e6ac1770b8c52b048288408c858a205f5515",
+    "trading/BTCUSDT/BTCUSDT2026-10-01.csv.gz": "36e56147f9c0c92db4ae3f5bdafdbfcaa0c0a8e1bb757101d28860ef2779b68d",
+    "trading/BTCUSDT/BTCUSDT2026-10-02.csv.gz": "e40c7bc2d8e1f401b8b91fdf68601709c1348e6d2d1b23503f1dd484e9ff713e",
+    "trading/BTCUSDT/BTCUSDT2026-10-03.csv.gz": "a09d9ae7020d29dbd5bbe22981c5fdbfc01cba648042133fc4a5a61d125455a9",
+    "trading/BTCUSDT/BTCUSDT2026-10-04.csv.gz": "789dabea4755cb800c6a01e13be3c31c3f4591c31faef8632a54357d06fea55f",
+    "trading/BTCUSDT/BTCUSDT2026-10-05.csv.gz": "df00203ab57fde17d244e11f4461766a9479599727457bfdf6d446b63ba8299f",
+    "trading/BTCUSDT/BTCUSDT2026-10-06.csv.gz": "3de0fa555595faa111a4235fd3364d2a5ce4aa9f86ec768c99b143707b2c03ac",
+    "trading/BTCUSDT/BTCUSDT2026-10-07.csv.gz": "b9d56cb41297ff5783305d03c37c5b4faeec79e6df7339313b2ab1d039d31239",
+    "trading/BTCUSDT/BTCUSDT2026-10-08.csv.gz": "ec7bbfa8fb5ec72f2aa4b46a7419ac079e391061f61eb626aa91cd743d50eee4",
+    "trading/BTCUSDT/BTCUSDT2026-10-09.csv.gz": "06d4c61a269540c8539887a6ff60671eed8b03e75716a7c0fcd48145161c8b14",
+    "trading/BTCUSDT/BTCUSDT2026-10-10.csv.gz": "f3526cbb9ea9e1ac93ceb98cab5495be0b19125d8cca53e538db09468c893f01",
+    "trading/BTCUSDT/BTCUSDT2026-10-11.csv.gz": "c4f794aeeb12654ed239f78e01d5a3c50ba1f6570037d3f6e2e9721f9fe570eb",
+    "trading/BTCUSDT/BTCUSDT2026-10-12.csv.gz": "fe78b7b5c8ff2426cff81a50db62c68e7d0ede67c2b6612f8194472dcfbcc27d",
+    "trading/BTCUSDT/BTCUSDT2026-10-13.csv.gz": "2a9aa6a19f29a3e3e112c743f0c918cb43472792361ae9dfe9abdd16da14f660",
+    "trading/BTCUSDT/BTCUSDT2026-10-14.csv.gz": "11da471af36855045587afb8da1943d3149b8ecb71e272baf774e859f2340cce",
+    "trading/BTCUSDT/BTCUSDT2026-10-15.csv.gz": "f5ace5d1920ce296ba66da9d7c339049d0844ea1d737e8d887705c877103dd2e",
+    "trading/BTCUSDT/BTCUSDT2026-10-16.csv.gz": "4ff7e289f89266cd57daace941b79f1a814d6a97485867a6ec08d9673074de35",
+    "trading/BTCUSDT/BTCUSDT2026-10-17.csv.gz": "c4769b8e43fefd5386dfa749dd0e66d3cac706ee51e24ef9543a1de8a76325fa",
+    "trading/BTCUSDT/BTCUSDT2026-10-18.csv.gz": "9d1f9002aeb0686969be122c6f569209541f63f04306b7500811261ad8c522ad",
+    "trading/BTCUSDT/BTCUSDT2026-10-19.csv.gz": "28d5272a8f4d13f97f41ed763c5150651f029cb47c527b821d4abc40a892aa76",
+    "trading/BTCUSDT/BTCUSDT2026-10-20.csv.gz": "d45890283c23973ee061364ff2faf5835dee6dc9c1fee1cbd648375377c4447d",
+    "trading/BTCUSDT/BTCUSDT2026-10-21.csv.gz": "0ce16a1440756c223c2789dd3dd06e08c6ca6f36f5ee9db21add6f569783f257",
+    "trading/BTCUSDT/BTCUSDT2026-10-22.csv.gz": "89f58963bffab53ab59b04362815444fbf7b84588dc7e998cc90b87309aefcea",
+    "trading/BTCUSDT/BTCUSDT2026-10-23.csv.gz": "bec50e3c7b01a4875a44ad552f01269de0744e5cada02d6678ba3544760ceba0",
+    "trading/BTCUSDT/BTCUSDT2026-10-24.csv.gz": "e2e58212973f78c4cf40e7a6d687ddf62118ec2d3ec7cecc1f2e02315c838766",
+    "trading/BTCUSDT/BTCUSDT2026-10-25.csv.gz": "ddf7c88dd5e7046b792f39ba3bf5d76f1d6d12cba200f83c46d521abaf84f899",
+    "trading/BTCUSDT/BTCUSDT2026-10-26.csv.gz": "8a4af72512c7d46c0d8024cc72c85912c7f74a27cb71d73e052daea68505f961",
+    "trading/BTCUSDT/BTCUSDT2026-10-27.csv.gz": "a9d5cc17a9b9cc09f81ff0155d742d6116f199073af67771d92f770123cc53fa",
+    "trading/BTCUSDT/BTCUSDT2026-10-28.csv.gz": "7a8bb8d097c6398d7928765cc296148ae04b5943ca993c2a5d5306c61c7d501f",
+    "trading/BTCUSDT/BTCUSDT2026-10-29.csv.gz": "44e297cec5dc00d01759fec6b23c93a2bac15375d9be4f7d4dd424dbd2aca127",
+    "trading/BTCUSDT/BTCUSDT2026-10-30.csv.gz": "86434b9b984dc862cc3b064bd20049ceae792eb86557cd57e58a305ccf270d33",
+    "trading/BTCUSDT/BTCUSDT2026-10-31.csv.gz": "551923351228e056efb776eb27804b8a6fcc3cf6d81120e78153c9cdd954936b",
+    "trading/BTCUSDT/BTCUSDT2026-11-01.csv.gz": "debe50b76c47cd7bc5f8e82ee349619138486ca49893cfac057fccb9e5c59cc6",
+    "trading/BTCUSDT/BTCUSDT2026-11-02.csv.gz": "f80b027976d10b4f697aa5464a549c4eae834d88d02e1b62e779cba09ac3d6ef",
+    "trading/BTCUSDT/BTCUSDT2026-11-03.csv.gz": "57bec1fc7a8510893e29a9a86332d90a3de3273004f56490b5d21508a2232905",
+    "trading/BTCUSDT/BTCUSDT2026-11-04.csv.gz": "e823730c1b7f4c815fd3508df773bd9c3784b4d66f0cd599740b190c34b695c9",
+    "trading/BTCUSDT/BTCUSDT2026-11-05.csv.gz": "d76db5e87b404f577a6d30bb0e7ca99f10b522547b83532cd8ac33c2651cb2cf",
+    "trading/BTCUSDT/BTCUSDT2026-11-06.csv.gz": "3913bcce4c75d1d0bc2c3ce51f05ee6fdc0705d5043f549e4ae6a3e79a90e234",
+    "trading/BTCUSDT/BTCUSDT2026-11-07.csv.gz": "58fba97978a8cddab6bb897e5276c1067a0763564451e2f054b8c180d9cf131f",
+    "trading/BTCUSDT/BTCUSDT2026-11-08.csv.gz": "c5dbc8d1fbdf47811346bdc5a8d3cb710a4a647751d18b9a78561c7bb50f65aa",
+    "trading/BTCUSDT/BTCUSDT2026-11-09.csv.gz": "28fa2d7c9c5b6e880a54a4048ddb44d9c46d5c49e68d64863985acad79ce668a",
+    "trading/BTCUSDT/BTCUSDT2026-11-10.csv.gz": "9f7f4609ddd2c55bebbf45a20506810cc1e43f82b78b35027880ed2624f0c6c9",
+    "trading/BTCUSDT/BTCUSDT2026-11-11.csv.gz": "3a661af0b5580f69ac127ea285608ff09a5561e5a3cbbd47dafa78414670e2e1",
+    "trading/BTCUSDT/BTCUSDT2026-11-12.csv.gz": "2e3d3fef944f2f662eb8e56f6fce5f1a5f3414e65a1aaba77d0332978738806b",
+    "trading/BTCUSDT/BTCUSDT2026-11-13.csv.gz": "c04ef8e3bab45c7bf748060c0000cc23e31186acca1084e59241c2059c4f594e",
+    "trading/BTCUSDT/BTCUSDT2026-11-14.csv.gz": "00f6c0fe83f303a540a244795878a6af832e1536d860275e388fbdd9565ff52c",
+    "trading/BTCUSDT/BTCUSDT2026-11-15.csv.gz": "800505d9eaa5f2c7faff5f0faf59fce00c1a3dab6fd4768520df9262b7a3ea7b",
+    "trading/BTCUSDT/BTCUSDT2026-11-16.csv.gz": "a5542945d087b43ded71db8839593df25bb8b5dba28f02f8ec6e834ccdc2d738",
+    "trading/BTCUSDT/BTCUSDT2026-11-17.csv.gz": "c57c0e311c9d43ff668528b6039da5b8ce6c07797bdba4f983a487bbc5b0e265",
+    "trading/BTCUSDT/BTCUSDT2026-11-18.csv.gz": "c6ac271ee28a7b080e4c789eb40d303923e5dfa2fca8215f3b97b8dc11c54553",
+    "trading/BTCUSDT/BTCUSDT2026-11-19.csv.gz": "949865c160d47817668661c880ed179bc0c874fb156aaac966562b6ca2282671",
+    "trading/BTCUSDT/BTCUSDT2026-11-20.csv.gz": "a91afa95462767cf65025966f20a377280257e11937364c5c6ef97c3bfb17283",
+    "trading/BTCUSDT/BTCUSDT2026-11-21.csv.gz": "57f88cb56cf1e5c612620ef4c5627adc60b69ba2fd1e9818665d1d363e6758a0",
+    "trading/BTCUSDT/BTCUSDT2026-11-22.csv.gz": "f65af076cb2c94195000c3fffbd1f4ed6a17c8a0015009d5c1ba7c843b5a6e8d",
+    "trading/BTCUSDT/BTCUSDT2026-11-23.csv.gz": "a51d07abb05948ff72f1e9432c983db597b944bcdb70823bfce07cf5b1d03709",
+    "trading/BTCUSDT/BTCUSDT2026-11-24.csv.gz": "4e999be284557e2e2c98720a4d7bcf5bb17ce299bc5d459ace51d7e5512728e0",
+    "trading/BTCUSDT/BTCUSDT2026-11-25.csv.gz": "a01504311ca6b558bb91a6020ec82f2b3e54f07a69cd06ffa2e49e95b68d4e79",
+    "trading/BTCUSDT/BTCUSDT2026-11-26.csv.gz": "21df799a9d6301f0f71f9d9efc98b63abf6ee89f069bfea5a9b4a0db35c8fe48",
+    "trading/BTCUSDT/BTCUSDT2026-11-27.csv.gz": "6b8a676da45c2c716c3bda83139e21c97801a3e8dcf405125a8453dcb7e9bfd6",
+    "trading/BTCUSDT/BTCUSDT2026-11-28.csv.gz": "40adaf4d522414ad6ad040c1298a94e4f11511897d1b2787d12b926141ce3d10",
+    "trading/BTCUSDT/BTCUSDT2026-11-29.csv.gz": "679eda9b713df265eed07afc4368bad5df4a46d8a95b1a878a20885a7601324f",
+    "trading/BTCUSDT/BTCUSDT2026-11-30.csv.gz": "a56aa94bbf95b971749a5b231ef4f52e925660433259e84ff8f753d180340bca",
+    "trading/BTCUSDT/BTCUSDT2026-12-01.csv.gz": "6c9c91f4d136bf1523dbe14d877d0ebcd4382455f125d9f2bedac3f42afdfda6",
+    "trading/BTCUSDT/BTCUSDT2026-12-02.csv.gz": "950e3f2d1585ddc2b327d6eeb5afaaa6deb6d4c2cd6aee6204f07345aa74b115",
+    "trading/BTCUSDT/BTCUSDT2026-12-03.csv.gz": "1c8ac889baf51ad83e10eda8d8c3e69f2723aa0f586363f81ff3adc7bbe9e89a",
+    "trading/BTCUSDT/BTCUSDT2026-12-04.csv.gz": "b61a1df015d55bb2d5a2015922091997b5295f8ae4f7e211c99989aa2271d65d",
+    "trading/BTCUSDT/BTCUSDT2026-12-05.csv.gz": "f973a9d924a4dab1574f11013935a98bbd58bddfcf23d2f2e869576714bc20ba",
+    "trading/BTCUSDT/BTCUSDT2026-12-06.csv.gz": "8bfefedf62b31306ba7963a19ac793477e338c224f86b1d8b840a6184f858e49",
+    "trading/BTCUSDT/BTCUSDT2026-12-07.csv.gz": "e8553f22187d2ff179a4a97b1c2ad24be642783cce79e98088aef8c62f804c58",
+    "trading/BTCUSDT/BTCUSDT2026-12-08.csv.gz": "7fda64a1964e7c62413adad5b1c7d541bd7ff7a9409dd1794e9b0e34a14b4960",
+    "trading/BTCUSDT/BTCUSDT2026-12-09.csv.gz": "2f2a79168f272a2b32eadf9d7c69a04e27796d981bdc2ef9c985e022ae770a30",
+    "trading/BTCUSDT/BTCUSDT2026-12-10.csv.gz": "cf392eff275813a131d1a6265afe75427fbd8d02dcf09ad6c7518d5d93091c0a",
+    "trading/BTCUSDT/BTCUSDT2026-12-11.csv.gz": "6abd8228a0c57cca9c7397b0205362b7a58480159c0089d223cbd357668ef756",
+    "trading/BTCUSDT/BTCUSDT2026-12-12.csv.gz": "45a1dcefc579ec48b29888b4cf90ef8bdaaaadae18518f677eaa15aacdf61c36",
+    "trading/BTCUSDT/BTCUSDT2026-12-13.csv.gz": "3f906dc9ea43a1e2420b434d139c4e1609024af916a0e32d8a8d76dbfc1e774b",
+    "trading/BTCUSDT/BTCUSDT2026-12-14.csv.gz": "dd2c4be1d712f0d0a4b55cacb1a2bec56c40c81465892aeb0c0fe4a6c193356d",
+    "trading/BTCUSDT/BTCUSDT2026-12-15.csv.gz": "b2bd7b5410a1603593da1fc9c467131e08dbaec33b34e99503e9913a5217312b",
+    "trading/BTCUSDT/BTCUSDT2026-12-16.csv.gz": "195a748ff9f2c7c368fa49d9cd5d5580cfa02706da5f83a07521fab8ea3232f4",
+    "trading/BTCUSDT/BTCUSDT2026-12-17.csv.gz": "ea9bc8f602e267a0403b7266fee7dad067771bb751d95548bf8f47e0f0166ad2",
+    "trading/BTCUSDT/BTCUSDT2026-12-18.csv.gz": "1e0e744718850ce12b2f5b5bfff40356da8073c8cfb6ea86a89ffc5cd6c7c44b",
+    "trading/BTCUSDT/BTCUSDT2026-12-19.csv.gz": "92b2b54505a92420d725ac650a4a41917e9afe360a98cb25c93a2ecb2a4f667b",
+    "trading/BTCUSDT/BTCUSDT2026-12-20.csv.gz": "30759a7eaf41fc86435a4c9634a0c9bf552b52bd2147629042e90b6be0b611ab",
+    "trading/BTCUSDT/BTCUSDT2026-12-21.csv.gz": "1f06b678c8690ecc69c4c8dd4f38674303daf3390ae4408f9b631cfdee304a09",
+    "trading/BTCUSDT/BTCUSDT2026-12-22.csv.gz": "4538fa762e360261573b4ea17336fa4a628257e9e034b5d5ddd2019d089aefc9",
+    "trading/BTCUSDT/BTCUSDT2026-12-23.csv.gz": "f2dca03ed12a1f70d16b8d3903a094c75a4e0fb50cb0c5b055ff071f3a1591f4",
+    "trading/BTCUSDT/BTCUSDT2026-12-24.csv.gz": "44c1343f236323bec28f2c90743ca3f3b3619bf59be3f1b47f0a83e7a8f6c61c",
+    "trading/ETHUSDT/ETHUSDT2026-09-25.csv.gz": "a46d8d6eb82590b96f9ffd0deba1305d38b324456cc0b9e4c24fcf6b1779caac",
+    "trading/ETHUSDT/ETHUSDT2026-09-26.csv.gz": "800f813f9c3b2077d9a2c293dbbb42294ed4a7e58c90d95045d9aaacb171c0c3",
+    "trading/ETHUSDT/ETHUSDT2026-09-27.csv.gz": "c19d67e26929fb2af8f3a31be30bc55a8753fab8ac41cd2ac24b25f8e932ecb4",
+    "trading/ETHUSDT/ETHUSDT2026-09-28.csv.gz": "86f03169042b6cb348a6025c2d9513f89f7aca3743fb3b20a747f96e87504e3c",
+    "trading/ETHUSDT/ETHUSDT2026-09-29.csv.gz": "f9376dcfa310ecaf7016043f6a7ca67792edbf6441d20fb2331c9776e4465666",
+    "trading/ETHUSDT/ETHUSDT2026-09-30.csv.gz": "92a0755617b04a17525eaa37cbd6b5684debd7b61c5c9bba9f5784ac949df91a",
+    "trading/ETHUSDT/ETHUSDT2026-10-01.csv.gz": "cca37330ca9f406e11344c61a86cd6c98ec8b60df9f10696fcd423c37eabe3d5",
+    "trading/ETHUSDT/ETHUSDT2026-10-02.csv.gz": "8d306891b200119647acea6f6626fb436a18a2550352c2767f4bead904fa3f47",
+    "trading/ETHUSDT/ETHUSDT2026-10-03.csv.gz": "1f0d6d32d4e489226a208698e3cc21a0225f5ce24af8aca48d32f2cad328c76f",
+    "trading/ETHUSDT/ETHUSDT2026-10-04.csv.gz": "e89f90458a688d3fba90cf6e0f589e41665bafa2aa15934978530fd222885b25",
+    "trading/ETHUSDT/ETHUSDT2026-10-05.csv.gz": "fffbaa1583703c77938aa4472eda187cc052ac7a58945f4e8dc18a1b053855c2",
+    "trading/ETHUSDT/ETHUSDT2026-10-06.csv.gz": "dd5df9d7ebe5d5bb3a1d6cb0773ee94dbd19da6eefc480c2d3aa188f77d475a8",
+    "trading/ETHUSDT/ETHUSDT2026-10-07.csv.gz": "672a9ea90a30f2af7095500e2a40bd728443c83bf10eb21b97e893abf5ca422c",
+    "trading/ETHUSDT/ETHUSDT2026-10-08.csv.gz": "2418c03e6e69e0d12dcd734d7acc91b3800b348c70f977a495a72af473146bb0",
+    "trading/ETHUSDT/ETHUSDT2026-10-09.csv.gz": "60b8c70b96bd852463ce5fb86aba7df84254c4a75bb0b5f139605a5af4e21fc9",
+    "trading/ETHUSDT/ETHUSDT2026-10-10.csv.gz": "2a20be887caff8807e63065965b02f9deabf0dc19ad56edb623598fa36e03540",
+    "trading/ETHUSDT/ETHUSDT2026-10-11.csv.gz": "b636b5902cb4c3d75064f72bb04d494fc1607fc6650d6248d1bd2d10f2f39915",
+    "trading/ETHUSDT/ETHUSDT2026-10-12.csv.gz": "417e68050f3bbf147df7f4510b2f3dbf3c652bb1ae6b8a1ad5f009dbf5f2da3d",
+    "trading/ETHUSDT/ETHUSDT2026-10-13.csv.gz": "1c6f331c6e556b1526214092b4c989b4c70cfb7b57bdaf7ee971c7a155f4ded6",
+    "trading/ETHUSDT/ETHUSDT2026-10-14.csv.gz": "cb5d45e87163f6dd81fccd727c32eed1e92f58ba5936a2c379536cf63132029f",
+    "trading/ETHUSDT/ETHUSDT2026-10-15.csv.gz": "2041f87e86bd436f46247679987743c8c802df15fb4f96e676eab17179a4176a",
+    "trading/ETHUSDT/ETHUSDT2026-10-16.csv.gz": "d41f854dace51fa2d386894758ef9cf5c677978a804421fc27cbac87f5a0f324",
+    "trading/ETHUSDT/ETHUSDT2026-10-17.csv.gz": "a11a8a0e2d33f60e2b72d1d529a8b12b858fcce4c0d7f553996415b998fb9bae",
+    "trading/ETHUSDT/ETHUSDT2026-10-18.csv.gz": "61db6855b1abbe7b9bc4dc6e0a2bf607622a85ec6eb7825e8cf7f62d05232739",
+    "trading/ETHUSDT/ETHUSDT2026-10-19.csv.gz": "197fc403f19807cbfe0b10610f4d7a60719f56d34f71d0dd5ee1e5553d9d8287",
+    "trading/ETHUSDT/ETHUSDT2026-10-20.csv.gz": "746416edc059ad74e8a8777189b44ed438e78ea75940e3d9c4212778a6a5b347",
+    "trading/ETHUSDT/ETHUSDT2026-10-21.csv.gz": "690c3aa3d4edaec893ab4f36bd1bc2273135eabd147d27a53fa2ee5c5a35f3c1",
+    "trading/ETHUSDT/ETHUSDT2026-10-22.csv.gz": "cf347036ed82fef0e7117f8783ce0cf409483851497d96ddc77f1de420ff17f2",
+    "trading/ETHUSDT/ETHUSDT2026-10-23.csv.gz": "3e94532c6e926e4498ad1515b7dd369a9192246078a8e5d6500a5ac4e9adb12c",
+    "trading/ETHUSDT/ETHUSDT2026-10-24.csv.gz": "6433f7d119e52ef9ca39cc929a6422598604c30d60b29a7c557add6c83dce28f",
+    "trading/ETHUSDT/ETHUSDT2026-10-25.csv.gz": "eabca234c952f8fa31dbba12f380343f78141471d40a4e5c88c40911a6b0b40c",
+    "trading/ETHUSDT/ETHUSDT2026-10-26.csv.gz": "2274c3a12c752b7139b87ce34d20ffd68cf6405bfadf0290b6295cf0e8333179",
+    "trading/ETHUSDT/ETHUSDT2026-10-27.csv.gz": "374e48797e9d959a0235487c3796d2560f341ea77228fd7845bed2923a594170",
+    "trading/ETHUSDT/ETHUSDT2026-10-28.csv.gz": "6d8e596b655348c2138ce270b07e9fdb3324d40148e57a7460e7cb5d97a825a0",
+    "trading/ETHUSDT/ETHUSDT2026-10-29.csv.gz": "2aec6cb8264ae07da6258b5fe15e4e3de049100c9aafde1874b00dbad2bb3a71",
+    "trading/ETHUSDT/ETHUSDT2026-10-30.csv.gz": "3d4ceea221584c00d5d3806cb28c26004457280cfd8e776a8d99377bd1dc5b03",
+    "trading/ETHUSDT/ETHUSDT2026-10-31.csv.gz": "beb3bfcc5bbb693506eb95990366cf4cbec8ea408c3ed96a6e2f13b52e0f2b7d",
+    "trading/ETHUSDT/ETHUSDT2026-11-01.csv.gz": "6eb27cd7ba59a18cc7dac6c513a7207fcaecb517f88716646443dae3c51b04de",
+    "trading/ETHUSDT/ETHUSDT2026-11-02.csv.gz": "8b9ee359dc741299dc76722c69e4c330d8a3f939db6632166e4fcb51d2706d2d",
+    "trading/ETHUSDT/ETHUSDT2026-11-03.csv.gz": "e064831ec0183364776058b3ddb1546bbb420f5915cd550921d70fb3fa650b49",
+    "trading/ETHUSDT/ETHUSDT2026-11-04.csv.gz": "f35f3f32d5fbdfcfd9d6d72f35a6cc7fab7e622515407820ca803823b9537861",
+    "trading/ETHUSDT/ETHUSDT2026-11-05.csv.gz": "d0c6378feaed8177e751a79533b08c2a37cdda36aca9920d4a7cdbc290170c9b",
+    "trading/ETHUSDT/ETHUSDT2026-11-06.csv.gz": "f958f507cc4557cf207bb7a52e4ec8d85b3efeb76f2a5e375713e6c54f5153d6",
+    "trading/ETHUSDT/ETHUSDT2026-11-07.csv.gz": "6d7c67b9f6691900f5a600423863eb7c74165bab706a51a22a14cbe9d5b54dff",
+    "trading/ETHUSDT/ETHUSDT2026-11-08.csv.gz": "0ef9854daab9e4dc69ccc006ac922b935b8a1608e7369560ad4414db9601aaa3",
+    "trading/ETHUSDT/ETHUSDT2026-11-09.csv.gz": "bbe28e9362d2837847f2709281c96c35a4475619fc6247f95016c021e579f2e2",
+    "trading/ETHUSDT/ETHUSDT2026-11-10.csv.gz": "830e72c3ad0f9ec946eb1462f904e35ea0589685c5c28d2ee3f22c23ea41b508",
+    "trading/ETHUSDT/ETHUSDT2026-11-11.csv.gz": "f42b2009a91b16d2a0a79a147d8ca38654b2a5b2fbdd9d4b1abd29d9b8bddf02",
+    "trading/ETHUSDT/ETHUSDT2026-11-12.csv.gz": "9dc856520b1ebb1488f16567bb6cb326c8de3e33b51245505fb20573aaecc6ee",
+    "trading/ETHUSDT/ETHUSDT2026-11-13.csv.gz": "c28828bfbf9f3d379b1a3450fa459775e278416f912fd367e3f3fb6f53c44a30",
+    "trading/ETHUSDT/ETHUSDT2026-11-14.csv.gz": "fa0b2cd1298c34c5cc99e206e799f104199a77490795dd8f4f4aab07eef2a915",
+    "trading/ETHUSDT/ETHUSDT2026-11-15.csv.gz": "39af30c976ea01b6921fd6127d3521a2493ab00c0172d57aafa88910d3e3a6f8",
+    "trading/ETHUSDT/ETHUSDT2026-11-16.csv.gz": "17669b0351dd40489442174ea74db7575917fa8a611a8580380087f10b3d7d8e",
+    "trading/ETHUSDT/ETHUSDT2026-11-17.csv.gz": "1bb6e6c09d192d935e397775d33ccd08d6f04490308b172d2b747aba4fab2e89",
+    "trading/ETHUSDT/ETHUSDT2026-11-18.csv.gz": "cab900b89ef1a95b603e837ec57b663142d2a37eb492cef9ed0dcc653025eaf1",
+    "trading/ETHUSDT/ETHUSDT2026-11-19.csv.gz": "531d3600d54c5e2d3ed1b963e38d1612a4c468399cdf989fb352b70dbee350dd",
+    "trading/ETHUSDT/ETHUSDT2026-11-20.csv.gz": "c64a39c6d38ce8207166a521da5d2ffbc26ba8d4118aa8b192fb2b97b86bc0b2",
+    "trading/ETHUSDT/ETHUSDT2026-11-21.csv.gz": "3033d117b8fc8f33713d31736d4afbe7bc74351e7167667aa30bdc633212d911",
+    "trading/ETHUSDT/ETHUSDT2026-11-22.csv.gz": "1eb263f2837be8b43e5d54d769d92815d15ba46e2140e67a17dc5f46e10341a5",
+    "trading/ETHUSDT/ETHUSDT2026-11-23.csv.gz": "597e4db7d22a2fba9e1fe5ad066cb17f905ebc2a7664b3d1f97f6099de7bb711",
+    "trading/ETHUSDT/ETHUSDT2026-11-24.csv.gz": "b17d0bd59c69f8dd4080f16eb9954509dd3b406ebeeeb5ee833161150db200f8",
+    "trading/ETHUSDT/ETHUSDT2026-11-25.csv.gz": "55d9967ff162da5507d183a46f9128d8076e3d92b45e20b19e355df24ba7472e",
+    "trading/ETHUSDT/ETHUSDT2026-11-26.csv.gz": "d760845b2639ab71c86d69d136cddd3148df19c10bb07ad57b89c15bbb97acdc",
+    "trading/ETHUSDT/ETHUSDT2026-11-27.csv.gz": "d3fa6f6cff3b3ceee9582ca31fb5e6b88598b0dd44bcee09d4d0d47c660da4bf",
+    "trading/ETHUSDT/ETHUSDT2026-11-28.csv.gz": "20e4486cd0db257724edc3a3c26ffe98075e1d007fd2fc0f46ef7922bdbc1b16",
+    "trading/ETHUSDT/ETHUSDT2026-11-29.csv.gz": "205996178c8c5dd0e3785ce0ef157e110df84f2c4fa86daa0e308bcf3aeddc91",
+    "trading/ETHUSDT/ETHUSDT2026-11-30.csv.gz": "b810e247340cc60e4037b7cbe40cdab7043cbe2ccb5491d87bef0de0095a98d1",
+    "trading/ETHUSDT/ETHUSDT2026-12-01.csv.gz": "d35d5fa3a1f5d09008aa7f1765481fcdde7a1a1b1cf99b3c9c64d1c76225f2d2",
+    "trading/ETHUSDT/ETHUSDT2026-12-02.csv.gz": "3daf1a24d83ae371f35163ddac0d662b996501b4b8d8f3a89360e939505a44ab",
+    "trading/ETHUSDT/ETHUSDT2026-12-03.csv.gz": "ac13e5601304bb49518ad51b5e6693f350c19dccf299217a0dd71f12d290fb29",
+    "trading/ETHUSDT/ETHUSDT2026-12-04.csv.gz": "be4b2cd5ee3d2c5b449de838edec056e8cab93f5b9fdfaa406afaaf56f87bd40",
+    "trading/ETHUSDT/ETHUSDT2026-12-05.csv.gz": "a1b4d96a703fba26dafc2ff7ea8a291af58cd634a609c8b0c51cbae7cecc063d",
+    "trading/ETHUSDT/ETHUSDT2026-12-06.csv.gz": "977289d864e3de80d76109ebf91a540254b54f6fbd8ee9573e743ed26a6cc587",
+    "trading/ETHUSDT/ETHUSDT2026-12-07.csv.gz": "7a29dacfcf38adcb2fbce694cba66d3177cc9b521c31a8ca52ba0cbb1bf0761b",
+    "trading/ETHUSDT/ETHUSDT2026-12-08.csv.gz": "8f13b505465b568fb63ecb535f4aefe499a7e8e95b6c7cfe8e751462cdc5f545",
+    "trading/ETHUSDT/ETHUSDT2026-12-09.csv.gz": "8529cea971722fd196368ffd26bf312ad3ce4414ce09251de0c08224078705a4",
+    "trading/ETHUSDT/ETHUSDT2026-12-10.csv.gz": "0186135334ad58145f854236e377dc5f8e55c4a42f842f44a58b7f9237bcc655",
+    "trading/ETHUSDT/ETHUSDT2026-12-11.csv.gz": "877b21aa3793b7102a5111c4d04d8f6a433b3a2c3ebcef4207b14445d1f1df25",
+    "trading/ETHUSDT/ETHUSDT2026-12-12.csv.gz": "c76b78b74e29e031870271f1c2b89101bfe1a14efa7fec92a6b6432a6f62199d",
+    "trading/ETHUSDT/ETHUSDT2026-12-13.csv.gz": "eabe3b5a80f87006fd0b4014ab0db994cfd8d34a872708418b1fe6dbf46daf1c",
+    "trading/ETHUSDT/ETHUSDT2026-12-14.csv.gz": "5f046b11016c66cae489d4996d150c7d4f14bf8a3963ba35d0086d88691a714b",
+    "trading/ETHUSDT/ETHUSDT2026-12-15.csv.gz": "6dcc13d9fcc3273dea931168ab68e33de77c15a9980d439378bc18ba8bf2121c",
+    "trading/ETHUSDT/ETHUSDT2026-12-16.csv.gz": "f16a727442858e58a69626af4b53cbdc3620a36e93fe6d9e226ceae0eeec0b6e",
+    "trading/ETHUSDT/ETHUSDT2026-12-17.csv.gz": "35e20d0941100b69b4c7fd2a8756fd946a54f61a6a33e3c5f513545f2a55a39a",
+    "trading/ETHUSDT/ETHUSDT2026-12-18.csv.gz": "73fac37d43171388b059e6b20a61efa29a536d1008828a8a3a3110f8c1a6d6db",
+    "trading/ETHUSDT/ETHUSDT2026-12-19.csv.gz": "cacf00d5553efc82a67c861fa2bc09319d7c10afba945bc8f621a506e6b74f12",
+    "trading/ETHUSDT/ETHUSDT2026-12-20.csv.gz": "93398f50ff668fccaf09af8e6528b89364d007f840187b2332367d98ed5d2b38",
+    "trading/ETHUSDT/ETHUSDT2026-12-21.csv.gz": "d57005ea6a253f8ae3c7597175998797c91522f0b4d8ca42b1ddd9248e95bde4",
+    "trading/ETHUSDT/ETHUSDT2026-12-22.csv.gz": "0d89cc722939cb8b30542bc6f0065c55057ab04fc80805a8c2426f4c6009adb8",
+    "trading/ETHUSDT/ETHUSDT2026-12-23.csv.gz": "ad4eb572fa13d7c9d937a11d7233a4b10364f322ba6e8704d2f43ddb1968a82c",
+    "trading/ETHUSDT/ETHUSDT2026-12-24.csv.gz": "feaead945bf98cd49b56bed598579a7fd710812d8955b15fce92aada49973882",
+    "trading/SOLUSDT/SOLUSDT2026-09-25.csv.gz": "1f339b6f5fbbf6c16c2d511b47e18c52ec8e661561e510fe237d67cb1ccb0c88",
+    "trading/SOLUSDT/SOLUSDT2026-09-26.csv.gz": "97b40ff3cbc70a958e2471f1f0f59b62f026317d0ca755b6dc4982dcc24c86a6",
+    "trading/SOLUSDT/SOLUSDT2026-09-27.csv.gz": "bb0a56cf246b9568355440917cc0ed3b77b5d503f0ff25b09d0f3b79d45d3705",
+    "trading/SOLUSDT/SOLUSDT2026-09-28.csv.gz": "76e75e12b1f40708e8bedb3bdb304726dc7ff90ebdb5246d777522f743a853d3",
+    "trading/SOLUSDT/SOLUSDT2026-09-29.csv.gz": "c7e47ae35816bc979b01b0eed77843231e309eae3129dd815401f863f4ae6046",
+    "trading/SOLUSDT/SOLUSDT2026-09-30.csv.gz": "8bba1c9c58907124ad9df032b5d5aaf4333b56b53dbf00c241fdc9677012aa0d",
+    "trading/SOLUSDT/SOLUSDT2026-10-01.csv.gz": "7d8bcc04b36c2c4932fcd2f0fe9d9f99dd87d161a811cf12219c5eec689f9285",
+    "trading/SOLUSDT/SOLUSDT2026-10-02.csv.gz": "d229727b1d1292d389573af616e0a3828a6136ee548d8271c93d18834b19270d",
+    "trading/SOLUSDT/SOLUSDT2026-10-03.csv.gz": "024417195ee15ab9bb44572b3228761417e59935f6749ecfb0912e619c5a9db3",
+    "trading/SOLUSDT/SOLUSDT2026-10-04.csv.gz": "731e39bc263c4f649db4a18a7390b0f77dae6eb6568ef892b70cf8270967225c",
+    "trading/SOLUSDT/SOLUSDT2026-10-05.csv.gz": "509e3796251e0f048abb36a680eadacdca1d1fe0482bef25ba3d40d4e6d88148",
+    "trading/SOLUSDT/SOLUSDT2026-10-06.csv.gz": "803481a385eb691b911aeeebb01672963e600be37819e8b373e656cc8a81bd71",
+    "trading/SOLUSDT/SOLUSDT2026-10-07.csv.gz": "a94ef82762a3bfa3076fcb7865b2caff66093df6ed6c9289bb7c5965571213ed",
+    "trading/SOLUSDT/SOLUSDT2026-10-08.csv.gz": "19b41238e09866788387fd51d1e772939fd9a263af7c804430897f84cea2e1bf",
+    "trading/SOLUSDT/SOLUSDT2026-10-09.csv.gz": "b4448f445dded0c75d3449f35269c438edd9d5441aabb61233c346f29c62da53",
+    "trading/SOLUSDT/SOLUSDT2026-10-10.csv.gz": "d25ef610c261f4ee8690fa43f3d0a69c4cb063b8d1a3d7b962e000cd8a202532",
+    "trading/SOLUSDT/SOLUSDT2026-10-11.csv.gz": "d64ef56f1a118785cd90fa11bf305f4c6239ad4c5737c6587977da901ddbdd76",
+    "trading/SOLUSDT/SOLUSDT2026-10-12.csv.gz": "5120bd45fa412f76ec92cf4f839f29e9fff3eb0e6625aebc0688acd1d619cd0a",
+    "trading/SOLUSDT/SOLUSDT2026-10-13.csv.gz": "b45de91130f455e7cc61ef8fccf2277abc1a5c3b9d645b28fc3ef24f4db2f4ff",
+    "trading/SOLUSDT/SOLUSDT2026-10-14.csv.gz": "fc8cd282adbb1005b9997db7f45b5a6e420f6b306f8d2ac231e1cf162b558796",
+    "trading/SOLUSDT/SOLUSDT2026-10-15.csv.gz": "0926a556f331c80c2d858ab72d46f1188ac02d89060d7ef922fba6ae01534271",
+    "trading/SOLUSDT/SOLUSDT2026-10-16.csv.gz": "a70f6c6fb7b7c8195bf7f2920a7411fc0541f70aee83bf13b9eb2aa937fc1c23",
+    "trading/SOLUSDT/SOLUSDT2026-10-17.csv.gz": "d90d72d7cdb6e35f4f863994876ddf821e2b6d6e1a26a37c63f5a8792c5c8644",
+    "trading/SOLUSDT/SOLUSDT2026-10-18.csv.gz": "b4f28e4567e47943b60b3adaf3e2e791a23390ce8d45b956d368938c02350146",
+    "trading/SOLUSDT/SOLUSDT2026-10-19.csv.gz": "a221629ba6da5c070f808f12420a539610c3ce9bae260997366900c1ebb79e34",
+    "trading/SOLUSDT/SOLUSDT2026-10-20.csv.gz": "f05b9660c6bb93b7e5aff3bb424a606c1bebcccad138aebdaa0b48f66275ec8d",
+    "trading/SOLUSDT/SOLUSDT2026-10-21.csv.gz": "3440403f98b7871070e747844b87a46bdfe42830320930cb00d8669bab36faf5",
+    "trading/SOLUSDT/SOLUSDT2026-10-22.csv.gz": "266bfba63c253389ba94c0f92801e66454180c80158a45c3208cb0e84b0ae76e",
+    "trading/SOLUSDT/SOLUSDT2026-10-23.csv.gz": "64ea88385f8d589503b0c7e59524c81b1df768ec865cc98617e32ce61e002093",
+    "trading/SOLUSDT/SOLUSDT2026-10-24.csv.gz": "153f210c42d4f7a5fae48550632b6780a831af6fa91b320b50006be3922cf45f",
+    "trading/SOLUSDT/SOLUSDT2026-10-25.csv.gz": "fed7332074f65ecd4ed9c5b3aaa818e721bb3e61ff9aebd2626449b9cbe250df",
+    "trading/SOLUSDT/SOLUSDT2026-10-26.csv.gz": "58c95660051872d2a930e78b3964b120d1d7d634f4be26617d1127ef2beccc96",
+    "trading/SOLUSDT/SOLUSDT2026-10-27.csv.gz": "b108759b6da9be1b4967d3049ece3e7a33e650b91d0a5bc80c400d6dfbca0426",
+    "trading/SOLUSDT/SOLUSDT2026-10-28.csv.gz": "49dca68167fd255f9e2084d4e8b04b7ad3905b86f6a9a74d4b0e25947bdcad00",
+    "trading/SOLUSDT/SOLUSDT2026-10-29.csv.gz": "8e78507420364f5d530eb2af1ceeef47694b77979cee9ccd4c0a0f4e050f329a",
+    "trading/SOLUSDT/SOLUSDT2026-10-30.csv.gz": "e8736ec5bca70f760e8b117737ea61c2b8d77c909447c73222ec946c6de61bc0",
+    "trading/SOLUSDT/SOLUSDT2026-10-31.csv.gz": "15153e5430c3b27ff619cb2adf0ad6bae35ac775b0dcba535d635129591a3e8f",
+    "trading/SOLUSDT/SOLUSDT2026-11-01.csv.gz": "882be161f22573e78e6316f83313b82876b5b4a8abe50eb708ff2ada108730db",
+    "trading/SOLUSDT/SOLUSDT2026-11-02.csv.gz": "3309dc43a6c217f75392243063c5fc1172f2f7344b4947cbf2d7fa6fa7fe598c",
+    "trading/SOLUSDT/SOLUSDT2026-11-03.csv.gz": "88c48aead6334b61f785a6674ab22e53e2153a26e259d18ec6602316c7eb2c21",
+    "trading/SOLUSDT/SOLUSDT2026-11-04.csv.gz": "be1aec6f192f9e1d6abf94a8c1cebfcc54d17f13d9abaac234670f484d0d83aa",
+    "trading/SOLUSDT/SOLUSDT2026-11-05.csv.gz": "981074b2ab1dcd8c598c81d6143cb0addeb7de31220698b06d7d897834e8cb23",
+    "trading/SOLUSDT/SOLUSDT2026-11-06.csv.gz": "923eca779deeeac336341896fc3dae1da741747ad8039b9a22bb8098d04e831d",
+    "trading/SOLUSDT/SOLUSDT2026-11-07.csv.gz": "62587e3aa4335c86b44d58cfd249297f8467c2052c1c603a40184d317dfea555",
+    "trading/SOLUSDT/SOLUSDT2026-11-08.csv.gz": "9ed1db4ac0c324f26930c4f43f4ce15c60fc51b70b1b40185f9d6e822cd6f5d9",
+    "trading/SOLUSDT/SOLUSDT2026-11-09.csv.gz": "67ac438fc0b5616d85a9031c2a38155bd71fc7b37f919e71ef43e132c3800c58",
+    "trading/SOLUSDT/SOLUSDT2026-11-10.csv.gz": "e343afe48bdc49ed690ab49a90125806526de587eb1a3542a2499a67e00dfdf5",
+    "trading/SOLUSDT/SOLUSDT2026-11-11.csv.gz": "7a01c5ebb578483ef7cf5c0a862815dfc3fc5016b30908cbd98c36c466db7a3d",
+    "trading/SOLUSDT/SOLUSDT2026-11-12.csv.gz": "1847e98ed5fc988142b7e4ecf218b99622001c7d07969bcbd8f4c94b68770953",
+    "trading/SOLUSDT/SOLUSDT2026-11-13.csv.gz": "3a0b7dd021c1a7072f0780203e68fe03638f0c65b04a4444f62b0a7c50a4669c",
+    "trading/SOLUSDT/SOLUSDT2026-11-14.csv.gz": "802082bc045b8d609e4916e02b74b54653d3a519f008d5d36023e7808ca4c32e",
+    "trading/SOLUSDT/SOLUSDT2026-11-15.csv.gz": "f29f326ac630ac7fc9f9539d45706af40f9d7e5862f3846892f74c7f0e75db3b",
+    "trading/SOLUSDT/SOLUSDT2026-11-16.csv.gz": "e99eb8c7228dd2a1c0f0041eafe5a97854aad49876e2864eef0a2927b749a6c0",
+    "trading/SOLUSDT/SOLUSDT2026-11-17.csv.gz": "b5d8a2f305d70641e5f12fae5bbca0e261d1881c8e05be2ecef145f285a66554",
+    "trading/SOLUSDT/SOLUSDT2026-11-18.csv.gz": "c0c2962b19bb8eb1b28a8d5d8513432e7affb281a4ef9f816323daeff6314a65",
+    "trading/SOLUSDT/SOLUSDT2026-11-19.csv.gz": "d09cff582cf4832f3b3d21dc09a1ec141950d081dd228efbb40f28eb1be898f0",
+    "trading/SOLUSDT/SOLUSDT2026-11-20.csv.gz": "e053f332ca077134e4628d926904085e04122de0c0ebda8aa3d1c275c6842472",
+    "trading/SOLUSDT/SOLUSDT2026-11-21.csv.gz": "45b728abad244383a32852da47063dec2ac9abedec778fb37b3701d6b8426b08",
+    "trading/SOLUSDT/SOLUSDT2026-11-22.csv.gz": "15d93b275d4e35c8fce3364d386c723904d9eb29083b3c30486f0f3438a8a808",
+    "trading/SOLUSDT/SOLUSDT2026-11-23.csv.gz": "5529411b7c21cbb725adbd865420a43ebf9ec4747b64e7b2ce7fa906badb4152",
+    "trading/SOLUSDT/SOLUSDT2026-11-24.csv.gz": "699f946af201e759d1e7abe3be3b03289cce3bbe43c51535fe4d638a529df332",
+    "trading/SOLUSDT/SOLUSDT2026-11-25.csv.gz": "e0f4401b90134ad80428595e9624f5c88da950a55ca083fe9b3440eef5c0a2a1",
+    "trading/SOLUSDT/SOLUSDT2026-11-26.csv.gz": "67823984977357d4e02380bbbc745dfc0ae87d81022a59d0d236106201dc1228",
+    "trading/SOLUSDT/SOLUSDT2026-11-27.csv.gz": "978f9ca431032ab53b99fb37c83cf34f646ecfc21b473edec98996c0c97ddd2b",
+    "trading/SOLUSDT/SOLUSDT2026-11-28.csv.gz": "29b6953844ad94bebd28ea631027ab4af740325bc3c5ce4d25c486a383e5381f",
+    "trading/SOLUSDT/SOLUSDT2026-11-29.csv.gz": "f759c519eed0d928a9a8cdab9a7cb1319c3d207707e98fcc92a08a061ffcf4c7",
+    "trading/SOLUSDT/SOLUSDT2026-11-30.csv.gz": "69c1af27908a5290680a9316522dd4d91b59d4ecde9c8666a91b0f8128e034ef",
+    "trading/SOLUSDT/SOLUSDT2026-12-01.csv.gz": "413b92137ad77a657a2f2e7872087721e0cee6fef3ce584d668328c46240edb1",
+    "trading/SOLUSDT/SOLUSDT2026-12-02.csv.gz": "81f60f67bd2eba2a0036585dd98e4dfd53f15b52132ddf2cecd318537298b0d5",
+    "trading/SOLUSDT/SOLUSDT2026-12-03.csv.gz": "0e5bcf394e3aca326c8bfc031e5ac39cf16a5143f3901c69d7e125f0770c9a8c",
+    "trading/SOLUSDT/SOLUSDT2026-12-04.csv.gz": "53e4acbf17e85487f9b1103cf004674b56645c4c28a0ab0b119c859b7bcba3a1",
+    "trading/SOLUSDT/SOLUSDT2026-12-05.csv.gz": "b91dfc756007274f206a514e6239549c4844da3d27635274807a9cc9ba91fe3f",
+    "trading/SOLUSDT/SOLUSDT2026-12-06.csv.gz": "a719c98f38bf064b82b173e676d6b931283770dff6e423b2ca1bcfe252694958",
+    "trading/SOLUSDT/SOLUSDT2026-12-07.csv.gz": "aa7a5c1891fa92c7eb465400edcf5343706c9896e61e6b2af7972e6ff8b35eb4",
+    "trading/SOLUSDT/SOLUSDT2026-12-08.csv.gz": "4efd6740d917b714696605e9a2d9110dcc22eb646b5cb3188b419c7ca92d10fa",
+    "trading/SOLUSDT/SOLUSDT2026-12-09.csv.gz": "333c6eee4701b4e7102d18949f4a1426e7286c17ea4069adebbae8c818b15703",
+    "trading/SOLUSDT/SOLUSDT2026-12-10.csv.gz": "1d0ea553abfa04c2e4d2b259995d8b041199b859ef0c47230d6f9a385456ec1a",
+    "trading/SOLUSDT/SOLUSDT2026-12-11.csv.gz": "c85bb99ddb2c2800303f6074e9a28d215405994c08e4d39e14982eeb925f7144",
+    "trading/SOLUSDT/SOLUSDT2026-12-12.csv.gz": "f564bc274503f06fe09afeda6f1a861a51a3e89ffb2c50458fc7f7f7ea4fbeff",
+    "trading/SOLUSDT/SOLUSDT2026-12-13.csv.gz": "e8a8a73797556d69fc0c421539664f64fa7853e2cae6a38ae8a5bd045d935ec6",
+    "trading/SOLUSDT/SOLUSDT2026-12-14.csv.gz": "77bbd64f521507ad9ad0aaa659911d1ddc7fba827142d117b1dc2d976f596c12",
+    "trading/SOLUSDT/SOLUSDT2026-12-15.csv.gz": "f8236ee768ceccf6853c1bb0cb2e832f367758a654f40aa4418f8983a23b50eb",
+    "trading/SOLUSDT/SOLUSDT2026-12-16.csv.gz": "b876b297da2a5029432254f5a0b65cfb867a9ea8f8e40c76837499542911d398",
+    "trading/SOLUSDT/SOLUSDT2026-12-17.csv.gz": "25804ddde406d248e68c0c2c358f931b77ca082b07f2bfd40225def05d84b51f",
+    "trading/SOLUSDT/SOLUSDT2026-12-18.csv.gz": "1f0a6ac4a7832d30512cf0cd7b36c4a70a92ba1a0a01464fa6a2584ebc5049d3",
+    "trading/SOLUSDT/SOLUSDT2026-12-19.csv.gz": "68abd08e64211810dadb7427dd074a37d149c93245516a6517daa47dd2bdba86",
+    "trading/SOLUSDT/SOLUSDT2026-12-20.csv.gz": "5bba3eaa93e44b9b303d0ed89864871b439edb2dea7f3d1cea672e6e8eea2f7d",
+    "trading/SOLUSDT/SOLUSDT2026-12-21.csv.gz": "3091e77f3645f1b73cd6f21323a363f92b4d9351157e5fe146c9cbcb6cabc06e",
+    "trading/SOLUSDT/SOLUSDT2026-12-22.csv.gz": "95fe9521a644895f5b579cf32e0e2dde3159c4c09673cf63479060fa42a6e626",
+    "trading/SOLUSDT/SOLUSDT2026-12-23.csv.gz": "210838fe8121bdb37f391f33b4fe889211dec5568e779befc89877c7f5fc23a5",
+    "trading/SOLUSDT/SOLUSDT2026-12-24.csv.gz": "9e960266659706aba68f1863cfa3e3f5d645c88aff1724690150fdc262d08a3d"
+   },
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "trades": 437693289
+  }
+ },
+ "execution_authority": false,
+ "hypotheses": [
+  {
+   "ablations": [
+    {
+     "net_pnl": -783.52,
+     "risk_matched_contribution_annual": 0.0249,
+     "trades": 796,
+     "variant": "replace:deriv.funding_zscore->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -1.355,
+    "flat": -1.42,
+    "trend_ma_vol": -0.028
+   },
+   "configurations": 6,
+   "dsr": 0.0005,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 382,
+    "funding_assumed": 0,
+    "funding_from_data": 559,
+    "partial_fills": 0,
+    "slippage_assumed": 382,
+    "spread_assumed": 382
+   },
+   "fees": 83.88,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 2.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 1.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 1.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 1.5,
+     "exit.max_holding_bars": 24
+    }
+   ],
+   "funding": -9.37,
+   "gross_edge_bps_per_round_trip": -12.77,
+   "gross_pnl": -107.14,
+   "hit_rate": 0.466,
+   "hypothesis": "funding z-score high -> crowded longs pay, fade (short)",
+   "id": "H1s",
+   "max_drawdown": 0.02979,
+   "name": "arch.h1.funding_fade_short",
+   "net_pnl": -231.98,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.001 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 9.0,
+     "trades": 12
+    },
+    "vol_high|up": {
+     "net_pnl": -40.41,
+     "trades": 21
+    },
+    "vol_low|down": {
+     "net_pnl": 19.68,
+     "trades": 42
+    },
+    "vol_low|up": {
+     "net_pnl": -113.66,
+     "trades": 75
+    },
+    "vol_mid|down": {
+     "net_pnl": -0.92,
+     "trades": 11
+    },
+    "vol_mid|up": {
+     "net_pnl": -105.66,
+     "trades": 30
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.42,
+   "spa_p": 1.0,
+   "spread_slippage": 50.33,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.02337,
+   "trades": 191,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -358.79,
+     "risk_matched_contribution_annual": -0.2954,
+     "trades": 880,
+     "variant": "replace:deriv.funding_zscore->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -3.671,
+    "flat": -3.736,
+    "trend_ma_vol": -2.344
+   },
+   "configurations": 6,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 186,
+    "funding_assumed": 0,
+    "funding_from_data": 166,
+    "partial_fills": 0,
+    "slippage_assumed": 186,
+    "spread_assumed": 186
+   },
+   "fees": 29.36,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": -2.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": -2.5,
+     "exit.max_holding_bars": 8
+    },
+    {
+     "entry.conditions.0.threshold": -2.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": -2.5,
+     "exit.max_holding_bars": 8
+    }
+   ],
+   "funding": -0.88,
+   "gross_edge_bps_per_round_trip": -75.16,
+   "gross_pnl": -220.64,
+   "hit_rate": 0.312,
+   "hypothesis": "funding z-score low -> crowded shorts pay, fade (long)",
+   "id": "H1l",
+   "max_drawdown": 0.02726,
+   "name": "arch.h1.funding_fade_long",
+   "net_pnl": -266.73,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -60.68,
+     "trades": 24
+    },
+    "vol_high|up": {
+     "net_pnl": -50.13,
+     "trades": 15
+    },
+    "vol_low|down": {
+     "net_pnl": -57.87,
+     "trades": 17
+    },
+    "vol_low|up": {
+     "net_pnl": 1.79,
+     "trades": 3
+    },
+    "vol_mid|down": {
+     "net_pnl": -77.59,
+     "trades": 29
+    },
+    "vol_mid|up": {
+     "net_pnl": -22.24,
+     "trades": 5
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -3.736,
+   "spa_p": 1.0,
+   "spread_slippage": 17.61,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.02643,
+   "trades": 93,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -1952.87,
+     "risk_matched_contribution_annual": 0.3445,
+     "trades": 2879,
+     "variant": "drop_condition_0:doi"
+    },
+    {
+     "net_pnl": -1499.39,
+     "risk_matched_contribution_annual": 0.3262,
+     "trades": 2685,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": -173.95,
+     "risk_matched_contribution_annual": 0.0004,
+     "trades": 510,
+     "variant": "replace:deriv.oi_change->momentum"
+    },
+    {
+     "net_pnl": -399.33,
+     "risk_matched_contribution_annual": 0.0569,
+     "trades": 987,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -1.564,
+    "flat": -1.885,
+    "trend_ma_vol": -1.346
+   },
+   "configurations": 4,
+   "dsr": 0.0006,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 842,
+    "funding_assumed": 0,
+    "funding_from_data": 190,
+    "partial_fills": 0,
+    "slippage_assumed": 842,
+    "spread_assumed": 842
+   },
+   "fees": 132.43,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": 0.01,
+   "gross_edge_bps_per_round_trip": 3.42,
+   "gross_pnl": 45.29,
+   "hit_rate": 0.482,
+   "hypothesis": "breakdown below 16-bar low while OI falls (long liquidation) -> long revert",
+   "id": "H2l",
+   "max_drawdown": 0.02578,
+   "name": "arch.h2.oi_flush_long",
+   "net_pnl": -166.6,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.001 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 10.08,
+     "trades": 165
+    },
+    "vol_high|up": {
+     "net_pnl": 7.59,
+     "trades": 26
+    },
+    "vol_low|down": {
+     "net_pnl": -45.52,
+     "trades": 85
+    },
+    "vol_low|up": {
+     "net_pnl": -7.38,
+     "trades": 6
+    },
+    "vol_mid|down": {
+     "net_pnl": -111.05,
+     "trades": 120
+    },
+    "vol_mid|up": {
+     "net_pnl": -20.32,
+     "trades": 19
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.885,
+   "spa_p": 1.0,
+   "spread_slippage": 79.46,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.01677,
+   "trades": 421,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -1726.14,
+     "risk_matched_contribution_annual": 0.3234,
+     "trades": 2839,
+     "variant": "drop_condition_0:doi"
+    },
+    {
+     "net_pnl": -1324.02,
+     "risk_matched_contribution_annual": 0.2946,
+     "trades": 2685,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": -36.07,
+     "risk_matched_contribution_annual": -0.0422,
+     "trades": 38,
+     "variant": "replace:deriv.oi_change->momentum"
+    },
+    {
+     "net_pnl": -631.89,
+     "risk_matched_contribution_annual": 0.2156,
+     "trades": 1146,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -1.275,
+    "flat": -1.595,
+    "trend_ma_vol": -1.057
+   },
+   "configurations": 4,
+   "dsr": 0.0001,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 836,
+    "funding_assumed": 0,
+    "funding_from_data": 255,
+    "partial_fills": 0,
+    "slippage_assumed": 836,
+    "spread_assumed": 836
+   },
+   "fees": 130.14,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -1.18,
+   "gross_edge_bps_per_round_trip": 3.76,
+   "gross_pnl": 48.99,
+   "hit_rate": 0.447,
+   "hypothesis": "breakout above 16-bar high while OI falls (short covering) -> short revert",
+   "id": "H2s",
+   "max_drawdown": 0.0193,
+   "name": "arch.h2.oi_cover_short",
+   "net_pnl": -158.05,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 0.63,
+     "trades": 44
+    },
+    "vol_high|up": {
+     "net_pnl": -13.62,
+     "trades": 152
+    },
+    "vol_low|down": {
+     "net_pnl": -25.68,
+     "trades": 11
+    },
+    "vol_low|up": {
+     "net_pnl": -31.13,
+     "trades": 84
+    },
+    "vol_mid|down": {
+     "net_pnl": 0.31,
+     "trades": 27
+    },
+    "vol_mid|up": {
+     "net_pnl": -88.57,
+     "trades": 100
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.595,
+   "spa_p": 1.0,
+   "spread_slippage": 78.08,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.01566,
+   "trades": 418,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -1952.87,
+     "risk_matched_contribution_annual": 0.2606,
+     "trades": 2879,
+     "variant": "drop_condition_0:div"
+    },
+    {
+     "net_pnl": -1807.53,
+     "risk_matched_contribution_annual": 0.2685,
+     "trades": 3201,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": -173.95,
+     "risk_matched_contribution_annual": -0.0835,
+     "trades": 510,
+     "variant": "replace:deriv.oi_price_divergence->momentum"
+    },
+    {
+     "net_pnl": -681.79,
+     "risk_matched_contribution_annual": 0.1166,
+     "trades": 1065,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -2.403,
+    "flat": -2.723,
+    "trend_ma_vol": -2.185
+   },
+   "configurations": 4,
+   "dsr": 0.0004,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 546,
+    "funding_assumed": 0,
+    "funding_from_data": 155,
+    "partial_fills": 0,
+    "slippage_assumed": 546,
+    "spread_assumed": 546
+   },
+   "fees": 86.25,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -1.02,
+   "gross_edge_bps_per_round_trip": -9.25,
+   "gross_pnl": -79.75,
+   "hit_rate": 0.425,
+   "hypothesis": "breakdown while OI rises (new shorts) -> long fade",
+   "id": "H2l_div",
+   "max_drawdown": 0.02325,
+   "name": "arch.h2d.new_shorts_fade_long",
+   "net_pnl": -216.73,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -55.27,
+     "trades": 117
+    },
+    "vol_high|up": {
+     "net_pnl": -16.64,
+     "trades": 14
+    },
+    "vol_low|down": {
+     "net_pnl": -36.13,
+     "trades": 53
+    },
+    "vol_low|up": {
+     "net_pnl": -12.57,
+     "trades": 8
+    },
+    "vol_mid|down": {
+     "net_pnl": -91.83,
+     "trades": 79
+    },
+    "vol_mid|up": {
+     "net_pnl": -4.28,
+     "trades": 2
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -2.723,
+   "spa_p": 1.0,
+   "spread_slippage": 51.75,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.02152,
+   "trades": 273,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -1726.14,
+     "risk_matched_contribution_annual": 0.3598,
+     "trades": 2839,
+     "variant": "drop_condition_0:div"
+    },
+    {
+     "net_pnl": -1606.41,
+     "risk_matched_contribution_annual": 0.3566,
+     "trades": 3201,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": -36.07,
+     "risk_matched_contribution_annual": -0.0059,
+     "trades": 38,
+     "variant": "replace:deriv.oi_price_divergence->momentum"
+    },
+    {
+     "net_pnl": -801.1,
+     "risk_matched_contribution_annual": 0.234,
+     "trades": 1612,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -0.911,
+    "flat": -1.232,
+    "trend_ma_vol": -0.693
+   },
+   "configurations": 4,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 950,
+    "funding_assumed": 0,
+    "funding_from_data": 293,
+    "partial_fills": 0,
+    "slippage_assumed": 950,
+    "spread_assumed": 950
+   },
+   "fees": 152.73,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -1.48,
+   "gross_edge_bps_per_round_trip": 7.16,
+   "gross_pnl": 109.4,
+   "hit_rate": 0.463,
+   "hypothesis": "breakout while OI falls (covering) -> short fade, divergence form",
+   "id": "H2s_div",
+   "max_drawdown": 0.01929,
+   "name": "arch.h2d.covering_fade_short",
+   "net_pnl": -133.5,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 5.95,
+     "trades": 46
+    },
+    "vol_high|up": {
+     "net_pnl": 4.16,
+     "trades": 167
+    },
+    "vol_low|down": {
+     "net_pnl": -38.79,
+     "trades": 15
+    },
+    "vol_low|up": {
+     "net_pnl": -17.33,
+     "trades": 99
+    },
+    "vol_mid|down": {
+     "net_pnl": 14.76,
+     "trades": 29
+    },
+    "vol_mid|up": {
+     "net_pnl": -102.25,
+     "trades": 119
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.232,
+   "spa_p": 1.0,
+   "spread_slippage": 91.64,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.01325,
+   "trades": 475,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -670.39,
+     "risk_matched_contribution_annual": -0.0889,
+     "trades": 842,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -4.589,
+    "flat": -4.91,
+    "trend_ma_vol": -4.371
+   },
+   "configurations": 6,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 4644,
+    "funding_assumed": 0,
+    "funding_from_data": 1237,
+    "partial_fills": 0,
+    "slippage_assumed": 4644,
+    "spread_assumed": 4644
+   },
+   "fees": 910.66,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -6.3,
+   "gross_edge_bps_per_round_trip": 1.6,
+   "gross_pnl": 145.33,
+   "hit_rate": 0.401,
+   "hypothesis": "H3s on the Binance kline taker tape (proxy, 12 months)",
+   "id": "H3s_p",
+   "max_drawdown": 0.1487,
+   "name": "arch.h3p.cvd_absorb_short",
+   "net_pnl": -1305.42,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -236.45,
+     "trades": 446
+    },
+    "vol_high|up": {
+     "net_pnl": -66.65,
+     "trades": 274
+    },
+    "vol_low|down": {
+     "net_pnl": -377.75,
+     "trades": 550
+    },
+    "vol_low|up": {
+     "net_pnl": -441.64,
+     "trades": 321
+    },
+    "vol_mid|down": {
+     "net_pnl": -94.45,
+     "trades": 473
+    },
+    "vol_mid|up": {
+     "net_pnl": -88.47,
+     "trades": 258
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -4.91,
+   "spa_p": 1.0,
+   "spread_slippage": 546.39,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.12561,
+   "trades": 2322,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -283.53,
+     "risk_matched_contribution_annual": -0.4084,
+     "trades": 1036,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -5.695,
+    "flat": -6.016,
+    "trend_ma_vol": -5.477
+   },
+   "configurations": 6,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 5834,
+    "funding_assumed": 0,
+    "funding_from_data": 1501,
+    "partial_fills": 0,
+    "slippage_assumed": 5834,
+    "spread_assumed": 5834
+   },
+   "fees": 1137.14,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.05,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": 6.37,
+   "gross_edge_bps_per_round_trip": -0.35,
+   "gross_pnl": -40.11,
+   "hit_rate": 0.383,
+   "hypothesis": "H3l on the Binance kline taker tape (proxy, 12 months)",
+   "id": "H3l_p",
+   "max_drawdown": 0.17936,
+   "name": "arch.h3p.cvd_absorb_long",
+   "net_pnl": -1865.9,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -289.46,
+     "trades": 368
+    },
+    "vol_high|up": {
+     "net_pnl": -60.85,
+     "trades": 578
+    },
+    "vol_low|down": {
+     "net_pnl": -544.95,
+     "trades": 414
+    },
+    "vol_low|up": {
+     "net_pnl": -427.98,
+     "trades": 676
+    },
+    "vol_mid|down": {
+     "net_pnl": -296.89,
+     "trades": 372
+    },
+    "vol_mid|up": {
+     "net_pnl": -245.77,
+     "trades": 509
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -6.016,
+   "spa_p": 1.0,
+   "spread_slippage": 682.28,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.17413,
+   "trades": 2917,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": 202.66,
+     "risk_matched_contribution_annual": -0.029,
+     "trades": 474,
+     "variant": "drop_condition_0:cmp"
+    },
+    {
+     "net_pnl": -603.24,
+     "risk_matched_contribution_annual": 0.1743,
+     "trades": 797,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": 15.68,
+     "risk_matched_contribution_annual": -0.1073,
+     "trades": 7,
+     "variant": "replace:vol.compression_ratio->momentum"
+    },
+    {
+     "net_pnl": -309.99,
+     "risk_matched_contribution_annual": 0.1361,
+     "trades": 455,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 0.273,
+    "flat": 0.209,
+    "trend_ma_vol": 1.6
+   },
+   "configurations": 4,
+   "dsr": 0.4564,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 320,
+    "funding_assumed": 0,
+    "funding_from_data": 474,
+    "partial_fills": 0,
+    "slippage_assumed": 320,
+    "spread_assumed": 320
+   },
+   "fees": 67.81,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.2,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 0.2,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 0.3,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 0.3,
+     "exit.max_holding_bars": 24
+    }
+   ],
+   "funding": 5.75,
+   "gross_edge_bps_per_round_trip": 21.5,
+   "gross_pnl": 145.82,
+   "hit_rate": 0.444,
+   "hypothesis": "range breakout up after compression -> long continuation",
+   "id": "H4l",
+   "max_drawdown": 0.02096,
+   "name": "arch.h4.squeeze_break_long",
+   "net_pnl": 31.56,
+   "profitable_folds": "3/4",
+   "reasons": [
+    "DSR 0.456 < 0.95",
+    "SPA p 1.000 > 0.05"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 2.26,
+     "trades": 7
+    },
+    "vol_high|up": {
+     "net_pnl": 57.2,
+     "trades": 29
+    },
+    "vol_low|down": {
+     "net_pnl": -31.59,
+     "trades": 14
+    },
+    "vol_low|up": {
+     "net_pnl": -25.71,
+     "trades": 62
+    },
+    "vol_mid|down": {
+     "net_pnl": -6.62,
+     "trades": 9
+    },
+    "vol_mid|up": {
+     "net_pnl": 36.01,
+     "trades": 39
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": 0.209,
+   "spa_p": 1.0,
+   "spread_slippage": 40.69,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": 0.00301,
+   "trades": 160,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -305.93,
+     "risk_matched_contribution_annual": 0.0522,
+     "trades": 509,
+     "variant": "drop_condition_0:cmp"
+    },
+    {
+     "net_pnl": -643.06,
+     "risk_matched_contribution_annual": 0.1814,
+     "trades": 1470,
+     "variant": "drop_condition_1:brk"
+    },
+    {
+     "net_pnl": 105.18,
+     "risk_matched_contribution_annual": -0.0716,
+     "trades": 308,
+     "variant": "replace:vol.compression_ratio->momentum"
+    },
+    {
+     "net_pnl": -169.84,
+     "risk_matched_contribution_annual": 0.0371,
+     "trades": 600,
+     "variant": "replace:vol.range_breakout->momentum"
+    }
+   ],
+   "attempts_this_run": 64,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -0.286,
+    "flat": -0.35,
+    "trend_ma_vol": 1.041
+   },
+   "configurations": 4,
+   "dsr": 0.2186,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 364,
+    "funding_assumed": 0,
+    "funding_from_data": 438,
+    "partial_fills": 0,
+    "slippage_assumed": 364,
+    "spread_assumed": 364
+   },
+   "fees": 68.5,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.3,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 0.3,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 0.3,
+     "exit.max_holding_bars": 6
+    },
+    {
+     "entry.conditions.0.threshold": 0.2,
+     "exit.max_holding_bars": 24
+    }
+   ],
+   "funding": 2.73,
+   "gross_edge_bps_per_round_trip": 8.49,
+   "gross_pnl": 58.17,
+   "hit_rate": 0.489,
+   "hypothesis": "range breakdown after compression -> short continuation",
+   "id": "H4s",
+   "max_drawdown": 0.03557,
+   "name": "arch.h4.squeeze_break_short",
+   "net_pnl": -54.16,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.219 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -28.26,
+     "trades": 47
+    },
+    "vol_high|up": {
+     "net_pnl": 19.19,
+     "trades": 11
+    },
+    "vol_low|down": {
+     "net_pnl": -167.03,
+     "trades": 55
+    },
+    "vol_low|up": {
+     "net_pnl": -5.08,
+     "trades": 12
+    },
+    "vol_mid|down": {
+     "net_pnl": 107.46,
+     "trades": 53
+    },
+    "vol_mid|up": {
+     "net_pnl": 19.55,
+     "trades": 4
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -0.35,
+   "spa_p": 1.0,
+   "spread_slippage": 41.1,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.00605,
+   "trades": 182,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -451.84,
+     "risk_matched_contribution_annual": 0.0598,
+     "trades": 1141,
+     "variant": "replace:cross.relative_strength->momentum"
+    }
+   ],
+   "attempts_this_run": 32,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -2.714,
+    "flat": -3.008,
+    "trend_ma_vol": -2.582
+   },
+   "configurations": 4,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2004,
+    "funding_assumed": 0,
+    "funding_from_data": 163,
+    "partial_fills": 0,
+    "slippage_assumed": 2004,
+    "spread_assumed": 2004
+   },
+   "fees": 271.16,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.02,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.02,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.02,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.02,
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": -0.04,
+   "gross_edge_bps_per_round_trip": 5.3,
+   "gross_pnl": 143.71,
+   "hit_rate": 0.461,
+   "hypothesis": "alt lagged BTC over the last hour (4x15m) (own - BTC very negative) -> long alt",
+   "id": "H5l",
+   "max_drawdown": 0.03163,
+   "name": "arch.h5.leadlag_long",
+   "net_pnl": -290.11,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -16.82,
+     "trades": 462
+    },
+    "vol_high|up": {
+     "net_pnl": -89.05,
+     "trades": 260
+    },
+    "vol_low|down": {
+     "net_pnl": -77.14,
+     "trades": 43
+    },
+    "vol_low|up": {
+     "net_pnl": 25.67,
+     "trades": 21
+    },
+    "vol_mid|down": {
+     "net_pnl": -109.67,
+     "trades": 134
+    },
+    "vol_mid|up": {
+     "net_pnl": -23.1,
+     "trades": 82
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -3.008,
+   "spa_p": 1.0,
+   "spread_slippage": 162.7,
+   "symbols": [
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.02867,
+   "trades": 1002,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -575.88,
+     "risk_matched_contribution_annual": 0.0348,
+     "trades": 993,
+     "variant": "replace:cross.relative_strength->momentum"
+    }
+   ],
+   "attempts_this_run": 32,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -5.2,
+    "flat": -5.495,
+    "trend_ma_vol": -5.069
+   },
+   "configurations": 4,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2404,
+    "funding_assumed": 0,
+    "funding_from_data": 157,
+    "partial_fills": 0,
+    "slippage_assumed": 2404,
+    "spread_assumed": 2404
+   },
+   "fees": 359.39,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.98,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.98,
+     "exit.max_holding_bars": 4
+    },
+    {
+     "entry.conditions.0.threshold": 0.98,
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": -0.75,
+   "gross_edge_bps_per_round_trip": -0.29,
+   "gross_pnl": -10.5,
+   "hit_rate": 0.448,
+   "hypothesis": "alt ran ahead of BTC over the last hour -> short alt",
+   "id": "H5s",
+   "max_drawdown": 0.06336,
+   "name": "arch.h5.leadlag_short",
+   "net_pnl": -584.77,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 31.8,
+     "trades": 243
+    },
+    "vol_high|up": {
+     "net_pnl": -236.65,
+     "trades": 494
+    },
+    "vol_low|down": {
+     "net_pnl": 9.49,
+     "trades": 22
+    },
+    "vol_low|up": {
+     "net_pnl": -149.9,
+     "trades": 141
+    },
+    "vol_mid|down": {
+     "net_pnl": -34.05,
+     "trades": 71
+    },
+    "vol_mid|up": {
+     "net_pnl": -205.47,
+     "trades": 231
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -5.495,
+   "spa_p": 1.0,
+   "spread_slippage": 215.63,
+   "symbols": [
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.05739,
+   "trades": 1202,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -3.064,
+    "flat": -3.128,
+    "trend_ma_vol": -1.737
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2796,
+    "funding_assumed": 0,
+    "funding_from_data": 0,
+    "partial_fills": 0,
+    "slippage_assumed": 2796,
+    "spread_assumed": 2796
+   },
+   "fees": 530.29,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": 0.0,
+   "gross_edge_bps_per_round_trip": 0.84,
+   "gross_pnl": 44.73,
+   "hit_rate": 0.398,
+   "hypothesis": "long for 1-4h after the 00:00 UTC session open",
+   "id": "H7l00",
+   "max_drawdown": 0.08433,
+   "name": "arch.h7.session_00_long",
+   "net_pnl": -803.74,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -108.99,
+     "trades": 221
+    },
+    "vol_high|up": {
+     "net_pnl": 14.65,
+     "trades": 203
+    },
+    "vol_low|down": {
+     "net_pnl": -148.58,
+     "trades": 293
+    },
+    "vol_low|up": {
+     "net_pnl": -232.35,
+     "trades": 286
+    },
+    "vol_mid|down": {
+     "net_pnl": -162.78,
+     "trades": 210
+    },
+    "vol_mid|up": {
+     "net_pnl": -165.69,
+     "trades": 185
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -3.128,
+   "spa_p": 1.0,
+   "spread_slippage": 318.18,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.0781,
+   "trades": 1398,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -4.206,
+    "flat": -4.27,
+    "trend_ma_vol": -2.879
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2796,
+    "funding_assumed": 0,
+    "funding_from_data": 0,
+    "partial_fills": 0,
+    "slippage_assumed": 2796,
+    "spread_assumed": 2796
+   },
+   "fees": 532.26,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 1
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": 0.0,
+   "gross_edge_bps_per_round_trip": -2.18,
+   "gross_pnl": -116.1,
+   "hit_rate": 0.402,
+   "hypothesis": "short for 1-4h after the 00:00 UTC session open",
+   "id": "H7s00",
+   "max_drawdown": 0.09405,
+   "name": "arch.h7.session_00_short",
+   "net_pnl": -967.71,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -89.25,
+     "trades": 221
+    },
+    "vol_high|up": {
+     "net_pnl": -114.86,
+     "trades": 203
+    },
+    "vol_low|down": {
+     "net_pnl": -372.81,
+     "trades": 293
+    },
+    "vol_low|up": {
+     "net_pnl": -263.5,
+     "trades": 286
+    },
+    "vol_mid|down": {
+     "net_pnl": -81.63,
+     "trades": 210
+    },
+    "vol_mid|up": {
+     "net_pnl": -45.67,
+     "trades": 185
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -4.27,
+   "spa_p": 1.0,
+   "spread_slippage": 319.35,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.0936,
+   "trades": 1398,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -3.66,
+    "flat": -3.725,
+    "trend_ma_vol": -2.333
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2796,
+    "funding_assumed": 0,
+    "funding_from_data": 0,
+    "partial_fills": 0,
+    "slippage_assumed": 2796,
+    "spread_assumed": 2796
+   },
+   "fees": 549.52,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": 0.0,
+   "gross_edge_bps_per_round_trip": 0.89,
+   "gross_pnl": 48.74,
+   "hit_rate": 0.392,
+   "hypothesis": "long for 1-4h after the 08:00 UTC session open",
+   "id": "H7l08",
+   "max_drawdown": 0.08186,
+   "name": "arch.h7.session_08_long",
+   "net_pnl": -830.5,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -177.3,
+     "trades": 209
+    },
+    "vol_high|up": {
+     "net_pnl": -35.44,
+     "trades": 176
+    },
+    "vol_low|down": {
+     "net_pnl": -259.52,
+     "trades": 309
+    },
+    "vol_low|up": {
+     "net_pnl": -146.04,
+     "trades": 313
+    },
+    "vol_mid|down": {
+     "net_pnl": -282.52,
+     "trades": 219
+    },
+    "vol_mid|up": {
+     "net_pnl": 70.33,
+     "trades": 172
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -3.725,
+   "spa_p": 1.0,
+   "spread_slippage": 329.71,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.08058,
+   "trades": 1398,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -4.123,
+    "flat": -4.187,
+    "trend_ma_vol": -2.796
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2796,
+    "funding_assumed": 0,
+    "funding_from_data": 0,
+    "partial_fills": 0,
+    "slippage_assumed": 2796,
+    "spread_assumed": 2796
+   },
+   "fees": 549.71,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": 0.0,
+   "gross_edge_bps_per_round_trip": -0.95,
+   "gross_pnl": -52.21,
+   "hit_rate": 0.395,
+   "hypothesis": "short for 1-4h after the 08:00 UTC session open",
+   "id": "H7s08",
+   "max_drawdown": 0.0954,
+   "name": "arch.h7.session_08_short",
+   "net_pnl": -931.76,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 32.63,
+     "trades": 209
+    },
+    "vol_high|up": {
+     "net_pnl": -87.76,
+     "trades": 176
+    },
+    "vol_low|down": {
+     "net_pnl": -269.81,
+     "trades": 309
+    },
+    "vol_low|up": {
+     "net_pnl": -403.36,
+     "trades": 313
+    },
+    "vol_mid|down": {
+     "net_pnl": 50.47,
+     "trades": 219
+    },
+    "vol_mid|up": {
+     "net_pnl": -253.93,
+     "trades": 172
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -4.187,
+   "spa_p": 1.0,
+   "spread_slippage": 329.83,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.09032,
+   "trades": 1398,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -0.566,
+    "flat": -0.631,
+    "trend_ma_vol": 0.761
+   },
+   "configurations": 2,
+   "dsr": 0.0001,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2808,
+    "funding_assumed": 0,
+    "funding_from_data": 1404,
+    "partial_fills": 0,
+    "slippage_assumed": 2808,
+    "spread_assumed": 2808
+   },
+   "fees": 554.24,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": 8.91,
+   "gross_edge_bps_per_round_trip": 12.43,
+   "gross_pnl": 689.11,
+   "hit_rate": 0.454,
+   "hypothesis": "long for 1-4h after the 14:00 UTC session open",
+   "id": "H7l14",
+   "max_drawdown": 0.0634,
+   "name": "arch.h7.session_14_long",
+   "net_pnl": -206.58,
+   "profitable_folds": "2/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -69.51,
+     "trades": 199
+    },
+    "vol_high|up": {
+     "net_pnl": -141.59,
+     "trades": 195
+    },
+    "vol_low|down": {
+     "net_pnl": -115.27,
+     "trades": 326
+    },
+    "vol_low|up": {
+     "net_pnl": 158.75,
+     "trades": 293
+    },
+    "vol_mid|down": {
+     "net_pnl": -128.2,
+     "trades": 209
+    },
+    "vol_mid|up": {
+     "net_pnl": 89.23,
+     "trades": 182
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -0.631,
+   "spa_p": 1.0,
+   "spread_slippage": 332.54,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.02195,
+   "trades": 1404,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -4.58,
+    "flat": -4.644,
+    "trend_ma_vol": -3.253
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 2808,
+    "funding_assumed": 0,
+    "funding_from_data": 1404,
+    "partial_fills": 0,
+    "slippage_assumed": 2808,
+    "spread_assumed": 2808
+   },
+   "fees": 548.7,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    },
+    {
+     "exit.max_holding_bars": 4
+    }
+   ],
+   "funding": -8.45,
+   "gross_edge_bps_per_round_trip": -12.03,
+   "gross_pnl": -660.34,
+   "hit_rate": 0.413,
+   "hypothesis": "short for 1-4h after the 14:00 UTC session open",
+   "id": "H7s14",
+   "max_drawdown": 0.17353,
+   "name": "arch.h7.session_14_short",
+   "net_pnl": -1529.81,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -71.48,
+     "trades": 199
+    },
+    "vol_high|up": {
+     "net_pnl": 6.47,
+     "trades": 195
+    },
+    "vol_low|down": {
+     "net_pnl": -438.46,
+     "trades": 326
+    },
+    "vol_low|up": {
+     "net_pnl": -660.87,
+     "trades": 293
+    },
+    "vol_mid|down": {
+     "net_pnl": -89.32,
+     "trades": 209
+    },
+    "vol_mid|up": {
+     "net_pnl": -276.14,
+     "trades": 182
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -4.644,
+   "spa_p": 1.0,
+   "spread_slippage": 329.22,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.14663,
+   "trades": 1404,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -966.17,
+     "risk_matched_contribution_annual": 0.0712,
+     "trades": 817,
+     "variant": "replace:deriv.long_short_zscore->momentum"
+    }
+   ],
+   "attempts_this_run": 32,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -1.23,
+    "flat": -1.294,
+    "trend_ma_vol": 0.097
+   },
+   "configurations": 4,
+   "dsr": 0.0104,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 440,
+    "funding_assumed": 0,
+    "funding_from_data": 364,
+    "partial_fills": 0,
+    "slippage_assumed": 440,
+    "spread_assumed": 440
+   },
+   "fees": 85.67,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 2.0,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": 2.0,
+     "exit.max_holding_bars": 8
+    },
+    {
+     "entry.conditions.0.threshold": 2.0,
+     "exit.max_holding_bars": 8
+    },
+    {
+     "entry.conditions.0.threshold": 2.0,
+     "exit.max_holding_bars": 24
+    }
+   ],
+   "funding": -1.44,
+   "gross_edge_bps_per_round_trip": -2.7,
+   "gross_pnl": -23.13,
+   "hit_rate": 0.414,
+   "hypothesis": "accounts unusually long (L/S z high) -> short",
+   "id": "H8s",
+   "max_drawdown": 0.03184,
+   "name": "arch.h8.crowd_long_fade",
+   "net_pnl": -158.76,
+   "profitable_folds": "2/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.010 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -31.53,
+     "trades": 22
+    },
+    "vol_high|up": {
+     "net_pnl": 18.77,
+     "trades": 17
+    },
+    "vol_low|down": {
+     "net_pnl": -117.44,
+     "trades": 86
+    },
+    "vol_low|up": {
+     "net_pnl": -9.95,
+     "trades": 9
+    },
+    "vol_mid|down": {
+     "net_pnl": 56.26,
+     "trades": 70
+    },
+    "vol_mid|up": {
+     "net_pnl": -74.87,
+     "trades": 16
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.294,
+   "spa_p": 1.0,
+   "spread_slippage": 51.4,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": -0.01598,
+   "trades": 220,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -358.79,
+     "risk_matched_contribution_annual": 0.1063,
+     "trades": 880,
+     "variant": "replace:deriv.long_short_zscore->momentum"
+    }
+   ],
+   "attempts_this_run": 32,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 0.347,
+    "flat": 0.282,
+    "trend_ma_vol": 1.674
+   },
+   "configurations": 4,
+   "dsr": 0.1876,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 636,
+    "funding_assumed": 0,
+    "funding_from_data": 938,
+    "partial_fills": 0,
+    "slippage_assumed": 636,
+    "spread_assumed": 636
+   },
+   "fees": 110.28,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": -1.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": -2.0,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": -1.5,
+     "exit.max_holding_bars": 24
+    },
+    {
+     "entry.conditions.0.threshold": -1.5,
+     "exit.max_holding_bars": 24
+    }
+   ],
+   "funding": 9.42,
+   "gross_edge_bps_per_round_trip": 22.85,
+   "gross_pnl": 252.02,
+   "hit_rate": 0.421,
+   "hypothesis": "accounts unusually short (L/S z low) -> long",
+   "id": "H8l",
+   "max_drawdown": 0.03771,
+   "name": "arch.h8.crowd_short_fade",
+   "net_pnl": 66.14,
+   "profitable_folds": "2/4",
+   "reasons": [
+    "DSR 0.188 < 0.95",
+    "SPA p 0.510 > 0.05"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 62.89,
+     "trades": 44
+    },
+    "vol_high|up": {
+     "net_pnl": -131.53,
+     "trades": 81
+    },
+    "vol_low|down": {
+     "net_pnl": -44.89,
+     "trades": 14
+    },
+    "vol_low|up": {
+     "net_pnl": 185.18,
+     "trades": 89
+    },
+    "vol_mid|down": {
+     "net_pnl": -8.62,
+     "trades": 24
+    },
+    "vol_mid|up": {
+     "net_pnl": 3.12,
+     "trades": 66
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": 0.282,
+   "spa_p": 0.51,
+   "spread_slippage": 66.17,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "DOGEUSDT"
+   ],
+   "timeframe": "1h",
+   "total_return": 0.00609,
+   "trades": 318,
+   "universe": "binance",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -188.26,
+     "risk_matched_contribution_annual": 0.1224,
+     "trades": 196,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 4.255,
+    "flat": -1.742,
+    "trend_ma_vol": 1.373
+   },
+   "configurations": 6,
+   "dsr": 0.001,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 862,
+    "funding_assumed": 29,
+    "funding_from_data": 193,
+    "partial_fills": 0,
+    "slippage_assumed": 862,
+    "spread_assumed": 862
+   },
+   "fees": 310.84,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.9,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.95,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.9,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.9,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -3.16,
+   "gross_edge_bps_per_round_trip": 9.36,
+   "gross_pnl": 290.94,
+   "hit_rate": 0.443,
+   "hypothesis": "taker buying absorbed (CVD up, price flat) -> short",
+   "id": "H3s",
+   "max_drawdown": 0.04009,
+   "name": "arch.h3.cvd_absorb_short",
+   "net_pnl": -203.25,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.001 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 18.94,
+     "trades": 172
+    },
+    "vol_high|up": {
+     "net_pnl": 71.2,
+     "trades": 79
+    },
+    "vol_low|down": {
+     "net_pnl": -85.54,
+     "trades": 49
+    },
+    "vol_low|up": {
+     "net_pnl": -54.43,
+     "trades": 20
+    },
+    "vol_mid|down": {
+     "net_pnl": -191.1,
+     "trades": 78
+    },
+    "vol_mid|up": {
+     "net_pnl": 37.69,
+     "trades": 33
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -1.742,
+   "spa_p": 1.0,
+   "spread_slippage": 186.5,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.02062,
+   "trades": 431,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -167.65,
+     "risk_matched_contribution_annual": -0.6752,
+     "trades": 164,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    }
+   ],
+   "attempts_this_run": 48,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -3.067,
+    "flat": -9.064,
+    "trend_ma_vol": -5.949
+   },
+   "configurations": 6,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 806,
+    "funding_assumed": 25,
+    "funding_from_data": 179,
+    "partial_fills": 0,
+    "slippage_assumed": 806,
+    "spread_assumed": 806
+   },
+   "fees": 303.85,
+   "fold_params": [
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    },
+    {
+     "entry.conditions.0.threshold": 0.1,
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": 6.89,
+   "gross_edge_bps_per_round_trip": -12.9,
+   "gross_pnl": -392.09,
+   "hit_rate": 0.375,
+   "hypothesis": "taker selling absorbed (CVD down, price flat) -> long",
+   "id": "H3l",
+   "max_drawdown": 0.09177,
+   "name": "arch.h3.cvd_absorb_long",
+   "net_pnl": -885.14,
+   "profitable_folds": "0/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -147.86,
+     "trades": 104
+    },
+    "vol_high|up": {
+     "net_pnl": -305.95,
+     "trades": 124
+    },
+    "vol_low|down": {
+     "net_pnl": 12.12,
+     "trades": 28
+    },
+    "vol_low|up": {
+     "net_pnl": -167.76,
+     "trades": 47
+    },
+    "vol_mid|down": {
+     "net_pnl": -109.46,
+     "trades": 38
+    },
+    "vol_mid|up": {
+     "net_pnl": -166.24,
+     "trades": 62
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -9.064,
+   "spa_p": 1.0,
+   "spread_slippage": 182.31,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.08571,
+   "trades": 403,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": -0.059,
+    "flat": -6.055,
+    "trend_ma_vol": -2.941
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 344,
+    "funding_assumed": 2,
+    "funding_from_data": 78,
+    "partial_fills": 0,
+    "slippage_assumed": 344,
+    "spread_assumed": 344
+   },
+   "fees": 147.51,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": 3.09,
+   "gross_edge_bps_per_round_trip": -6.85,
+   "gross_pnl": -101.0,
+   "hit_rate": 0.378,
+   "hypothesis": "15m close back above prior-day POC (reclaim) -> long",
+   "id": "H6l",
+   "max_drawdown": 0.03992,
+   "name": "arch.h6.poc_reclaim_long",
+   "net_pnl": -340.1,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "not better than buy_and_hold_vol at matched risk",
+    "not better than trend_ma_vol at matched risk",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -91.61,
+     "trades": 41
+    },
+    "vol_high|up": {
+     "net_pnl": -71.49,
+     "trades": 44
+    },
+    "vol_low|down": {
+     "net_pnl": -82.73,
+     "trades": 16
+    },
+    "vol_low|up": {
+     "net_pnl": -23.29,
+     "trades": 23
+    },
+    "vol_mid|down": {
+     "net_pnl": -69.37,
+     "trades": 22
+    },
+    "vol_mid|up": {
+     "net_pnl": -1.61,
+     "trades": 26
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -6.055,
+   "spa_p": 1.0,
+   "spread_slippage": 88.51,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.03366,
+   "trades": 172,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [],
+   "attempts_this_run": 8,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 3.669,
+    "flat": -2.328,
+    "trend_ma_vol": 0.787
+   },
+   "configurations": 2,
+   "dsr": 0.0,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 358,
+    "funding_assumed": 4,
+    "funding_from_data": 73,
+    "partial_fills": 0,
+    "slippage_assumed": 358,
+    "spread_assumed": 358
+   },
+   "fees": 156.28,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -2.4,
+   "gross_edge_bps_per_round_trip": 5.44,
+   "gross_pnl": 85.09,
+   "hit_rate": 0.413,
+   "hypothesis": "15m close below prior-day POC (rejection) -> short",
+   "id": "H6s",
+   "max_drawdown": 0.02293,
+   "name": "arch.h6.poc_reject_short",
+   "net_pnl": -162.56,
+   "profitable_folds": "2/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.000 < 0.95",
+    "SPA p 1.000 > 0.05"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": 7.95,
+     "trades": 58
+    },
+    "vol_high|up": {
+     "net_pnl": -11.82,
+     "trades": 28
+    },
+    "vol_low|down": {
+     "net_pnl": -39.54,
+     "trades": 24
+    },
+    "vol_low|up": {
+     "net_pnl": -50.1,
+     "trades": 14
+    },
+    "vol_mid|down": {
+     "net_pnl": -89.52,
+     "trades": 40
+    },
+    "vol_mid|up": {
+     "net_pnl": 20.46,
+     "trades": 15
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -2.328,
+   "spa_p": 1.0,
+   "spread_slippage": 93.77,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.01619,
+   "trades": 179,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -260.56,
+     "risk_matched_contribution_annual": 0.3704,
+     "trades": 578,
+     "variant": "drop_condition_0:cvd"
+    },
+    {
+     "net_pnl": -98.82,
+     "risk_matched_contribution_annual": 0.3247,
+     "trades": 322,
+     "variant": "drop_condition_1:act"
+    },
+    {
+     "net_pnl": 107.91,
+     "risk_matched_contribution_annual": -0.0565,
+     "trades": 110,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    },
+    {
+     "net_pnl": -6.85,
+     "risk_matched_contribution_annual": 0.2526,
+     "trades": 72,
+     "variant": "replace:micro.activity_ratio->momentum"
+    }
+   ],
+   "attempts_this_run": 60,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 8.105,
+    "flat": 2.108,
+    "trend_ma_vol": 5.223
+   },
+   "configurations": 3,
+   "dsr": 0.0701,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 270,
+    "funding_assumed": 13,
+    "funding_from_data": 59,
+    "partial_fills": 0,
+    "slippage_assumed": 270,
+    "spread_assumed": 270
+   },
+   "fees": 85.26,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": -0.47,
+   "gross_edge_bps_per_round_trip": 35.04,
+   "gross_pnl": 298.72,
+   "hit_rate": 0.474,
+   "hypothesis": "H3s only when trading activity is above its 24h mean",
+   "id": "H9s",
+   "max_drawdown": 0.01026,
+   "name": "arch.h9.cvd_absorb_short_active",
+   "net_pnl": 162.78,
+   "profitable_folds": "3/4",
+   "reasons": [
+    "DSR 0.070 < 0.95",
+    "SPA p 0.320 > 0.05"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -50.25,
+     "trades": 81
+    },
+    "vol_high|up": {
+     "net_pnl": 73.12,
+     "trades": 11
+    },
+    "vol_low|down": {
+     "net_pnl": 114.73,
+     "trades": 11
+    },
+    "vol_low|up": {
+     "net_pnl": -0.73,
+     "trades": 1
+    },
+    "vol_mid|down": {
+     "net_pnl": 8.19,
+     "trades": 25
+    },
+    "vol_mid|up": {
+     "net_pnl": 17.73,
+     "trades": 6
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": 2.108,
+   "spa_p": 0.32,
+   "spread_slippage": 51.15,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": 0.01639,
+   "trades": 135,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  },
+  {
+   "ablations": [
+    {
+     "net_pnl": -1245.37,
+     "risk_matched_contribution_annual": 0.5598,
+     "trades": 578,
+     "variant": "drop_condition_0:cvd"
+    },
+    {
+     "net_pnl": -639.57,
+     "risk_matched_contribution_annual": 0.7299,
+     "trades": 241,
+     "variant": "drop_condition_1:act"
+    },
+    {
+     "net_pnl": -146.19,
+     "risk_matched_contribution_annual": 0.0053,
+     "trades": 133,
+     "variant": "replace:micro.cvd_divergence->momentum"
+    },
+    {
+     "net_pnl": -235.89,
+     "risk_matched_contribution_annual": 0.3744,
+     "trades": 137,
+     "variant": "replace:micro.activity_ratio->momentum"
+    }
+   ],
+   "attempts_this_run": 60,
+   "baselines_sharpe_diff": {
+    "buy_and_hold_vol": 3.969,
+    "flat": -2.028,
+    "trend_ma_vol": 1.087
+   },
+   "configurations": 3,
+   "dsr": 0.0057,
+   "dsr_trials": 98,
+   "execution_assumptions": {
+    "fills": 152,
+    "funding_assumed": 4,
+    "funding_from_data": 36,
+    "partial_fills": 0,
+    "slippage_assumed": 152,
+    "spread_assumed": 152
+   },
+   "fees": 59.9,
+   "fold_params": [
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    },
+    {
+     "exit.max_holding_bars": 16
+    }
+   ],
+   "funding": 1.34,
+   "gross_edge_bps_per_round_trip": 1.23,
+   "gross_pnl": 7.35,
+   "hit_rate": 0.434,
+   "hypothesis": "H3l only when trading activity is above its 24h mean",
+   "id": "H9l",
+   "max_drawdown": 0.02027,
+   "name": "arch.h9.cvd_absorb_long_active",
+   "net_pnl": -89.82,
+   "profitable_folds": "1/4",
+   "reasons": [
+    "OOS net PnL after costs <= 0",
+    "OOS Sharpe <= 0",
+    "DSR 0.006 < 0.95",
+    "SPA p 1.000 > 0.05",
+    "fewer than half of the folds are profitable"
+   ],
+   "regimes": {
+    "vol_high|down": {
+     "net_pnl": -78.06,
+     "trades": 16
+    },
+    "vol_high|up": {
+     "net_pnl": -14.98,
+     "trades": 24
+    },
+    "vol_low|down": {
+     "net_pnl": 18.46,
+     "trades": 4
+    },
+    "vol_low|up": {
+     "net_pnl": -17.66,
+     "trades": 11
+    },
+    "vol_mid|down": {
+     "net_pnl": 23.79,
+     "trades": 6
+    },
+    "vol_mid|up": {
+     "net_pnl": -21.37,
+     "trades": 15
+    }
+   },
+   "revealed_holdout": null,
+   "sharpe_annual": -2.028,
+   "spa_p": 1.0,
+   "spread_slippage": 35.94,
+   "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+   ],
+   "timeframe": "15m",
+   "total_return": -0.00898,
+   "trades": 76,
+   "universe": "bybit",
+   "verdict": "REJECTED"
+  }
+ ],
+ "protocol": {
+  "bootstrap": 300,
+  "folds": 4,
+  "holdout_fraction": 0.2,
+  "min_holdout_trades": 10,
+  "min_trades": 30,
+  "seed": 0
+ },
+ "schema": "archive-strategies.summary.v1",
+ "study": {
+  "configurations": 98,
+  "hypotheses": 26,
+  "protocol_evaluations": 984
+ },
+ "trading_authorized": false
+}
