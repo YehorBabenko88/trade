@@ -365,12 +365,20 @@ class Ctx:
 
 # ------------------------------------------------------------------ hypothesis contracts
 
+def _tape_methods():
+    """Methods with a TradeTape input, from the Math registry (not a hand list:
+    a new tape method would otherwise get a spec without trades and be refused)."""
+    from math_research_methods import default_registry
+    reg = default_registry()
+    return {n for n in reg.names() if any("TradeTape" in p.types for p in reg._specs[n].inputs)}
+
+
 def spec_template(seed, node, chain, plan, timeframe=None, entry=None, extra_features=None, name=None,
                   max_holding_bars=1):
     """Registry chain -> StrategySpec document (validated later by Math)."""
     methods = [s["method"] for s in chain]
     needs_peer = node == "cross_market" or any(m.startswith("cross.") for m in methods)
-    tape = any(m in ("micro.kyle_lambda", "micro.trade_sign_imbalance") for m in methods)
+    tape = any(m in _tape_methods() for m in methods)
     features = extra_features or [{"id": "f0", "chain": chain}]
     raw = {"name": name or f"orc.{node}.{sha([seed, node, chain])[:10]}",
            "source": {"kind": "strategy-spec-v1",
