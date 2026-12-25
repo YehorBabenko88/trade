@@ -239,7 +239,7 @@ STEPS = {LegacyGridStrategy.id: run_step, 'volatility_harvest': run_harvest_step
 
 # Continuous context, cut into thirds at the discovery part's own quantiles.
 NUMERIC_FEATURES = ('vol_24h', 'trend_7d', 'funding_rate', 'oi_change_24h', 'taker_imbalance_1h', 'premium_index',
-                    'long_short_ratio')
+                    'long_short_ratio', 'volume_per_minute', 'trades_per_minute')
 DISCOVERY_SHARE = 0.6
 FDR = 0.05
 MIN_TRADES, MIN_WEEKS = 100, 26           # discovery
@@ -289,6 +289,36 @@ def _hourly(raw):
     return out
 
 
+def closed_candle_patterns(rows):
+    """Associate hourly shape patterns with the first instant the candle is closed."""
+    out = {}
+    previous = None
+    for hour, o, h, l, c in rows:
+        if not all(math.isfinite(x) for x in (o, h, l, c)) or not 0 < l <= min(o, c) <= max(o, c) <= h:
+            previous = None
+            continue
+        span, body = h - l, abs(c - o)
+        lower, upper = min(o, c) - l, h - max(o, c)
+        shapes = []
+        if span > 0 and body <= span * 0.1:
+            shapes.append('doji')
+        elif span > 0 and body <= span * 0.35:
+            if lower >= 2 * body and upper <= span * 0.15:
+                shapes.append('hammer')
+            if upper >= 2 * body and lower <= span * 0.15:
+                shapes.append('upper_rejection')
+        if previous is not None and hour == previous[0] + HOUR_MS:
+            _, po, pc = previous
+            if pc < po and c > o and o <= pc and c >= po:
+                shapes.append('bullish_engulfing')
+            if pc > po and c < o and o >= pc and c <= po:
+                shapes.append('bearish_engulfing')
+        if shapes:
+            out[hour + HOUR_MS] = shapes
+        previous = hour, o, c
+    return out
+
+
 def find_patterns(request, rows):
     """Conditions with a positive after-fee result, confirmed on newer data.
 
@@ -300,6 +330,7 @@ def find_patterns(request, rows):
     if type(request) is not dict or request.get('schema') != PATTERNS_SCHEMA:
         raise JournalError('unsupported schema')
     hourly = _hourly(request.get('hourly'))
+    candle_patterns = closed_candle_patterns(request.get('closed_candles', ()))
     count, first, last = 0, None, None
     minutes = {}
     for r in rows():
@@ -348,6 +379,7 @@ def find_patterns(request, rows):
             hour, day = t % (24 * HOUR_MS) // HOUR_MS, (t // (24 * HOUR_MS) + 3) % 7   # day 0 = Monday
             shared = [('hour_utc', f'{hour // 4 * 4:02d}-{hour // 4 * 4 + 4:02d}'),
                       ('weekend', 'yes' if day >= 5 else 'no')]
+            shared.extend(('candle_1h', shape) for shape in candle_patterns.get(t - t % HOUR_MS, ()))
             for f, v in numeric(t, vol, trend):
                 if v is not None and f in cuts:
                     lo, hi = cuts[f]

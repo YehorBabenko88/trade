@@ -29,7 +29,8 @@ const CANCEL = {USER: 'отменён', OCO: 'OCO', POSITION_FLAT: 'позици
   REDUCE_ONLY_NO_POSITION: 'нет позиции'};
 
 const S = {
-  symbol: P ? P.symbol : 'BTCUSDT', tf: '1m', rows: [], olderDone: false, loadingOlder: false,
+  symbol: P ? P.symbol : 'BTCUSDT', tf: '1m', rows: [], liveRows: [], historical: false,
+  olderDone: false, loadingOlder: false,
   offset: 0, count: 120, book: null, bookAge: null, last: null, overview: null, overviewOk: 0, overviewErr: null,
   failures: 0, mode: 'entry', drag: null, hover: null, strategies: null, stats: null, statsSymbol: null,
   chartBox: null, lines: [],
@@ -375,7 +376,7 @@ async function loadOlder() {
   const symbol = S.symbol, tf = S.tf, first = S.rows[0].t;
   try {
     const rows = await P.api('/api/candles?symbol=' + encodeURIComponent(symbol) + '&timeframe=' + encodeURIComponent(tf) + '&end_ms=' + (first - 1), GRID);
-    if (symbol !== S.symbol || tf !== S.tf) return;
+    if (symbol !== S.symbol || tf !== S.tf || S.rows[0]?.t !== first) return;
     const older = rows.filter(r => Number.isFinite(r.t) && r.t < first);
     if (!older.length) S.olderDone = true;
     else { S.rows = [...older, ...S.rows]; S.offset += 0; }
@@ -419,8 +420,17 @@ function chartEvents() {
   };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', () => { S.drag = null; redraw(); });
   c.addEventListener('pointerleave', () => { S.hover = null; redraw(); });
-  c.addEventListener('dblclick', () => { S.offset = 0; S.count = 120; redraw(); });
-  $('chart-latest')?.addEventListener('click', () => { S.offset = 0; redraw(); });
+  function showLatest() {
+    if (S.historical) {
+      S.rows = S.liveRows;
+      S.historical = false;
+      S.olderDone = false;
+    }
+    S.offset = 0;
+    redraw();
+  }
+  c.addEventListener('dblclick', () => { S.count = 120; showLatest(); });
+  $('chart-latest')?.addEventListener('click', showLatest);
   for (const id of ['showpoc', 'showtrades', 'showlevels']) $(id)?.addEventListener('change', redraw);
   $('showbacktest')?.addEventListener('change', () => { if ($('showbacktest').checked && !S.strategies) loadStrategies(); redraw(); });
 }
@@ -583,6 +593,9 @@ window.TerminanTerminal = {
   candles(rows, tf) {
     if (!Array.isArray(rows)) return;
     const clean = rows.filter(r => r && Number.isFinite(r.t));
+    S.liveRows = clean;
+    if (S.historical && tf === S.tf && (!P || P.symbol === S.symbol)) return;
+    S.historical = false;
     if (tf !== S.tf || !S.rows.length || (P && P.symbol !== S.symbol)) { S.tf = tf; S.rows = clean; S.olderDone = false; S.offset = 0; if (P) S.symbol = P.symbol; }
     else {
       const map = new Map(S.rows.map(r => [r.t, r])); for (const r of clean) map.set(r.t, r);
@@ -600,7 +613,8 @@ window.TerminanTerminal = {
   },
   symbolChanged(symbol) {
     if (symbol === S.symbol) return;
-    S.symbol = symbol; S.rows = []; S.book = null; S.last = null; S.overview = null; S.strategies = null; S.offset = 0; S.olderDone = false;
+    S.symbol = symbol; S.rows = []; S.liveRows = []; S.historical = false; S.book = null;
+    S.last = null; S.overview = null; S.strategies = null; S.offset = 0; S.olderDone = false;
     renderLadder(); renderPosition(); redraw(); pollOverview(true);
     if (!$('panel-strategies').hidden || $('showbacktest').checked) loadStrategies();
     if (!$('panel-stats').hidden) loadStats();
@@ -616,9 +630,13 @@ window.TerminanTerminal = {
     const query = new URLSearchParams({symbol, timeframe: tf, end_ms: ts + 30 * timeframeMs(tf)});
     const rows = await P.api('/api/candles?' + query, GRID);
     if (symbol !== S.symbol || tf !== S.tf || !rows.length) return false;
-    this.candles(rows, tf);
-    const i = candleIndex(ts);
+    const historical = rows.filter(r => r && Number.isFinite(r.t));
+    const expected = Math.floor(ts / timeframeMs(tf)) * timeframeMs(tf);
+    const i = historical.findIndex(r => r.t === expected);
     if (i < 0) return false;
+    S.rows = historical;
+    S.historical = true;
+    S.olderDone = false;
     S.offset = Math.max(0, S.rows.length - i - Math.floor(S.count / 2));
     redraw();
     $('chart').scrollIntoView({block: 'nearest'});

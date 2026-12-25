@@ -138,8 +138,14 @@ HOURLY_SQL = """SELECT extract(epoch FROM date_trunc('hour',ts,'UTC'))::bigint*1
      FILTER (WHERE extra->>'long_short_buy_ratio' IS NOT NULL))[1] AS long_short_ratio
   FROM derivatives_metrics WHERE symbol=$1 GROUP BY 1 ORDER BY 1"""
 TAKER_SQL = """SELECT extract(epoch FROM date_trunc('hour',ts,'UTC'))::bigint*1000 AS hour,
-  (sum(buy_volume-sell_volume)/NULLIF(sum(buy_volume+sell_volume),0))::float8 AS taker_imbalance_1h
+  (sum(buy_volume-sell_volume)/NULLIF(sum(buy_volume+sell_volume),0))::float8 AS taker_imbalance_1h,
+  avg(buy_volume+sell_volume)::float8 AS volume_per_minute,
+  avg(trade_count)::float8 AS trades_per_minute
   FROM candles_1m WHERE symbol=$1 GROUP BY 1"""
+HOURLY_CANDLES_SQL = """SELECT extract(epoch FROM date_trunc('hour',ts,'UTC'))::bigint*1000 AS hour,
+  (array_agg(open::float8 ORDER BY ts))[1] AS open,max(high)::float8 AS high,min(low)::float8 AS low,
+  (array_agg(close::float8 ORDER BY ts DESC))[1] AS close
+  FROM ohlcv_1m WHERE symbol=$1 GROUP BY 1 HAVING count(*)=60 ORDER BY 1"""
 HOUR_MS = 3_600_000
 # A stored value describes the market for a limited time; older ones are unknown.
 CARRY_HOURS = {"funding_rate": 9, "premium_index": 2, "long_short_ratio": 2}
@@ -161,8 +167,8 @@ def hourly_context(derivatives, taker):
             before = rows.get(hour - 24 * HOUR_MS)
             if r is not None and before is not None and r["open_interest"] and before["open_interest"]:
                 out["oi_change_24h"].append([hour + HOUR_MS, r["open_interest"] / before["open_interest"] - 1])
-    out["taker_imbalance_1h"] = [[int(r["hour"]) + HOUR_MS, r["taker_imbalance_1h"]] for r in taker
-                                 if r["taker_imbalance_1h"] is not None]
+    for feature in ("taker_imbalance_1h", "volume_per_minute", "trades_per_minute"):
+        out[feature] = [[int(r["hour"]) + HOUR_MS, r[feature]] for r in taker if r.get(feature) is not None]
     return {f: v for f, v in out.items() if v}
 
 
@@ -295,10 +301,13 @@ class StrategyJournal:
             async with self.pool.acquire() as con:
                 derivatives = await con.fetch(HOURLY_SQL, symbol)
                 taker = await con.fetch(TAKER_SQL, symbol)
+                candles = await con.fetch(HOURLY_CANDLES_SQL, symbol)
                 await con.copy_from_query(PATTERN_TRADES_SQL, symbol, *strategy, output=str(work / "trades.csv"),
                                           format="csv")
             hourly = await asyncio.to_thread(hourly_context, derivatives, taker)
-            (work / "patterns.json").write_text(json.dumps({"schema": "math.journal.patterns.v1", "hourly": hourly}))
+            closed = [[r[f] for f in ("hour", "open", "high", "low", "close")] for r in candles]
+            (work / "patterns.json").write_text(json.dumps({"schema": "math.journal.patterns.v1",
+                                                            "hourly": hourly, "closed_candles": closed}))
             report = await self.math("journal-patterns", work)
             await self.pool.execute("""INSERT INTO strategy_journal_reports(strategy_id,strategy_version,symbol,
               through,report) VALUES($1,$2,$3,$4,$5::jsonb)""", *strategy, symbol, through, json.dumps(report))
@@ -449,17 +458,24 @@ def build_router(get_pool, read_auth):
         files = await get_pool().fetchrow("""SELECT count(*) AS retained_days,COALESCE(sum(bytes),0)::bigint AS retained_bytes
           FROM orderbook_archive_files WHERE symbol=$1""", symbol)
         base = {**base, "book_archive": dict(files)}
-        if not d["done"]:
-            return {**base, "status": "NOT_STARTED", "variants": [], "days": {"total": d["total"], "done": 0}}
+        awaiting = 0
+        if key == SCALP:
+            awaiting = await get_pool().fetchval("""SELECT count(*) FROM orderbook_archive_days b
+              WHERE b.strategy_id=$1 AND b.strategy_version=$2 AND b.symbol=$3
+                AND b.status NOT IN ('unavailable','failed') AND NOT EXISTS (
+                  SELECT 1 FROM orderbook_archive_days s WHERE s.strategy_id=$4 AND s.strategy_version=$5
+                    AND s.symbol=b.symbol AND s.day=b.day)""", *DENSITY, symbol, *SCALP)
         left = d["total"] - d["done"] - d["unavailable"] - d["failed"]
-        day = lambda x: x.isoformat()
-        return {**base, "status": "RUNNING" if left else "CURRENT", "updated_ms": _ms(d["updated"]),
-                "days": {**{k: d[k] for k in ("total", "done", "unavailable", "failed")},
+        day = lambda x: x.isoformat() if x is not None else None
+        status = "RUNNING" if left else "WAITING_INPUT" if awaiting else "CURRENT" if d["total"] else "NOT_STARTED"
+        return {**base, "status": status, "updated_ms": _ms(d["updated"]),
+                "days": {**{k: d[k] for k in ("done", "unavailable", "failed")}, "total": d["total"] + awaiting,
+                         "ready": d["total"], "awaiting_inputs": awaiting,
                          # The oldest of the recent days only marks the start of the measured time.
                          "per_hour": 3600 * (d["recent"] - 1) / d["seconds"] if d["recent"] > 1 and d["seconds"] else None,
                          "first": day(d["first"]), "last": day(d["last"])},
                 "densities": {k: d[k] for k in ("densities", "reached", "pulled")},
-                "variants": await variants(key, symbol, d["done"])}
+                "variants": await variants(key, symbol, d["done"]) if d["done"] else []}
 
     @router.get("")
     async def summary(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):

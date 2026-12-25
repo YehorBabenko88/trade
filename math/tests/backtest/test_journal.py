@@ -11,6 +11,16 @@ from math_backtest.strategies.builtin.legacy_grid import MinuteCandle, run_legac
 T0 = 1_700_000_040_000 - 1_700_000_040_000 % 60_000
 
 
+def test_closed_candle_patterns_wait_until_close_and_require_adjacent_candles():
+    hour = journal.HOUR_MS
+    rows = [(0, 10, 11, 8, 9), (hour, 9, 12, 8, 11),
+            (3 * hour, 11, 12, 8, 9), (4 * hour, 10, 12, 8, 10.1),
+            (5 * hour, 11, 12, 8, 11.6)]
+    assert journal.closed_candle_patterns(rows) == {
+        2 * hour: ['bullish_engulfing'], 5 * hour: ['doji'], 6 * hour: ['hammer'],
+    }
+
+
 def walk(n, seed=7):
     rng, price, out = random.Random(seed), 30_000.0, []
     for i in range(n):

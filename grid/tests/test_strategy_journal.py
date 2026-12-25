@@ -9,7 +9,7 @@ import pytest
 from grid.level_reactions import reactions
 from fastapi import HTTPException
 
-from grid.strategy_journal import HARVEST, HOUR_MS, POC, STRATEGY, StrategyJournal, build_router, hourly_context
+from grid.strategy_journal import DENSITY, HARVEST, HOUR_MS, POC, SCALP, STRATEGY, StrategyJournal, build_router, hourly_context
 from tests.test_history_analysis import env  # noqa: F401  (disposable schema)
 
 T0 = datetime(2024, 3, 1, tzinfo=timezone.utc)
@@ -33,6 +33,26 @@ def test_reactions_treat_a_week_as_one_observation():
     r, = reactions(rows)
     assert (r["events"], r["weeks"], r["mean_bps"], r["covers_fees"]) == (30, 3, 2.0, False)
     assert r["t"] == pytest.approx(2 * math.sqrt(3))
+
+
+def test_scalp_progress_includes_days_without_both_inputs(env):
+    loop, pool = env
+
+    async def go():
+        first = T0.date()
+        await pool.executemany("""INSERT INTO orderbook_archive_days(strategy_id,strategy_version,symbol,day,status,priority)
+          VALUES($1,$2,$3,$4,$5,1)""", [(*DENSITY, SYMBOL, first, "done"),
+                                     (*DENSITY, SYMBOL, first + timedelta(days=1), "pending"),
+                                     (*SCALP, SYMBOL, first, "done")])
+        endpoint = next(r.endpoint for r in build_router(lambda: pool, lambda t: None).routes
+                        if r.path.endswith("strategy-journal"))
+        result = await endpoint(SYMBOL, SCALP[0], "")
+        assert result["status"] == "WAITING_INPUT"
+        assert {k: result["days"][k] for k in ("done", "ready", "total", "awaiting_inputs")} == {
+            "done": 1, "ready": 1, "total": 2, "awaiting_inputs": 1,
+        }
+
+    loop.run_until_complete(go())
 
 
 def candles(n):

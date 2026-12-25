@@ -32,9 +32,12 @@
   const EVENT = {REJECTION: 'отбой', FALSE_BREAK: 'ложный пробой', ACCEPTED_BREAK: 'пробой', RETEST_HOLD: 'ретест удержан'};
   const FEATURE = {level: 'уровень', direction: 'сторона', hour_utc: 'часы UTC', weekend: 'выходные', vol_24h: 'волатильность 24ч',
     trend_7d: 'тренд 7д', funding_rate: 'фандинг', oi_change_24h: 'изм. OI 24ч', taker_imbalance_1h: 'дельта 1ч',
-    premium_index: 'премия', long_short_ratio: 'лонг/шорт'};
+    premium_index: 'премия', long_short_ratio: 'лонг/шорт', volume_per_minute: 'средний минутный объём',
+    trades_per_minute: 'среднее число сделок в минуту', candle_1h: 'закрытая свеча 1ч'};
   const LEVEL = {BUY: 'покупка', SELL: 'продажа', BID: 'на покупку', ASK: 'на продажу'};
-  const VALUE = {low: 'низк.', mid: 'средн.', high: 'высок.', yes: 'да', no: 'нет'};
+  const VALUE = {low: 'низк.', mid: 'средн.', high: 'высок.', yes: 'да', no: 'нет', doji: 'доджи',
+    hammer: 'молот', upper_rejection: 'длинная верхняя тень', bullish_engulfing: 'бычье поглощение',
+    bearish_engulfing: 'медвежье поглощение'};
   let epoch = 0, chosen = null, strategy = 'legacy_grid', selection = 0;
 
   const $ = id => document.getElementById(id);
@@ -69,13 +72,14 @@
   function progress(d) {
     if (d.configured === false) return 'Grid не настроен';
     if (d.days) {
-      const n = d.days, big = d.densities || {}, left = n.total - n.done - (n.unavailable || 0) - (n.failed || 0);
+      const n = d.days, big = d.densities || {}, left = (n.ready ?? n.total) - n.done - (n.unavailable || 0) - (n.failed || 0);
       const archive = d.book_archive;
       const saved = archive ? ` · сохранено ZIP: ${archive.retained_days}, ${num(archive.retained_bytes / 2**30, 2)} ГиБ` : '';
-      if (!n.done) return 'Прогон по архиву стаканов ещё не начался' + saved;
+      const waiting = n.awaiting_inputs ? ` · ждут стакан или ленту: ${n.awaiting_inputs}` : '';
+      if (!n.done) return 'Закрытых дней прогона по архиву стаканов пока нет' + waiting + saved;
       return `${d.strategy_id} ${d.strategy_version}: обработано дней ${n.done} из ${n.total} (${n.first} … ${n.last})` +
         (n.unavailable ? ` · нет в архиве биржи: ${n.unavailable}` : '') + (n.failed ? ` · не удалось: ${n.failed}` : '') +
-        (left && n.per_hour ? ` · осталось примерно ${Math.ceil(left / n.per_hour)} ч` : '') +
+        (left && n.per_hour ? ` · готовых к расчёту осталось ${left}` : '') + waiting +
         (d.strategy_id === 'book_tape_scalp'
           ? ` · событий у уровней ${Number(big.densities).toLocaleString('ru')} · входов ${Number(big.reached).toLocaleString('ru')}`
           : ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
