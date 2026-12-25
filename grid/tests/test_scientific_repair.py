@@ -46,7 +46,7 @@ def test_basis_is_filled_from_stored_prices_only_when_missing():
 def test_repair_is_causal_complete_and_repeatable(env):
     loop, pool = env
 
-    async def request(minute, second, strength, agents=("delta", "volume")):
+    async def request(minute, second, strength, agents=("delta", "volume"), event_id=None):
         spec = HypothesisSpec("micro_geometry_consensus", "+".join(agents), 1000, 1, "scientific-v1",
                               {"agents": agents, "regime": "STALE_CONTEXT", "geometry_bucket": "STALE_CONTEXT",
                                "consensus_strength": strength})
@@ -58,7 +58,7 @@ def test_repair_is_causal_complete_and_repeatable(env):
         await pool.execute("""INSERT INTO scientific_outcome_requests(id,event_id,hypothesis_fingerprint,symbol,event_ts_ms,
           due_ts_ms,horizon_ms,reference_price,event_type,payload,status,observed_ts_ms,return_bps)
           VALUES($1,$2,$3,'BTCUSDT',$4,$4::bigint+1000,1000,100,'micro_geometry_consensus',$5::jsonb,'DONE',$4::bigint+1000,2)""",
-                           rid, str(rid), spec.fingerprint(), ts, json.dumps(payload))
+                           rid, event_id or str(rid), spec.fingerprint(), ts, json.dumps(payload))
         await record_evidence(pool, h["id"], spec, await _aggregate_evidence(
             pool, spec, spec.fingerprint(), "BTCUSDT", "STALE_CONTEXT", "2026-W52", 1.0))
         return rid
@@ -74,14 +74,19 @@ def test_repair_is_causal_complete_and_repeatable(env):
         loud = await request(50, 1, 3.5)
         before = await request(0, 30, 3.5)     # no minute had closed yet
         spurious = await request(30, 5, 1.7e12)
+        # One signal written twice within a millisecond, differing only in strength.
+        await pool.execute("UPDATE scientific_outcome_requests SET event_id='twin' WHERE id=$1", quiet[0])
+        twin = await request(30, 1, 3.011, event_id="twin")
         count = await pool.fetchval("SELECT count(*) FROM scientific_hypotheses")
-        assert await repair_outcomes(pool) == 6
+        assert await repair_outcomes(pool) == 7
         rows = {r["id"]: json.loads(r["payload"]) for r in await pool.fetch(
             "SELECT id,payload FROM scientific_outcome_requests")}
         assert {rows[i]["regime"] for i in quiet} == {"NORMAL"} and rows[loud]["regime"] == "HIGH"
         assert rows[before]["regime"] == "STALE_CONTEXT"
         assert rows[spurious]["strength"] is None and rows[spurious]["repair"]["strength"] == 1.7e12
         assert len({rows[i]["hypothesis_id"] for i in quiet}) == 1
+        assert rows[twin]["repair"]["duplicate"] is True and "duplicate" not in rows[quiet[0]]["repair"]
+        assert rows[twin]["hypothesis_id"] != rows[quiet[0]]["hypothesis_id"]
         evidence = await pool.fetchrow("""SELECT sample_count,regime FROM scientific_hypothesis_evidence
           WHERE hypothesis_id=$1""", uuid.UUID(rows[quiet[0]]["hypothesis_id"]))
         assert tuple(evidence) == (3, "NORMAL")

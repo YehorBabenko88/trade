@@ -33,6 +33,14 @@ class StrategyJournalTests(unittest.TestCase):
         data.grid_endpoint.return_value = None
         self.assertEqual(data.strategy_journal("BTCUSDT"), {"configured": False, "symbol": "BTCUSDT"})
 
+    def test_grid_documents_are_accepted_by_schema(self):
+        # The real client checks the schema of every document: an unregistered one reads as "Grid unavailable".
+        for path, schema in (("strategy-journal", "grid.strategy-journal.v1"),
+                             ("strategy-journal/trades", "grid.strategy-journal.v1"),
+                             ("strategy-journal/patterns", "grid.strategy-journal.v1"),
+                             ("level-reactions", "grid.level-reactions.v1")):
+            self.assertEqual(data.GRID_DOCUMENT_SCHEMAS[path], schema)
+
     def test_script_is_served(self):
         self.assertIn("/static/strategy_journal.js", STATIC_FILES)
 

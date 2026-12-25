@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -94,6 +95,35 @@ async def fetch_candle_rows(con, symbol, step, count, end=None):
         return rows
     last = await minute_source.prev_close(con, symbol, lo)
     return minute_source.apply_quiet_to_buckets(rows, step, lo, latest, quiet, last)
+
+
+CLOSED_BUCKETS_TTL = 600.0
+CLOSED_BUCKETS_STEP = timedelta(hours=4)
+
+
+async def fetch_candle_rows_cached(con, symbol, step, count, cache):
+    """``fetch_candle_rows`` up to the newest minute, with the closed buckets of
+    long timeframes kept for ``CLOSED_BUCKETS_TTL`` seconds: 1000 days are 1.4M
+    minutes and take several seconds to roll up. The newest two buckets are
+    always read, so only a late correction of an older day shows up delayed."""
+    if step < CLOSED_BUCKETS_STEP or count <= 2:
+        return await fetch_candle_rows(con, symbol, step, count)
+    latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE)
+    if latest is None:
+        return []
+    cut = _bucket_start(latest, step) - step
+    key = (symbol, step, count)
+    hit = cache.get(key)
+    if hit is None or hit[0] != cut or hit[1] < time.monotonic():
+        last_closed = cut - minute_source.MINUTE
+        if await con.fetchval(LATEST_CANDLE_SQL, symbol, last_closed) != last_closed:
+            return await fetch_candle_rows(con, symbol, step, count)  # a gap at the seam: one pass decides
+        if len(cache) >= 64:
+            cache.clear()
+        hit = cut, time.monotonic() + CLOSED_BUCKETS_TTL, await fetch_candle_rows(
+            con, symbol, step, count - 2, last_closed)
+        cache[key] = hit
+    return hit[2] + await fetch_candle_rows(con, symbol, step, 2)
 
 
 FOOTPRINT_PROFILE_SQL = """
@@ -414,6 +444,8 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
             {"symbol": r["symbol"], "status": r["status"], "tick_size": _num(r["tick_size"])}
             for r in rows]}
 
+    closed_buckets = {}
+
     @router.get("/candles")
     async def candles(symbol: str, timeframe: str = "1m", limit: int = 300, poc: str = "1",
                       end_ms: int | None = None, x_grid_token: str = Header(default="")):
@@ -434,7 +466,8 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         step = timedelta(minutes=minutes)
         async with get_pool().acquire() as con:
             async with con.transaction(isolation="repeatable_read", readonly=True):
-                rows = await fetch_candle_rows(con, symbol, step, count, end)
+                rows = (await fetch_candle_rows_cached(con, symbol, step, count, closed_buckets) if end is None
+                        else await fetch_candle_rows(con, symbol, step, count, end))
                 profiles = None
                 if with_poc and minutes > 1 and rows:
                     end = rows[-1]["bucket"] + step

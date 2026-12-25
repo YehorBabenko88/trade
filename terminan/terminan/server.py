@@ -415,7 +415,7 @@ def levels_for(symbol, now_ms=None):
 
     def compute(as_of):
         with data.guarded(LEVELS_DEADLINE_SECONDS):
-            series = {tf: data.candles(symbol, tf, 1000, poc=False) for tf in LEVEL_TIMEFRAMES}
+            series = {tf: data.candles(symbol, tf, 1000, poc=False, wait=LEVELS_DEADLINE_SECONDS) for tf in LEVEL_TIMEFRAMES}
             return merge_levels(series, as_of, tick_size=data.tick_size(symbol))
 
     if now_ms is not None:

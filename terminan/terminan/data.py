@@ -35,6 +35,10 @@ GRID_DOCUMENT_SCHEMAS = {
     "history": ("math.backtest.market-history.v1", "math.backtest.market-history.v2"),
     "observations": "grid.market.observations.v1",
     "paper-input": "grid.paper-input.v1",
+    "strategy-journal": "grid.strategy-journal.v1",
+    "strategy-journal/trades": "grid.strategy-journal.v1",
+    "strategy-journal/patterns": "grid.strategy-journal.v1",
+    "level-reactions": "grid.level-reactions.v1",
 }
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 TIMEOUT_SECONDS = 5
@@ -223,8 +227,9 @@ def _drop_endpoint_cache():
             del _caches[key]
 
 
-def grid_get(path, **params):
+def grid_get(path, *, wait=TIMEOUT_SECONDS, **params):
     """One GET to Grid's read API. No redirects, bounded size, strict JSON.
+    ``wait`` is the timeout in seconds, still bounded by the overall deadline.
 
     Any failure drops the cached Grid reads of this endpoint, so status and
     tick size are re-read from Grid instead of answering from a stale cache.
@@ -235,7 +240,7 @@ def grid_get(path, **params):
             raise GridUnavailable("TERMINAN_GRID_URL not set")
         scheme, host, port, base = endpoint
         cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-        timeout=request_timeout(TIMEOUT_SECONDS)
+        timeout=request_timeout(wait)
         conn = cls(host, port, timeout=timeout)
         target = base + "/market/v1/" + path + ("?" + urlencode(params) if params else "")
         try:
@@ -358,7 +363,7 @@ def tick_size(symbol):
     return 0
 
 
-def candles(symbol, timeframe="1m", limit=300, poc=True, end_ms=None):
+def candles(symbol, timeframe="1m", limit=300, poc=True, end_ms=None, wait=None):
     """``poc=False`` asks Grid to skip the footprint profiles (``poc=0``).
     ``end_ms`` pages back through stored history (the chart's scroll)."""
     validate(symbol, timeframe)
@@ -372,6 +377,8 @@ def candles(symbol, timeframe="1m", limit=300, poc=True, end_ms=None):
         if type(end_ms) is not int or not 0 <= end_ms <= 253402300799999:
             raise ValueError("invalid end_ms")
         params["end_ms"] = end_ms
+    if wait is not None:
+        params["wait"] = wait
     body = grid_get("candles", **params)
     return _list(body, "candles")
 

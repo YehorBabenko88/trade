@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     retention_market_events_days: int = 7
     retention_orderbook_snapshots_days: int = 14
     retention_footprint_days: int = 30
-    retention_derivatives_days: int = 365
+    retention_derivatives_days: int = 3650
     # D-2 / G-3 (docs/DB-AUDIT.md): derived tables as long as candles_1m; levels by count.
     retention_features_days: int = 3650
     retention_level_events_days: int = 3650

@@ -172,6 +172,9 @@ def test_candles_match_old_query_and_bound_is_an_index_condition():
                         assert [tuple(r[k] for k in keys) for r in new] == [tuple(r) for r in old], (
                             symbol, minutes, count)
                         assert all(set(keys) <= set(r) for r in new)
+                        cache = {}
+                        for _ in range(2):  # filling the cache, then answering from it
+                            assert await market_api.fetch_candle_rows_cached(con, symbol, step, count, cache) == new
     with_schema(scenario)
 
 

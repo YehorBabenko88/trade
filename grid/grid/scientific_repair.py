@@ -17,7 +17,8 @@ series starts with the exchange candles before the first row, as if it had
 been running already.
 
 Nothing is deleted. A corrected request keeps its previous labels and identity
-under ``payload.repair``; hypotheses left without requests become
+under ``payload.repair``; a second record of the same observation is only marked
+there as ``duplicate`` and not counted; hypotheses left without requests become
 ``SUPERSEDED`` with their evidence marked. Running it again changes nothing.
 """
 from __future__ import annotations
@@ -39,9 +40,10 @@ log = logging.getLogger("scientific_repair")
 STALE = "STALE_CONTEXT"
 MINUTE_MS = 60_000
 BATCH = 2000
-OLD_SQL = """SELECT id,symbol,event_ts_ms,horizon_ms,hypothesis_fingerprint,payload FROM scientific_outcome_requests
+OLD_SQL = """SELECT id,event_id,symbol,event_ts_ms,horizon_ms,hypothesis_fingerprint,payload FROM scientific_outcome_requests
   WHERE event_type='micro_geometry_consensus' AND payload->'spec'->'parameters' ? 'consensus_strength'
-  ORDER BY symbol,event_ts_ms,id LIMIT $1"""
+    AND NOT payload ? 'repair'
+  ORDER BY symbol,event_ts_ms,created_at,id LIMIT $1"""
 
 
 def _dict(v):
@@ -111,18 +113,28 @@ async def _repair(pool):
                                   str(old["feature_version"]),
                                   hypothesis_parameters(p.get("agents") or (), regime, geometry, p.get("strength")))
             fingerprint = spec.fingerprint()
+            replaced.add(p["hypothesis_id"])
+            repair = {"regime": p.get("regime"), "geometry_bucket": p.get("geometry_bucket"),
+                      "strength": p.get("strength"), "hypothesis_id": p["hypothesis_id"],
+                      "fingerprint": r["hypothesis_fingerprint"]}
+            if await pool.fetchval("""SELECT EXISTS(SELECT 1 FROM scientific_outcome_requests
+              WHERE event_id=$1 AND hypothesis_fingerprint=$2 AND horizon_ms=$3)""",
+                                   r["event_id"], fingerprint, r["horizon_ms"]):
+                # Two trades of one millisecond were recorded as two signals: one observation, counted once.
+                await pool.execute("UPDATE scientific_outcome_requests SET payload=$2::jsonb WHERE id=$1", r["id"],
+                                   json.dumps({**p, "repair": {**repair, "duplicate": True}},
+                                              sort_keys=True, separators=(",", ":")))
+                total += 1
+                continue
             if fingerprint not in groups:
                 registered = await register_hypothesis(pool, spec)
                 groups[fingerprint] = (spec, registered["id"], set())
             _, hypothesis_id, keys = groups[fingerprint]
             keys.add((symbol, regime, str(p.get("split_key"))))
-            replaced.add(p["hypothesis_id"])
             scored = spec.parameters["strength_bucket"] != UNSCORED
             new = {**p, "spec": spec.canonical(), "hypothesis_id": str(hypothesis_id), "regime": regime,
                    "geometry_bucket": geometry, "strength": p.get("strength") if scored else None,
-                   "repair": {"regime": p.get("regime"), "geometry_bucket": p.get("geometry_bucket"),
-                              "strength": p.get("strength"), "hypothesis_id": p["hypothesis_id"],
-                              "fingerprint": r["hypothesis_fingerprint"]}}
+                   "repair": repair}
             await pool.execute("""UPDATE scientific_outcome_requests SET hypothesis_fingerprint=$2,payload=$3::jsonb
               WHERE id=$1""", r["id"], fingerprint, json.dumps(new, sort_keys=True, separators=(",", ":")))
             total += 1

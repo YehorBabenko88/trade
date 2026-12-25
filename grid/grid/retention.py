@@ -12,7 +12,9 @@ RETENTION_DEFAULTS={
     "orderbook_snapshots": 14,
     "footprint_1m": 30,
     "candles_1m": 3650,
-    "derivatives_metrics": 365,
+    # Funding, open interest and ratios are inputs of the whole-history strategy
+    # journal: they live as long as the candles.
+    "derivatives_metrics": 3650,
     # D-2: derived tables live as long as the trade candles they come from.
     "market_features_1m": 3650,
     "level_events": 3650,
