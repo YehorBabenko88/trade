@@ -149,14 +149,14 @@ MAX_DAILY_LEVELS = 1000
 FOOTPRINT_SQL = """
 SELECT ts, price, buy_volume, sell_volume, delta, volume, buy_count, sell_count
 FROM footprint_1m
-WHERE symbol=$1 AND ts > (SELECT max(ts) FROM footprint_1m WHERE symbol=$1) - $2::interval
+WHERE symbol=$1 AND ts > $2 AND ts <= $3
 ORDER BY ts, price
 """
 FOOTPRINT_BY_PRICE_SQL = """
 SELECT max(ts) AS ts, price, sum(buy_volume) AS buy_volume, sum(sell_volume) AS sell_volume,
        sum(delta) AS delta, sum(volume) AS volume, sum(buy_count) AS buy_count, sum(sell_count) AS sell_count
 FROM footprint_1m
-WHERE symbol=$1 AND ts > (SELECT max(ts) FROM footprint_1m WHERE symbol=$1) - $2::interval
+WHERE symbol=$1 AND ts > $2 AND ts <= $3
 GROUP BY price ORDER BY price DESC
 """
 
@@ -516,7 +516,8 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
             if start_ms is None and end_ms is None:
                 span = bounded(minutes, MAX_FOOTPRINT_MINUTES)
                 sql = FOOTPRINT_BY_PRICE_SQL if group_by_price else FOOTPRINT_SQL
-                rows = await con.fetch(sql, symbol, timedelta(minutes=span))
+                newest = await con.fetchval("SELECT max(ts) FROM footprint_1m WHERE symbol=$1", symbol)
+                rows = [] if newest is None else await con.fetch(sql, symbol, newest - timedelta(minutes=span), newest)
             else:
                 if group_by_price:
                     raise HTTPException(400, "group_by_price requires the latest-minutes window")
