@@ -32,3 +32,16 @@ def test_monte_carlo_drawdown_is_seeded():
     a=monte_carlo_max_drawdowns(xs,iterations=100,seed=9)
     b=monte_carlo_max_drawdowns(xs,iterations=100,seed=9)
     assert a==b and len(a)==100 and min(a)>=0
+
+
+def test_bootstrap_on_autocorrelated_pnl_uses_blocks():
+    # Persistent regimes: 20 wins then 20 losses, repeated. An iid bootstrap
+    # treats every trade as independent and gives a far too narrow interval.
+    import random as _r
+    rng=_r.Random(3); xs=[]
+    for k in range(10):
+        xs+=[(1.0 if k%2 else -0.9)+rng.gauss(0,.1) for _ in range(40)]
+    iid=bootstrap_expectancy(xs,iterations=400,seed=1,block=1)
+    blk=bootstrap_expectancy(xs,iterations=400,seed=1)
+    assert (blk.upper-blk.lower)>1.5*(iid.upper-iid.lower)
+    assert blk.mean==iid.mean
