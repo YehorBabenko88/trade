@@ -96,6 +96,10 @@ def test_journal_resumes_exactly_waits_for_gaps_and_reports(env):
         assert sum(v["net_pnl"] for v in summary["variants"]) == pytest.approx(sum(r[7] for r in closed))
         page = await routes["/trades"](SYMBOL, "BASE", None, None, 5, STRATEGY[0], "")
         assert page["truncated"] and len(page["trades"]) == 5 and page["trading_authorized"] is False
+        stats = await routes["/stats"](SYMBOL, "BASE", STRATEGY[0], "")
+        assert 0 < len(stats["equity"]) <= 160
+        assert stats["net_pnl"] == pytest.approx(stats["equity"][-1][1])
+        assert stats["max_drawdown"] >= 0 and sum(stats["exit_reasons"].values()) == stats["trades"]
         assert (await routes["/patterns"](SYMBOL, STRATEGY[0], ""))["report"]["trades"] == len(closed)
     loop.run_until_complete(go())
 

@@ -441,11 +441,11 @@ def strategy_journal(symbol, part=None, strategy="legacy_grid", **params):
         raise ValueError("invalid strategy")
     if grid_endpoint() is None:
         return {"configured": False, "symbol": symbol}
-    if part == "trades" and not VARIANT.fullmatch(str(params.get("variant") or "")):
+    if part in ("trades", "stats") and not VARIANT.fullmatch(str(params.get("variant") or "")):
         raise ValueError("invalid variant")
     path = "strategy-journal" + ("/" + part if part else "")
     # Totals over millions of trades take Grid several seconds when they are not cached there.
-    return grid_get(path, wait=TIMEOUT_SECONDS if part else 20, symbol=symbol, strategy=strategy,
+    return grid_get(path, wait=TIMEOUT_SECONDS if part in ("trades", "patterns") else 20, symbol=symbol, strategy=strategy,
                     **{k: v for k, v in params.items() if v is not None})
 
 

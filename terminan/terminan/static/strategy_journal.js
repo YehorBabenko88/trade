@@ -96,12 +96,13 @@
     box.textContent = 'Загрузка сделок ' + variant + '…';
     try {
       const range = window.TerminanTerminal && window.TerminanTerminal.range();
-      const [last, visible] = await Promise.all([
+      const [last, visible, stats] = await Promise.all([
         getJSON('/api/strategy-journal/trades' + q({variant, limit: 200})),
-        range ? getJSON('/api/strategy-journal/trades' + q({variant, limit: 1000, start_ms: range.start, end_ms: range.end})) : null]);
+        range ? getJSON('/api/strategy-journal/trades' + q({variant, limit: 1000, start_ms: range.start, end_ms: range.end})) : null,
+        getJSON('/api/strategy-journal/stats' + q({variant})).catch(() => null)]);
       if (mine !== epoch || selected !== selection) return;
       if (visible) window.TerminanTerminal.journal({symbol: symbol(), variant, trades: visible.trades});
-      box.replaceChildren(el('h3', `${variant}: последние входы и выходы`),
+      box.replaceChildren(el('h3', variant), ...strategyStats(stats), el('h3', 'Последние входы и выходы'),
         el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
           (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
         table(['Вход UTC', 'Сторона', 'Уровень', 'Цена уровня', 'Вход', 'TP', 'SL', 'Выход UTC', 'Выход', 'Причина', 'Итог, б.п.', 'Итог, $'],
@@ -112,6 +113,48 @@
       if (mine === epoch && selected === selection) box.textContent = 'Сделки недоступны';
     }
   }
+
+  function strategyStats(stats) {
+    if (!stats || !stats.trades) return [];
+    const output = [table(['Сделок', 'Прибыльных', 'PnL', 'Средняя сделка', 'Комиссии', 'Profit factor', 'Макс. просадка'],
+      [[stats.trades, pct(stats.wins / stats.trades), num(stats.net_pnl), num(stats.average_net),
+        num(stats.fees), num(stats.profit_factor), num(stats.max_drawdown)]])];
+    if (stats.equity.length) {
+      const points = [0, ...stats.equity.map(point => point[1])];
+      const canvas = el('canvas', null, 'spark');
+      canvas.width = 900; canvas.height = 140;
+      canvas.setAttribute('aria-label', 'Накопленный чистый PnL закрытых сделок');
+      const context = canvas.getContext('2d');
+      const low = Math.min(...points), high = Math.max(...points), unit = 120 / (high - low || 1);
+      const y = value => 130 - (value - low) * unit;
+      context.strokeStyle = '#45617c';
+      context.beginPath(); context.moveTo(0, y(0)); context.lineTo(900, y(0)); context.stroke();
+      context.strokeStyle = '#4fd1b5';
+      context.beginPath();
+      points.forEach((value,i) => context.lineTo(900 * i / (points.length - 1), y(value)));
+      context.stroke();
+      output.push(canvas, el('p', `Чистый PnL · ${num(low)} … ${num(high)} USDT`, 'muted'));
+    }
+    const reasons = Object.entries(stats.exit_reasons || {});
+    if (reasons.length) output.push(table(['Причина выхода', 'Сделок'], reasons.map(([r,n]) => [REASON[r] || r,n])));
+    return output;
+  }
+
+  let viewportTimer;
+  document.addEventListener('terminan:viewport', event => {
+    clearTimeout(viewportTimer);
+    if (!chosen || !event.detail) return;
+    const mine=epoch, selected=selection, variant=chosen, range=event.detail;
+    viewportTimer=setTimeout(async () => {
+      try {
+        const answer=await getJSON('/api/strategy-journal/trades' + q({
+          variant,limit:1000,start_ms:range.start,end_ms:range.end}));
+        if(mine===epoch && selected===selection) window.TerminanTerminal.journal({symbol:symbol(),variant,trades:answer.trades});
+      } catch {
+        if(mine===epoch && selected===selection) window.TerminanTerminal.journal(null);
+      }
+    },250);
+  });
 
   function tradeLink(trade, box, variant) {
     const button = el('button', utc(trade.entry_ts_ms));

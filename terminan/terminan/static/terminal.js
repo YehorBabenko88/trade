@@ -351,8 +351,23 @@ function unrealizedText(pos) {
   if (!Number.isFinite(last) || !Number.isFinite(q)) return '';
   const u = (last - avg) * q; return ' · ' + (u >= 0 ? '+' : '') + u.toFixed(2);
 }
-let drawQueued = false;
-function redraw() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; try { drawChart(); } catch (e) { console.error(e); } }); }
+let drawQueued = false, previousViewport;
+function redraw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => {
+    drawQueued = false;
+    try {
+      drawChart();
+      const range = window.TerminanTerminal?.range();
+      const key = range ? `${S.symbol}:${range.start}:${range.end}` : null;
+      if (previousViewport !== key) {
+        previousViewport = key;
+        document.dispatchEvent(new CustomEvent('terminan:viewport', {detail:range}));
+      }
+    } catch (e) { console.error(e); }
+  });
+}
 
 async function loadOlder() {
   if (S.loadingOlder || S.olderDone || !S.rows.length) return;

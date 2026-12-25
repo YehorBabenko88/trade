@@ -360,6 +360,28 @@ SUMMARY_SQL = """SELECT variant,extract(year FROM entry_ts AT TIME ZONE 'UTC')::
   sum(notional) FILTER (WHERE exit_ts IS NOT NULL) AS notional,min(entry_ts) AS first_entry,max(entry_ts) AS last_entry
   FROM strategy_journal_trades WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3
   GROUP BY 1,2 ORDER BY 1,2"""
+VARIANT_STATS_SQL = """WITH closed AS MATERIALIZED (
+    SELECT entry_ts,exit_ts,level_id,net_pnl,fees,exit_reason FROM strategy_journal_trades
+    WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3 AND variant=$4 AND exit_ts IS NOT NULL
+  ), curve AS (
+    SELECT exit_ts,entry_ts,level_id,sum(net_pnl) OVER w AS equity,
+      ntile(160) OVER w AS bucket FROM closed
+    WINDOW w AS (ORDER BY exit_ts,entry_ts,level_id ROWS UNBOUNDED PRECEDING)
+  ), drawdowns AS (
+    SELECT *,greatest(0,max(equity) OVER (ORDER BY exit_ts,entry_ts,level_id ROWS UNBOUNDED PRECEDING))
+      -equity AS drawdown FROM curve
+  ), points AS (
+    SELECT DISTINCT ON(bucket) bucket,(extract(epoch FROM exit_ts)*1000)::bigint AS t,equity FROM drawdowns
+    ORDER BY bucket,exit_ts DESC,entry_ts DESC,level_id DESC
+  )
+  SELECT count(*) AS trades,count(*) FILTER(WHERE net_pnl>0) AS wins,
+    sum(net_pnl) AS net_pnl,sum(fees) AS fees,avg(net_pnl) AS average_net,
+    (sum(net_pnl) FILTER(WHERE net_pnl>0))/nullif(-(sum(net_pnl) FILTER(WHERE net_pnl<0)),0) AS profit_factor,
+    (SELECT max(drawdown) FROM drawdowns) AS max_drawdown,
+    (SELECT jsonb_agg(jsonb_build_array(t,equity) ORDER BY bucket) FROM points) AS equity,
+    (SELECT jsonb_object_agg(reason,n) FROM (
+      SELECT coalesce(exit_reason,'UNKNOWN') reason,count(*) n FROM closed GROUP BY 1
+    ) r) AS exit_reasons FROM closed"""
 
 
 def _ms(value):
@@ -484,5 +506,15 @@ def build_router(get_pool, read_auth):
             return {**base, "report": None}
         return {**base, "through_ms": _ms(row["through"]), "created_ms": _ms(row["created_at"]),
                 "report": json.loads(row["report"]) if isinstance(row["report"], str) else row["report"]}
+
+    @router.get("/stats")
+    async def stats(symbol: str, variant: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
+        read_auth(x_grid_token)
+        key, base = identity(strategy, symbol)
+        row = dict(await get_pool().fetchrow(VARIANT_STATS_SQL, symbol, *key, variant))
+        for field, empty in (("equity", []), ("exit_reasons", {})):
+            value = row[field]
+            row[field] = json.loads(value) if isinstance(value, str) else value or empty
+        return {**base, "variant": variant, **row}
 
     return router

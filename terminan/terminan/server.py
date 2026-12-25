@@ -292,6 +292,8 @@ class Handler(BaseHTTPRequestHandler):
                     result=data.strategy_journal(symbol,'trades',strategy=journal_strategy(q),variant=q.get('variant',[''])[0],
                         start_ms=_int_param(q,'start_ms'),end_ms=_int_param(q,'end_ms'),limit=_int_param(q,'limit',200))
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
+                elif url.path == '/api/strategy-journal/stats':
+                    result=data.strategy_journal(symbol,'stats',strategy=journal_strategy(q),variant=q.get('variant',[''])[0])
                 elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/series-research':result=data.series_research(symbol)
                 elif url.path == '/api/lab/items':result=lab.items(symbol,q.get('kind',[None])[0],_int_param(q,'limit',50))
