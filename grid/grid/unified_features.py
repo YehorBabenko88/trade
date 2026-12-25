@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from math import isfinite
 from .features import FeatureEngine
 from .volatility_regime import VolatilityRegimeDetector
 from .setup_flags import setup_flags
@@ -82,7 +83,7 @@ class UnifiedFeatureBuilder:
             "funding_rate":_num(dp.get("funding_rate")),
             "mark_price":_num(dp.get("mark_price")),
             "index_price":_num(dp.get("index_price")),
-            "basis_rate":_num(dp.get("basis_rate")),
+            "basis_rate":_basis_rate(dp),
         })
         caps={"candle":True,"footprint":True,"orderbook":bool(book),"derivatives":bool(deriv)}
         # Candle/trade quality is a hard gate. Missing optional feeds remain explicit capabilities.
@@ -114,6 +115,19 @@ class UnifiedFeatureBuilder:
 def _num(v):
     try: return float(v) if v is not None else None
     except (TypeError,ValueError): return None
+
+
+def _basis_rate(ticker):
+    """Exchange basis rate, else (mark-index)/index.
+
+    Bybit fills basisRate only for dated futures. Left empty, it made the
+    scientific context reject every minute of every perpetual.
+    """
+    supplied=_num(ticker.get("basis_rate"))
+    if supplied is not None:return supplied
+    mark,index=_num(ticker.get("mark_price")),_num(ticker.get("index_price"))
+    if mark is None or index is None or not (isfinite(mark) and isfinite(index)) or mark<=0 or index<=0:return None
+    return (mark-index)/index
 
 
 def _payload_dict(value):
