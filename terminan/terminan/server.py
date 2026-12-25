@@ -286,6 +286,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/paper-input':result=data.paper_input(symbol)
                 elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
+                elif url.path == '/api/strategy-journal':result=data.strategy_journal(symbol)
+                elif url.path == '/api/strategy-journal/patterns':result=data.strategy_journal(symbol,'patterns')
+                elif url.path == '/api/strategy-journal/trades':
+                    result=data.strategy_journal(symbol,'trades',variant=q.get('variant',[''])[0],
+                        start_ms=_int_param(q,'start_ms'),end_ms=_int_param(q,'end_ms'),limit=_int_param(q,'limit',200))
+                elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
                 elif url.path == '/api/geometry':result=data.geometry(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/series-research':result=data.series_research(symbol)
                 elif url.path == '/api/lab/items':result=lab.items(symbol,q.get('kind',[None])[0],_int_param(q,'limit',50))
@@ -345,6 +351,7 @@ STATIC_FILES = {
     "/static/terminal.js": ("static/terminal.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
+    "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/OrbitControls.js": ("static/vendor/three/OrbitControls.js", _JS, _VENDOR_CACHE),

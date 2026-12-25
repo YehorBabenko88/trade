@@ -1,6 +1,7 @@
 import logging
 from .telegram_ingress_migration import MIGRATION49SQL
-from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL
+from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL, RULES_SCHEMA as HISTORY_RULES_SQL
+from .strategy_journal import SCHEMA as STRATEGY_JOURNAL_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -553,7 +554,12 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Research orchestrator: orchestrations, checkpoints, proposals, operator approvals;
 # then the LLM-call cache and the LangGraph pilot checkpointer tables.
 (64,"research_orchestrator",RESEARCH_ORCHESTRATOR_SQL),
-(65,"research_orchestrator_llm_and_graph",RESEARCH_ORCHESTRATOR_LLM_SQL)
+(65,"research_orchestrator_llm_and_graph",RESEARCH_ORCHESTRATOR_LLM_SQL),
+(66,"strategy_trade_journal",STRATEGY_JOURNAL_SQL),
+(67,"history_analysis_rules_version",HISTORY_RULES_SQL),
+# Evidence is re-aggregated by hypothesis after every completed label.
+(68,"scientific_outcomes_by_hypothesis",[
+"CREATE INDEX IF NOT EXISTS scientific_outcomes_hypothesis_idx ON scientific_outcome_requests(hypothesis_fingerprint,status)"]),
 ]
 
 async def apply_migrations(pool):

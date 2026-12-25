@@ -50,6 +50,10 @@ PENDING_ARCHIVE = ("queued", "retry", "running", "failed")
 DISCOVERY_FINISHED = ("done", "unavailable")
 VERIFIED_MANIFEST = minute_source.VERIFIED_MANIFEST
 CHECKPOINT_EVERY = 1440
+# Raise when the level or POC rules change: a symbol analyzed with older rules is
+# replayed from its first minute. Stored rows stay; the replay adds what is missing.
+# 2: bounces (REJECTION) exist and a level that held a false break stays armed.
+RULES_VERSION = 2
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS history_analysis_state(
@@ -57,6 +61,7 @@ SCHEMA = [
     minutes bigint NOT NULL DEFAULT 0, frontier timestamptz, frontier_reason text,
     updated_at timestamptz NOT NULL DEFAULT now())""",
 ]
+RULES_SCHEMA = ["ALTER TABLE history_analysis_state ADD COLUMN IF NOT EXISTS rules_version integer NOT NULL DEFAULT 1"]
 
 _CANDLES = """SELECT c.symbol,c.ts,c.open,c.high,c.low,c.close,c.buy_volume,c.sell_volume,c.delta,
   c.trade_count,c.poc_price,c.quality_status,c.quality_reasons,
@@ -74,7 +79,7 @@ WARMUP_SQL = _CANDLES.format(window="c.ts>$2 AND c.ts<=$3", order="DESC")
 
 async def ensure_schema(pool):
     async with pool.acquire() as c:
-        for sql in SCHEMA:
+        for sql in SCHEMA + RULES_SCHEMA:
             await c.execute(sql)
 
 
@@ -229,7 +234,8 @@ class SymbolReplay:
 
     async def restore(self):
         state = await self.pool.fetchrow(
-            "SELECT analyzed_through, minutes FROM history_analysis_state WHERE symbol=$1", self.symbol)
+            "SELECT analyzed_through, minutes FROM history_analysis_state WHERE symbol=$1 AND rules_version=$2",
+            self.symbol, RULES_VERSION)
         if state is None:
             self.derived.restored.add(self.symbol)
             return
@@ -267,11 +273,12 @@ class SymbolReplay:
                 await set_consumer_watermarks(con, [
                     (ds, DERIVED_CONSUMER, self.symbol, self.cursor, True) for ds in DERIVED_DATASETS])
                 await con.execute("""INSERT INTO history_analysis_state
-                  (symbol,analyzed_through,minutes,frontier,frontier_reason,updated_at)
-                  VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(symbol) DO UPDATE SET
+                  (symbol,analyzed_through,minutes,frontier,frontier_reason,rules_version,updated_at)
+                  VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT(symbol) DO UPDATE SET
                   analyzed_through=EXCLUDED.analyzed_through,minutes=EXCLUDED.minutes,
-                  frontier=EXCLUDED.frontier,frontier_reason=EXCLUDED.frontier_reason,updated_at=now()""",
-                                  self.symbol, self.cursor, self.minutes, end, reason)
+                  frontier=EXCLUDED.frontier,frontier_reason=EXCLUDED.frontier_reason,
+                  rules_version=EXCLUDED.rules_version,updated_at=now()""",
+                                  self.symbol, self.cursor, self.minutes, end, reason, RULES_VERSION)
 
     async def run(self, end, reason, limit):
         """Analyze up to ``limit`` minutes before ``end``. Returns minutes analyzed."""

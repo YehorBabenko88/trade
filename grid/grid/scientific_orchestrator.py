@@ -12,6 +12,18 @@ from .scientific_discovery import ScientificDiscoveryEngine
 from .scientific_hypotheses import HypothesisSpec,Evidence
 from .scientific_memory import register_hypothesis,record_evidence,negative_memory_active
 from .scientific_outcomes import schedule_outcomes,observe_price
+from .scientific_pattern_miner import strength_bucket
+
+UNSCORED="UNSCORED"
+# A robust z-score of this size only comes from a baseline without spread.
+MAX_STRENGTH=1e6
+
+def hypothesis_parameters(agents,regime,geometry_bucket,strength):
+    """What identifies a hypothesis. The strength counts as a bucket: with its exact
+    value every event was a hypothesis of its own and nothing was ever replicated."""
+    strength=float(strength or 0)
+    return {"agents":tuple(sorted(agents)),"regime":str(regime),"geometry_bucket":str(geometry_bucket),
+            "strength_bucket":strength_bucket(strength) if abs(strength)<MAX_STRENGTH else UNSCORED}
 
 class ScientificResearchOrchestrator:
     def __init__(self,feature_version="scientific-v1",horizons_s=(1,2,5,10,30,60),
@@ -55,9 +67,7 @@ class ScientificResearchOrchestrator:
                 horizon_ms=h*1000,
                 direction=int(c["direction"]),
                 feature_version=self.feature_version,
-                parameters={"agents":agents,"regime":regime,
-                            "geometry_bucket":geometry_bucket,
-                            "consensus_strength":round(float(c.get("strength") or 0),6)},
+                parameters=hypothesis_parameters(agents,regime,geometry_bucket,c.get("strength")),
             )
             if await negative_memory_active(pool,spec):
                 continue

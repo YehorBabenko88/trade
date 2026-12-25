@@ -3,13 +3,19 @@ from datetime import datetime,timezone
 from .archive_discovery import list_symbol_archives,fallback_probe,archive_url
 from .data_capabilities import set_capability
 
+# The exchange publishes one more day every day; a finished scan is repeated.
+RESCAN_HOURS=6
+
 async def seed_discovery(pool,symbols):
     async with pool.acquire() as c:
         async with c.transaction():
             for item in symbols:
                 symbol=item["symbol"] if isinstance(item,dict) else str(item)
                 await c.execute("""INSERT INTO trade_archive_discovery(symbol,status)
-                  VALUES($1,'queued') ON CONFLICT(symbol) DO NOTHING""",symbol)
+                  VALUES($1,'queued') ON CONFLICT(symbol) DO UPDATE SET status='queued'
+                  WHERE trade_archive_discovery.status IN ('done','unavailable')
+                    AND trade_archive_discovery.last_scan_at<now()-$2*interval '1 hour'""",
+                  symbol,RESCAN_HOURS)
 
 async def claim_discovery(pool):
     async with pool.acquire() as c:

@@ -1,0 +1,373 @@
+"""Every entry and exit of the level strategy over the whole stored history.
+
+Compute jobs (``math.backtest.v1``) cover one bounded window and return totals.
+This coordinator task walks ``ohlcv_1m`` from its first minute to the present
+through ``python -m math_backtest journal-step`` and stores each simulated
+trade: when and at what price a variant entered, at which level, and when, at
+what price and why it left. Between steps the complete strategy state (levels,
+open positions) is stored with the trades in one transaction, so the result is
+that of one uninterrupted run, a restart repeats nothing, and new minutes only
+append.
+
+* The walk starts once the exchange has no older 1m candles to give
+  (``market_backfill_state`` is ``done``); a start that could still move would
+  change every later trade.
+* It uses exchange klines only: one source for the whole range. It stops before
+  the first missing minute and continues when that minute has been filled.
+* When the walk is current, ``journal-patterns`` looks for market conditions
+  under which a variant made money after fees, found on the older 60 % of the
+  history and checked on the newer 40 % (``strategy_journal_reports``).
+
+Simulation only: nothing here creates orders, signals or permissions.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import pathlib
+import shutil
+import tempfile
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Header, HTTPException
+
+from .compute_history import dt_of
+from .config import settings
+from .market_api import validate_symbol
+from .runtime_gate import market_work_allowed
+
+log = logging.getLogger("strategy_journal")
+
+STRATEGY = ("legacy_grid", "1.0")
+LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
+STEP_MINUTES = 60 * 1440
+MIN_NEW_MINUTES = 10           # do not start a process for every new minute
+CLOSED_AFTER = timedelta(minutes=2)
+REPORT_EVERY = timedelta(days=7)
+MAX_TRADES = 1000
+MINUTE = timedelta(minutes=1)
+AUTHORITY = {"trading_authorized": False, "execution_authority": False, "qualified": False}
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS strategy_journal_state(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL,
+    first_ts timestamptz, through timestamptz, minutes bigint NOT NULL DEFAULT 0,
+    state bytea, status text NOT NULL, waiting_for timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(strategy_id,strategy_version,symbol))""",
+    # exit_* and the results stay NULL while the simulated position is open.
+    """CREATE TABLE IF NOT EXISTS strategy_journal_trades(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL, variant text NOT NULL,
+    level_id bigint NOT NULL, timeframe text NOT NULL, level_type text NOT NULL, level_price double precision NOT NULL,
+    level_start timestamptz NOT NULL, direction text NOT NULL, entry_ts timestamptz NOT NULL,
+    entry_price double precision NOT NULL, notional double precision NOT NULL, take_profit double precision NOT NULL,
+    stop_loss double precision NOT NULL, exit_ts timestamptz, exit_price double precision, exit_reason text,
+    gross_pnl double precision, fees double precision, net_pnl double precision,
+    vol_24h double precision, trend_7d double precision,
+    PRIMARY KEY(symbol,variant,entry_ts,level_id,strategy_id,strategy_version))""",
+    """CREATE TABLE IF NOT EXISTS strategy_journal_reports(
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, strategy_id text NOT NULL, strategy_version text NOT NULL,
+    symbol text NOT NULL, through timestamptz NOT NULL, report jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now())""",
+    """CREATE INDEX IF NOT EXISTS strategy_journal_reports_latest_idx
+    ON strategy_journal_reports(symbol,strategy_id,strategy_version,id DESC)""",
+]
+
+# Length of the unbroken run of minutes after $2: with one minute missing, every
+# later row is ahead of its position, so the matches are exactly the prefix.
+CONTIGUOUS_SQL = """SELECT count(*) FILTER (WHERE ts=$2::timestamptz + n*interval '1 minute') AS usable, max(ts) AS newest
+  FROM (SELECT ts,row_number() OVER (ORDER BY ts) AS n FROM ohlcv_1m
+        WHERE symbol=$1 AND ts>$2 AND ts<=$3) x"""
+CANDLES_SQL = """SELECT (extract(epoch FROM ts)*1000)::bigint,open,high,low,close FROM ohlcv_1m
+  WHERE symbol=$1 AND ts>$2 AND ts<=$3 ORDER BY ts"""
+STAGE = ("variant", "level_id", "timeframe", "level_type", "level_price", "level_start", "direction", "entry_ms",
+         "entry_price", "notional", "take_profit", "stop_loss", "exit_ms", "exit_price", "exit_reason", "gross_pnl",
+         "fees", "net_pnl", "vol_24h", "trend_7d")
+_TEXT = {"variant", "timeframe", "level_type", "direction", "exit_reason"}
+_BIG = {"level_id", "level_start", "entry_ms", "exit_ms"}
+STAGE_SQL = "CREATE TEMP TABLE strategy_journal_stage({}) ON COMMIT DROP".format(",".join(
+    f"{c} {'text' if c in _TEXT else 'bigint' if c in _BIG else 'double precision'}" for c in STAGE))
+STORE_SQL = """INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,variant,level_id,timeframe,
+    level_type,level_price,level_start,direction,entry_ts,entry_price,notional,take_profit,stop_loss,exit_ts,
+    exit_price,exit_reason,gross_pnl,fees,net_pnl,vol_24h,trend_7d)
+  SELECT $1,$2,$3,variant,level_id,timeframe,level_type,level_price,to_timestamp(level_start/1000.0),direction,
+    to_timestamp(entry_ms/1000.0),entry_price,notional,take_profit,stop_loss,to_timestamp(exit_ms/1000.0),
+    exit_price,exit_reason,gross_pnl,fees,net_pnl,vol_24h,trend_7d FROM strategy_journal_stage
+  ON CONFLICT(symbol,variant,entry_ts,level_id,strategy_id,strategy_version) DO UPDATE SET
+    exit_ts=EXCLUDED.exit_ts,exit_price=EXCLUDED.exit_price,exit_reason=EXCLUDED.exit_reason,
+    gross_pnl=EXCLUDED.gross_pnl,fees=EXCLUDED.fees,net_pnl=EXCLUDED.net_pnl"""
+PATTERN_TRADES_SQL = """SELECT variant,timeframe,direction,(extract(epoch FROM entry_ts)*1000)::bigint,
+  (extract(epoch FROM exit_ts)*1000)::bigint,net_pnl,gross_pnl,notional,vol_24h,trend_7d
+  FROM strategy_journal_trades WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3 AND exit_ts IS NOT NULL"""
+# The last value stored inside each hour; it is known when the next hour starts.
+HOURLY_SQL = """SELECT extract(epoch FROM date_trunc('hour',ts,'UTC'))::bigint*1000 AS hour,
+  (array_agg(funding_rate ORDER BY ts DESC) FILTER (WHERE funding_rate IS NOT NULL))[1]::float8 AS funding_rate,
+  (array_agg(open_interest ORDER BY ts DESC) FILTER (WHERE open_interest IS NOT NULL))[1]::float8 AS open_interest,
+  (array_agg((extra->>'premium_index')::float8 ORDER BY ts DESC)
+     FILTER (WHERE extra->>'premium_index' IS NOT NULL))[1] AS premium_index,
+  (array_agg((extra->>'long_short_buy_ratio')::float8 ORDER BY ts DESC)
+     FILTER (WHERE extra->>'long_short_buy_ratio' IS NOT NULL))[1] AS long_short_ratio
+  FROM derivatives_metrics WHERE symbol=$1 GROUP BY 1 ORDER BY 1"""
+TAKER_SQL = """SELECT extract(epoch FROM date_trunc('hour',ts,'UTC'))::bigint*1000 AS hour,
+  (sum(buy_volume-sell_volume)/NULLIF(sum(buy_volume+sell_volume),0))::float8 AS taker_imbalance_1h
+  FROM candles_1m WHERE symbol=$1 GROUP BY 1"""
+HOUR_MS = 3_600_000
+# A stored value describes the market for a limited time; older ones are unknown.
+CARRY_HOURS = {"funding_rate": 9, "premium_index": 2, "long_short_ratio": 2}
+
+
+def hourly_context(derivatives, taker):
+    """``{feature: [[hour start ms, value known at that hour], ...]}``."""
+    out = {f: [] for f in (*CARRY_HOURS, "oi_change_24h", "taker_imbalance_1h")}
+    rows = {int(r["hour"]): r for r in derivatives}
+    if rows:
+        last = {}
+        for hour in range(min(rows), max(rows) + HOUR_MS, HOUR_MS):
+            r = rows.get(hour)
+            for f, keep in CARRY_HOURS.items():
+                if r is not None and r[f] is not None:
+                    last[f] = (hour, r[f])
+                if f in last and hour - last[f][0] < keep * HOUR_MS:
+                    out[f].append([hour + HOUR_MS, last[f][1]])
+            before = rows.get(hour - 24 * HOUR_MS)
+            if r is not None and before is not None and r["open_interest"] and before["open_interest"]:
+                out["oi_change_24h"].append([hour + HOUR_MS, r["open_interest"] / before["open_interest"] - 1])
+    out["taker_imbalance_1h"] = [[int(r["hour"]) + HOUR_MS, r["taker_imbalance_1h"]] for r in taker
+                                 if r["taker_imbalance_1h"] is not None]
+    return {f: v for f, v in out.items() if v}
+
+
+async def run_math(command, directory):
+    from .compute_jobs import MATH_ENTRY, math_python
+    from .ml_process_supervisor import run_supervised_process
+    await run_supervised_process(
+        [math_python(), "-m", MATH_ENTRY, command, "--dir", str(directory)],
+        timeout_seconds=settings.math_job_timeout_seconds, ram_limit_mb=settings.math_job_ram_limit_mb,
+        poll_seconds=.2, grace_seconds=5, env=dict(os.environ), cwd=str(directory))
+    return json.loads((pathlib.Path(directory) / "result.json").read_bytes())
+
+
+class StrategyJournal:
+    def __init__(self, pool, step_minutes=STEP_MINUTES, lock_key=LOCK_KEY, math=run_math):
+        self.pool, self.step_minutes, self.lock_key, self.math = pool, int(step_minutes), lock_key, math
+
+    async def symbols(self):
+        return [r["symbol"] for r in await self.pool.fetch(
+            "SELECT symbol FROM market_backfill_state WHERE timeframe='1' AND status='done' ORDER BY symbol")]
+
+    async def _wait(self, symbol, status, waiting_for=None):
+        await self.pool.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,status,waiting_for)
+          VALUES($1,$2,$3,$4,$5) ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE
+          SET status=EXCLUDED.status,waiting_for=EXCLUDED.waiting_for,updated_at=now()""",
+                                *STRATEGY, symbol, status, waiting_for)
+
+    async def step(self, symbol, now):
+        """Advance one symbol by at most ``step_minutes``; returns the minutes consumed."""
+        row = await self.pool.fetchrow("""SELECT first_ts,through,state FROM strategy_journal_state
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+        cursor = row["through"] if row else None
+        if cursor is None:
+            first = await self.pool.fetchval("SELECT min(ts) FROM ohlcv_1m WHERE symbol=$1", symbol)
+            if first is None:
+                return 0
+            cursor = first - MINUTE
+        end = min(now - CLOSED_AFTER, cursor + self.step_minutes * MINUTE)
+        found = await self.pool.fetchrow(CONTIGUOUS_SQL, symbol, cursor, end)
+        usable = int(found["usable"])
+        if usable < MIN_NEW_MINUTES:
+            gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
+            await self._wait(symbol, "MISSING_MINUTE" if gap else "CURRENT",
+                             cursor + (usable + 1) * MINUTE if gap else None)
+            return 0
+        through = cursor + usable * MINUTE
+        work = pathlib.Path(tempfile.mkdtemp(prefix="strategy-journal-"))
+        try:
+            (work / "step.json").write_text(json.dumps({"schema": "math.journal.step.v1", "symbol": symbol}))
+            if row and row["state"]:
+                (work / "state.in").write_bytes(row["state"])
+            async with self.pool.acquire() as con:
+                await con.copy_from_query(CANDLES_SQL, symbol, cursor, through, output=str(work / "candles.csv"),
+                                          format="csv")
+            result = await self.math("journal-step", work)
+            if (result["strategy_id"], result["strategy_version"]) != STRATEGY or dt_of(result["through"]) != through \
+                    or result["minutes"] != usable:
+                raise RuntimeError("journal step answered for another strategy or window")
+            async with self.pool.acquire() as con:
+                async with con.transaction():
+                    await con.execute(STAGE_SQL)
+                    await con.copy_to_table("strategy_journal_stage", source=str(work / "trades.csv"),
+                                            columns=STAGE, format="csv")
+                    await con.execute(STORE_SQL, *STRATEGY, symbol)
+                    await con.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,
+                      first_ts,through,minutes,state,status) VALUES($1,$2,$3,$4,$5,$6,$7,'RUNNING')
+                      ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET
+                      first_ts=COALESCE(strategy_journal_state.first_ts,EXCLUDED.first_ts),through=EXCLUDED.through,
+                      minutes=strategy_journal_state.minutes+EXCLUDED.minutes,state=EXCLUDED.state,
+                      status='RUNNING',waiting_for=NULL,updated_at=now()""",
+                                      *STRATEGY, symbol, cursor + MINUTE, through, usable,
+                                      (work / "state.out").read_bytes())
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return usable
+
+    async def report(self, symbol):
+        """Search for patterns when the last search is ``REPORT_EVERY`` old. True when one was made."""
+        through = await self.pool.fetchval("""SELECT through FROM strategy_journal_state
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+        latest = await self.pool.fetchval("""SELECT max(through) FROM strategy_journal_reports
+          WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+        if through is None or latest is not None and through - latest < REPORT_EVERY:
+            return False
+        work = pathlib.Path(tempfile.mkdtemp(prefix="strategy-journal-"))
+        try:
+            async with self.pool.acquire() as con:
+                derivatives = await con.fetch(HOURLY_SQL, symbol)
+                taker = await con.fetch(TAKER_SQL, symbol)
+                await con.copy_from_query(PATTERN_TRADES_SQL, symbol, *STRATEGY, output=str(work / "trades.csv"),
+                                          format="csv")
+            hourly = await asyncio.to_thread(hourly_context, derivatives, taker)
+            (work / "patterns.json").write_text(json.dumps({"schema": "math.journal.patterns.v1", "hourly": hourly}))
+            report = await self.math("journal-patterns", work)
+            await self.pool.execute("""INSERT INTO strategy_journal_reports(strategy_id,strategy_version,symbol,
+              through,report) VALUES($1,$2,$3,$4,$5::jsonb)""", *STRATEGY, symbol, through, json.dumps(report))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return True
+
+    async def run_once(self, now=None):
+        """One step per symbol. Returns {symbol: minutes consumed}."""
+        now = now or datetime.now(timezone.utc)
+        out = {}
+        async with self.pool.acquire() as con:
+            if not await con.fetchval("SELECT pg_try_advisory_lock($1)", self.lock_key):
+                return out
+            try:
+                for symbol in await self.symbols():
+                    if not await market_work_allowed(self.pool):
+                        break
+                    try:
+                        out[symbol] = await self.step(symbol, now)
+                        if not out[symbol] and await self.report(symbol):
+                            log.info("strategy patterns searched", extra={
+                                "event": "strategy_journal_report", "component": symbol})
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        out[symbol] = 0
+                        log.exception("strategy journal failed for symbol", extra={
+                            "event": "strategy_journal_symbol_failed", "component": symbol})
+            finally:
+                await con.execute("SELECT pg_advisory_unlock($1)", self.lock_key)
+        return out
+
+    async def run(self, idle_seconds=600):
+        while True:
+            busy = False
+            try:
+                result = await self.run_once()
+                busy = any(n >= self.step_minutes for n in result.values())
+                if busy:
+                    log.info("strategy journal pass", extra={"event": "strategy_journal", "component": str(result)})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("strategy journal failed", extra={"event": "strategy_journal_failed"})
+            await asyncio.sleep(1 if busy else idle_seconds)
+
+
+# ------------------------------------------------------------------ read API
+
+SUMMARY_SQL = """SELECT variant,extract(year FROM entry_ts AT TIME ZONE 'UTC')::int AS year,
+  count(*) FILTER (WHERE exit_ts IS NOT NULL) AS trades,count(*) FILTER (WHERE exit_ts IS NULL) AS open,
+  count(*) FILTER (WHERE net_pnl>0) AS wins,sum(gross_pnl) AS gross_pnl,sum(fees) AS fees,sum(net_pnl) AS net_pnl,
+  sum(notional) FILTER (WHERE exit_ts IS NOT NULL) AS notional,min(entry_ts) AS first_entry,max(entry_ts) AS last_entry
+  FROM strategy_journal_trades WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3
+  GROUP BY 1,2 ORDER BY 1,2"""
+
+
+def _ms(value):
+    return None if value is None else int(value.timestamp() * 1000)
+
+
+def _totals(rows):
+    trades, notional = sum(r["trades"] for r in rows), sum(r["notional"] or 0 for r in rows)
+    net, gross = sum(r["net_pnl"] or 0 for r in rows), sum(r["gross_pnl"] or 0 for r in rows)
+    return {"trades": trades, "open": sum(r["open"] for r in rows),
+            "win_rate": sum(r["wins"] for r in rows) / trades if trades else None,
+            "gross_pnl": gross, "fees": sum(r["fees"] or 0 for r in rows), "net_pnl": net,
+            "gross_bps": 1e4 * gross / notional if notional else None,
+            "net_bps": 1e4 * net / notional if notional else None}
+
+
+def summarize(rows):
+    variants = {}
+    for r in rows:
+        variants.setdefault(r["variant"], []).append(r)
+    return [{"variant": v, **_totals(rs), "first_entry_ms": _ms(min(r["first_entry"] for r in rs)),
+             "last_entry_ms": _ms(max(r["last_entry"] for r in rs)),
+             "years": [{"year": r["year"], **_totals([r])} for r in rs]} for v, rs in variants.items()]
+
+
+def trade_view(r):
+    return {"variant": r["variant"], "timeframe": r["timeframe"], "level_type": r["level_type"],
+            "level_price": r["level_price"], "level_start_ms": _ms(r["level_start"]), "direction": r["direction"],
+            "entry_ts_ms": _ms(r["entry_ts"]), "entry_price": r["entry_price"], "take_profit": r["take_profit"],
+            "stop_loss": r["stop_loss"], "exit_ts_ms": _ms(r["exit_ts"]), "exit_price": r["exit_price"],
+            "exit_reason": r["exit_reason"], "gross_pnl": r["gross_pnl"], "fees": r["fees"], "net_pnl": r["net_pnl"],
+            "net_bps": None if r["net_pnl"] is None else 1e4 * r["net_pnl"] / r["notional"]}
+
+
+def build_router(get_pool, read_auth):
+    router = APIRouter(prefix="/market/v1/strategy-journal")
+    cache = {}
+    base = {"schema": "grid.strategy-journal.v1", "simulation": True, "strategy_id": STRATEGY[0],
+            "strategy_version": STRATEGY[1], **AUTHORITY}
+
+    @router.get("")
+    async def summary(symbol: str, x_grid_token: str = Header(default="")):
+        """Progress and results per variant and year of entry."""
+        read_auth(x_grid_token)
+        validate_symbol(symbol)
+        state = await get_pool().fetchrow("""SELECT first_ts,through,minutes,status,waiting_for,updated_at
+          FROM strategy_journal_state WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *STRATEGY, symbol)
+        if state is None:
+            return {**base, "symbol": symbol, "status": "NOT_STARTED", "variants": []}
+        key = (state["through"], state["minutes"])
+        if cache.get(symbol, (None,))[0] != key:
+            cache[symbol] = key, summarize(await get_pool().fetch(SUMMARY_SQL, symbol, *STRATEGY))
+        return {**base, "symbol": symbol, "status": state["status"], "first_ms": _ms(state["first_ts"]),
+                "through_ms": _ms(state["through"]), "minutes": state["minutes"],
+                "waiting_for_ms": _ms(state["waiting_for"]), "updated_ms": _ms(state["updated_at"]),
+                "variants": cache[symbol][1]}
+
+    @router.get("/trades")
+    async def trades(symbol: str, variant: str, start_ms: int | None = None, end_ms: int | None = None,
+                     limit: int = 200, x_grid_token: str = Header(default="")):
+        """Entries and exits of one variant, newest entry first, entered in [start_ms, end_ms)."""
+        read_auth(x_grid_token)
+        validate_symbol(symbol)
+        try:
+            lo, hi = dt_of(start_ms or 0), dt_of(end_ms if end_ms is not None else 253_402_214_400_000)
+        except (OverflowError, ValueError):
+            raise HTTPException(400, "invalid window") from None
+        limit = max(1, min(int(limit), MAX_TRADES))
+        rows = await get_pool().fetch("""SELECT * FROM strategy_journal_trades WHERE symbol=$1 AND variant=$2
+          AND entry_ts>=$3 AND entry_ts<$4 AND strategy_id=$5 AND strategy_version=$6
+          ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *STRATEGY, limit + 1)
+        return {**base, "symbol": symbol, "variant": variant, "truncated": len(rows) > limit,
+                "trades": [trade_view(r) for r in rows[:limit]]}
+
+    @router.get("/patterns")
+    async def patterns(symbol: str, x_grid_token: str = Header(default="")):
+        """The latest search for conditions under which a variant made money."""
+        read_auth(x_grid_token)
+        validate_symbol(symbol)
+        row = await get_pool().fetchrow("""SELECT through,created_at,report FROM strategy_journal_reports
+          WHERE symbol=$1 AND strategy_id=$2 AND strategy_version=$3 ORDER BY id DESC LIMIT 1""", symbol, *STRATEGY)
+        if row is None:
+            return {**base, "symbol": symbol, "report": None}
+        return {**base, "symbol": symbol, "through_ms": _ms(row["through"]), "created_ms": _ms(row["created_at"]),
+                "report": json.loads(row["report"]) if isinstance(row["report"], str) else row["report"]}
+
+    return router

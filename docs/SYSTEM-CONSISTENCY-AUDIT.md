@@ -149,6 +149,7 @@ Grid не вызывает Math по HTTP. Он импортирует моду�
 | `research_lab_items` | на символ и вид + глобальный `MAX_ITEMS`, удаляется в той же транзакции | только операторский POST | — |
 | `scientific_composition_runs` | 64 на символ + 4096 всего (по 256 за проход) | `SeriesResearch.run_once` → `background_work_allowed` + `runtime_policy` + `ScientificResearchService` | `0x53524331` session |
 | `history_analysis_state` | одна строка на символ | `HistoryAnalysis.run_once` → `market_work_allowed` на каждый символ | `0x48414E31` session |
+| `strategy_journal_state`, `strategy_journal_trades`, `strategy_journal_reports` | одна строка состояния на стратегию и символ; сделки и состояние — одна транзакция | `StrategyJournal.run_once` → `market_work_allowed` на каждый символ | `0x534A4E31` session |
 | `market_features_1m`, `level_events`, `poc_lifecycle` (из history_analysis и живого потока) | `retention_v2`, 3650 дней, за отметкой `history_analysis` (D-2) | то же; retention под `market_work_allowed` | то же |
 | `historical_levels` | неактивные сверх 100 000 новейших на (символ, ТФ) (D-2) | retention под `market_work_allowed` | — |
 
@@ -162,6 +163,7 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 |---|---|---|
 | `0x42594347` | session | `migrations.apply_migrations` |
 | `0x48414E31` | session try | `history_analysis.LOCK_KEY` |
+| `0x534A4E31` | session try | `strategy_journal.LOCK_KEY` |
 | `0x53524331` | session try | `series_research.LOCK` |
 | `0x46504331` | session try | `footprint_compaction.LOCK_KEY` |
 | `0x46504432` | xact | `retention_v2.FOOTPRINT_DELETE_LOCK` |

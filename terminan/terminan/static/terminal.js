@@ -226,7 +226,7 @@ function drawChart() {
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   x.font = '11px "JetBrains Mono",Consolas,monospace'; x.textBaseline = 'middle';
-  S.lines = []; S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, levels: 0};
+  S.lines = []; S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
   const axisW = 70, timeH = 18, pw = w - axisW, ph = h - timeH;
   const {start, end} = visible(), view = rows.slice(start, end), dx = pw / Math.max(1, view.length);
@@ -279,6 +279,22 @@ function drawChart() {
       const pa = num(rows[a].c), pb = b >= 0 ? num(rows[b].c) : pa, good = t.net_return_bps > 0;
       x.strokeStyle = good ? '#4fd1b588' : '#ef5f6f88'; x.setLineDash([2, 3]); x.beginPath(); x.moveTo(xAt(a), y(pa)); x.lineTo(xAt(Math.min(b, end - 1)), y(pb)); x.stroke(); x.setLineDash([]);
       x.fillStyle = good ? '#4fd1b5' : '#ef5f6f'; x.save(); x.translate(xAt(a), y(pa)); x.rotate(Math.PI / 4); x.fillRect(-3, -3, 6, 6); x.restore();
+    }
+  }
+  // entries and exits of the variant chosen in the strategy journal
+  if ($('showbacktest')?.checked && S.journal && S.journal.symbol === S.symbol && rows.length) {
+    const X = t => { const i = candleIndex(t); return i < start || i >= end ? null : xAt(i); };
+    for (const t of S.journal.trades) {
+      const a = X(t.entry_ts_ms), b = t.exit_ts_ms == null ? null : X(t.exit_ts_ms);
+      if (a == null && b == null) continue;
+      S.drawn.journal++;
+      const color = t.net_pnl == null ? '#8ab4f8' : t.net_pnl > 0 ? '#4fd1b5' : '#ef5f6f', s = t.direction === 'LONG' ? -1 : 1;
+      if (a != null && b != null) {
+        x.strokeStyle = color + '99'; x.setLineDash([2, 3]); x.beginPath(); x.moveTo(a, y(t.entry_price)); x.lineTo(b, y(t.exit_price)); x.stroke(); x.setLineDash([]);
+      }
+      x.fillStyle = color;
+      if (a != null) { const Y = y(t.entry_price); x.beginPath(); x.moveTo(a, Y + 5 * s); x.lineTo(a - 4, Y - 3 * s); x.lineTo(a + 4, Y - 3 * s); x.fill(); }
+      if (b != null) x.fillRect(b - 3, y(t.exit_price) - 3, 6, 6);
     }
   }
   // simulated round trips and fills
@@ -569,6 +585,10 @@ window.TerminanTerminal = {
     if (!$('panel-strategies').hidden || $('showbacktest').checked) loadStrategies();
     if (!$('panel-stats').hidden) loadStats();
   },
+  // Trades of the strategy journal to draw (static/strategy_journal.js), or null.
+  journal(value) { S.journal = value; if (value && $('showbacktest')) $('showbacktest').checked = true; redraw(); },
+  // Loaded chart range, so the journal asks only for trades that can be seen.
+  range() { return S.rows.length ? {start: S.rows[0].t, end: S.rows[S.rows.length - 1].t + 86400000} : null; },
   // Read-only snapshot for tests and diagnostics: what the chart drew and where.
   debug() {
     const r = $('chart').getBoundingClientRect();

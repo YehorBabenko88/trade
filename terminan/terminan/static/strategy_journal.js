@@ -1,0 +1,137 @@
+// «Журнал сделок стратегий»: every entry and exit of the simulated level
+// strategy over the whole stored history (Grid /market/v1/strategy-journal).
+//
+// Shows progress, results per variant and year, the trades of a chosen variant
+// (also drawn on the chart), the search for patterns and how price behaved
+// after bounces and breaks of levels. Read-only; nothing here is a signal.
+// All data is rendered with textContent.
+(function () {
+  'use strict';
+  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс'};
+  const EVENT = {REJECTION: 'отбой', FALSE_BREAK: 'ложный пробой', ACCEPTED_BREAK: 'пробой', RETEST_HOLD: 'ретест удержан'};
+  const FEATURE = {level: 'уровень', direction: 'сторона', hour_utc: 'часы UTC', weekend: 'выходные', vol_24h: 'волатильность 24ч',
+    trend_7d: 'тренд 7д', funding_rate: 'фандинг', oi_change_24h: 'изм. OI 24ч', taker_imbalance_1h: 'дельта 1ч',
+    premium_index: 'премия', long_short_ratio: 'лонг/шорт'};
+  const VALUE = {low: 'низк.', mid: 'средн.', high: 'высок.', yes: 'да', no: 'нет'};
+  let epoch = 0, chosen = null;
+
+  const $ = id => document.getElementById(id);
+  const symbol = () => (window.TerminanPage && window.TerminanPage.symbol) || 'BTCUSDT';
+  function el(tag, text, cls) {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = String(text);
+    if (cls) n.className = cls;
+    return n;
+  }
+  const num = (v, d = 2) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
+  const pct = v => (typeof v === 'number' ? (100 * v).toFixed(1) + '%' : '—');
+  const utc = ms => (ms == null ? '—' : new Date(ms).toISOString().slice(0, 16).replace('T', ' '));
+  function table(head, rows) {
+    const t = el('table'), tr = el('tr');
+    head.forEach(h => tr.append(el('th', h)));
+    t.append(tr);
+    rows.forEach(r => {
+      const row = el('tr');
+      r.forEach(c => { const td = el('td'); if (c instanceof Node) td.append(c); else td.textContent = c == null ? '—' : String(c); row.append(td); });
+      t.append(row);
+    });
+    return t;
+  }
+  async function getJSON(path) {
+    const r = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(25000)});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  const q = extra => '?' + new URLSearchParams({symbol: symbol(), ...extra});
+
+  function progress(d) {
+    if (d.configured === false) return 'Grid не настроен';
+    if (d.status === 'NOT_STARTED') return 'Прогон начнётся, когда минутные свечи скачаются за всю историю';
+    const state = d.status === 'CURRENT' ? 'дошёл до текущей минуты'
+      : d.status === 'MISSING_MINUTE' ? 'ждёт пропущенную минуту ' + utc(d.waiting_for_ms) : 'идёт';
+    return `${d.strategy_id} ${d.strategy_version}: ${utc(d.first_ms)} … ${utc(d.through_ms)} UTC · ` +
+      `${Number(d.minutes).toLocaleString('ru')} минут · прогон ${state}`;
+  }
+
+  async function showTrades(box, variant) {
+    chosen = variant;
+    const mine = epoch;
+    box.textContent = 'Загрузка сделок ' + variant + '…';
+    try {
+      const range = window.TerminanTerminal && window.TerminanTerminal.range();
+      const [last, visible] = await Promise.all([
+        getJSON('/api/strategy-journal/trades' + q({variant, limit: 200})),
+        range ? getJSON('/api/strategy-journal/trades' + q({variant, limit: 1000, start_ms: range.start, end_ms: range.end})) : null]);
+      if (mine !== epoch || chosen !== variant) return;
+      if (visible) window.TerminanTerminal.journal({symbol: symbol(), variant, trades: visible.trades});
+      box.replaceChildren(el('h3', `${variant}: последние входы и выходы`),
+        el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
+          (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
+        table(['Вход UTC', 'Сторона', 'Уровень', 'Цена уровня', 'Вход', 'TP', 'SL', 'Выход UTC', 'Выход', 'Причина', 'Итог, б.п.', 'Итог, $'],
+          last.trades.map(t => [utc(t.entry_ts_ms), t.direction, t.timeframe + ' ' + t.level_type, num(t.level_price), num(t.entry_price),
+            num(t.take_profit), num(t.stop_loss), t.exit_ts_ms == null ? 'открыта' : utc(t.exit_ts_ms), num(t.exit_price),
+            REASON[t.exit_reason] || t.exit_reason, num(t.net_bps, 1), num(t.net_pnl)])));
+    } catch (e) {
+      if (mine === epoch) box.textContent = 'Сделки недоступны';
+    }
+  }
+
+  function variants(d, tradesBox) {
+    const years = [...new Set(d.variants.flatMap(v => v.years.map(y => y.year)))].sort();
+    const rows = d.variants.slice().sort((a, b) => (b.net_bps ?? -1e9) - (a.net_bps ?? -1e9)).map(v => {
+      const b = el('button', v.variant);
+      b.type = 'button'; b.dataset.variant = v.variant;
+      b.addEventListener('click', () => showTrades(tradesBox, v.variant));
+      const by = new Map(v.years.map(y => [y.year, y]));
+      return [b, v.trades, v.open, pct(v.win_rate), num(v.gross_bps, 1), num(v.net_bps, 1), num(v.net_pnl, 0),
+        ...years.map(y => num(by.get(y) && by.get(y).net_pnl, 0))];
+    });
+    return table(['Вариант', 'Сделок', 'Открыто', 'Прибыльных', 'До комиссий, б.п.', 'После, б.п.', 'Итог, $', ...years], rows);
+  }
+
+  function patterns(p) {
+    const r = p && p.report;
+    if (!r) return [el('p', 'Поиск закономерностей начнётся, когда прогон дойдёт до текущей минуты', 'muted')];
+    const text = p => Object.entries(p.conditions).map(([k, v]) => `${FEATURE[k] || k}: ${VALUE[v] || v}`).join(', ') || 'без условий';
+    return [
+      el('p', `Проверено условий: ${r.tested}. Прошли на старой части (до ${utc(r.split_time)}): ${r.discovered}. ` +
+        `Подтвердились на новой части: ${r.confirmed}.` + (r.confirmed ? '' : ' Устойчивой прибыли после комиссий не найдено.')),
+      table(['Вариант', 'Условия', 'Старая часть, б.п.', 't', 'Сделок', 'Новая часть, б.п.', 't', 'Сделок', 'Вывод'],
+        r.patterns.slice(0, 25).map(x => [x.variant, text(x), num(x.discovery.net_bps, 1), num(x.discovery.t), x.discovery.trades,
+          num(x.validation.net_bps, 1), num(x.validation.t), x.validation.trades,
+          x.confirmed ? 'подтверждено' : x.discovered ? 'не подтвердилось' : 'не отличимо от случайности']))];
+  }
+
+  function render(root, d, p, l) {
+    const trades = el('div', 'Нажмите на вариант, чтобы увидеть входы и выходы.', 'muted');
+    trades.id = 'strategy-journal-trades';
+    root.replaceChildren(el('p', progress(d)));
+    if (d.variants && d.variants.length) {
+      root.append(el('p', 'Симуляция на 100 $ в сделке, комиссия 0,055 % на вход и на выход. Фандинг и проскальзывание не учтены.', 'muted'),
+        variants(d, trades), trades, el('h3', 'Поиск закономерностей'), ...patterns(p));
+    }
+    if (l && l.rows && l.rows.length) {
+      root.append(el('h3', `Поведение цены у уровней через ${l.horizon_minutes} мин`),
+        el('p', `Плюс — цена пошла туда, куда указывает событие. Комиссия за вход и выход ${l.round_trip_fee_bps} б.п. не вычтена.`, 'muted'),
+        table(['Событие', 'Уровень', 'Случаев', 'В ожидаемую сторону', 'Среднее, б.п.', 't', 'Больше комиссии'],
+          l.rows.map(r => [EVENT[r.event_type] || r.event_type, r.timeframe, r.events, pct(r.share_expected), num(r.mean_bps), num(r.t),
+            r.covers_fees ? 'да' : 'нет'])));
+    }
+  }
+
+  async function refresh() {
+    const root = $('strategy-journal');
+    if (!root) return;
+    const mine = ++epoch;
+    chosen = null;
+    if (window.TerminanTerminal && window.TerminanTerminal.journal) window.TerminanTerminal.journal(null);
+    const [d, p, l] = await Promise.allSettled(
+      ['', '/patterns'].map(x => getJSON('/api/strategy-journal' + x + q({}))).concat(getJSON('/api/level-reactions' + q({}))));
+    if (mine !== epoch) return;
+    if (d.status === 'rejected') { root.textContent = 'Журнал недоступен'; return; }
+    render(root, d.value, p.value, l.value);
+  }
+
+  document.addEventListener('terminan:tab', e => { if (e.detail === 'tab-strategies') refresh(); });
+  window.TradeStrategyJournal = {refresh, render};
+})();

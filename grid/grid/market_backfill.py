@@ -66,6 +66,35 @@ async def reopen_forward_gaps(pool,lag_minutes=15):
       WHERE status='done' AND timeframe ~ '^[0-9]+$' AND newest_loaded_ts IS NOT NULL
         AND newest_loaded_ts<now()-($1*interval '1 minute')""",int(lag_minutes))
 
+async def missing_ranges(pool,symbol,limit=200):
+    """Unstored minutes between stored ones: [(first ms, last ms)], oldest first."""
+    rows=await pool.fetch("""SELECT prev,ts FROM (SELECT ts,lag(ts) OVER (ORDER BY ts) AS prev
+      FROM ohlcv_1m WHERE symbol=$1) x WHERE ts-prev>interval '1 minute' ORDER BY ts LIMIT $2""",symbol,int(limit))
+    return [(int(r["prev"].timestamp()*1000)+60_000,int(r["ts"].timestamp()*1000)-60_000) for r in rows]
+
+async def repair_missing_minutes(pool,base_url,pause=.08):
+    """Fetch again every minute missing inside a finished 1m history.
+
+    The walks only move the edges of a history; a page the exchange served
+    incompletely would stay a hole forever. Stored candles are never replaced.
+    Returns {symbol: (minutes missing before, minutes missing after)}."""
+    out={}
+    for r in await pool.fetch("""SELECT symbol FROM market_backfill_state
+          WHERE timeframe='1' AND status='done' ORDER BY symbol"""):
+        symbol=r["symbol"];gaps=await missing_ranges(pool,symbol)
+        if not gaps:continue
+        for first,last in gaps:
+            end=last
+            while end>=first and await market_work_allowed(pool):
+                rows=[x for x in await fetch_kline_page(base_url,symbol,"1",end+59_999) if first<=int(x[0])<=end]
+                if not rows:break
+                await store_kline_page(pool,symbol,rows)
+                end=min(int(x[0]) for x in rows)-60_000
+                await asyncio.sleep(float(pause))
+        count=lambda ranges:sum((b-a)//60_000+1 for a,b in ranges)
+        out[symbol]=(count(gaps),count(await missing_ranges(pool,symbol)))
+    return out
+
 def _closed_end_ms(interval):
     # Bybit includes the forming candle without a cutoff. A stored partial
     # candle would later look closed and conflict with a complete row.

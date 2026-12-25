@@ -3,7 +3,7 @@ from .service import prepare_database,bootstrap_logging
 from .config import settings
 from .bybit import configured_linear_symbols as linear_symbols
 from .archive_discovery_service import seed_discovery
-from .market_backfill import seed_backfill,run_backfill_worker,reopen_forward_gaps
+from .market_backfill import seed_backfill,run_backfill_worker,reopen_forward_gaps,repair_missing_minutes
 from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
@@ -37,7 +37,16 @@ async def run_history(pool,archives,stop_event):
         except asyncio.CancelledError:raise
         except Exception:
             log.exception("derivatives extension failed",extra={"event":"derivatives_extension_failed"})
+    async def holes():
+        try:
+            for symbol,(before,after) in (await repair_missing_minutes(pool,settings.bybit_rest_url)).items():
+                log.log(logging.WARNING if after else logging.INFO,"missing minutes fetched again",extra={
+                    "event":"ohlcv_gap_repair","component":f"{symbol} missing={before} left={after}"})
+        except asyncio.CancelledError:raise
+        except Exception:
+            log.exception("candle gap repair failed",extra={"event":"ohlcv_gap_repair_failed"})
     await asyncio.gather(_history_loop(pool,archives,stop_event,ohlcv),
+                         _history_loop(pool,archives,stop_event,holes,seconds=3600),
                          _history_loop(pool,archives,stop_event,derivatives),
                          _history_loop(pool,archives,stop_event,newest_derivatives,seconds=300))
 

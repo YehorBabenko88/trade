@@ -10,6 +10,10 @@ see ``math_backtest.research.experiment_job``) has the same arguments, files
 and exit codes; it runs one experiment-protocol evaluation (Grid job
 ``math.experiment.v1``).
 
+``journal-step`` and ``journal-patterns`` (see ``math_backtest.journal``) read
+their input files from ``--dir`` and write their results there, with the same
+exit codes; a refused request writes no ``result.json``.
+
 Reads ``R`` and ``D/<SYMBOL>.json`` (regular files, symlinks refused) and writes
 only ``OUT``. Exit codes:
 
@@ -233,6 +237,17 @@ def run_experiment(request_path, history_dir, result_path):
     return 0
 
 
+def run_journal(command, directory):
+    """Implements ``journal-step`` and ``journal-patterns``; returns the exit code."""
+    from .journal import JournalError, pattern_files, step_files
+    try:
+        (step_files if command == 'journal-step' else pattern_files)(directory)
+    except (OSError, ValueError, JournalError) as exc:
+        print(f'{command}: refused: {exc}', file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m math_backtest")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -245,7 +260,12 @@ def main(argv=None):
     e.add_argument("--request", required=True)
     e.add_argument("--history-dir", required=True)
     e.add_argument("--result", required=True)
+    for name in ("journal-step", "journal-patterns"):
+        j = sub.add_parser(name, help="strategy trade journal, see math_backtest.journal")
+        j.add_argument("--dir", required=True, help="private directory with the input files; outputs go there")
     args = parser.parse_args(argv)
+    if args.command.startswith("journal-"):
+        return run_journal(args.command, args.dir)
     if args.command == "run-experiment":
         return run_experiment(args.request, args.history_dir, args.result)
     return run_job(args.request, args.history_dir, args.result)

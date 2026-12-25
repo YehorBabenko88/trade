@@ -33,3 +33,45 @@ def test_book_velocity_measures_changes_not_fake_consumption():
     assert x["book_add_rate"]==6
     assert x["book_cancel_rate"]==5
     assert x["book_consume_rate"] is None
+
+
+def feed(tracker, rows, start=datetime(2026, 1, 1, tzinfo=timezone.utc)):
+    out = []
+    for i, (o, h, l, c) in enumerate(rows):
+        out += [(i, e[0], e[2].get("direction")) for e in tracker.observe("BTC", start + timedelta(minutes=i), o, h, l, c, {})]
+    return out
+
+
+def tracked(price=100, kind="HIGH", side="RESISTANCE"):
+    t = HistoricalLevelTracker()
+    t.register("BTC", "1H", kind, datetime(2026, 1, 1, tzinfo=timezone.utc), price, side)
+    return t
+
+
+def test_bounce_is_recorded_once_per_visit():
+    t = tracked()
+    visit = [(99, 99, 99, 99), (99, 100, 99, 99.9), (99.9, 99.95, 99.8, 99.85), (99.85, 99.85, 99, 99)]
+    assert feed(t, visit + visit[1:]) == [(1, "APPROACH", None), (3, "REJECTION", "DOWN"),
+                                          (4, "APPROACH", None), (6, "REJECTION", "DOWN")]
+
+
+def test_bounce_from_support_goes_up_and_a_near_miss_is_no_bounce():
+    t = tracked(kind="LOW", side="SUPPORT")
+    assert feed(t, [(101, 101, 101, 101), (101, 101, 100, 100.1), (100.1, 101, 100.1, 101)])[-1] == (2, "REJECTION", "UP")
+    t = tracked()
+    assert feed(t, [(99, 99, 99, 99), (99, 99.9, 99, 99.85), (99.85, 99.85, 99, 99)]) == [(1, "APPROACH", None)]
+
+
+def test_level_that_held_a_false_break_is_watched_again():
+    t = tracked()
+    events = feed(t, [(99, 99, 99, 99), (99, 101, 99, 101), (101, 101, 99, 99),
+                      (99, 101, 99, 101), (101, 102, 101, 102), (102, 102, 101, 102), (102, 102, 100, 101)])
+    assert [e[1:] for e in events if e[1] != "APPROACH"] == [
+        ("FIRST_CROSS", "UP"), ("FALSE_BREAK", "UP"), ("FIRST_CROSS", "UP"), ("ACCEPTED_BREAK", "UP"),
+        ("RETEST_HOLD", "UP")]
+    assert not t.levels["BTC"]  # finished levels are not scanned every minute
+
+
+def test_cross_that_pauses_inside_the_buffer_is_seen():
+    events = feed(tracked(), [(99, 99, 99, 99), (99, 100.01, 99, 100.01), (100.01, 101, 100, 101)])
+    assert (2, "FIRST_CROSS", "UP") in events

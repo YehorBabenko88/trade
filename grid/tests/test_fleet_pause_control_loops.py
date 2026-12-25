@@ -21,7 +21,7 @@ INFRA = {"loop()", "telegram_loop(db,nodes)"}
 GATED = {
     "retention_scheduler(heavy,settings)",
     "compaction_scheduler(heavy,settings)",
-    "HistoryAnalysis(heavy).run()",  # gated per symbol in run_once
+    "HistoryAnalysis(heavy).run()", "strategy_journal.StrategyJournal(heavy).run()",  # gated per symbol in run_once
     "maintenance_scheduler(heavy,settings)",
     "ml_orchestrator.run()",
     "scientific_service.run()",
@@ -81,6 +81,7 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 def test_gated_task_modules_consult_runtime_gate():
     for path in ("retention.py", "footprint_compaction.py", "maintenance.py",
                  "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
+                 "strategy_journal.py",
                  "paper_trading.py", "research_experiments.py", "strategy_forward.py",
                  "research_orchestrator.py"):
         assert "market_work_allowed" in Path("grid", path).read_text(encoding="utf-8"), path

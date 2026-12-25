@@ -14,6 +14,8 @@ class MicroSignal:
     direction: int
     features: dict
 
+MAX_SCORE=100.0
+
 class _AdaptiveAgent:
     """Research-only adaptive detector. Learns an instrument's own baseline."""
     def __init__(self, window=600, z_trigger=3.0, refractory=5):
@@ -33,8 +35,11 @@ class _AdaptiveAgent:
             h.append(float(value)); return 0.0,"WARMUP"
         vals=list(h); center=median(vals)
         mad=median(abs(x-center) for x in vals)
-        scale=max(1.4826*mad,1e-12)
-        z=(float(value)-center)/scale
+        # More than half of the baseline is one value (a one-sided delta ratio, an
+        # unchanged open interest): use the mean deviation instead of dividing by
+        # almost zero. Any score beyond MAX_SCORE says no more than MAX_SCORE.
+        scale=max(1.4826*mad or 1.2533*sum(abs(x-center) for x in vals)/len(vals),1e-12)
+        z=max(-MAX_SCORE,min(MAX_SCORE,(float(value)-center)/scale))
         h.append(float(value))
         if self.cooldown[symbol]>0:
             self.cooldown[symbol]-=1; return z,"REFRACTORY"

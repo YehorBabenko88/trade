@@ -1,0 +1,93 @@
+"""The trade journal walks the stored history once, resumes exactly and waits for missing minutes."""
+import math
+import os
+import random
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from grid.level_reactions import reactions
+from grid.strategy_journal import HOUR_MS, StrategyJournal, build_router, hourly_context
+from tests.test_history_analysis import env  # noqa: F401  (disposable schema)
+
+T0 = datetime(2024, 3, 1, tzinfo=timezone.utc)
+SYMBOL = "BTCUSDT"
+
+
+def test_hourly_context_is_known_only_when_the_next_hour_starts():
+    def row(hour, funding=None, oi=None):
+        return {"hour": hour * HOUR_MS, "funding_rate": funding, "open_interest": oi, "premium_index": None,
+                "long_short_ratio": None}
+    out = hourly_context([row(0, .01, 100.0), row(24, None, 110.0)], [{"hour": 0, "taker_imbalance_1h": .2}])
+    assert out["funding_rate"] == [[h * HOUR_MS, .01] for h in range(1, 10)]  # expires after nine hours
+    assert out["oi_change_24h"] == [[25 * HOUR_MS, pytest.approx(.1)]]
+    assert out["taker_imbalance_1h"] == [[HOUR_MS, .2]]
+    assert hourly_context([], []) == {}
+
+
+def test_reactions_treat_a_week_as_one_observation():
+    rows = [{"event_type": "REJECTION", "timeframe": "1H", "n": 10, "total": 10.0 * x, "wins": 6} for x in (1, 2, 3)]
+    r, = reactions(rows)
+    assert (r["events"], r["weeks"], r["mean_bps"], r["covers_fees"]) == (30, 3, 2.0, False)
+    assert r["t"] == pytest.approx(2 * math.sqrt(3))
+
+
+def candles(n):
+    rng, price, out = random.Random(5), 30_000.0, []
+    for i in range(n):
+        c = price * math.exp(rng.gauss(0, .0015))
+        out.append((SYMBOL, T0 + timedelta(minutes=i), price, max(price, c) * 1.0003, min(price, c) * .9997, c, 1, 1))
+        price = c
+    return out
+
+
+async def store(pool, rows):
+    await pool.executemany("""INSERT INTO ohlcv_1m(symbol,ts,open,high,low,close,volume,turnover)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)""", rows)
+
+
+async def trades(pool):
+    return [tuple(r) for r in await pool.fetch("""SELECT variant,level_id,entry_ts,entry_price,exit_ts,exit_price,
+      exit_reason,net_pnl FROM strategy_journal_trades ORDER BY 1,3,2""")]
+
+
+def test_journal_resumes_exactly_waits_for_gaps_and_reports(env):
+    pytest.importorskip("math_backtest.journal")
+    loop, pool = env
+    rows = candles(6000)
+    now = rows[-1][1] + timedelta(minutes=2)
+    last = rows[-1][1]
+
+    async def go():
+        # nothing starts while older candles may still arrive
+        journal = StrategyJournal(pool, step_minutes=1500, lock_key=int.from_bytes(os.urandom(4), "big"))
+        await store(pool, rows[:4000] + rows[4001:])
+        assert await journal.run_once(now) == {}
+        await pool.execute("""INSERT INTO market_backfill_state(symbol,timeframe,status) VALUES($1,'1','done')""", SYMBOL)
+        done = [(await journal.run_once(now))[SYMBOL] for _ in range(4)]
+        assert done == [1500, 1500, 1000, 0]  # stops before the missing minute
+        state = await pool.fetchrow("SELECT status,waiting_for,through FROM strategy_journal_state")
+        assert state["status"] == "MISSING_MINUTE" and state["waiting_for"] == rows[4000][1]
+        await store(pool, [rows[4000]])
+        assert [(await journal.run_once(now))[SYMBOL] for _ in range(3)] == [1500, 500, 0]
+        state = await pool.fetchrow("SELECT status,through,minutes FROM strategy_journal_state")
+        assert tuple(state) == ("CURRENT", last, 6000)
+        resumed = await trades(pool)
+
+        # the same history in one step gives the same trades
+        await pool.execute("TRUNCATE strategy_journal_state,strategy_journal_trades,strategy_journal_reports")
+        whole = StrategyJournal(pool, step_minutes=10_000, lock_key=journal.lock_key)
+        assert [(await whole.run_once(now))[SYMBOL] for _ in range(2)] == [6000, 0]
+        assert await trades(pool) == resumed and len(resumed) > 300
+        assert any(r[4] is None for r in resumed) and any(r[6] == "TP" for r in resumed)
+
+        assert await pool.fetchval("SELECT count(*) FROM strategy_journal_reports") == 1
+        routes = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
+        summary = await routes[""](SYMBOL, "")
+        closed = [r for r in resumed if r[4] is not None]
+        assert sum(v["trades"] for v in summary["variants"]) == len(closed)
+        assert sum(v["net_pnl"] for v in summary["variants"]) == pytest.approx(sum(r[7] for r in closed))
+        page = await routes["/trades"](SYMBOL, "BASE", None, None, 5, "")
+        assert page["truncated"] and len(page["trades"]) == 5 and page["trading_authorized"] is False
+        assert (await routes["/patterns"](SYMBOL, ""))["report"]["trades"] == len(closed)
+    loop.run_until_complete(go())

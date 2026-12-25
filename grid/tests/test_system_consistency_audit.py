@@ -23,6 +23,7 @@ LOCK_CALL = re.compile(r"pg_(?:try_)?advisory(?:_xact)?_lock(?:_shared)?\s*\(")
 SINGLE_KEY_LOCKS = {
     "grid/grid/migrations.py": [(None, 0x42594347)],
     "grid/grid/history_analysis.py": [("LOCK_KEY", None)],
+    "grid/grid/strategy_journal.py": [("LOCK_KEY", None)],
     "grid/grid/series_research.py": [("LOCK", None)],
     "grid/grid/footprint_compaction.py": [("LOCK_KEY", None)],
     "grid/grid/retention_v2.py": [("FOOTPRINT_DELETE_LOCK", None)],

@@ -427,6 +427,25 @@ def nodes():
         return []
     return [r for r in _list(grid_get("nodes"), "nodes") if type(r) is dict]
 
+def strategy_journal(symbol, part=None, **params):
+    """Entries and exits of the simulated level strategy over the whole history (Grid)."""
+    validate(symbol)
+    if grid_endpoint() is None:
+        return {"configured": False, "symbol": symbol}
+    if part == "trades" and not VARIANT.fullmatch(str(params.get("variant") or "")):
+        raise ValueError("invalid variant")
+    path = "strategy-journal" + ("/" + part if part else "")
+    return grid_get(path, symbol=symbol, **{k: v for k, v in params.items() if v is not None})
+
+
+def level_reactions(symbol, horizon=60):
+    validate(symbol)
+    if grid_endpoint() is None:
+        return {"configured": False, "symbol": symbol, "rows": []}
+    return grid_get("level-reactions", symbol=symbol, horizon=horizon)
+
+
+VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

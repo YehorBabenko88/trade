@@ -24,7 +24,8 @@ def test_public_help_lists_only_run_job(tmp_path):
     root = tmp_path / 'legacy-state'
     result = cli('--help', root=root)
     assert result.returncode == 0
-    assert '{run-job,run-experiment}' in result.stdout
+    # journal-step and journal-patterns are one computation each, too.
+    assert '{run-job,run-experiment,journal-step,journal-patterns}' in result.stdout
     assert 'worker' not in result.stdout and 'enqueue' not in result.stdout
     assert not root.exists()
 

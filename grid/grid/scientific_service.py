@@ -14,6 +14,7 @@ from .scientific_method_registry import ScientificMethodRegistry,ScientificMetho
 from .book_tape_research import VERSION as BOOK_TAPE_VERSION
 from .book_tape_paper import BookTapePaperLearner
 from .series_research import SeriesResearch
+from .scientific_repair import repair_outcomes,with_basis
 
 log=logging.getLogger("scientific_service")
 
@@ -22,7 +23,7 @@ class ScientificResearchService:
         self.pool=pool;self.poll_seconds=float(poll_seconds);self.batch_size=max(10,int(batch_size))
         self.orchestrator=ScientificResearchOrchestrator()
         self.stop_event=asyncio.Event();self.last_id=0;self.processed=0;self.scheduled=0
-        self.errors=0;self.last_event_ts=None;self.started=False
+        self.errors=0;self.last_event_ts=None;self.started=False;self.repaired=False
         self.mining=ScientificMiningScheduler(pool);self.simulation=ScientificSimulationGate(pool)
         self.methods=ScientificMethodRegistry()
         self.series_research=SeriesResearch(pool);self.last_series_check=0.0;self.series_research_state={'state':'NOT_RUN'}
@@ -136,7 +137,7 @@ class ScientificResearchService:
           WHERE s.symbol IS NOT NULL
           ORDER BY r.symbol,r.ts""",self.last_event_ts)
         for r in rows:
-            features=_dict(r["features"])
+            features=with_basis(_dict(r["features"]))
             ts_ms=int(r["ts"].timestamp()*1000)
             self.orchestrator.ingest_feature_row(r["symbol"],ts_ms,features,r["quality_status"],"market_features_1m")
 
@@ -154,6 +155,13 @@ class ScientificResearchService:
         return self.orchestrator.ingest_feature_row(
             row["symbol"],ts_ms,built.get("features") or {},
             built.get("quality_status") or row.get("quality_status","UNKNOWN"),"live_unified")
+
+    async def repair(self):
+        """Correct records of earlier versions before new ones join them."""
+        try:await repair_outcomes(self.pool)
+        except asyncio.CancelledError:raise
+        except Exception:
+            log.exception("scientific record repair failed",extra={"event":"scientific_repair_failed"})
 
     async def run_once(self):
         if not self.started:await self.start()
@@ -201,6 +209,8 @@ class ScientificResearchService:
                     try:await asyncio.wait_for(self.stop_event.wait(),timeout=max(1.0,self.poll_seconds))
                     except asyncio.TimeoutError:pass
                     continue
+                if not self.repaired:
+                    await self.repair();self.repaired=True
                 n=await self.run_once()
                 # Re-check between units: a pause during the batch stops mining/simulation.
                 if not await market_work_allowed(self.pool):continue
