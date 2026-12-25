@@ -271,6 +271,26 @@ async def positions_of(con, symbol):
     return {r["account"]: D(r["q"]) for r in rows}
 
 
+async def tp_cost_basis(con, account, symbol):
+    fills = await con.fetch("""SELECT id,symbol,side,qty,price,fee,exchange_ts_ms,order_id,role
+      FROM paper_fills WHERE account=$1 AND symbol=$2 ORDER BY exchange_ts_ms,id""", account, symbol)
+    _, open_positions = engine.round_trips(fills)
+    return open_positions.get(symbol)
+
+
+def check_tp_policy(side, entry, target, account):
+    if entry is not None and target is not None and not engine.profitable_tp(
+            side, entry, target, policy_of(account)):
+        raise Rejected("TP_MIN_NET_AFTER_FEES")
+
+
+async def check_position_tp(con, account, symbol, target, policy):
+    basis = await tp_cost_basis(con, account, symbol)
+    if basis is None:
+        raise Rejected("NO_POSITION")
+    check_tp_policy("buy" if basis["side"] == "long" else "sell", D(basis["avg_price"]), target, policy)
+
+
 def order_json(r):
     out = {k: r[k] for k in ("id", "account", "client_id", "symbol", "side", "type", "reduce_only",
                              "role", "parent_id", "status", "data_state", "data_reason", "placed_ms",
@@ -388,7 +408,7 @@ async def place_order(pool, account, body, at_ms=None, actor="terminal", source=
     at_ms = now_ms() if at_ms is None else at_ms
     async with pool.acquire() as con:
         async with con.transaction():
-            await account_row(con, account)
+            cost_policy = await account_row(con, account)
             existing = await con.fetchrow("SELECT * FROM paper_orders WHERE account=$1 AND client_id=$2",
                                           account, request["client_id"])
             if existing is not None:
@@ -406,6 +426,10 @@ async def place_order(pool, account, body, at_ms=None, actor="terminal", source=
                 closing = (position > 0 and request["side"] == "sell") or (position < 0 and request["side"] == "buy")
                 if not closing:
                     raise Rejected("NO_POSITION")
+            if request["role"] == "tp":
+                await check_position_tp(con, account, request["symbol"], request["price"], cost_policy)
+            elif request["tp"] is not None:
+                check_tp_policy(request["side"], request["price"], request["tp"], cost_policy)
             book = await latest_book(con, request["symbol"], at_ms)
             ahead = engine.queue_ahead(book, request["side"], request["price"]) if request["type"] == "limit" else None
             crossing = engine.marketable(book, request["side"], request["price"]) if request["type"] == "limit" else False
@@ -462,6 +486,12 @@ async def modify_order(pool, account, order_id, body, at_ms=None, actor="termina
                 raise Rejected("TP_SL_ON_EXIT_ORDER")
             merged = {k: changes.get(k, row[k]) for k in ("price", "qty", "tp", "sl")}
             check_levels(row["side"], merged["price"], merged["tp"], merged["sl"])
+            if row["role"] == "tp" or merged["tp"] is not None:
+                cost_policy = await account_row(con, account)
+                if row["role"] == "tp":
+                    await check_position_tp(con, account, row["symbol"], merged["price"], cost_policy)
+                else:
+                    check_tp_policy(row["side"], merged["price"], merged["tp"], cost_policy)
             placed, ahead, crossing, touch = row["placed_ms"], row["queue_ahead"], row["marketable"], row["touch_volume"]
             if row["type"] == "limit" and ("price" in changes or "qty" in changes):
                 book = await latest_book(con, row["symbol"], at_ms)
@@ -617,7 +647,12 @@ async def match_symbol(con, symbol, at_ms, coverage):
     by_ref = {o["id"]: o for o in orders}
     for account in sorted(accounts):
         own = [o for o in orders if o["account"] == account]
-        result = engine.match(own, trades, books, policies[account], positions)
+        averages = {}
+        if positions.get(account) and any(o["role"] == "tp" or o["tp"] is not None for o in own):
+            basis = await tp_cost_basis(con, account, symbol)
+            if basis is not None:
+                averages[account] = D(basis["avg_price"])
+        result = engine.match(own, trades, books, policies[account], positions, averages=averages)
         fills += result.fills
         children += result.children
         cancels += result.cancels

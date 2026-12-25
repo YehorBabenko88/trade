@@ -12,6 +12,7 @@ const REASONS = {
   INVALID_TYPE: 'неверный тип ордера', INVALID_QTY: 'неверное количество', INVALID_PRICE: 'неверная цена',
   INVALID_TP: 'неверный TP', INVALID_SL: 'неверный SL', PRICE_REQUIRED: 'нужна цена', PRICE_NOT_ALLOWED: 'у рыночного ордера нет цены',
   TP_WRONG_SIDE: 'TP должен быть по ту сторону цены входа, где прибыль', SL_WRONG_SIDE: 'SL должен быть по ту сторону цены входа, где убыток',
+  TP_MIN_NET_AFTER_FEES: 'TP должен давать не меньше 1 % от номинала после обеих комиссий',
   TP_SL_CROSSED: 'TP и SL перепутаны', TP_SL_ON_EXIT_ORDER: 'TP/SL ставятся на ордер входа', NO_POSITION: 'нет позиции для TP/SL/закрытия',
   UNKNOWN_SYMBOL: 'инструмента нет в Grid', UNKNOWN_ACCOUNT: 'нет счёта симуляции', CLIENT_ID_REUSED: 'повтор идентификатора запроса',
   ORDER_NOT_FOUND: 'ордер не найден', ORDER_NOT_WORKING: 'ордер уже не активен', NOTHING_TO_CHANGE: 'нечего менять',

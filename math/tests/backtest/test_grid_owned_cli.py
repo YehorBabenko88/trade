@@ -25,7 +25,7 @@ def test_public_help_lists_only_run_job(tmp_path):
     result = cli('--help', root=root)
     assert result.returncode == 0
     # The journal commands are one computation each, too.
-    assert '{run-job,run-experiment,journal-step,journal-patterns,journal-density-day}' in result.stdout
+    assert '{run-job,run-experiment,journal-step,journal-patterns,journal-density-day,journal-scalp-day}' in result.stdout
     assert 'worker' not in result.stdout and 'enqueue' not in result.stdout
     assert not root.exists()
 

@@ -99,6 +99,25 @@ async def orders_of(pool):
 
 
 @needs_pg
+def test_take_profit_minimum_checked_at_submission_and_again_at_actual_fill():
+    async def body(pool):
+        with pytest.raises(pt.Rejected) as rejected:
+            await place(pool, price="100", tp="101")
+        assert rejected.value.code == "TP_MIN_NET_AFTER_FEES"
+        accepted = await place(pool, type="market", tp="101.15", sl="97")
+        oid = accepted["order"]["id"]
+        # A late market fill at 100.2 plus simulated slippage would make
+        # the requested TP earn under 1% net. Nothing may enter.
+        await trades(pool, "BTCUSDT", [(T + 100, "100.2", "1")])
+        await pt.run_once(pool, at_ms=T + 200 + pt.SETTLE_MS, coverage=continuous())
+        record = (await orders_of(pool))[oid]
+        assert (record["status"], record["cancel_reason"]) == ("CANCELLED", "TP_MIN_NET_AFTER_FEES")
+        assert await pool.fetchval("SELECT count(*) FROM paper_fills") == 0
+
+    asyncio.run(isolated(body))
+
+
+@needs_pg
 def test_limit_with_tp_sl_fills_on_stored_trades_and_oco_closes_the_position():
     async def body(pool):
         await book(pool, "BTCUSDT", T - 1000, [["99.5", "4"]], [["100.5", "2"]])

@@ -5,7 +5,7 @@ from .config import settings
 from .bybit import configured_linear_symbols as linear_symbols
 from .archive_discovery_service import seed_discovery
 from .market_backfill import seed_backfill,run_backfill_worker,reopen_forward_gaps,repair_missing_minutes
-from . import derivatives_backfill,orderbook_archive
+from . import derivatives_backfill,orderbook_archive,book_tape_archive
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
@@ -63,11 +63,13 @@ async def service_loop(stop_event=None):
         return [x["symbol"] for x in await linear_symbols(settings.bybit_rest_url)]
     # Its own task: replaying the order books takes hours and must not hold up the cycles below.
     books=asyncio.create_task(orderbook_archive.run(db.pool,settings.archive_root,book_symbols,stop_event))
+    scalp=asyncio.create_task(book_tape_archive.run(db.pool,settings.archive_root,stop_event))
     try:
         await _pipeline_loop(db,stop_event)
     finally:
         books.cancel()
-        await asyncio.gather(books,return_exceptions=True)
+        scalp.cancel()
+        await asyncio.gather(books,scalp,return_exceptions=True)
 
 async def _pipeline_loop(db,stop_event):
     while not stop_event.is_set():

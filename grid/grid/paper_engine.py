@@ -178,7 +178,14 @@ def _signed(side, qty):
     return qty if side == "buy" else -qty
 
 
-def match(orders, trades, books, policy, positions):
+def profitable_tp(side, entry, target, policy):
+    from math_backtest.scalp_costs import meets_net_target
+
+    rate = max(policy.maker_fee_rate, policy.taker_fee_rate)
+    return meets_net_target(entry, target, 1 if side == "buy" else -1, rate, rate, D("0.01"))
+
+
+def match(orders, trades, books, policy, positions, *, averages=None):
     """Run working ``orders`` of ONE symbol over time-ordered stored ``trades``.
 
     ``orders``: dicts with keys id, account, side, type, qty, price, tp, sl,
@@ -242,12 +249,37 @@ def match(orders, trades, books, policy, positions):
                     continue
                 qty = min(qty, abs(position))
             rate = policy.maker_fee_rate if liquidity == "maker" else policy.taker_fee_rate
+            role = o.get("role", "entry")
+            attached = o.get("tp")
+            if role == "entry" and attached is not None and not profitable_tp(side, fill_price, attached, policy):
+                cancel(o, "TP_MIN_NET_AFTER_FEES")
+                live.remove(o)
+                continue
+            stop = o.get("sl")
+            if role == "entry" and stop is not None and (stop >= fill_price if side == "buy" else stop <= fill_price):
+                cancel(o, "SL_WRONG_SIDE")
+                live.remove(o)
+                continue
+            average = averages.get(account) if averages is not None else None
+            if role == "tp" and averages is not None and (average is None or not profitable_tp(
+                    "buy" if position > 0 else "sell", average, fill_price, policy)):
+                cancel(o, "TP_MIN_NET_AFTER_FEES")
+                live.remove(o)
+                continue
             fee = fill_price * qty * rate
             o["status"] = "FILLED"
             o["filled_ms"] = trade.t
             o["fill_price"] = fill_price
             o["filled_qty"] = qty
             positions[account] = position + _signed(side, qty)
+            if averages is not None:
+                updated = positions[account]
+                if updated == 0:
+                    averages.pop(account, None)
+                elif position * updated <= 0:
+                    averages[account] = fill_price
+                elif average is not None and abs(updated) > abs(position):
+                    averages[account] = (average * abs(position) + fill_price * qty) / abs(updated)
             out.fills.append({"order": ref(o), "account": account, "side": side, "qty": qty,
                               "price": fill_price, "fee": fee, "liquidity": liquidity,
                               "role": o.get("role", "entry"), "exchange_ts_ms": trade.t,

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     # Order book days replayed at once on the archive PC (one CPU core and about
     # 300 MB of temporary disk each); 0 turns the order book archive off.
     orderbook_archive_lanes: int = 2
+    orderbook_scalp_enabled: bool = True
     bybit_orderbook_base_url: str = "https://quote-saver.bycsi.com/orderbook/linear"
     # Parallel archive downloads on one PC scale with its measured capacity
     # (grid.download_lanes); this caps them. REST backfill stays one lane per PC.

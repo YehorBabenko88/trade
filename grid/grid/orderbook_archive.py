@@ -101,17 +101,17 @@ async def seed(pool, symbols, today=None):
                            *DENSITY, symbol, days, [priority(d) for d in days])
 
 
-async def recover_stale(pool):
+async def recover_stale(pool, strategy=DENSITY):
     """Requeue days of a stopped process; one that never finishes is given up."""
     await pool.execute("""UPDATE orderbook_archive_days SET status=CASE WHEN attempts>=$3 THEN 'failed' ELSE 'pending' END,
       last_error='processing was interrupted',updated_at=now() WHERE strategy_id=$1 AND strategy_version=$2
-      AND status='running' AND updated_at<now()-$4*interval '1 minute'""", *DENSITY, MAX_ATTEMPTS, STALE_MINUTES)
+      AND status='running' AND updated_at<now()-$4*interval '1 minute'""", *strategy, MAX_ATTEMPTS, STALE_MINUTES)
 
 
-async def _settle(pool, job, status, error, *, retry_after=None, refund=False):
+async def _settle(pool, job, status, error, *, retry_after=None, refund=False, strategy=DENSITY):
     await pool.execute("UPDATE orderbook_archive_days SET status=$6,last_error=$7,updated_at=now(),"
                        "attempts=attempts-$9::int,retry_at=now()+$8*interval '1 second'" + _OWNED,
-                       *DENSITY, job["symbol"], job["day"], job["claim_generation"], status, str(error)[:500], retry_after,
+                       *strategy, job["symbol"], job["day"], job["claim_generation"], status, str(error)[:500], retry_after,
                        int(refund))
 
 
@@ -176,15 +176,19 @@ async def process(pool, job, root, math=run_math, fetch=download):
         await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
 
-async def run_lane(pool, root, stop_event, process_day=process):
+async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENSITY):
     """Work through the queue until it is empty or work is not allowed. Returns the days done."""
     done = refused = 0
+    recover_after = time.monotonic() + 60
     while not stop_event.is_set() and await market_work_allowed(pool):
+        if time.monotonic() >= recover_after:
+            await recover_stale(pool, strategy)
+            recover_after = time.monotonic() + 60
         allowed, _ = await background_work_allowed(pool)
         if not allowed or not archive_allowed(root, MAX_BOOK_BYTES)[0]:
             await wait_or_stop(stop_event, 15)
             continue
-        job = await pool.fetchrow(CLAIM_SQL, *DENSITY)
+        job = await pool.fetchrow(CLAIM_SQL, *strategy)
         if job is None:
             break
         name, began = f"{job['symbol']} {job['day']}", time.monotonic()
@@ -192,28 +196,34 @@ async def run_lane(pool, root, stop_event, process_day=process):
             r = await process_day(pool, job, root)
         except asyncio.CancelledError:
             raise
+        except LocalArchiveMissing as exc:
+            await _settle(pool, job, "pending", exc, retry_after=600.0, refund=True, strategy=strategy)
         except ArchiveUnavailable:
             recent = datetime.now(timezone.utc).date() - job["day"] <= PUBLISHED_WITHIN
             await _settle(pool, job, "pending" if recent else "unavailable", "no such file in the archive",
-                          retry_after=3600.0 if recent else None, refund=recent)
+                          retry_after=3600.0 if recent else None, refund=recent, strategy=strategy)
         except Exception as exc:
             if provider_unavailable(exc):
                 refused += 1
-                await _settle(pool, job, "pending", exc or type(exc).__name__, refund=True)
+                await _settle(pool, job, "pending", exc or type(exc).__name__, refund=True, strategy=strategy)
                 log.warning("order book archive unavailable", extra={
                     "event": "orderbook_provider_unavailable", "component": f"{name} {str(exc)[:200]}"})
                 await wait_or_stop(stop_event, retry_delay(refused))
                 continue
             last = job["attempts"] >= MAX_ATTEMPTS
             await _settle(pool, job, "failed" if last else "pending", exc or type(exc).__name__,
-                          retry_after=None if last else 600.0)
+                          retry_after=None if last else 600.0, strategy=strategy)
             log.exception("order book day failed", extra={"event": "orderbook_day_failed", "component": name})
         else:
             done, refused = done + 1, 0
             log.info("order book day done", extra={
-                "event": "orderbook_day_done", "component": f"{name} densities={r['densities']} reached={r['reached']} "
+                    "event": "orderbook_day_done", "component": f"{strategy[0]} {name} signals={r['densities']} reached={r['reached']} "
                 f"trades={r['trades']} seconds={time.monotonic() - began:.0f}"})
     return done
+
+
+class LocalArchiveMissing(RuntimeError):
+    """The on-disk input of an archive replay is on another archive PC."""
 
 
 def sweep(root, older_than_seconds=3 * 3600):

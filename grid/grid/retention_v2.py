@@ -14,6 +14,16 @@ TABLE_TS={"market_events":"event_ts","orderbook_snapshots":"ts","footprint_1m":"
 # (foreign key), POCs that are still open (restored into the live tracker).
 KEEP_SQL={"level_events":"NOT EXISTS (SELECT 1 FROM ml_event_samples s WHERE s.event_id=t.id)",
           "poc_lifecycle":"t.status='ACCEPTED'"}
+# Preserve captured L2 while the matching timestamp has no uninterrupted
+# compressed exchange archive. A completed simulation alone is insufficient:
+# old replays removed the ZIP after processing.
+BOOK_COVERAGE = """(t.event_type<>'orderbook_snapshot' OR EXISTS (
+  SELECT 1 FROM orderbook_archive_files f JOIN orderbook_archive_days d
+    ON d.symbol=f.symbol AND d.day=f.day AND d.sha256=f.sha256 AND d.bytes=f.bytes
+  WHERE f.symbol=t.symbol AND f.day=(t.event_ts AT TIME ZONE 'UTC')::date
+    AND d.strategy_id='density_bounce' AND d.status='done' AND d.gaps=0
+    AND t.event_ts>=d.first_ts AND t.event_ts<=d.last_ts))"""
+KEEP_SQL["market_events"] = BOOK_COVERAGE
 DERIVED_DATASETS=("market_features_1m","level_events","poc_lifecycle")
 DERIVED_CONSUMER="history_analysis"
 # historical_levels: one row per period and side, small. Active levels are kept;
@@ -221,8 +231,9 @@ async def retention_backlog(pool,dataset,retention_days):
     """Planner estimate of rows past policy age; avoids a periodic full COUNT scan."""
     if dataset not in TABLE_TS:raise ValueError("unsupported dataset")
     ts=TABLE_TS[dataset]
+    keep=f" AND {KEEP_SQL[dataset]}" if dataset in KEEP_SQL else ""
     plan=await pool.fetchval(
-        f"EXPLAIN (FORMAT JSON) SELECT 1 FROM {dataset} WHERE {ts}<now()-($1::int*interval '1 day')",
+        f"EXPLAIN (FORMAT JSON) SELECT 1 FROM {dataset} t WHERE t.{ts}<now()-($1::int*interval '1 day'){keep}",
         int(retention_days))
     if isinstance(plan,str):
         import json

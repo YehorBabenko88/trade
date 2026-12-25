@@ -241,9 +241,11 @@ def run_experiment(request_path, history_dir, result_path):
 def run_journal(command, directory):
     """Implements the ``journal-*`` commands; returns the exit code."""
     from .density_bounce import day_files
+    from .tape_scalp import day_files as scalp_day_files
     from .journal import JournalError, pattern_files, step_files
     try:
-        {'journal-step': step_files, 'journal-patterns': pattern_files, 'journal-density-day': day_files}[command](
+        {'journal-step': step_files, 'journal-patterns': pattern_files, 'journal-density-day': day_files,
+         'journal-scalp-day': scalp_day_files}[command](
             directory)
     except (OSError, ValueError, JournalError) as exc:
         print(f'{command}: refused: {exc}', file=sys.stderr)
@@ -264,7 +266,7 @@ def main(argv=None):
     e.add_argument("--history-dir", required=True)
     e.add_argument("--result", required=True)
     for name, module in (("journal-step", "journal"), ("journal-patterns", "journal"),
-                         ("journal-density-day", "density_bounce")):
+                         ("journal-density-day", "density_bounce"), ("journal-scalp-day", "tape_scalp")):
         j = sub.add_parser(name, help=f"strategy trade journal, see math_backtest.{module}")
         j.add_argument("--dir", required=True, help="private directory with the input files; outputs go there")
     args = parser.parse_args(argv)

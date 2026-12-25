@@ -24,7 +24,11 @@
     poc_reversion: ['Возврат к POC', 'Цель — неперекрытый POC закрытой минутной свечи из архива сделок. ' +
       'FLOW дополнительно требует подтверждения дельтой предыдущей минуты.',
       'Расчёт по закрытым минутам, комиссии и модель проскальзывания учтены. Цель даёт от 1 % чистыми ' +
-      'от номинала при исполнении по цене TP. Стоп и выход по времени могут дать убыток.']};
+      'от номинала при исполнении по цене TP. Стоп и выход по времени могут дать убыток.'],
+    book_tape_scalp: ['Стакан и лента', 'Пробой, отскок и ретест закрытых уровней 1ч, 4ч и 1д. ' +
+      'Вход подтверждают ускорение и дельта сделок, баланс глубины и допустимый спред.',
+      'Тейк-профит на следующем уровне с целью от 1 % чистыми после комиссий. ' +
+      'Рыночное исполнение моделируется с задержкой и проскальзыванием.']};
   const EVENT = {REJECTION: 'отбой', FALSE_BREAK: 'ложный пробой', ACCEPTED_BREAK: 'пробой', RETEST_HOLD: 'ретест удержан'};
   const FEATURE = {level: 'уровень', direction: 'сторона', hour_utc: 'часы UTC', weekend: 'выходные', vol_24h: 'волатильность 24ч',
     trend_7d: 'тренд 7д', funding_rate: 'фандинг', oi_change_24h: 'изм. OI 24ч', taker_imbalance_1h: 'дельта 1ч',
@@ -72,8 +76,10 @@
       return `${d.strategy_id} ${d.strategy_version}: обработано дней ${n.done} из ${n.total} (${n.first} … ${n.last})` +
         (n.unavailable ? ` · нет в архиве биржи: ${n.unavailable}` : '') + (n.failed ? ` · не удалось: ${n.failed}` : '') +
         (left && n.per_hour ? ` · осталось примерно ${Math.ceil(left / n.per_hour)} ч` : '') +
-        ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
-        `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}` + saved;
+        (d.strategy_id === 'book_tape_scalp'
+          ? ` · событий у уровней ${Number(big.densities).toLocaleString('ru')} · входов ${Number(big.reached).toLocaleString('ru')}`
+          : ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
+            `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}`) + saved;
     }
     if (d.status === 'NOT_STARTED') return 'Прогон начнётся, когда минутные свечи скачаются за всю историю';
     if (d.status === 'WAITING_ARCHIVE' && d.first_ms == null) return 'Ждёт первых подтверждённых минут архива сделок';
@@ -139,7 +145,7 @@
 
   function patterns(p) {
     const r = p && p.report;
-    if (!r) return [el('p', strategy === 'density_bounce' ? 'Поиск закономерностей начнётся после 28 обработанных дней'
+    if (!r) return [el('p', ['density_bounce','book_tape_scalp'].includes(strategy) ? 'Поиск закономерностей начнётся после 28 обработанных дней'
       : 'Поиск закономерностей начнётся, когда прогон дойдёт до текущей минуты', 'muted')];
     const text = p => Object.entries(p.conditions).map(([k, v]) => `${FEATURE[k] || k}: ${VALUE[v] || v}`).join(', ') || 'без условий';
     return [

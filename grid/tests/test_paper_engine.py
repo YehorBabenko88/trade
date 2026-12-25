@@ -108,7 +108,7 @@ def test_entry_creates_oco_children_and_one_fill_cancels_the_other():
 
 def test_children_never_fill_on_the_parents_own_trade():
     pos = {}
-    entry = order(1, "buy", "market", "1", tp=D("100.5"), sl=D("99"))
+    entry = order(1, "buy", "market", "1", tp=D("102"), sl=D("99"))
     r = e.match([entry], [trade(1100, "100", tid="a"), trade(1100, "90", tid="b"), trade(1101, "98")], [], POLICY, pos)
     roles = [f["role"] for f in r.fills]
     assert roles == ["entry", "sl"]

@@ -50,8 +50,10 @@ STRATEGY = ("legacy_grid", "1.0")
 HARVEST = ("volatility_harvest", "1.0")
 DENSITY = ("density_bounce", "2.0")
 POC = ("poc_reversion", "1.0")
+SCALP = ("book_tape_scalp", "1.0")
+BOOK_STRATEGIES = (DENSITY, SCALP)
 WALKED = (STRATEGY, HARVEST, POC)
-VERSIONS = dict((*WALKED, DENSITY))
+VERSIONS = dict((*WALKED, *BOOK_STRATEGIES))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute
@@ -272,19 +274,19 @@ class StrategyJournal:
         await self.search(strategy, symbol, through)
         return True
 
-    async def density_report(self, symbol):
+    async def density_report(self, symbol, strategy=DENSITY):
         """The same search for the order book days, which arrive in no particular order."""
         days = await self.pool.fetchrow("""SELECT count(*) AS n,max(day) AS newest,max(updated_at) AS changed
           FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND status='done'""",
-                                        *DENSITY, symbol)
+                                        *strategy, symbol)
         if days["n"] < DENSITY_REPORT_DAYS or await self.pool.fetchval("""SELECT EXISTS(
               SELECT 1 FROM strategy_journal_reports WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3
               AND (created_at>=$4 OR created_at>now()-$5::interval))""",
-                                                                       *DENSITY, symbol, days["changed"],
+                                                                       *strategy, symbol, days["changed"],
                                                                        DENSITY_REPORT_EVERY):
             return False
         end = datetime.combine(days["newest"], datetime.min.time(), timezone.utc) + timedelta(days=1)
-        await self.search(DENSITY, symbol, end)
+        await self.search(strategy, symbol, end)
         return True
 
     async def search(self, strategy, symbol, through):
@@ -311,13 +313,13 @@ class StrategyJournal:
             if not await con.fetchval("SELECT pg_try_advisory_lock($1)", self.lock_key):
                 return out
             try:
-                for strategy, symbol in [(s, x) for x in await self.symbols() for s in (*self.strategies, DENSITY)]:
+                for strategy, symbol in [(s, x) for x in await self.symbols() for s in (*self.strategies, *BOOK_STRATEGIES)]:
                     if not await market_work_allowed(self.pool):
                         break
                     key = strategy[0], symbol
                     try:
-                        if strategy == DENSITY:
-                            await self.density_report(symbol)
+                        if strategy in BOOK_STRATEGIES:
+                            await self.density_report(symbol, strategy)
                             continue
                         out[key] = await self.step(strategy, symbol, now)
                         # Caught up: a live symbol has new minutes in every pass, so waiting for
@@ -442,7 +444,7 @@ def build_router(get_pool, read_auth):
         """Progress and results per variant and year of entry."""
         read_auth(x_grid_token)
         key, base = identity(strategy, symbol)
-        if key == DENSITY:
+        if key in BOOK_STRATEGIES:
             return await density_summary(key, base, symbol)
         state = await get_pool().fetchrow("""SELECT first_ts,through,minutes,status,waiting_for,updated_at
           FROM strategy_journal_state WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *key, symbol)
