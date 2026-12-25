@@ -173,9 +173,10 @@ class Registry:
 
 
 def _declared():
-    from .nodes import composition, cross, geometry, microstructure, regimes, spectral, timeseries, volatility
+    from .nodes import (composition, cross, derivatives, geometry, microstructure, regimes, spectral, timeseries,
+                        volatility)
     out = []
-    for module in (timeseries, volatility, regimes, spectral, geometry, cross, microstructure):
+    for module in (timeseries, volatility, regimes, spectral, geometry, cross, microstructure, derivatives):
         out.extend(module.METHODS)
     out.extend(composition.build())
     return out

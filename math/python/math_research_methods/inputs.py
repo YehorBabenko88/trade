@@ -14,6 +14,10 @@ separate ``math.book-snapshots.v1`` document::
 document (or a ``book_snapshots`` section) to what it sends; today Grid's
 history document carries candles, 1m trade aggregates and derivatives only.
 A bar's snapshot is the last one with ``open_time <= t < open_time + step``.
+
+The ``derivatives`` section becomes a ``DerivativesSeries`` (see
+:func:`derivatives_asof`): per bar, the latest observation of each field
+strictly before the bar close and not older than its staleness bound.
 """
 from __future__ import annotations
 
@@ -65,6 +69,54 @@ def _check_book(doc, symbol):
         out.append({"t": s["t"], "bid": float(s["bid"]), "ask": float(s["ask"]),
                     "bid_size": float(s["bid_size"]), "ask_size": float(s["ask_size"])})
     return sorted(out, key=lambda s: s["t"])
+
+
+# market_store dataset -> DerivativesSeries field
+DERIVATIVE_DATASETS = {"funding": "funding_rate", "open_interest": "open_interest",
+                       "long_short_ratio": "long_short_ratio", "premium_index": "premium_index"}
+
+
+def derivative_rows(store, symbol, start_ms=None, end_ms=None):
+    """{field: sorted [(t, value)]} from a MemoryMarketStore."""
+    out = {}
+    for dataset, field in DERIVATIVE_DATASETS.items():
+        rows = []
+        for r in store.iter_rows(symbol, dataset, start_ms=start_ms, end_ms=end_ms):
+            v = r.get("long_short_ratio") if dataset == "long_short_ratio" else r.get("value")
+            if type(v) in (int, float) and not isinstance(v, bool) and math.isfinite(v):
+                rows.append((int(r["open_time"]), float(v)))
+        if rows:
+            out[field] = sorted(rows)
+    return out
+
+
+def derivatives_asof(times, step, rows, as_of_ms=None):
+    """DerivativesSeries over bar open ``times``: for each bar and field the
+    latest observation with ``t < bar close`` (and ``t < as_of_ms``) no older
+    than ``typesys.DERIVATIVE_MAX_AGE_MS``; a bar with no current field is None.
+
+    An observation stamped exactly at the close belongs to the next bar: it is
+    not assumed to be known at the close."""
+    import bisect
+    out = [None] * len(times)
+    if not rows:
+        return out
+    keys = {f: [t for t, _ in r] for f, r in rows.items()}
+    for i, t in enumerate(times):
+        close = t + step
+        if as_of_ms is not None:
+            close = min(close, as_of_ms)
+        value = {}
+        for field in T.DERIVATIVE_FIELDS:
+            r = rows.get(field)
+            if not r:
+                value[field] = None
+                continue
+            k = bisect.bisect_left(keys[field], close) - 1
+            value[field] = r[k][1] if k >= 0 and close - r[k][0] <= T.DERIVATIVE_MAX_AGE_MS[field] else None
+        if any(v is not None for v in value.values()):
+            out[i] = value
+    return out
 
 
 def _candles(history, timeframe, as_of_ms):
@@ -124,12 +176,21 @@ def build_sources(history, timeframe="1m", as_of_ms=None, peer_history=None, boo
             acc[1] += r["sell_volume"]
             acc[2] += r["trade_count"]
             acc[3] += 1
+    seen = {r["open_time"] for r in store.iter_public_trade_aggregates(history["symbol"], "1m")}
+    for c in store.iter_candles(history["symbol"], "1m"):
+        # A verified quiet minute (no trades on the exchange) covers its minute.
+        b = c.open_time // step * step
+        if c.quiet and c.open_time not in seen and c.open_time + 60_000 <= as_of_ms and b in index:
+            agg.setdefault(b, [0.0, 0.0, 0, 0])[3] += 1
     if agg:
         tape = [None] * n
         for b, (buy, sell, count, m) in agg.items():
             if m == minutes:
                 tape[index[b]] = (buy, sell, count)
         sources[T.TRADE_TAPE] = ("volume", tape)
+    deriv = derivative_rows(store, history["symbol"])
+    if deriv:
+        sources[T.DERIVATIVES_SERIES] = ("dimensionless", derivatives_asof(times, step, deriv, as_of_ms))
     if peer_history is not None:
         if peer_history.get("symbol") == history["symbol"]:
             raise ValueError("PEER_SAME_SYMBOL")

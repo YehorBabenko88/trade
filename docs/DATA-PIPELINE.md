@@ -217,3 +217,22 @@ Math `complete`). Поле `complete` — устаревший синоним `c
 
 Тест `grid/tests/test_math_sync_consistency.py` сверяет `/candles`, Math `roll_up`
 и `history_analysis` на 1m/5m/15m/1h, включая тихие и пропущенные минуты.
+
+## Деривативы и лента в исследовательских стратегиях
+
+Документ истории уже несёт секцию `derivatives` (funding, OI, mark/index,
+premium, long/short ratio из `derivatives_metrics`), но до этого изменения
+StrategySpec видел из неё только funding — и то лишь как издержку. Теперь
+спецификация с `data.requires.funding = true` получает источник цепочек
+`DerivativesSeries`: для каждого бара последнее наблюдение каждого поля строго
+до закрытия бара (наблюдение ровно в момент закрытия относится к следующему
+бару), не старше 9 ч для funding и 30 мин для OI/long-short/premium
+(`math_research_methods.inputs.derivatives_asof`). Узлы `deriv.*` (funding,
+z-score funding, изменение OI, OI × цена, long/short) проходят тот же шлюз
+квалификации с проверкой причинности. Новые узлы `vol.compression_ratio`,
+`vol.range_breakout`, `micro.cvd_divergence`, `micro.activity_ratio`.
+
+Лента (`TradeTape`) бара больше не теряется из-за подтверждённой тихой минуты:
+минута без строки агрегатов считается покрытой с нулём сделок только если в
+документе есть её `quiet` свеча. Подробности и результаты — в
+`docs/ARCHIVE-DATA-STRATEGIES.md`.

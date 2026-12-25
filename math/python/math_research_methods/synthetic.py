@@ -49,6 +49,16 @@ def series(type_name, unit, n, seed=0, kind="normal"):
     if type_name == T.MULTI_SERIES:
         peer = [100.0] * n if flat else [p * math.exp(rng.gauss(0, 0.001)) * 0.5 for p in closes[1:]]
         return list(zip(closes[1:], peer))
+    if type_name == T.DERIVATIVES_SERIES:
+        out, oi, fr, ls = [], 1e6, 1e-4, 1.0
+        for i in range(n):
+            if not flat:
+                oi *= math.exp(rng.gauss(0, 0.004))
+                fr = 0.9 * fr + rng.gauss(0, 5e-5) if i % 8 == 0 else fr
+                ls *= math.exp(rng.gauss(0, 0.01))
+            out.append({"funding_rate": fr, "open_interest": oi, "long_short_ratio": ls,
+                        "premium_index": 0.0 if flat else rng.gauss(0, 2e-4)})
+        return out
     if type_name == T.REGIME_LABEL:
         labels = ("calm_down", "calm_up", "volatile_down", "volatile_up")
         return [labels[0] if flat else labels[(i // 7 + rng.randint(0, 1)) % 4] for i in range(n)]

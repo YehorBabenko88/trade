@@ -130,6 +130,7 @@ class SymbolData:
         self.c = [c.close for c in candles]
         self.v = [getattr(c, "volume", 0.0) for c in candles]
         self.tape = None      # {open_ms: (buy, sell, count)} complete bars, when the spec requires trades
+        self.derivatives = None  # {field: [(t, value)]} when the spec requires funding (stored derivatives)
         n = len(self.t)
         self.r = [0.0] + [(math.log(self.c[i]) - math.log(self.c[i - 1])) * 1e4 for i in range(1, n)]
         self.index = {t: i for i, t in enumerate(self.t)}
@@ -243,6 +244,9 @@ def chain_sources(data, peer):
                                             for i, t in enumerate(data.t)])
     if data.tape is not None:
         sources["TradeTape"] = ("volume", [data.tape.get(t) for t in data.t])
+    if data.derivatives is not None:
+        from math_research_methods.inputs import derivatives_asof
+        sources["DerivativesSeries"] = ("dimensionless", derivatives_asof(data.t, data.step, data.derivatives))
     if data.books:
         series = [None] * n
         for b in data.books:
@@ -359,6 +363,9 @@ def load_request(request):
             data.tape = trade_tape(stores[symbol], symbol, step, start_ms, last + step)
         data.books = [b for b in _series_rows(_check_books(books.get(symbol, []))) if b["t"] < last + step] \
             if len(books.get(symbol, [])) <= MAX_BOOKS else []
+        if doc["data"]["requires"]["funding"]:
+            from math_research_methods.inputs import derivative_rows
+            data.derivatives = derivative_rows(stores[symbol], symbol, start_ms - FUNDING_INTERVAL_MS, last + step)
         data.features = compute_features(data, peer, doc["features"]) if doc["features"] else {}
         L = doc["sizing"]["vol_lookback_bars"]
         data.vol = _rolling_std(data.r, L)
@@ -386,16 +393,26 @@ def load_request(request):
 
 
 def trade_tape(store, symbol, step, lo_ms, hi_ms):
-    """Complete bars of 1m public trade aggregates: {bar open: (buy, sell, count)}."""
+    """Complete bars of 1m public trade aggregates: {bar open: (buy, sell, count)}.
+
+    A minute without an aggregate row counts as covered with zero trades only
+    when it is a verified quiet minute (``quiet`` 1m candle: Grid knows from a
+    complete archive day that nothing traded); any other missing minute leaves
+    the bar incomplete."""
     per = step // 60_000
     acc = {}
+    seen = set()
     for r in store.iter_public_trade_aggregates(symbol, "1m", start_ms=lo_ms, end_ms=hi_ms - 60_000):
         b = int(r["open_time"]) // step * step
+        seen.add(int(r["open_time"]))
         a = acc.setdefault(b, [0.0, 0.0, 0, 0])
         a[0] += float(r["buy_volume"])
         a[1] += float(r["sell_volume"])
         a[2] += int(r["trade_count"])
         a[3] += 1
+    for c in store.iter_candles(symbol, "1m", start_ms=lo_ms, end_ms=hi_ms - 60_000):
+        if c.quiet and c.open_time not in seen:
+            acc.setdefault(c.open_time // step * step, [0.0, 0.0, 0, 0])[3] += 1
     return {b: (a[0], a[1], a[2]) for b, a in acc.items() if a[3] == per}
 
 

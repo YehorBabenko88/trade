@@ -157,7 +157,9 @@ def needs_peer(key):
 
 # Registry chains (``math_research_methods``) as strategy features. The
 # sources a spec can feed: bars always; the peer pair only with a peer symbol;
-# the trade tape / book only when the spec declares it requires them.
+# the trade tape / book only when the spec declares it requires them; the
+# perpetual-swap state (funding, open interest, long/short ratio, premium)
+# when the spec requires ``funding`` (stored derivatives).
 CHAIN_BAR_SOURCES = {"PriceSeries": "price", "ReturnSeries": "bps", "OHLCSeries": "price", "VolumeSeries": "volume"}
 MAX_CHAIN_STEPS = 3
 
@@ -170,6 +172,8 @@ def chain_sources(has_peer, requires):
         units["TradeTape"] = "volume"
     if requires.get("book"):
         units["BookSnapshotSeries"] = "price"
+    if requires.get("funding"):
+        units["DerivativesSeries"] = "dimensionless"
     return units
 
 

@@ -100,6 +100,47 @@ def _kyle(inputs, p):
     return None if fit is None else finite(fit[1])
 
 
+def _cvd_divergence(inputs, p):
+    """Aggressor imbalance minus the price response it would explain.
+
+    ``I = (buy - sell) / (buy + sell)`` over the window (in [-1, 1]);
+    ``P = clip(R / (sd(r) * sqrt(w)), -1, 1)`` with ``R`` the window return and
+    ``sd(r)`` the per-bar return deviation in the window. ``I - P`` > 0: taker
+    buying that price did not follow (passive sellers absorbed it); < 0: the
+    mirror case. Range [-2, 2]."""
+    w = p["window"]
+    rows = _tape_tail(inputs, w)
+    rets = tail(inputs[1], w)
+    if rows is None or rets is None:
+        return None
+    buy = math.fsum(r[0] for r in rows)
+    sell = math.fsum(r[1] for r in rows)
+    if not buy + sell > 0:
+        return None
+    imbalance = (buy - sell) / (buy + sell)
+    m = math.fsum(rets) / w
+    s = math.sqrt(math.fsum((x - m) ** 2 for x in rets) / w)
+    if not s > 1e-12:
+        return finite(imbalance)
+    move = max(-1.0, min(1.0, math.fsum(rets) / (s * math.sqrt(w))))
+    return finite(imbalance - move)
+
+
+def _activity_ratio(inputs, p):
+    """Trades in the last ``short`` bars over the mean of the last ``long``
+    bars (per bar): < 1 quiet / illiquid, > 1 active."""
+    short, long_ = p["short"], p["long"]
+    if short >= long_:
+        return None
+    rows = _tape_tail(inputs, long_)
+    if rows is None:
+        return None
+    den = math.fsum(r[2] for r in rows) / long_
+    if not den > 0:
+        return None
+    return finite(math.fsum(r[2] for r in rows[-short:]) / short / den)
+
+
 METHODS = (
     MethodSpec("micro.book_imbalance", "1.0.0", "microstructure", (BOOK,),
                Output(T.SCALAR_FEATURE, "ratio", lo=-1, hi=1), _imbalance, lookback=lambda p: 1,
@@ -121,4 +162,14 @@ METHODS = (
                fit_window="rolling window OLS of bar return on normalised signed volume",
                description="Price impact proxy: bps of return per unit of normalised signed volume.",
                provenance={**PROV, "reference": "Kyle (1985); bar-level proxy"}),
+    MethodSpec("micro.cvd_divergence", "1.0.0", "microstructure", (TAPE, RET),
+               Output(T.SCALAR_FEATURE, "ratio", lo=-2, hi=2), _cvd_divergence, {"window": Param(16, 2, 512)},
+               lookback=lambda p: p["window"],
+               description="Aggressor (CVD) imbalance minus the normalised window price move: > 0 taker buying "
+                           "absorbed without a price rise, < 0 the mirror case.", provenance=PROV),
+    MethodSpec("micro.activity_ratio", "1.0.0", "microstructure", (TAPE,), Output(T.SCALAR_FEATURE, "ratio", lo=0),
+               _activity_ratio, {"short": Param(4, 1, 256), "long": Param(96, 4, 2048)},
+               lookback=lambda p: p["long"],
+               description="Trade count per bar over the last `short` bars / over the last `long` bars "
+                           "(liquidity regime: < 1 quiet).", provenance=PROV),
 )

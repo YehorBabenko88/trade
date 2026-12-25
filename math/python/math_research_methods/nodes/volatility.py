@@ -184,6 +184,40 @@ def _target_scale(inputs, p):
     return finite(min(p["max_scale"], p["target_bps"] / v[0]))
 
 
+def _compression(inputs, p):
+    """Parkinson volatility of the ``short`` bars BEFORE the current bar over
+    that of the ``long`` bars before it (< 1: the range is compressed)."""
+    short, long_ = p["short"], p["long"]
+    if short >= long_:
+        return None
+    rows = _ohlc_tail(inputs, long_ + 1)
+    if rows is None:
+        return None
+    prior = rows[:-1]
+    num = mean([math.log(h / l) ** 2 for _, h, l, _ in prior[-short:]])
+    den = mean([math.log(h / l) ** 2 for _, h, l, _ in prior])
+    if not den > 0:
+        return None
+    return finite(math.sqrt(num / den))
+
+
+def _range_breakout(inputs, p):
+    """Close beyond the high/low of the ``window`` bars BEFORE the current bar,
+    bps of the close: > 0 above the prior high, < 0 below the prior low, else 0."""
+    rows = _ohlc_tail(inputs, p["window"] + 1)
+    if rows is None:
+        return None
+    prior = rows[:-1]
+    c = rows[-1][3]
+    hi = max(r[1] for r in prior)
+    lo = min(r[2] for r in prior)
+    if c > hi:
+        return finite((c - hi) / c * 1e4)
+    if c < lo:
+        return finite((c - lo) / c * 1e4)
+    return 0.0
+
+
 METHODS = (
     MethodSpec("vol.ewma", "1.0.0", "volatility", (X_BPS,), Output(T.SCALAR_FEATURE, "bps", lo=0), _ewma,
                {"window": Param(128, 16, 1024), "lam": Param(0.94, 0.8, 0.995)}, lookback=lambda p: p["window"],
@@ -207,4 +241,13 @@ METHODS = (
                _target_scale, {"target_bps": Param(10.0, 0.1, 1000.0), "max_scale": Param(3.0, 0.1, 20.0)},
                lookback=lambda p: 1,
                description="Position scale target_bps / volatility, capped at max_scale.", provenance=PROV),
+    MethodSpec("vol.compression_ratio", "1.0.0", "volatility", (OHLC,), Output(T.SCALAR_FEATURE, "ratio", lo=0),
+               _compression, {"short": Param(8, 2, 256), "long": Param(64, 8, 1024)},
+               lookback=lambda p: p["long"] + 1,
+               description="Parkinson volatility of the last `short` bars before the current one over that of "
+                           "the last `long` bars (< 1 = compressed range).", provenance=PROV),
+    MethodSpec("vol.range_breakout", "1.0.0", "volatility", (OHLC,), Output(T.SCALAR_FEATURE, "bps"),
+               _range_breakout, {"window": Param(24, 2, 1024)}, lookback=lambda p: p["window"] + 1,
+               description="Close beyond the prior `window`-bar high (> 0) or low (< 0), bps of the close; "
+                           "0 inside the range.", provenance=PROV),
 )
