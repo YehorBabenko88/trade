@@ -40,6 +40,11 @@ class ScientificMethodRegistry:
     async def dispatch(self,pool,event):
         results={}
         for key,m in tuple(self.methods.items()):
+            # A method that declares its inputs is not called for anything else.
+            # Every call costs a read and two commits, and most market events
+            # (walls, raw trades, tickers) are no input of the built-in method.
+            inputs=(m.capabilities or {}).get("input_events")
+            if inputs is not None and event.get("event_type") not in inputs:continue
             status=await pool.fetchval("SELECT status FROM scientific_methods WHERE method_key=$1",key)
             if status in ("DISABLED","QUARANTINED"):continue
             try:

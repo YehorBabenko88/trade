@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import time
 from datetime import datetime, timezone
 
 import aiohttp
@@ -20,6 +22,8 @@ import aiohttp
 from .download_retry import retry_delay, wait_or_stop
 from .market_backfill import checkpoint
 from .runtime_gate import market_work_allowed
+
+log = logging.getLogger("derivatives_backfill")
 
 # name: (path, params builder, page limit, row parser -> (ts_ms, {column or extra key: value}))
 _KLINE = lambda column: (lambda r: (int(r[0]), {column: r[4]}))
@@ -171,6 +175,55 @@ async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fet
       next_end_ms=$6,updated_at=now(),last_error=NULL WHERE symbol=$1 AND timeframe=$2""",
                        symbol, dataset, "done" if complete else "queued", to_dt(oldest), to_dt(newest), end_ms)
     return {"symbol": symbol, "dataset": dataset, "complete": complete, "pages": pages}
+
+
+async def extend_forward(pool, base_url, *, pause=0.08, fetch=fetch_page):
+    """Load the rows after newest_loaded_ts; the backfill itself only walks back.
+
+    Pages run from now back to the stored edge. The edge moves only once they
+    meet it, so an interrupted run is repeated and never leaves a hidden gap.
+    The edge row is written again: it may have been a still forming candle.
+    """
+    states = await pool.fetch("""SELECT b.symbol,b.timeframe,b.newest_loaded_ts
+      FROM market_backfill_state b JOIN instruments i ON i.symbol=b.symbol
+      WHERE b.newest_loaded_ts IS NOT NULL AND i.status='Trading'
+        AND b.timeframe = ANY($1::text[]) ORDER BY b.newest_loaded_ts""", list(DATASETS))
+    moved = 0
+    for state in states:
+        symbol, dataset = state["symbol"], state["timeframe"]
+        edge = int(state["newest_loaded_ts"].timestamp() * 1000)
+        end_ms = int(time.time() * 1000) // 60_000 * 60_000 - 1
+        newest, reached = edge, False
+        try:
+            while not reached:
+                if not await market_work_allowed(pool):
+                    return moved
+                rows = await fetch(base_url, dataset, symbol, end_ms)
+                parsed = parse_rows(dataset, rows)
+                if not parsed:
+                    break
+                lo = min(ts for ts, _ in parsed)
+                fresh = [row for row in parsed if row[0] >= edge]
+                if any(ts > edge for ts, _ in fresh):
+                    await store_rows(pool, symbol, fresh)
+                    newest = max(newest, max(ts for ts, _ in fresh))
+                reached = lo <= edge
+                if not reached and lo - 1 >= end_ms:
+                    raise RuntimeError(f"{dataset} extension stalled for {symbol}")
+                end_ms = lo - 1
+                await asyncio.sleep(pause)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("derivatives extension failed", extra={
+                "event": "derivatives_extension_failed", "component": f"{symbol}:{dataset}"})
+            continue
+        if reached and newest > edge:
+            await pool.execute("""UPDATE market_backfill_state SET
+              newest_loaded_ts=GREATEST(newest_loaded_ts,$3) WHERE symbol=$1 AND timeframe=$2""",
+                               symbol, dataset, datetime.fromtimestamp(newest / 1000, timezone.utc))
+            moved += 1
+    return moved
 
 
 async def run_worker(pool, base_url, stop_event=None, max_pages=50):

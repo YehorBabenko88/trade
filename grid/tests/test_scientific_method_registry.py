@@ -58,3 +58,21 @@ def test_schema_upgrade_requires_explicit_compatibility():
         ok.register(ScientificMethod("m","2",2,lambda e:{},{},compatible_from=(1,)))
         await ok.sync_db(pool)
     asyncio.run(scenario())
+
+
+def test_method_with_declared_inputs_costs_nothing_for_other_events():
+    """Most market events are not an input of the built-in method; each used to cost two commits."""
+    class CountingPool(FakePool):
+        def __init__(self):super().__init__();self.queries=0
+        async def execute(self,q,*a):self.queries+=1;return await super().execute(q,*a)
+        async def fetchval(self,q,*a):self.queries+=1;return await super().fetchval(q,*a)
+    async def scenario():
+        pool=CountingPool();r=ScientificMethodRegistry();seen=[]
+        r.register(ScientificMethod("tape","1",1,lambda e:seen.append(e["event_type"]) or {},
+                                    {"input_events":["trade_tape_250ms"]}))
+        r.register(ScientificMethod("empty","1",1,lambda e:{},{"input_events":[]}))
+        assert await r.dispatch(pool,{"event_type":"liquidity_wall"})=={}
+        assert pool.queries==0 and seen==[]
+        out=await r.dispatch(pool,{"event_type":"trade_tape_250ms"})
+        assert out["tape"]["ok"] and "empty" not in out and seen==["trade_tape_250ms"]
+    asyncio.run(scenario())

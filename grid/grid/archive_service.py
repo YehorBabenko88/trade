@@ -14,12 +14,12 @@ from . import resources
 
 log=logging.getLogger("archive_service")
 
-async def _history_loop(pool,archives,stop_event,work):
+async def _history_loop(pool,archives,stop_event,work,seconds=60):
     while True:
         await recover_stale_backfills(pool)
         await work()
         if archives.done() or stop_event.is_set():return
-        await wait_or_stop(stop_event,60)
+        await wait_or_stop(stop_event,seconds)
 
 async def run_history(pool,archives,stop_event):
     """Look for history work every minute while the (hours long) archive queue runs.
@@ -31,8 +31,15 @@ async def run_history(pool,archives,stop_event):
         await run_backfill_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50)
     async def derivatives():
         await derivatives_backfill.run_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50)
+    async def newest_derivatives():
+        # The walk above only goes back; without this every series ends at its first run.
+        try:await derivatives_backfill.extend_forward(pool,settings.bybit_rest_url)
+        except asyncio.CancelledError:raise
+        except Exception:
+            log.exception("derivatives extension failed",extra={"event":"derivatives_extension_failed"})
     await asyncio.gather(_history_loop(pool,archives,stop_event,ohlcv),
-                         _history_loop(pool,archives,stop_event,derivatives))
+                         _history_loop(pool,archives,stop_event,derivatives),
+                         _history_loop(pool,archives,stop_event,newest_derivatives,seconds=300))
 
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
