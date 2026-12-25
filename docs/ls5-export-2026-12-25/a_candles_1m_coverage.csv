@@ -1,0 +1,2 @@
+﻿symbol,min_ts,max_ts,minutes,span_minutes,missing_minutes,last_60min,good,degraded,other_quality,zero_trades,quiet_flag
+BTCUSDT,2020-03-25 10:36:00+00:00,2026-12-25 14:52:00+00:00,670693,3551297,2880604,49,39,10,670644,0,0

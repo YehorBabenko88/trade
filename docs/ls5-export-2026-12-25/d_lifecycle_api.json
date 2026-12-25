@@ -1,0 +1,12 @@
+{
+ "phase": "INFRASTRUCTURE",
+ "completed": [],
+ "details": {},
+ "updated_at": "2026-12-25T14:02:08.419452+00:00",
+ "capabilities": {
+  "collect_live": false,
+  "train_history": false,
+  "train_live": false,
+  "paper": false
+ }
+}

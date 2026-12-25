@@ -1,0 +1,8 @@
+﻿id,created_at,symbol,side,type,role,status,qty,price,tp,sl,fill_price,cancel_reason,source,client_id
+1,2026-12-25 14:09:54.975200+00:00,BTCUSDT,buy,market,entry,FILLED,0.001,,,,49796.65734,,terminal,local-smoke-1798207721-buy
+2,2026-12-25 14:10:02.752437+00:00,BTCUSDT,sell,market,close,FILLED,0.001,,,,49770.94382,,terminal,local-smoke-1798207721-close
+3,2026-12-25 14:11:26.904464+00:00,BTCUSDT,buy,limit,entry,CANCELLED,0.001,40100,60100,39000,,USER,terminal,local-limit-1798207886-place
+4,2026-12-25 14:22:11.412383+00:00,BTCUSDT,buy,market,entry,FILLED,0.001,,54665.6,44726.4,49705.83918,,terminal,verified-oco-1798208531-buy
+5,2026-12-25 14:22:17.689780+00:00,BTCUSDT,sell,limit,tp,CANCELLED,0.001,54665.6,,,,POSITION_FLAT,matcher,verified-oco-1798208531-buy:tp
+6,2026-12-25 14:22:17.689780+00:00,BTCUSDT,sell,stop,sl,CANCELLED,0.001,44726.4,,,,POSITION_FLAT,matcher,verified-oco-1798208531-buy:sl
+7,2026-12-25 14:22:18.759469+00:00,BTCUSDT,sell,market,close,FILLED,0.001,,,,49571.98362,,terminal,verified-oco-1798208531-close

@@ -1,0 +1,5 @@
+﻿id,order_id,account,symbol,side,qty,price,fee,liquidity,role,exchange_ts_ms,trade_id,basis,created_at
+1,1,default,BTCUSDT,buy,0.001,49796.65734,0.029877994404,taker,entry,1798207795829,b980ca0b-d581-5f53-be7a-659e9101b563,fallback_bps,2026-12-25 14:10:02.306028+00:00
+2,2,default,BTCUSDT,sell,0.001,49770.94382,0.029862566292,taker,close,1798207803656,2dc1cd7b-6559-5d60-b443-0aa32d1c6d01,fallback_bps,2026-12-25 14:10:11.107336+00:00
+3,4,default,BTCUSDT,buy,0.001,49705.83918,0.029823503508,taker,entry,1798208531705,71f70378-5600-5b89-9c21-be5323703aff,fallback_bps,2026-12-25 14:22:17.689780+00:00
+4,7,default,BTCUSDT,sell,0.001,49571.98362,0.029743190172,taker,close,1798208538897,07ae0b55-80df-5799-8339-84a8b74b5e2c,fallback_bps,2026-12-25 14:22:24.894171+00:00

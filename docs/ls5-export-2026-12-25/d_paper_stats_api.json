@@ -1,0 +1,125 @@
+{
+ "starting_balance": "10000",
+ "equity": "9999.721123665624",
+ "summary": {
+  "trades": 2,
+  "wins": 0,
+  "losses": 2,
+  "win_rate": 0.0,
+  "profit_factor": 0.0,
+  "net_pnl": "-0.278876334376",
+  "gross_profit": "0",
+  "gross_loss": "0.278876334376",
+  "fees": "0.119307254376",
+  "avg_win": null,
+  "avg_loss": "-0.139438167188",
+  "expectancy": "-0.139438167188",
+  "max_drawdown": "0.278876334376",
+  "max_drawdown_pct": 2.78876334376e-05,
+  "fills": 4
+ },
+ "equity_curve": [
+  {
+   "t": null,
+   "equity": "10000"
+  },
+  {
+   "t": 1798207803656,
+   "equity": "9999.914545919304"
+  },
+  {
+   "t": 1798208538897,
+   "equity": "9999.721123665624"
+  }
+ ],
+ "trades": [
+  {
+   "symbol": "BTCUSDT",
+   "side": "long",
+   "qty": "0.001",
+   "entry_ts_ms": 1798207795829,
+   "entry_price": "49796.65734",
+   "exit_ts_ms": 1798207803656,
+   "exit_price": "49770.94382",
+   "gross_pnl": "-0.02571352",
+   "fees": "0.059740560696",
+   "net_pnl": "-0.085454080696",
+   "session": "europe",
+   "exit_role": "close",
+   "entries": [
+    {
+     "t": 1798207795829,
+     "price": "49796.65734",
+     "qty": "0.001",
+     "order_id": 1
+    }
+   ],
+   "exits": [
+    {
+     "t": 1798207803656,
+     "price": "49770.94382",
+     "qty": "0.001",
+     "order_id": 2,
+     "role": "close"
+    }
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "long",
+   "qty": "0.001",
+   "entry_ts_ms": 1798208531705,
+   "entry_price": "49705.83918",
+   "exit_ts_ms": 1798208538897,
+   "exit_price": "49571.98362",
+   "gross_pnl": "-0.13385556",
+   "fees": "0.05956669368",
+   "net_pnl": "-0.19342225368",
+   "session": "europe",
+   "exit_role": "close",
+   "entries": [
+    {
+     "t": 1798208531705,
+     "price": "49705.83918",
+     "qty": "0.001",
+     "order_id": 4
+    }
+   ],
+   "exits": [
+    {
+     "t": 1798208538897,
+     "price": "49571.98362",
+     "qty": "0.001",
+     "order_id": 7,
+     "role": "close"
+    }
+   ]
+  }
+ ],
+ "open_positions": {},
+ "per_symbol": {
+  "BTCUSDT": {
+   "trades": 2,
+   "wins": 0,
+   "win_rate": 0.0,
+   "net_pnl": "-0.278876334376"
+  }
+ },
+ "per_session": {
+  "europe": {
+   "trades": 2,
+   "wins": 0,
+   "win_rate": 0.0,
+   "net_pnl": "-0.278876334376"
+  }
+ },
+ "schema": "grid.paper.v1",
+ "account": "default",
+ "symbol": null,
+ "simulation": true,
+ "fee_model": {
+  "maker_fee_rate": "0.0002",
+  "taker_fee_rate": "0.0006",
+  "fallback_slippage_bps": "2"
+ }
+}

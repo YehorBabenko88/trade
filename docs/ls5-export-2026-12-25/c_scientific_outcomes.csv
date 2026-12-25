@@ -1,0 +1,11 @@
+﻿event_type,horizon_ms,status,n,mean_raw_return_bps,median_raw_return_bps
+micro_geometry_consensus,1000,DONE,419,-0.15872771129345148,0.0
+micro_geometry_consensus,2000,DONE,419,-0.13925617026395595,0.0
+micro_geometry_consensus,5000,DONE,418,-0.2871010229257456,-0.17120694334290892
+micro_geometry_consensus,5000,PENDING,1,,
+micro_geometry_consensus,10000,DONE,418,-0.6224109709457522,-0.12050224387327649
+micro_geometry_consensus,10000,PENDING,1,,
+micro_geometry_consensus,30000,DONE,417,-1.7103563456135673,0.0
+micro_geometry_consensus,30000,PENDING,2,,
+micro_geometry_consensus,60000,DONE,415,-2.5168232381103364,-0.8865909174570699
+micro_geometry_consensus,60000,PENDING,4,,
