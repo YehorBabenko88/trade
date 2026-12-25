@@ -4,6 +4,10 @@ log=logging.getLogger("db")
 
 from .event_clock import validate_event_milliseconds
 
+INSERT_EVENT="""INSERT INTO market_events(symbol,event_ts,event_type,payload)
+    VALUES($1,to_timestamp($2::bigint/1000)+($2::bigint%1000)*interval '1 millisecond',$3,$4::jsonb)
+    ON CONFLICT DO NOTHING"""
+
 class Database:
     def __init__(self): self.pool=None
     async def connect(self):
@@ -73,6 +77,11 @@ class Database:
     async def insert_event(self,symbol,event_ts,event_type,payload):
         event_ts=validate_event_milliseconds(event_ts)
         async with self.pool.acquire() as c:
-            await c.execute("""INSERT INTO market_events(symbol,event_ts,event_type,payload)
-            VALUES($1,to_timestamp($2::bigint/1000)+($2::bigint%1000)*interval '1 millisecond',$3,$4::jsonb)
-            ON CONFLICT DO NOTHING""",symbol,event_ts,event_type,json.dumps(payload))
+            await c.execute(INSERT_EVENT,symbol,event_ts,event_type,json.dumps(payload))
+
+    async def insert_events(self,events):
+        rows=[(symbol,validate_event_milliseconds(event_ts),event_type,json.dumps(payload))
+              for symbol,event_ts,event_type,payload in events]
+        async with self.pool.acquire() as c:
+            async with c.transaction():
+                await c.executemany(INSERT_EVENT,rows)

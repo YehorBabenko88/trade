@@ -232,22 +232,32 @@ class SegmentWAL:
         return list(self.iter_recover())
 
     async def ack(self,record_id):
+        await self.ack_batch((record_id,))
+
+    async def ack_batch(self,record_ids):
+        """Publish a checkpoint for a durably written, contiguous oldest prefix."""
         async with self._lock:
             # A checkpoint beyond the last allocated record would cause future
             # WAL entries to be skipped during crash recovery.
-            if not isinstance(record_id,int) or isinstance(record_id,bool) or record_id<0 or record_id>=self._next_id:
+            if not record_ids or any(not isinstance(rid,int) or isinstance(rid,bool)
+                                     or rid<0 or rid>=self._next_id for rid in record_ids):
                 raise ValueError("WAL ACK id is outside the allocated record range")
+            first,record_id=record_ids[0],record_ids[-1]
+            if any(rid!=first+offset for offset,rid in enumerate(record_ids)):
+                raise ValueError("WAL ACK cannot cross a missing record id")
             current=self._checkpoint_value
             if record_id<=current: return
             # Missing IDs after the checkpoint indicate a lost WAL record.
             # Refuse to checkpoint across that gap even if later rows exist.
-            if record_id!=current+1:
+            if first>current+1:
                 raise ValueError("WAL ACK cannot cross a missing record id")
             # A caller must not ACK past an earlier pending record: doing so
             # would make that earlier write unrecoverable after a crash.
             runs=self._pending_runs
-            if not runs or runs[0][0]!=record_id:
+            if not runs or runs[0][0]!=current+1:
                 raise ValueError("WAL ACK must target the oldest pending record")
+            if record_id>runs[0][1]:
+                raise ValueError("WAL ACK cannot cross a missing record id")
             tmp=self.root/"checkpoint.next"
             with open(tmp,"w",encoding="ascii") as f:
                 f.write(str(record_id)); f.flush(); os.fsync(f.fileno())

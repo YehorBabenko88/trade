@@ -3,10 +3,14 @@ log=logging.getLogger("write_queue")
 
 class BoundedWriteQueue:
     """Bounded in-memory backpressure boundary. Never silently drops queued writes."""
-    def __init__(self,writer,maxsize=5000,workers=2,retry_base_seconds=1,retry_max_seconds=30):
+    def __init__(self,writer,maxsize=5000,workers=2,retry_base_seconds=1,retry_max_seconds=30,
+                 *,batch_size=1):
         self.writer=writer
         self.q=asyncio.Queue(maxsize=maxsize)
         self.workers=max(1,int(workers))
+        self.batch_size=max(1,int(batch_size))
+        if self.batch_size>1 and self.workers!=1:
+            raise ValueError("ordered write batches require one worker")
         self.tasks=[]
         self.writes=0
         self.failures=0
@@ -58,18 +62,24 @@ class BoundedWriteQueue:
     async def _run(self,worker_id):
         delay=self.retry_base_seconds
         while True:
-            item=await self.q.get()
+            items=[await self.q.get()]
+            if self.batch_size>1:
+                # Take only immediately available records. A quiet stream must
+                # still publish a single record without waiting for a full batch.
+                for _ in range(min(self.batch_size-1,self.q.qsize())):
+                    items.append(self.q.get_nowait())
             retrying=False
             try:
                 while True:
                     started=time.monotonic()
                     try:
-                        await self.writer(*item)
+                        if self.batch_size>1:await self.writer(items)
+                        else:await self.writer(*items[0])
                         if retrying:
                             self.retrying_workers-=1
                             retrying=False
-                        self.total_latency+=time.monotonic()-started
-                        self.writes+=1
+                        self.total_latency+=(time.monotonic()-started)*len(items)
+                        self.writes+=len(items)
                         delay=self.retry_base_seconds
                         break
                     except asyncio.CancelledError:
@@ -86,7 +96,7 @@ class BoundedWriteQueue:
             finally:
                 if retrying:
                     self.retrying_workers-=1
-                self.q.task_done()
+                for _ in items:self.q.task_done()
 
 # Compatibility alias; despite the historic name this queue is memory-bounded, not disk durable.
 DurableWriteQueue=BoundedWriteQueue

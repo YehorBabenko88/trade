@@ -8,6 +8,7 @@ from .bybit import configured_linear_symbols as linear_symbols
 from .resources import capacity_score,node_accepts_work
 from .service import prepare_database,bootstrap_logging
 from .db import validate_event_milliseconds
+from .micro_ingest_limits import MAX_BATCH_BYTES, MAX_BATCH_EVENTS
 from .instrument_lifecycle import ensure_instrument_schema,reconcile_instruments,purge_retired
 from .strategy_jobs import ensure_strategy_schema,submit_job
 from .strategy_plugins import ensure_plugin_schema,register_plugin,list_plugins
@@ -773,16 +774,20 @@ async def ingest_minute(request:Request,x_grid_token:str=Header(default=""),x_no
         return {"ok": True, "status": "ignored_pruned_day"}
     return {"ok":True}
 
-@app.post("/ingest/event")
-async def ingest_event(payload:dict,x_grid_token:str=Header(default=""),x_node_credential:str=Header(default=""),x_node_id:str=Header(default="")):
+async def require_micro_ingest(node_id,credential):
     # High-rate ingestion uses the same per-node identity as heartbeat.
     # Keeping GRID_SHARED_TOKEN CONTROL-only limits the blast radius of a
     # compromised collector.
-    if not x_node_id or not await authenticate_agent(db.pool,x_node_id,x_node_credential):
+    if not node_id or not await authenticate_agent(db.pool,node_id,credential):
         raise HTTPException(403)
     gate=await runtime_state(db.pool)
     if gate["state"]!="ACTIVE":
         raise HTTPException(423,"market ingestion locked")
+
+
+def micro_event_fields(payload):
+    if not isinstance(payload,dict):
+        raise HTTPException(400,"invalid micro-event payload")
     symbol=str(payload.get("symbol","")).strip()
     event_type=str(payload.get("event_type","")).strip()
     event_ts=payload.get("event_ts")
@@ -795,11 +800,44 @@ async def ingest_event(payload:dict,x_grid_token:str=Header(default=""),x_node_c
         event_ts=validate_event_milliseconds(event_ts)
     except ValueError as exc:
         raise HTTPException(400,"invalid micro-event timestamp") from exc
+    return symbol,event_ts,event_type,event_payload
+
+
+def require_normal_micro_disk():
     if control_disk_state()["state"]!="NORMAL":
         # Micro events are shed already at SOFT pressure because they are the
         # highest-rate, least essential live stream.
         raise HTTPException(507,"CONTROL disk pressure")
-    await db.insert_event(symbol,event_ts,event_type,event_payload)
+
+
+@app.post("/ingest/event")
+async def ingest_event(payload:dict,x_grid_token:str=Header(default=""),x_node_credential:str=Header(default=""),x_node_id:str=Header(default="")):
+    await require_micro_ingest(x_node_id,x_node_credential)
+    fields=micro_event_fields(payload)
+    require_normal_micro_disk()
+    await db.insert_event(*fields)
+    return {"ok":True}
+
+
+@app.post("/ingest/events")
+async def ingest_events(request:Request,x_node_credential:str=Header(default=""),x_node_id:str=Header(default="")):
+    await require_micro_ingest(x_node_id,x_node_credential)
+    raw=bytearray()
+    async for chunk in request.stream():
+        if len(raw)+len(chunk)>MAX_BATCH_BYTES:
+            raise HTTPException(413,"micro-event batch too large")
+        raw.extend(chunk)
+    try:
+        events=json.loads(raw)
+    except (ValueError,RecursionError) as exc:
+        raise HTTPException(400,"invalid micro-event batch") from exc
+    if not isinstance(events,list) or not 1<=len(events)<=MAX_BATCH_EVENTS:
+        raise HTTPException(400,"invalid micro-event batch size")
+    fields=[micro_event_fields(event) for event in events]
+    if (await runtime_state(db.pool))["state"]!="ACTIVE":
+        raise HTTPException(423,"market ingestion locked")
+    require_normal_micro_disk()
+    await db.insert_events(fields)
     return {"ok":True}
 
 

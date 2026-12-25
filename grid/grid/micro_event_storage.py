@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
+import json
 import aiohttp
 import os
 
 from .config import settings
 from .event_clock import validate_event_milliseconds
+from .micro_ingest_limits import MAX_BATCH_BYTES, MAX_BATCH_EVENTS
 from .resources import NODE_ID
 from .segment_wal import SegmentWAL
 from .write_queue import BoundedWriteQueue
@@ -39,10 +41,12 @@ class MicroEventStorage:
         self.replay_started_at=0.0
         self.replay_sent=0
         self.replay_rate=float(settings.replay_micro_per_second)
+        self._batch_supported=True
         self.write_queue=BoundedWriteQueue(
-            self._save_spooled,
+            self._save_batch,
             maxsize=20000,
             workers=1,
+            batch_size=MAX_BATCH_EVENTS,
         )
 
     async def start(self):
@@ -134,14 +138,16 @@ class MicroEventStorage:
         if self.http is not None:
             await self.http.close(); self.http=None
 
-    async def _save_spooled(self,record_id,row):
+    async def _save_batch(self,items):
         from .credential_store import node_credential
-        if record_id in self.replay_ids:
+        record_ids=[record_id for record_id,_ in items]
+        replay_count=sum(record_id in self.replay_ids for record_id in record_ids)
+        if replay_count:
             rate=float(self.replay_rate)
             while rate<=0:
                 await asyncio.sleep(1.0)
                 rate=float(self.replay_rate)
-            interval=1.0/max(0.1,rate)
+            interval=replay_count/max(0.1,rate)
             wait=interval-(asyncio.get_running_loop().time()-self._last_replay_send)
             if wait>0: await asyncio.sleep(wait)
             self._last_replay_send=asyncio.get_running_loop().time()
@@ -151,21 +157,30 @@ class MicroEventStorage:
             "X-Node-Credential":node_credential(),
             "X-Node-ID":NODE_ID,
         }
+        rows=[row for _,row in items]
+        if len(rows)>1 and self._batch_supported:
+            body=json.dumps(rows,separators=(",",":"),allow_nan=False).encode("utf-8")
+            if len(body)<=MAX_BATCH_BYTES:
+                status=await self._post("/ingest/events",{**headers,"Content-Type":"application/json"},data=body)
+                if status in (404,405):
+                    self._batch_supported=False
+                elif status==200:
+                    rows=[]
+                else:
+                    raise RuntimeError(f"CONTROL micro-event batch rejected: {status}")
+        for row in rows:
+            status=await self._post("/ingest/event",headers,json=row)
+            if status!=200:
+                raise RuntimeError(f"CONTROL micro-event ingest rejected: {status}")
+        await self.spool.ack_batch(record_ids)
+        self.replay_sent+=replay_count
+        self.replay_ids.difference_update(record_ids)
+
+    async def _post(self,path,headers,**body):
         if self.http is None:
             raise RuntimeError("micro-event ingest session is not started")
-        async with self.http.post(
-            settings.coordinator_url+"/ingest/event",
-            json=row,
-            headers=headers,
-        ) as resp:
-            if resp.status!=200:
-                raise RuntimeError(
-                    "CONTROL micro-event ingest rejected: "+str(resp.status)
-                )
-        await self.spool.ack(record_id)
-        if record_id in self.replay_ids:
-            self.replay_sent+=1
-        self.replay_ids.discard(record_id)
+        async with self.http.post(settings.coordinator_url+path,headers=headers,**body) as response:
+            return response.status
 
     def metrics(self):
         m=self.write_queue.metrics()
