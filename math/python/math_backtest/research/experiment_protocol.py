@@ -372,7 +372,7 @@ def load_request(request):
         data.trend = _rolling_sum(data.r, 32)
         data.funding = [(int(r["open_time"]), float(r["value"]))
                         for r in stores[symbol].iter_rows(symbol, "funding", start_ms=start_ms - FUNDING_INTERVAL_MS,
-                                                          end_ms=last + step)]
+                                                          end_ms=last + step + FUNDING_TIME_TOLERANCE_MS)]
         rows = books.get(symbol, [])
         if len(rows) > MAX_BOOKS:
             raise ProtocolError("TOO_MANY_BOOKS")
@@ -621,10 +621,15 @@ def signal(doc, model, d, i, regime, cost_book_age):
 
 # ------------------------------------------------------------------ simulation
 
+# Exchanges stamp a settlement a few ms after the boundary (Binance calc_time
+# 1700006400003); such a record still belongs to the settlement at the boundary.
+FUNDING_TIME_TOLERANCE_MS = 60_000
+
+
 def _funding_rate(d, at_ms):
     if not d.funding:
         return None
-    k = bisect.bisect_right(d.funding, (at_ms, float("inf"))) - 1
+    k = bisect.bisect_right(d.funding, (at_ms + FUNDING_TIME_TOLERANCE_MS, float("inf"))) - 1
     if k < 0 or at_ms - d.funding[k][0] > FUNDING_INTERVAL_MS:
         return None
     return d.funding[k][1]

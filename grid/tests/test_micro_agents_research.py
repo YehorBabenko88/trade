@@ -43,3 +43,14 @@ def test_research_schema_is_explicitly_non_trading():
     m=Path("grid/migrations.py").read_text(encoding="utf-8")
     assert '"micro_agent_research"' in m
     assert "research_only boolean NOT NULL DEFAULT true" in m
+
+
+def test_zero_flow_or_oi_change_has_no_direction():
+    # A zero delta ratio / OI rate is not selling: direction must be 0, not -1.
+    d=DeltaAgent(window=30,z_trigger=0.5,refractory=0)
+    for i in range(40):d.update("X",i,delta=5.0+(i%3),volume=10.0)
+    assert d.update("X",41,delta=0.0,volume=10.0).direction==0
+    oi=OIAgent(window=30,z_trigger=0.5,refractory=0)
+    for i in range(40):oi.update("X",i*1000,100.0+i*(1+(i%2)))
+    oi.update("X",40_000,200.0)
+    assert oi.update("X",41_000,200.0).direction==0

@@ -1,5 +1,6 @@
 """Walk-forward evaluator for executable entry patterns."""
 from __future__ import annotations
+from bisect import bisect_left
 from dataclasses import dataclass
 from .execution import simulate_trade,ExecutionPolicy
 from .statistics import evaluate_trades
@@ -26,16 +27,20 @@ def evaluate_entry_signals(pattern,signals,bars,*,policy:ExecutionPolicy,folds=5
         test_start=start+int(embargo_ms)
         fold_bars=[b for b in rows if test_start<=int(b["t"])<end]
         if not fold_bars:continue
-        trades=[]
+        fold_times=[int(b["t"]) for b in fold_bars]
+        trades=[];busy_until=None
         for e in sigs:
             if not(test_start<=int(e.decision_time)<end):continue
-            future=[b for b in fold_bars if int(b["t"])>=int(e.decision_time)]
+            # One position per pattern: a signal while the previous trade is
+            # still open is not a second, independent sample.
+            if busy_until is not None and int(e.decision_time)<=busy_until:continue
+            future=fold_bars[bisect_left(fold_times,int(e.decision_time)):]
             if not future:continue
             try:
                 t=simulate_trade(e.signal,future,policy,{**dict(e.metadata),"pattern":pattern})
             except ValueError:
                 continue
-            trades.append(t);all_trades.append(t)
+            trades.append(t);all_trades.append(t);busy_until=int(t.exit_time)
         metrics.append(evaluate_trades(trades))
     verdict=screen_entry_pattern(pattern,metrics,min_folds=min(3,int(folds)),min_samples=min_samples)
     ci=None

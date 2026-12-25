@@ -58,13 +58,13 @@ class OIAgent(_AdaptiveAgent):
         if not old or old[1]<=0:return MicroSignal("oi",symbol,int(ts_ms),"WARMUP",0,0,{"oi":oi})
         dt=max((int(ts_ms)-old[0])/1000,1e-3); rate=(oi/old[1]-1)/dt
         z,state=self._score(symbol,rate)
-        return MicroSignal("oi",symbol,int(ts_ms),state,z,1 if rate>0 else -1,{"oi":oi,"oi_return_per_s":rate,"price":price})
+        return MicroSignal("oi",symbol,int(ts_ms),state,z,1 if rate>0 else (-1 if rate<0 else 0),{"oi":oi,"oi_return_per_s":rate,"price":price})
 
 class DeltaAgent(_AdaptiveAgent):
     def update(self,symbol,ts_ms,delta,volume):
         v=max(abs(float(volume)),1e-12); ratio=float(delta)/v
         z,state=self._score(symbol,ratio)
-        return MicroSignal("delta",symbol,int(ts_ms),state,z,1 if ratio>0 else -1,{"delta_ratio":ratio,"volume":float(volume)})
+        return MicroSignal("delta",symbol,int(ts_ms),state,z,1 if ratio>0 else (-1 if ratio<0 else 0),{"delta_ratio":ratio,"volume":float(volume)})
 
 class BookVelocityAgent(_AdaptiveAgent):
     def update(self,symbol,ts_ms,metrics):
