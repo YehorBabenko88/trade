@@ -85,6 +85,29 @@ def run_strategy_experiment(request):
         raise ValueError(exc.code) from None
 
 
+def run_full_history_evaluation(request):
+    """Frozen-model evaluation over the WHOLE history, chunk by chunk.
+
+    ``{"schema": "math.experiment.full-history.request.v1", "spec": StrategySpec,
+    "final_model": {params, model, thresholds} (a protocol result's final_model),
+    "history": market-history document, "symbol": str, "start_ms"/"end_ms": optional,
+    "chunk_bars": optional}``. The result states the evaluated first/last bar."""
+    from math_backtest.market_store import load_market_history
+    from math_backtest.research.full_history import DEFAULT_CHUNK_BARS, FullHistoryError, evaluate_full_history
+    if type(request) is not dict or request.get("schema") != "math.experiment.full-history.request.v1":
+        raise ValueError("FULL_HISTORY_SCHEMA")
+    fm = request.get("final_model")
+    if type(fm) is not dict or not {"params", "model", "thresholds"} <= set(fm):
+        raise ValueError("FULL_HISTORY_FINAL_MODEL")
+    try:
+        store = load_market_history(request.get("history"))
+        return evaluate_full_history(request.get("spec"), fm, store, request.get("symbol"),
+                                     request.get("start_ms"), request.get("end_ms"),
+                                     chunk_bars=int(request.get("chunk_bars") or DEFAULT_CHUNK_BARS))
+    except FullHistoryError as exc:
+        raise ValueError(exc.code) from None
+
+
 def experiment_planner_view(result):
     from math_backtest.research.experiment_protocol import planner_view
     return planner_view(result)

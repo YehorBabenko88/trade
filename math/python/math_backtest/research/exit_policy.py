@@ -22,9 +22,9 @@ fraction, ``fe``/``fx`` = entry/exit fee rates, ``ax`` = adverse exit
 fraction (spread + slippage, 0 for a resting limit), ``phi`` = expected
 funding fraction over the hold::
 
-    net = q (X (1 - ax) - pe) - fe pe q - fx X (1 - ax) q - phi pe q >= m pe q
-    X_min = pe (1 + fe + m + phi) / ((1 - ax) (1 - fx))
-    short: X_max = pe (1 - fe - m - phi) / ((1 + ax) (1 + fx))
+    net = q (X (1 - ax) - pe) - fe pe q - fx X (1 - ax) q - phi M q >= m pe q
+    long  (funding mark M <= X):      X_min = pe (1 + fe + m) / ((1 - ax) (1 - fx) - phi)
+    short (M <= stop, else 1.1 pe):   X_max = (pe (1 - fe - m) - phi M) / ((1 + ax) (1 + fx))
 
 Research only: nothing here places an order.
 """
@@ -111,8 +111,13 @@ def expected_entry_fill(side, reference, costs):
     return float(reference) * (1 + _side(side) * costs.entry_adverse_bps / 1e4)
 
 
-def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, holding_ms=0):
-    """The least favourable TP price whose net result is >= the policy minimum."""
+def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, holding_ms=0, stop=None):
+    """The least favourable TP price whose net result is >= the policy minimum.
+
+    Funding is charged on the mark at each settlement. While a long is open
+    below its TP the mark is below the TP, so its funding is bounded by
+    ``phi x TP``; a short's mark is bounded by its stop (without one: 1.1 x
+    entry). Both bounds are used, so the minimum also holds with funding."""
     pe = float(entry_fill)
     if not math.isfinite(pe) or pe <= 0:
         raise ValueError("entry_fill")
@@ -120,22 +125,29 @@ def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, h
     phi = funding_fraction(costs, holding_ms)
     ax = costs.exit_adverse_bps / 1e4
     if _side(side) > 0:
-        return pe * (1 + costs.entry_fee_rate + m + phi) / ((1 - ax) * (1 - costs.exit_fee_rate))
-    x = pe * (1 - costs.entry_fee_rate - m - phi) / ((1 + ax) * (1 + costs.exit_fee_rate))
+        x = pe * (1 + costs.entry_fee_rate + m) / ((1 - ax) * (1 - costs.exit_fee_rate) - phi)
+        if x <= 0:
+            raise ValueError(TP_BELOW_MIN_NET)
+        return x
+    mark = max(float(stop), pe) if stop is not None else 1.1 * pe
+    x = (pe * (1 - costs.entry_fee_rate - m) - phi * mark) / ((1 + ax) * (1 + costs.exit_fee_rate))
     if x <= 0:
         raise ValueError(TP_BELOW_MIN_NET)
     return x
 
 
 def net_fraction_at_exit(side, entry_fill, raw_exit, costs, holding_ms=0, *, exit_adverse_bps=None,
-                         exit_fee_rate=None):
-    """Net result of a round trip as a fraction of the entry notional."""
+                         exit_fee_rate=None, funding_mark=None):
+    """Net result of a round trip as a fraction of the entry notional, with the
+    funding bound of ``min_take_profit_price`` (mark = exit for a long, the
+    stop or 1.1 x entry for a short)."""
     s = _side(side)
     pe = float(entry_fill)
     ax = (costs.exit_adverse_bps if exit_adverse_bps is None else exit_adverse_bps) / 1e4
     fx = costs.exit_fee_rate if exit_fee_rate is None else exit_fee_rate
     px = float(raw_exit) * (1 - s * ax)
-    return (s * (px - pe) - costs.entry_fee_rate * pe - fx * px) / pe - funding_fraction(costs, holding_ms)
+    mark = float(raw_exit) if s > 0 else (funding_mark if funding_mark is not None else 1.1 * pe)
+    return (s * (px - pe) - costs.entry_fee_rate * pe - fx * px - funding_fraction(costs, holding_ms) * mark) / pe
 
 
 def beyond(side, price, floor):
@@ -194,12 +206,12 @@ def plan_exit(side, reference, costs, policy=DEFAULT_EXIT_POLICY, *, levels=(), 
     pe = expected_entry_fill(side, reference, costs)
     hold_ms = (policy.max_holding_bars or 0) * (bar_ms or 0)
     spread = (2 * costs.entry_adverse_bps) if spread_bps is None else float(spread_bps)
-    try:
-        floor = min_take_profit_price(side, pe, costs, policy, hold_ms)
-    except ValueError:
-        return ExitPlan(None, None, None, None, None, pe, None, TP_BELOW_MIN_NET)
     stop, stop_basis = structural_stop(side, pe, level=stop_level, atr_pct=atr_pct, spread_bps=spread,
                                        policy=policy)
+    try:
+        floor = min_take_profit_price(side, pe, costs, policy, hold_ms, stop=stop)
+    except ValueError:
+        return ExitPlan(None, None, None, None, None, pe, None, TP_BELOW_MIN_NET)
     good = sorted((float(x) for x in levels if x is not None and math.isfinite(float(x)) and beyond(side, float(x), floor)),
                   key=lambda x: s * x)
     tp, basis = (good[0], "LEVEL") if good else (floor, "MIN_NET")
@@ -209,7 +221,7 @@ def plan_exit(side, reference, costs, policy=DEFAULT_EXIT_POLICY, *, levels=(), 
             return ExitPlan(None, stop, None, stop_basis, floor, pe, None, TP_BELOW_MIN_NET)
         if s * (tp - pe) / pe > reach:      # the level is out of reach; the minimum is not
             tp, basis = floor, "MIN_NET"
-    net = net_fraction_at_exit(side, pe, tp, costs, hold_ms) * 100
+    net = net_fraction_at_exit(side, pe, tp, costs, hold_ms, funding_mark=stop) * 100
     return ExitPlan(tp, stop, basis, stop_basis, floor, pe, net)
 
 

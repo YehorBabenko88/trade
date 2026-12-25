@@ -636,9 +636,15 @@ def _funding_rate(d, at_ms):
     return d.funding[k][1]
 
 
-def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
+def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=None, base=0, stop=None):
     """Bar-level simulation over indices [lo, hi]; positions are closed at the
-    close of ``hi``. Returns (bar returns keyed by bar time, trades, flags)."""
+    close of ``hi``. Returns (bar returns keyed by bar time, trades, flags).
+
+    Resumable (``full_history``): ``carry`` holds the account state between
+    chunks (equity, open position, pending order, last mark, flags) with bar
+    positions as GLOBAL ordinals; ``base`` is the global ordinal of local index
+    0 and ``stop`` the last local index of this chunk (``hi`` may lie beyond
+    the chunk: the forced close happens only at the true last bar)."""
     cost, ex, sz = doc["cost_model"], doc["exit"], doc["sizing"]
     step = d.step
     L = cost["latency_bars"]
@@ -652,14 +658,18 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
     flags = {"spread_assumed": 0, "slippage_assumed": 0, "funding_assumed": 0, "partial_fills": 0,
              "fills": 0, "funding_from_data": 0}
     prev_mark = equity
+    if carry:
+        equity, prev_mark, flags = carry["equity"], carry["prev_mark"], carry["flags"]
+        pos = carry["pos"] and dict(carry["pos"], entry_i=carry["pos"]["entry_i"] - base)
+        pending = carry["pending"] and dict(carry["pending"], at=carry["pending"]["at"] - base)
 
     exit_cost = dict(cost, max_book_participation=None)  # exits always flatten
     hold_ms = ex["max_holding_bars"] * step
     funding_bps = cost["assumed_funding_bps_per_8h"] if cost["perpetual"] and cost["funding"] != "none" else 0.0
     tp_costs = ExitCosts(cost["taker_fee_rate"], cost["maker_fee_rate"], 0.0, 0.0, funding_bps)
     entry_adverse = (cost["fallback_half_spread_bps"] + cost["fallback_slippage_bps"]) / 1e4
-    flags["tp_lifted_to_min_net"] = 0
-    flags["skipped_" + TP_BELOW_MIN_NET] = 0
+    flags.setdefault("tp_lifted_to_min_net", 0)
+    flags.setdefault("skipped_" + TP_BELOW_MIN_NET, 0)
 
     def tp_reachable(i, direction):
         """A spec with a TP enters only when the minimum-net TP is within
@@ -709,7 +719,9 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
         trades.append(tr)
         pos = None
 
-    for i in range(lo, hi + 1):
+    last = hi if stop is None else min(hi, stop)
+    ruined = False
+    for i in range(lo, last + 1):
         t_open, t_close = d.t[i], d.t[i] + step
         # 1) pending market orders execute at this bar's OPEN (latency honoured)
         if pending is not None and pending["at"] == i:
@@ -740,7 +752,8 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
                         # docs/EXIT-POLICY.md: a TP nets >= min_net_profit_pct of the
                         # entry notional after both fees (maker at the TP limit) and
                         # the expected funding; a lower spec TP is lifted, never kept.
-                        floor = min_take_profit_price(tr["side"], f["price"], tp_costs, DEFAULT_EXIT_POLICY, hold_ms)
+                        floor = min_take_profit_price(tr["side"], f["price"], tp_costs, DEFAULT_EXIT_POLICY, hold_ms,
+                                                      stop=pos["sl"])
                         tr["min_take_profit"] = floor
                         if not beyond(tr["side"], pos["tp"], floor):
                             pos["tp"] = floor
@@ -809,7 +822,12 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
         rets[d.t[i]] = (mark - prev_mark) / prev_mark if prev_mark > 0 else 0.0
         prev_mark = mark
         if mark <= 0:
+            ruined = True
             break
+    if carry is not None:
+        carry.update(equity=equity, prev_mark=prev_mark, flags=flags, ruined=ruined or carry.get("ruined", False),
+                     pos=pos and dict(pos, entry_i=pos["entry_i"] + base),
+                     pending=pending and dict(pending, at=pending["at"] + base))
     return rets, trades, flags
 
 
@@ -1224,7 +1242,12 @@ def run_protocol(request):
                 "window": {k: meta[k] for k in ("start_ms", "end_ms", "holdout_start_ms")},
                 "symbols": [d.symbol for d in datas], "cost_model": doc["cost_model"],
                 "cost_model_sha256": sha256_of(doc["cost_model"]),
-                "data_sha256": sha256_of([[d.symbol, d.t, d.c] for d in datas])}
+                "data_sha256": sha256_of([[d.symbol, d.t, d.c] for d in datas]),
+                # The bars this run actually saw (a bounded window; the whole
+                # history is evaluated by full_history.evaluate_full_history).
+                "evaluated_bars": {d.symbol: {"first_bar_ms": d.t[0] if d.t else None,
+                                              "last_bar_ms": d.t[-1] if d.t else None, "bars": len(d.t)}
+                                   for d in datas}}
     result = {"schema": RESULT_SCHEMA, **identity, "spec": doc, **AUTHORITY}
     fold_ids = [protocol["fold_index"]] if protocol["fold_index"] else list(range(1, protocol["folds"] + 1))
     folds = [run_fold(doc, protocol, datas, meta, k, ledger) for k in fold_ids]
