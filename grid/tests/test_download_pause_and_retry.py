@@ -132,6 +132,33 @@ def test_archive_worker_waits_for_discovery_on_an_empty_queue(monkeypatch):
     asyncio.run(run())
 
 
+def test_archive_worker_rechecks_stale_claims_while_the_queue_is_busy(monkeypatch):
+    async def run():
+        now=0
+        recovered=[]
+
+        async def recover(pool, max_attempts):
+            recovered.append(now)
+
+        async def claim(pool, max_attempts):
+            return {"symbol": "BTCUSDT"}
+
+        async def process(pool, entry, root, tick):
+            nonlocal now
+            now+=30
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: now)
+        monkeypatch.setattr(pipeline, "market_work_allowed", Gate(5))
+        monkeypatch.setattr(pipeline, "recover_stale_archive_jobs", recover)
+        monkeypatch.setattr(pipeline, "claim_archive_job", claim)
+        monkeypatch.setattr(pipeline, "process_archive", process)
+        result=await pipeline.run_archive_worker(Pool(), "root", {"BTCUSDT": 1})
+        assert result["processed"]==5
+        assert recovered==[0,60,120]
+
+    asyncio.run(run())
+
+
 def test_provider_refusal_waits_and_keeps_the_attempts(monkeypatch):
     async def process(*args):
         raise aiohttp.ClientResponseError(SimpleNamespace(real_url="u"), (), status=403, message="Forbidden")

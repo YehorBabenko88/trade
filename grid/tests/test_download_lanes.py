@@ -53,7 +53,8 @@ def test_archive_service_runs_one_worker_per_lane(monkeypatch):
     async def nothing(*args, **kwargs):
         return None
 
-    async def archive_worker(pool, root, ticks, attempts, stop):
+    async def archive_worker(pool, root, ticks, attempts, stop, *, discovery):
+        assert isinstance(discovery, asyncio.Task)
         started.append(root)
         stop.set()
 
@@ -69,5 +70,5 @@ def test_archive_service_runs_one_worker_per_lane(monkeypatch):
     monkeypatch.setattr(archive_service.resources, "snapshot", lambda: pc(32))
     monkeypatch.setattr(archive_service.os, "makedirs", lambda *a, **k: None)
     stop = asyncio.Event()
-    asyncio.run(archive_service.service_loop(stop))
+    asyncio.run(asyncio.wait_for(archive_service.service_loop(stop), 5))
     assert len(started) == download_lanes(pc(32)) > 1
