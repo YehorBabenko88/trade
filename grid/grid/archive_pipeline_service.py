@@ -26,14 +26,18 @@ async def run_discovery_worker(pool,base_url,probe_days=30,stop_event=None):
             await wait_or_stop(stop_event,retry_delay(failed))
     return {"discovered_symbols":done,"failed_symbols":failed}
 
-async def run_archive_worker(pool,archive_root,tick_sizes,max_attempts=5,stop_event=None):
+async def run_archive_worker(pool,archive_root,tick_sizes,max_attempts=5,stop_event=None,*,discovery=None):
     stop_event=stop_event or asyncio.Event()
     await recover_stale_archive_jobs(pool,max_attempts=max_attempts)
     done=unavailable=failed=refused=0
     # A pause must stop the queue here, not only the next service cycle.
     while not stop_event.is_set() and await market_work_allowed(pool):
+        waiting_for_discovery=discovery is not None and not discovery.done()
         job=await claim_archive_job(pool,max_attempts=max_attempts)
-        if not job:break
+        if not job:
+            if not waiting_for_discovery:break
+            await wait_or_stop(stop_event,5)
+            continue
         symbol=job["symbol"]
         tick=tick_sizes.get(symbol)
         if not tick:

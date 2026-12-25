@@ -53,10 +53,13 @@ async def service_loop(stop_event=None):
                                        min_disk_gb=settings.resource_disk_free_gb,
                                        reserve_cores=settings.resource_reserve_cores))
             log.info("archive download lanes",extra={"event":"archive_lanes","component":str(lanes)})
-            archives=asyncio.gather(
+            discovery=asyncio.create_task(
                 run_discovery_worker(db.pool,settings.bybit_archive_base_url,
                                      settings.archive_probe_days,stop_event),
-                *(run_archive_worker(db.pool,settings.archive_root,ticks,5,stop_event)
+            )
+            archives=asyncio.gather(
+                discovery,
+                *(run_archive_worker(db.pool,settings.archive_root,ticks,5,stop_event,discovery=discovery)
                   for _ in range(lanes)),
             )
             await asyncio.gather(archives,run_history(db.pool,archives,stop_event))

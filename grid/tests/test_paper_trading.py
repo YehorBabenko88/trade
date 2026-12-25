@@ -345,7 +345,9 @@ def test_routes_with_scopes_and_statistics(tokens):
             assert stats["open_positions"]["BTCUSDT"]["mark"] == "100.5"
             assert stats["open_positions"]["BTCUSDT"]["unrealized_pnl"] == "2.5"
             assert client.get("/paper/v1/matching", params={"symbol": "BTCUSDT"}, headers=rd).json()["cursor"]["state"] == "OK"
-            assert client.get("/paper/v1/strategy-history", params={"symbol": "BTCUSDT"}, headers=rd).json()["runs"] == []
+            history = client.get("/paper/v1/strategy-history", params={"symbol": "BTCUSDT"}, headers=rd)
+            assert history.json() == {"schema": pt.SCHEMA_NAME, "simulation": True,
+                                      "symbol": "BTCUSDT", "runs": [], "research_only": True}
             assert client.get("/paper/v1/orders", params={"account": "Bad!"}, headers=rd).status_code == 400
             assert client.get("/paper/v1/stats", params={"account": "nobody"}, headers=rd).status_code == 404
             assert client.post(f"/paper/v1/orders/{oid}/cancel", json={"client_id": "route-cxl-1"},

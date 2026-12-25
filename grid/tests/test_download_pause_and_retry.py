@@ -96,6 +96,42 @@ def test_pause_stops_the_archive_queue_between_files(monkeypatch):
     assert archive_worker(monkeypatch, process, open_checks=2).claimed == 2
 
 
+def test_archive_worker_waits_for_discovery_on_an_empty_queue(monkeypatch):
+    async def run():
+        discovery = asyncio.get_running_loop().create_future()
+        job = {"symbol": "BTCUSDT"}
+        processed = []
+        claims = iter((None, job, None))
+
+        async def claim(pool, max_attempts):
+            entry = next(claims)
+            if not discovery.done():
+                discovery.set_result(None)
+            return entry
+
+        async def wait(stop, seconds):
+            pass
+
+        async def recover(pool, max_attempts):
+            pass
+
+        async def process(pool, entry, root, tick):
+            processed.append(entry)
+
+        monkeypatch.setattr(pipeline, "market_work_allowed", Gate(3))
+        monkeypatch.setattr(pipeline, "recover_stale_archive_jobs", recover)
+        monkeypatch.setattr(pipeline, "claim_archive_job", claim)
+        monkeypatch.setattr(pipeline, "wait_or_stop", wait)
+        monkeypatch.setattr(pipeline, "process_archive", process)
+        result = await pipeline.run_archive_worker(
+            Pool(), "root", {"BTCUSDT": 1}, discovery=discovery
+        )
+        assert result["processed"] == 1
+        assert processed == [job]
+
+    asyncio.run(run())
+
+
 def test_provider_refusal_waits_and_keeps_the_attempts(monkeypatch):
     async def process(*args):
         raise aiohttp.ClientResponseError(SimpleNamespace(real_url="u"), (), status=403, message="Forbidden")
@@ -129,6 +165,7 @@ async def store(pool, symbol, rows):
 
 
 def test_kline_progress_survives_a_failure_and_pause_stops_paging(monkeypatch):
+    monkeypatch.setattr(market_backfill.time, "time", lambda: 10_000 * 60 + 15)
     monkeypatch.setattr(market_backfill, "store_kline_page", store)
     monkeypatch.setattr(market_backfill, "market_work_allowed", Gate(99))
     fetch, calls = kline_pages(fail_at=3)
@@ -137,6 +174,7 @@ def test_kline_progress_survives_a_failure_and_pause_stops_paging(monkeypatch):
     with pytest.raises(RuntimeError):
         asyncio.run(market_backfill.backfill_symbol(pool, "u", {"symbol": "BTCUSDT"}, pause=0))
     assert len(pool.calls) == 2 and pool.calls[-1][1][-1] == calls[2]  # the failed page is the saved cursor
+    assert calls[0] == 10_000 * 60_000 - 1
 
     monkeypatch.setattr(market_backfill, "market_work_allowed", Gate(1))
     fetch, calls = kline_pages(fail_at=99)

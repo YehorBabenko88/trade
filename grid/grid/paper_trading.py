@@ -780,7 +780,8 @@ async def strategy_history(pool, symbol, runs=20, max_trades=5000):
     async with pool.acquire() as con:
         async with con.transaction(isolation="repeatable_read", readonly=True):
             if await con.fetchval("SELECT to_regclass('scientific_simulation_trades')") is None:
-                return {"schema": SCHEMA_NAME, "symbol": symbol, "runs": [], "research_only": True}
+                return {"schema": SCHEMA_NAME, "simulation": True, "symbol": symbol,
+                        "runs": [], "research_only": True}
             run_rows = await con.fetch(STRATEGY_RUNS_SQL, symbol, runs)
             trade_rows = await con.fetch(STRATEGY_TRADES_SQL, [r["id"] for r in run_rows], symbol, max_trades) \
                 if run_rows else []
@@ -799,7 +800,8 @@ async def strategy_history(pool, symbol, runs=20, max_trades=5000):
                     "trades": [{"entry_ts_ms": t["event_ts_ms"], "exit_ts_ms": t["event_ts_ms"] + r["horizon_ms"],
                                 "split": t["split_key"], "net_return_bps": float(t["net_return_bps"]),
                                 "equity_after": float(t["equity_after"])} for t in trades]})
-    return {"schema": SCHEMA_NAME, "symbol": symbol, "runs": out, "research_only": True}
+    return {"schema": SCHEMA_NAME, "simulation": True, "symbol": symbol,
+            "runs": out, "research_only": True}
 
 
 # ----------------------------------------------------------------- routes

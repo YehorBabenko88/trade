@@ -59,10 +59,16 @@ async def checkpoint(pool,symbol,timeframe,oldest,newest,next_end_ms):
 
 async def backfill_symbol(pool,base_url,state,max_pages=50,pause=.08):
     symbol=state["symbol"];end_ms=state.get("next_end_ms");oldest=newest=None
+    interval=state.get("timeframe","1")
+    if end_ms is None:
+        # Bybit includes the forming candle without a cutoff. A stored partial
+        # candle would later look closed and conflict with a complete row.
+        interval_ms=int(interval)*60_000
+        end_ms=int(time.time()*1000)//interval_ms*interval_ms-1
     launch_ms=int(state.get("launch_time_ms") or 0)
     complete=False;pages=0
     for _ in range(int(max_pages)):
-        rows=await fetch_kline_page(base_url,symbol,state.get("timeframe","1"),end_ms)
+        rows=await fetch_kline_page(base_url,symbol,interval,end_ms)
         pages+=1
         if not rows:
             complete=True
