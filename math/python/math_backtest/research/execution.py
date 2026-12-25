@@ -1,5 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+from .exit_policy import ExitCosts, ExitPolicy, beyond, min_take_profit_price
 
 @dataclass(frozen=True)
 class ExecutionPolicy:
@@ -8,6 +9,14 @@ class ExecutionPolicy:
     slippage_bps:float=0.0
     ambiguous_policy:str='SL_FIRST'
     position_usd:float=100.0
+    # None keeps the bare mechanics (the signal's own TP, no time limit). With a
+    # policy the TP is re-checked against the actual entry fill and lifted to
+    # the minimum net price when needed, and a position times out after
+    # ``exit_policy.max_holding_bars`` bars (reason TIMEOUT).
+    exit_policy:ExitPolicy|None=None
+    def exit_costs(self)->ExitCosts:
+        # simulate_trade charges fee_rate and slippage_bps on both fills, the TP included.
+        return ExitCosts(self.fee_rate,self.fee_rate,self.slippage_bps,self.slippage_bps)
 
 @dataclass(frozen=True)
 class Signal:
@@ -61,8 +70,22 @@ def simulate_trade(signal:Signal,bars,policy:ExecutionPolicy,metadata=None)->Res
                 entry_idx=i; raw_entry=p; entry_at_open=False; break
     if entry_idx is None: raise ValueError('entry not filled')
     entry=_adverse(raw_entry,signal.side,policy.slippage_bps,True)
+    take_profit=float(signal.take_profit); meta=dict(metadata or {}); meta['notional']=policy.position_usd
+    ep=policy.exit_policy; last_idx=len(rows)-1
+    if ep is not None:
+        hold_ms=(ep.max_holding_bars or 0)*policy.bar_ms
+        floor=min_take_profit_price(signal.side,entry,policy.exit_costs(),ep,hold_ms)
+        meta['min_take_profit']=floor
+        if not beyond(signal.side,take_profit,floor):
+            # The fill moved away from the planned entry: never keep a TP whose
+            # net result is below the minimum; lift it to the minimum price.
+            meta['tp_lifted_at_fill']=True; take_profit=floor
+        if ep.max_holding_bars is not None:
+            last_idx=min(last_idx,entry_idx+ep.max_holding_bars-1)
+    meta['take_profit']=take_profit
+    signal=Signal(signal.decision_time,signal.side,signal.entry_kind,signal.entry_price,signal.stop_loss,take_profit)
     exit_time=None; raw_exit=None; reason=None
-    for i,b in enumerate(rows[entry_idx:],start=entry_idx):
+    for i,b in enumerate(rows[entry_idx:last_idx+1],start=entry_idx):
         o=float(b['open']); h=float(b['high']); l=float(b['low'])
         # The opening price precedes an intrabar limit fill. Only positions
         # already filled at this bar's open can experience an opening gap.
@@ -100,12 +123,13 @@ def simulate_trade(signal:Signal,bars,policy:ExecutionPolicy,metadata=None)->Res
         if reason:
             exit_time=b['t']; break
     if reason is None:
-        b=rows[-1]; raw_exit=float(b['close']); exit_time=b['t']; reason='EOD'
+        b=rows[last_idx]; raw_exit=float(b['close']); exit_time=b['t']
+        reason='TIMEOUT' if last_idx<len(rows)-1 else 'EOD'
     exit_price=_adverse(float(raw_exit),signal.side,policy.slippage_bps,False)
     qty=policy.position_usd/entry if entry else 0.0
     gross=(exit_price-entry)*qty if signal.side=='long' else (entry-exit_price)*qty
     fees=(entry+exit_price)*qty*policy.fee_rate
-    return ResearchTrade(signal.side,rows[entry_idx]['t'],entry,exit_time,exit_price,reason,gross,fees,gross-fees,dict(metadata or {}))
+    return ResearchTrade(signal.side,rows[entry_idx]['t'],entry,exit_time,exit_price,reason,gross,fees,gross-fees,meta)
 
 
 @dataclass(frozen=True)
@@ -145,7 +169,7 @@ def simulate_scale_trade(signal:ScaleSignal,bars,policy:ExecutionPolicy)->ScaleT
     if not signal.entries or abs(sum(x[1] for x in signal.entries)-1.0)>1e-9: raise ValueError('entry fractions')
     if not signal.take_profits or abs(sum(x[1] for x in signal.take_profits)-1.0)>1e-9: raise ValueError('target fractions')
     rows=list(bars); fills=[]; exits=[]; pending=list(enumerate(signal.entries))
-    target_idx=0; remaining_qty=0.0; first_allowed=signal.decision_time+policy.bar_ms; active_stop=float(signal.stop_loss)
+    target_idx=0; remaining_qty=0.0; first_allowed=signal.decision_time+policy.bar_ms; active_stop=float(signal.stop_loss); stop_moved=False
     for b in rows:
         if b['t']<first_allowed: continue
         o=float(b['open']); h=float(b['high']); l=float(b['low']); filled_now=False
@@ -167,10 +191,15 @@ def simulate_scale_trade(signal:ScaleSignal,bars,policy:ExecutionPolicy)->ScaleT
         if stop_gap or stop_hit:
             raw=o if stop_gap else active_stop
             px=_adverse(float(raw),signal.side,policy.slippage_bps,False)
-            exits.append(ExecutionExit(b['t'],px,remaining_qty,'SL')); remaining_qty=0.0
+            # A stop moved to the entry is a stop (BE_STOP), never a take-profit.
+            exits.append(ExecutionExit(b['t'],px,remaining_qty,'BE_STOP' if stop_moved else 'SL')); remaining_qty=0.0
             break
         if target_idx<len(signal.take_profits):
             target,fraction=signal.take_profits[target_idx]
+            if policy.exit_policy is not None:
+                avg=sum(x.price*x.quantity for x in fills)/sum(x.quantity for x in fills)
+                floor=min_take_profit_price(signal.side,avg,policy.exit_costs(),policy.exit_policy)
+                if not beyond(signal.side,float(target),floor): target=floor
             target_hit=(o>=target or h>=target) if signal.side=='long' else (o<=target or l<=target)
             if target_hit:
                 total_filled=sum(x.quantity for x in fills)
@@ -178,7 +207,7 @@ def simulate_scale_trade(signal:ScaleSignal,bars,policy:ExecutionPolicy)->ScaleT
                 px=_adverse(float(target),signal.side,policy.slippage_bps,False)
                 exits.append(ExecutionExit(b['t'],px,q,f'TP{target_idx+1}')); remaining_qty-=q; target_idx+=1
                 if signal.move_stop_to_entry_after_tp1 and target_idx==1 and remaining_qty>0:
-                    active_stop=sum(x.price*x.quantity for x in fills)/sum(x.quantity for x in fills)
+                    active_stop=sum(x.price*x.quantity for x in fills)/sum(x.quantity for x in fills); stop_moved=True
     if remaining_qty>1e-12:
         b=rows[-1]; px=_adverse(float(b['close']),signal.side,policy.slippage_bps,False)
         exits.append(ExecutionExit(b['t'],px,remaining_qty,'EOD'))

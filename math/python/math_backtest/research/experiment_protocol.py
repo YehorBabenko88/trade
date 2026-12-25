@@ -47,6 +47,7 @@ from ..market_store import TIMEFRAME_MS, load_market_history
 from .protocol_statistics import (annualized_sharpe, deflated_sharpe, max_drawdown, moments,
                                   risk_matched, sharpe, spa_test)
 from .strategy_execution import bar_market_fill, book_at
+from .exit_policy import DEFAULT_EXIT_POLICY, TP_BELOW_MIN_NET, ExitCosts, beyond, exit_summary, min_take_profit_price
 from .strategy_spec import (SpecError, apply_params, canonical_bytes, chain_lookback, feature_key, method_closure,
                             normalize_spec, search_candidates, sha256_of)
 
@@ -653,6 +654,22 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
     prev_mark = equity
 
     exit_cost = dict(cost, max_book_participation=None)  # exits always flatten
+    hold_ms = ex["max_holding_bars"] * step
+    funding_bps = cost["assumed_funding_bps_per_8h"] if cost["perpetual"] and cost["funding"] != "none" else 0.0
+    tp_costs = ExitCosts(cost["taker_fee_rate"], cost["maker_fee_rate"], 0.0, 0.0, funding_bps)
+    entry_adverse = (cost["fallback_half_spread_bps"] + cost["fallback_slippage_bps"]) / 1e4
+    flags["tp_lifted_to_min_net"] = 0
+    flags["skipped_" + TP_BELOW_MIN_NET] = 0
+
+    def tp_reachable(i, direction):
+        """A spec with a TP enters only when the minimum-net TP is within
+        ``reach_k`` x bar volatility x sqrt(holding bars) of the close."""
+        if ex["take_profit_bps"] is None or not d.vol[i]:
+            return True
+        side = "long" if direction > 0 else "short"
+        pe = d.c[i] * (1 + direction * entry_adverse)
+        need_bps = abs(math.log(min_take_profit_price(side, pe, tp_costs, DEFAULT_EXIT_POLICY, hold_ms) / d.c[i])) * 1e4
+        return need_bps <= DEFAULT_EXIT_POLICY.reach_k * d.vol[i] * math.sqrt(ex["max_holding_bars"])
 
     def fill(side, qty, ref, t, entry=True):
         book = book_at(d.books, t, book_age)
@@ -715,9 +732,20 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
                           "regime": pending["regime"], "basis": f["basis"]}
                     pos = {"dir": pending["dir"], "qty": qty, "price": f["price"], "ref": d.o[i], "entry_i": i,
                            "trade": tr}
+                    tr["entry_notional"] = qty * f["price"]
                     tp, sl = ex["take_profit_bps"], ex["stop_loss_bps"]
                     pos["tp"] = None if tp is None else f["price"] * (1 + pos["dir"] * tp / 1e4)
                     pos["sl"] = None if sl is None else f["price"] * (1 - pos["dir"] * sl / 1e4)
+                    if pos["tp"] is not None:
+                        # docs/EXIT-POLICY.md: a TP nets >= min_net_profit_pct of the
+                        # entry notional after both fees (maker at the TP limit) and
+                        # the expected funding; a lower spec TP is lifted, never kept.
+                        floor = min_take_profit_price(tr["side"], f["price"], tp_costs, DEFAULT_EXIT_POLICY, hold_ms)
+                        tr["min_take_profit"] = floor
+                        if not beyond(tr["side"], pos["tp"], floor):
+                            pos["tp"] = floor
+                            tr["tp_lifted_to_min_net"] = True
+                            flags["tp_lifted_to_min_net"] += 1
             pending = None
         # 2) TP / SL inside the bar (stop first when both are touched)
         if pos is not None:
@@ -764,6 +792,8 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True):
             if reason is not None:
                 if i + L <= hi:
                     pending = {"kind": "exit", "at": i + L, "reason": reason}
+        elif pos is None and pending is None and sig != 0 and i + L <= hi and equity > 0 and not tp_reachable(i, sig):
+            flags["skipped_" + TP_BELOW_MIN_NET] += 1
         elif pos is None and pending is None and sig != 0 and i + L <= hi and equity > 0:
             v = d.vol[i]
             if sz["mode"] == "vol_target":
@@ -1165,7 +1195,10 @@ def summarize(doc, protocol, meta, folds, ablation_folds, ledger_rows, step):
     fold_view = [{k: f.get(k) for k in ("fold", "train", "test", "train_rows", "status", "params", "model")}
                  | ({"metrics": segment_metrics(f["returns"], f["trades"], step)} if f["status"] == "OK" else {})
                  for f in folds]
-    return {"verdict": verdict, "reasons": reasons, "oos": metrics, "dsr": dsr, "spa": spa,
+    exits = exit_summary(trades)
+    exits["skipped"] = {TP_BELOW_MIN_NET: flags.get("skipped_" + TP_BELOW_MIN_NET, 0)}
+    exits["tp_lifted_to_min_net"] = flags.get("tp_lifted_to_min_net", 0)
+    return {"verdict": verdict, "reasons": reasons, "oos": metrics, "dsr": dsr, "spa": spa, "exits": exits,
             "baselines": base_out, "ablations": abl_out, "regimes": regimes, "folds": fold_view,
             "execution_assumptions": flags,
             "attempts": {"this_run": len(ledger_rows), "search_attempts": search_attempts,

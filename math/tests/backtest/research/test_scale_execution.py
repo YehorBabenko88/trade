@@ -35,5 +35,6 @@ def test_scale_trade_can_move_stop_after_first_target():
     s=ScaleSignal(decision_time=0,side='long',entries=((99,1.0),),stop_loss=95,
                   take_profits=((101,.5),(103,.5)),move_stop_to_entry_after_tp1=True)
     t=simulate_scale_trade(s,bars,ExecutionPolicy(bar_ms=60,fee_rate=0,position_usd=100))
-    assert [x.reason for x in t.exits]==['TP1','SL']
+    # A stop moved to the entry is a stop, never a take-profit (docs/EXIT-POLICY.md).
+    assert [x.reason for x in t.exits]==['TP1','BE_STOP']
     assert t.exits[-1].price==99
