@@ -8,7 +8,7 @@
 (function () {
   'use strict';
   const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIME: 'вышло время', END: 'сетка закрыта', WALL_GONE: 'плотность исчезла',
-    GAP: 'разрыв в записи', DAY_END: 'конец дня'};
+    GAP: 'разрыв в записи', GAP_LAST_QUOTE: 'последняя цена перед разрывом', DAY_END: 'конец дня'};
   const STRATEGIES = {
     legacy_grid: ['Уровни', 'Вход от уровней старших таймфреймов.',
       'Симуляция на 100 $ в сделке, комиссия 0,055 % на вход и на выход. Фандинг и проскальзывание не учтены.'],
@@ -17,17 +17,21 @@
       'K — его размер, HALF и FULL — ждём возврата половины или всего движения.',
       'Симуляция на 100 $ в сделке, комиссия 0,02 % за лимитную заявку и 0,055 % за рыночную. Фандинг и проскальзывание не учтены.'],
     density_bounce: ['Отскок от плотностей', 'Вход на шаг перед крупной заявкой (от 500 тыс. $) в записанном стакане: R — её доля от остального ' +
-      'объёма рядом, %, A — сколько секунд она стоит, TP — цель в б.п. Обычные варианты выходят, когда плотность исчезла; HOLD не выходит. ' +
+      'объёма рядом, %, A — сколько секунд она стоит, TP — чистая цель в б.п. Обычные варианты выходят, когда плотность исчезла; HOLD не выходит. ' +
       'CONTROL — такая же заявка с другой стороны, где плотности нет: если HOLD не лучше CONTROL, плотность ничего не даёт.',
       'Симуляция на 100 $ в сделке, комиссия 0,02 % за лимитную заявку и 0,055 % за рыночную, задержка 100 мс. Место в очереди учтено ' +
-      'осторожно: вход засчитан, только когда цена дошла до заявки с другой стороны.']};
+      'осторожно: вход засчитан, только когда цена дошла до заявки с другой стороны.'],
+    poc_reversion: ['Возврат к POC', 'Цель — неперекрытый POC закрытой минутной свечи из архива сделок. ' +
+      'FLOW дополнительно требует подтверждения дельтой предыдущей минуты.',
+      'Расчёт по закрытым минутам, комиссии и модель проскальзывания учтены. Цель даёт от 1 % чистыми ' +
+      'от номинала при исполнении по цене TP. Стоп и выход по времени могут дать убыток.']};
   const EVENT = {REJECTION: 'отбой', FALSE_BREAK: 'ложный пробой', ACCEPTED_BREAK: 'пробой', RETEST_HOLD: 'ретест удержан'};
   const FEATURE = {level: 'уровень', direction: 'сторона', hour_utc: 'часы UTC', weekend: 'выходные', vol_24h: 'волатильность 24ч',
     trend_7d: 'тренд 7д', funding_rate: 'фандинг', oi_change_24h: 'изм. OI 24ч', taker_imbalance_1h: 'дельта 1ч',
     premium_index: 'премия', long_short_ratio: 'лонг/шорт'};
   const LEVEL = {BUY: 'покупка', SELL: 'продажа', BID: 'на покупку', ASK: 'на продажу'};
   const VALUE = {low: 'низк.', mid: 'средн.', high: 'высок.', yes: 'да', no: 'нет'};
-  let epoch = 0, chosen = null, strategy = 'legacy_grid';
+  let epoch = 0, chosen = null, strategy = 'legacy_grid', selection = 0;
 
   const $ = id => document.getElementById(id);
   const symbol = () => (window.TerminanPage && window.TerminanPage.symbol) || 'BTCUSDT';
@@ -62,15 +66,19 @@
     if (d.configured === false) return 'Grid не настроен';
     if (d.days) {
       const n = d.days, big = d.densities || {}, left = n.total - n.done - (n.unavailable || 0) - (n.failed || 0);
-      if (!n.done) return 'Прогон по архиву стаканов ещё не начался';
+      const archive = d.book_archive;
+      const saved = archive ? ` · сохранено ZIP: ${archive.retained_days}, ${num(archive.retained_bytes / 2**30, 2)} ГиБ` : '';
+      if (!n.done) return 'Прогон по архиву стаканов ещё не начался' + saved;
       return `${d.strategy_id} ${d.strategy_version}: обработано дней ${n.done} из ${n.total} (${n.first} … ${n.last})` +
         (n.unavailable ? ` · нет в архиве биржи: ${n.unavailable}` : '') + (n.failed ? ` · не удалось: ${n.failed}` : '') +
         (left && n.per_hour ? ` · осталось примерно ${Math.ceil(left / n.per_hour)} ч` : '') +
         ` · плотностей ${Number(big.densities).toLocaleString('ru')}: цена дошла до ${Number(big.reached).toLocaleString('ru')}, ` +
-        `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}`;
+        `исчезли раньше ${Number(big.pulled).toLocaleString('ru')}` + saved;
     }
     if (d.status === 'NOT_STARTED') return 'Прогон начнётся, когда минутные свечи скачаются за всю историю';
-    const state = d.status === 'CURRENT' ? 'дошёл до текущей минуты'
+    if (d.status === 'WAITING_ARCHIVE' && d.first_ms == null) return 'Ждёт первых подтверждённых минут архива сделок';
+    const state = d.status === 'CURRENT' ? 'дошёл до границы доступных данных'
+      : d.status === 'WAITING_ARCHIVE' ? 'ждёт архив с ' + utc(d.waiting_for_ms)
       : d.status === 'MISSING_MINUTE' ? 'ждёт пропущенную минуту ' + utc(d.waiting_for_ms) : 'идёт';
     return `${d.strategy_id} ${d.strategy_version}: ${utc(d.first_ms)} … ${utc(d.through_ms)} UTC · ` +
       `${Number(d.minutes).toLocaleString('ru')} минут · прогон ${state}`;
@@ -78,25 +86,42 @@
 
   async function showTrades(box, variant) {
     chosen = variant;
-    const mine = epoch;
+    const mine = epoch, selected = ++selection;
     box.textContent = 'Загрузка сделок ' + variant + '…';
     try {
       const range = window.TerminanTerminal && window.TerminanTerminal.range();
       const [last, visible] = await Promise.all([
         getJSON('/api/strategy-journal/trades' + q({variant, limit: 200})),
         range ? getJSON('/api/strategy-journal/trades' + q({variant, limit: 1000, start_ms: range.start, end_ms: range.end})) : null]);
-      if (mine !== epoch || chosen !== variant) return;
+      if (mine !== epoch || selected !== selection) return;
       if (visible) window.TerminanTerminal.journal({symbol: symbol(), variant, trades: visible.trades});
       box.replaceChildren(el('h3', `${variant}: последние входы и выходы`),
         el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
           (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
         table(['Вход UTC', 'Сторона', 'Уровень', 'Цена уровня', 'Вход', 'TP', 'SL', 'Выход UTC', 'Выход', 'Причина', 'Итог, б.п.', 'Итог, $'],
-          last.trades.map(t => [utc(t.entry_ts_ms), t.direction, t.timeframe + ' ' + (LEVEL[t.level_type] || t.level_type), num(t.level_price), num(t.entry_price),
+          last.trades.map(t => [tradeLink(t, box, variant), t.direction, t.timeframe + ' ' + (LEVEL[t.level_type] || t.level_type), num(t.level_price), num(t.entry_price),
             num(t.take_profit), num(t.stop_loss), t.exit_ts_ms == null ? 'открыта' : utc(t.exit_ts_ms), num(t.exit_price),
             REASON[t.exit_reason] || t.exit_reason, num(t.net_bps, 1), num(t.net_pnl)])));
     } catch (e) {
-      if (mine === epoch) box.textContent = 'Сделки недоступны';
+      if (mine === epoch && selected === selection) box.textContent = 'Сделки недоступны';
     }
+  }
+
+  function tradeLink(trade, box, variant) {
+    const button = el('button', utc(trade.entry_ts_ms));
+    button.type = 'button';
+    button.title = 'Показать вход на графике';
+    button.onclick = async () => {
+      try {
+        const current = selection;
+        if (await window.TerminanTerminal.focusTrade(trade.entry_ts_ms) && current === selection) {
+          await showTrades(box, variant);
+        }
+      } catch {
+        button.title = 'Свечи для этой сделки недоступны';
+      }
+    };
+    return button;
   }
 
   function variants(d, tradesBox) {

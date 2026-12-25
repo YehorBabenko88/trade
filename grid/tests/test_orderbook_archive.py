@@ -1,4 +1,4 @@
-"""Order book days are queued evenly, replayed once, stored whole and leave no files."""
+"""Order book archive, durable compressed storage and journal integration."""
 import asyncio
 import csv
 import json
@@ -39,7 +39,8 @@ def test_file_names_follow_the_recorded_depth():
 def test_download_tries_the_other_depth(monkeypatch, tmp_path):
     seen = []
 
-    async def verified(url, directory):
+    async def verified(url, directory, *, max_bytes):
+        assert max_bytes == oa.MAX_BOOK_BYTES
         seen.append(url)
         if len(seen) == 1:
             raise ArchiveUnavailable(url)
@@ -61,7 +62,7 @@ def test_sweep_removes_only_old_day_directories(tmp_path):
 async def fetch(symbol, day, directory):
     path = directory / "grid-archive-x"
     path.write_bytes(b"zip")
-    return {"path": str(path), "bytes": 3, "sha256": "ab"}
+    return oa.store.inspect(path)
 
 
 def fake_math(day_of=lambda work: json.loads((work / "day.json").read_text())["day_ms"]):
@@ -98,18 +99,28 @@ def test_queue_stores_a_day_once_and_recovers(env, tmp_path):
         assert job["day"] == oa.FIRST_DAY
         await oa.process(pool, job, tmp_path, fake_math(), fetch)
         row = await pool.fetchrow("SELECT * FROM orderbook_archive_days WHERE day=$1", job["day"])
-        assert (row["status"], row["densities"], row["trades"], row["sha256"]) == ("done", 4, 1, "ab")
+        saved = oa.store.archive_path(tmp_path, SYMBOL, job["day"])
+        assert (row["status"], row["densities"], row["trades"], row["sha256"]) == (
+            "done", 4, 1, oa.store.inspect(saved)["sha256"])
         assert await pool.fetchval("SELECT count(*) FROM strategy_journal_trades") == 1
-        assert list(tmp_path.iterdir()) == []
+        assert not list(tmp_path.glob("orderbook-day-*"))
+        await pool.execute("UPDATE orderbook_archive_days SET status='running' WHERE day=$1", job["day"])
+
+        async def offline(*args):
+            pytest.fail("the retained ZIP must be reused")
+
+        await oa.process(pool, job, tmp_path, fake_math(), offline)
+        assert await pool.fetchval("SELECT count(*) FROM strategy_journal_trades") == 1
+        assert await pool.fetchval("SELECT count(*) FROM orderbook_archive_files") == 1
 
         # a day taken over by another process stores nothing
         job = await claim(pool)
         assert job["day"] == DAY
-        await pool.execute("UPDATE orderbook_archive_days SET attempts=2 WHERE day=$1", DAY)
+        await pool.execute("UPDATE orderbook_archive_days SET attempts=2,claim_generation=claim_generation+1 WHERE day=$1", DAY)
         with pytest.raises(RuntimeError):
             await oa.process(pool, job, tmp_path, fake_math(), fetch)
         assert await pool.fetchval("SELECT count(*) FROM strategy_journal_trades") == 1
-        assert list(tmp_path.iterdir()) == []
+        assert not list(tmp_path.glob("orderbook-day-*"))
 
         # an interrupted day is queued again, the third time it is given up
         for expected in (("pending", 2), ("failed", 3)):
@@ -200,7 +211,7 @@ def test_real_math_replays_a_synthetic_day(env, tmp_path):
         path = directory / "grid-archive-x"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr(f"{day}_{symbol}_ob500.data", "\n".join(lines))
-        return {"path": str(path), "bytes": 1, "sha256": "x"}
+        return oa.store.inspect(path)
 
     async def go():
         await oa.seed(pool, [SYMBOL], DAY + timedelta(days=1))

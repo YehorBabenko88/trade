@@ -3,7 +3,7 @@ import hashlib,os,tempfile,aiohttp
 class ArchiveUnavailable(FileNotFoundError):
     pass
 
-async def download_verified(url,directory,expected_sha256=None,expected_bytes=None,chunk_size=1024*1024):
+async def download_verified(url,directory,expected_sha256=None,expected_bytes=None,chunk_size=1024*1024,*,max_bytes=None):
     os.makedirs(directory,exist_ok=True)
     fd,path=tempfile.mkstemp(prefix="grid-archive-",suffix=".part",dir=directory);os.close(fd)
     h=hashlib.sha256();size=0
@@ -17,6 +17,8 @@ async def download_verified(url,directory,expected_sha256=None,expected_bytes=No
                     async for chunk in r.content.iter_chunked(int(chunk_size)):
                         if not chunk:continue
                         size+=len(chunk)
+                        if max_bytes is not None and size>max_bytes:
+                            raise ValueError("download exceeded archive byte limit")
                         if expected_bytes and size>int(expected_bytes)*1.05:
                             raise ValueError("download exceeded expected archive size")
                         h.update(chunk);f.write(chunk)

@@ -411,11 +411,18 @@ def step_files(directory):
     from pathlib import Path
     root = Path(directory)
     request = json.loads((root / 'step.json').read_bytes())
+    strategy = request.get('strategy', LegacyGridStrategy.id)
     with open(root / 'candles.csv', newline='', encoding='ascii') as f:
-        request['candles'] = [[int(r[0]), *map(float, r[1:5])] for r in csv.reader(f)]
+        if strategy == 'poc_reversion':
+            request['candles'] = [[int(r[0]), *r[1:]] for r in csv.reader(f)]
+        else:
+            request['candles'] = [[int(r[0]), *map(float, r[1:5])] for r in csv.reader(f)]
     state = root / 'state.in'
     request['state'] = json.loads(zlib.decompress(state.read_bytes())) if state.exists() else None
-    step = STEPS.get(request.get('strategy', LegacyGridStrategy.id))
+    if strategy == 'poc_reversion':
+        from .poc_reversion import run_step as step
+    else:
+        step = STEPS.get(strategy)
     if step is None:
         raise JournalError('unknown strategy')
     result = step(request)

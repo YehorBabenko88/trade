@@ -9,7 +9,7 @@ import pytest
 from grid.level_reactions import reactions
 from fastapi import HTTPException
 
-from grid.strategy_journal import HARVEST, HOUR_MS, STRATEGY, WALKED, StrategyJournal, build_router, hourly_context
+from grid.strategy_journal import HARVEST, HOUR_MS, POC, STRATEGY, StrategyJournal, build_router, hourly_context
 from tests.test_history_analysis import env  # noqa: F401  (disposable schema)
 
 T0 = datetime(2024, 3, 1, tzinfo=timezone.utc)
@@ -109,11 +109,12 @@ def test_both_strategies_are_walked_and_kept_apart(env):
     async def go():
         await store(pool, rows)
         await pool.execute("""INSERT INTO market_backfill_state(symbol,timeframe,status) VALUES($1,'1','done')""", SYMBOL)
-        journal = StrategyJournal(pool, lock_key=int.from_bytes(os.urandom(4), "big"))
-        assert await journal.run_once(now) == {(s[0], SYMBOL): 3000 for s in WALKED}
+        strategies = (STRATEGY, HARVEST)
+        journal = StrategyJournal(pool, lock_key=int.from_bytes(os.urandom(4), "big"), strategies=strategies)
+        assert await journal.run_once(now) == {(s[0], SYMBOL): 3000 for s in strategies}
         counts = {r["strategy_id"]: r["n"] for r in await pool.fetch(
             "SELECT strategy_id,count(*) AS n FROM strategy_journal_trades GROUP BY 1")}
-        assert set(counts) == {s[0] for s in WALKED} and min(counts.values()) > 50
+        assert set(counts) == {s[0] for s in strategies} and min(counts.values()) > 50
         routes = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
         for name, n in counts.items():
             d = await routes[""](SYMBOL, name, "")
@@ -123,4 +124,34 @@ def test_both_strategies_are_walked_and_kept_apart(env):
         assert (await routes["/patterns"](SYMBOL, HARVEST[0], ""))["report"]["trades"] > 0
         with pytest.raises(HTTPException):
             await routes[""](SYMBOL, "other", "")
+    loop.run_until_complete(go())
+
+
+def test_poc_walk_uses_only_trade_archive_and_stops_before_pending_day(env):
+    from tests.test_history_analysis import DAY1, at, seed_day
+
+    loop, pool = env
+
+    async def go():
+        await seed_day(pool, DAY1)
+        await pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')", SYMBOL)
+        next_day = DAY1 + timedelta(days=1)
+        await seed_day(pool, next_day, archive="queued")
+        # A known minute with enough distance to the prior POC, then a later return.
+        await pool.execute("""UPDATE candles_1m SET open=103,high=103.1,low=100,close=100,poc_price=103,
+                             buy_volume=90,sell_volume=10,delta=80 WHERE symbol=$1 AND ts=$2""", SYMBOL, at(DAY1))
+        await pool.execute("""UPDATE candles_1m SET open=100,high=100.4,low=99.9,close=100.1,poc_price=100
+                             WHERE symbol=$1 AND ts=$2""", SYMBOL, at(DAY1, 1))
+        await pool.execute("""UPDATE candles_1m SET open=100.1,high=103.1,low=100,close=102.5,poc_price=103
+                             WHERE symbol=$1 AND ts=$2""", SYMBOL, at(DAY1, 2))
+        journal = StrategyJournal(pool)
+        assert await journal.step(POC, SYMBOL, at(next_day) + timedelta(days=2)) == 1440
+        assert await journal.step(POC, SYMBOL, at(next_day) + timedelta(days=2)) == 0
+        state = await pool.fetchrow("SELECT through,waiting_for,status FROM strategy_journal_state WHERE strategy_id=$1", POC[0])
+        assert (state["through"], state["waiting_for"], state["status"]) == (
+            at(DAY1, 1439), at(next_day), "WAITING_ARCHIVE")
+        rows = await pool.fetch("""SELECT net_pnl,notional,level_type FROM strategy_journal_trades
+          WHERE strategy_id=$1 AND exit_reason='TP' AND entry_ts=$2""", POC[0], at(DAY1, 1))
+        assert len(rows) == 2 and all(r["level_type"] == "POC" and r["net_pnl"] / r["notional"] >= .01 for r in rows)
+
     loop.run_until_complete(go())

@@ -88,6 +88,22 @@ def test_take_profit_pays_the_maker_fee():
     assert b.day.counts['reached'] == 1 and b.day.counts['pulled'] == 0
 
 
+def test_strict_book_targets_are_fee_aware_and_deltas_cannot_heal_a_gap():
+    book = Book()
+    book.day.strict = True
+    book.day.specs = d.variants(strict=True)
+    book.idle(6000)
+    orders = [order for order in book.day.orders if order.variant.endswith("TP100")]
+    assert orders and {order.side for order in orders} == {-1, 1}
+    for order in orders:
+        ratio = order.tp / order.price
+        assert order.side * (ratio - 1) - .0002 * (1 + ratio) >= .01
+    book.send(wait=d.GAP_MS + 1)
+    assert book.day.needs_snapshot and not book.day.orders
+    book.send(wait=100)
+    assert book.day.needs_snapshot
+
+
 def test_leaves_one_latency_after_the_density_is_gone_but_hold_stays():
     b = entered()
     b.send([(int(WALL), 1)])

@@ -2,10 +2,9 @@
 
 The archive has one file per UTC day (about 100-300 MB): the 500 best levels
 every 100 ms from 2023-01-18, the 200 best from 2025-08-21, nothing older. The
-whole range is about 240 GB, so nothing is kept: a day is downloaded into a
-private directory, ``python -m math_backtest journal-density-day`` replays it,
-the simulated trades and the day's totals are stored in one transaction, and
-the file is removed.
+downloaded ZIP is retained without re-encoding. Math replays the day in a
+private directory; the receipt, trades and completed status are committed
+together.
 
 Days are independent, so their order is free: every 28th day of the range comes
 first, then every 14th, every 7th and the rest. The first weeks of work already
@@ -32,6 +31,7 @@ from .archive_download import ArchiveUnavailable, download_verified
 from .background_guard import background_work_allowed
 from .config import settings
 from .download_retry import provider_unavailable, retry_delay, wait_or_stop
+from . import orderbook_archive_store as store
 from .runtime_gate import market_work_allowed
 from .strategy_journal import DENSITY, run_math, store_trades
 
@@ -46,6 +46,7 @@ DOWNLOAD_SECONDS = 1200
 PUBLISHED_WITHIN = timedelta(days=5)   # a missing file of a newer day is only late
 WORK_PREFIX = "orderbook-day-"
 DAY_MS, HOUR_MS = 86_400_000, 3_600_000
+MAX_BOOK_BYTES = 1 << 30
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS orderbook_archive_days(
@@ -59,14 +60,20 @@ SCHEMA = [
     """CREATE INDEX IF NOT EXISTS orderbook_archive_days_queue_idx
     ON orderbook_archive_days(strategy_id,strategy_version,priority,day) WHERE status IN ('pending','running')""",
 ]
+FILES_SCHEMA = ["""CREATE TABLE IF NOT EXISTS orderbook_archive_files(
+    symbol text NOT NULL, day date NOT NULL, bytes bigint NOT NULL CHECK(bytes>0), sha256 text NOT NULL,
+    retained_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(symbol,day))""",
+    "ALTER TABLE orderbook_archive_days ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"]
 # MATERIALIZED: a joined subquery may run once per row, and SKIP LOCKED would claim another day each time.
 CLAIM_SQL = """WITH x AS MATERIALIZED (SELECT symbol,day FROM orderbook_archive_days
     WHERE strategy_id=$1 AND strategy_version=$2 AND status='pending' AND (retry_at IS NULL OR retry_at<=now())
     ORDER BY priority,day LIMIT 1 FOR UPDATE SKIP LOCKED)
-  UPDATE orderbook_archive_days d SET status='running',attempts=attempts+1,updated_at=now() FROM x
+  UPDATE orderbook_archive_days d SET status='running',attempts=attempts+1,
+  claim_generation=claim_generation+1,updated_at=now() FROM x
   WHERE d.strategy_id=$1 AND d.strategy_version=$2 AND d.symbol=x.symbol AND d.day=x.day
-  RETURNING d.symbol,d.day,d.attempts"""
-_OWNED = """ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND day=$4 AND status='running' AND attempts=$5"""
+  RETURNING d.symbol,d.day,d.attempts,d.claim_generation"""
+_OWNED = """ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND day=$4
+    AND status='running' AND claim_generation=$5"""
 # Closed hours only: an hour with a missing minute stays unknown.
 HOURLY_SQL = """SELECT (extract(epoch FROM date_trunc('hour',ts,'UTC'))*1000)::bigint,
   (array_agg(close ORDER BY ts DESC))[1] FROM ohlcv_1m
@@ -104,7 +111,7 @@ async def recover_stale(pool):
 async def _settle(pool, job, status, error, *, retry_after=None, refund=False):
     await pool.execute("UPDATE orderbook_archive_days SET status=$6,last_error=$7,updated_at=now(),"
                        "attempts=attempts-$9::int,retry_at=now()+$8*interval '1 second'" + _OWNED,
-                       *DENSITY, job["symbol"], job["day"], job["attempts"], status, str(error)[:500], retry_after,
+                       *DENSITY, job["symbol"], job["day"], job["claim_generation"], status, str(error)[:500], retry_after,
                        int(refund))
 
 
@@ -112,7 +119,8 @@ async def download(symbol, day, directory):
     last = None
     for url in urls(symbol, day):
         try:
-            return await asyncio.wait_for(download_verified(url, str(directory)), DOWNLOAD_SECONDS)
+            return await asyncio.wait_for(
+                download_verified(url, str(directory), max_bytes=MAX_BOOK_BYTES), DOWNLOAD_SECONDS)
         except ArchiveUnavailable as exc:
             last = exc
     raise last
@@ -125,8 +133,18 @@ async def process(pool, job, root, math=run_math, fetch=download):
     day_ms = int(start.timestamp() * 1000)
     work = pathlib.Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=root))
     try:
-        file = await fetch(symbol, day, work)
-        os.replace(file["path"], work / "book.zip")
+        destination = store.archive_path(root, symbol, day)
+        local_book = work / "book.zip"
+        receipt = await pool.fetchrow(
+            "SELECT bytes,sha256 FROM orderbook_archive_files WHERE symbol=$1 AND day=$2", symbol, day)
+        if destination.is_file():
+            os.link(destination, local_book)
+            file = await asyncio.to_thread(store.inspect, local_book)
+        else:
+            file = await fetch(symbol, day, work)
+            os.replace(file["path"], local_book)
+        if receipt is not None and (receipt["bytes"], receipt["sha256"]) != (file["bytes"], file["sha256"]):
+            raise RuntimeError("book archive does not match the retained receipt")
         (work / "day.json").write_text(json.dumps({"schema": "math.journal.density-day.v1", "symbol": symbol,
                                                    "day_ms": day_ms}))
         async with pool.acquire() as con:
@@ -137,15 +155,22 @@ async def process(pool, job, root, math=run_math, fetch=download):
             raise RuntimeError("density day answered for another strategy or day")
         async with pool.acquire() as con:
             async with con.transaction():
-                await store_trades(con, DENSITY, symbol, work / "trades.csv")
                 done = await con.execute(
                     """UPDATE orderbook_archive_days SET status='done',last_error=NULL,retry_at=NULL,updated_at=now(),
                     bytes=$6,sha256=$7,messages=$8,gaps=$9,densities=$10,reached=$11,pulled=$12,trades=$13,
                     first_ts=to_timestamp($14/1000.0),last_ts=to_timestamp($15/1000.0)""" + _OWNED,
-                    *DENSITY, symbol, day, job["attempts"], file["bytes"], file["sha256"], r["messages"], r["gaps"],
+                    *DENSITY, symbol, day, job["claim_generation"], file["bytes"], file["sha256"], r["messages"], r["gaps"],
                     r["densities"], r["reached"], r["pulled"], r["trades"], float(r["first_ms"]), float(r["last_ms"]))
                 if done != "UPDATE 1":
                     raise RuntimeError("the day was taken over by another process")
+                await asyncio.to_thread(store.publish, local_book, destination, file)
+                await store_trades(con, DENSITY, symbol, work / "trades.csv")
+                await con.execute("""INSERT INTO orderbook_archive_files(symbol,day,bytes,sha256)
+                  VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING""", symbol, day, file["bytes"], file["sha256"])
+                retained = await con.fetchrow(
+                    "SELECT bytes,sha256 FROM orderbook_archive_files WHERE symbol=$1 AND day=$2", symbol, day)
+                if (retained["bytes"], retained["sha256"]) != (file["bytes"], file["sha256"]):
+                    raise RuntimeError("another replay retained a different archive")
         return r
     finally:
         await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
@@ -156,7 +181,7 @@ async def run_lane(pool, root, stop_event, process_day=process):
     done = refused = 0
     while not stop_event.is_set() and await market_work_allowed(pool):
         allowed, _ = await background_work_allowed(pool)
-        if not allowed or not archive_allowed(root, 1024 ** 3)[0]:
+        if not allowed or not archive_allowed(root, MAX_BOOK_BYTES)[0]:
             await wait_or_stop(stop_event, 15)
             continue
         job = await pool.fetchrow(CLAIM_SQL, *DENSITY)

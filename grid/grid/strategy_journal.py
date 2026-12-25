@@ -41,14 +41,16 @@ from fastapi import APIRouter, Header, HTTPException
 from .compute_history import dt_of
 from .config import settings
 from .market_api import validate_symbol
+from . import minute_source
 from .runtime_gate import market_work_allowed
 
 log = logging.getLogger("strategy_journal")
 
 STRATEGY = ("legacy_grid", "1.0")
 HARVEST = ("volatility_harvest", "1.0")
-DENSITY = ("density_bounce", "1.0")
-WALKED = (STRATEGY, HARVEST)
+DENSITY = ("density_bounce", "2.0")
+POC = ("poc_reversion", "1.0")
+WALKED = (STRATEGY, HARVEST, POC)
 VERSIONS = dict((*WALKED, DENSITY))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
@@ -93,6 +95,18 @@ CONTIGUOUS_SQL = """SELECT count(*) FILTER (WHERE ts=$2::timestamptz + n*interva
         WHERE symbol=$1 AND ts>$2 AND ts<=$3) x"""
 CANDLES_SQL = """SELECT (extract(epoch FROM ts)*1000)::bigint,open,high,low,close FROM ohlcv_1m
   WHERE symbol=$1 AND ts>$2 AND ts<=$3 ORDER BY ts"""
+POC_SQL = """SELECT (extract(epoch FROM t.ts)*1000)::bigint,c.open,c.high,c.low,c.close,
+    CASE WHEN c.quality_status='ARCHIVE' AND m.status IN ('VERIFIED','COMPACTED')
+                  AND c.poc_price>0 AND c.buy_volume+c.sell_volume>0 THEN 'bar'
+         WHEN c.ts IS NULL AND (t.ts AT TIME ZONE 'UTC')::date=ANY($4::date[])
+                  AND k.ts IS NULL THEN 'quiet'
+         ELSE 'missing' END,
+    c.poc_price,c.buy_volume+c.sell_volume,c.delta
+  FROM generate_series($2::timestamptz+interval '1 minute',$3::timestamptz,interval '1 minute') t(ts)
+  LEFT JOIN candles_1m c ON c.symbol=$1 AND c.ts=t.ts
+  LEFT JOIN ohlcv_1m k ON k.symbol=$1 AND k.ts=t.ts AND c.ts IS NULL
+  LEFT JOIN archive_compaction_manifests m ON m.symbol=$1 AND m.archive_date=(t.ts AT TIME ZONE 'UTC')::date
+  ORDER BY t.ts"""
 STAGE = ("variant", "level_id", "timeframe", "level_type", "level_price", "level_start", "direction", "entry_ms",
          "entry_price", "notional", "take_profit", "stop_loss", "exit_ms", "exit_price", "exit_reason", "gross_pnl",
          "fees", "net_pnl", "vol_24h", "trend_7d")
@@ -188,16 +202,27 @@ class StrategyJournal:
           WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *strategy, symbol)
         cursor = row["through"] if row else None
         if cursor is None:
-            first = await self.pool.fetchval("SELECT min(ts) FROM ohlcv_1m WHERE symbol=$1", symbol)
+            table = "candles_1m" if strategy == POC else "ohlcv_1m"
+            first = await self.pool.fetchval(f"SELECT min(ts) FROM {table} WHERE symbol=$1", symbol)
             if first is None:
                 return 0
             cursor = first - MINUTE
         end = min(now - CLOSED_AFTER, cursor + self.step_minutes * MINUTE)
-        found = await self.pool.fetchrow(CONTIGUOUS_SQL, symbol, cursor, end)
-        usable = int(found["usable"])
-        gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
+        if strategy == POC:
+            from .history_analysis import frontier
+            settled, reason = await frontier(self.pool, symbol, cursor + MINUTE, now)
+            if settled is None:
+                await self._wait(strategy, symbol, "WAITING_ARCHIVE")
+                return 0
+            usable = max(0, (min(end, settled - MINUTE) - cursor) // MINUTE)
+            gap = reason == "archive_pending" and cursor + usable * MINUTE >= settled - MINUTE
+        else:
+            found = await self.pool.fetchrow(CONTIGUOUS_SQL, symbol, cursor, end)
+            usable = int(found["usable"])
+            gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
         if usable < MIN_NEW_MINUTES:
-            await self._wait(strategy, symbol, "MISSING_MINUTE" if gap else "CURRENT",
+            status = ("WAITING_ARCHIVE" if strategy == POC else "MISSING_MINUTE") if gap else "CURRENT"
+            await self._wait(strategy, symbol, status,
                              cursor + (usable + 1) * MINUTE if gap else None)
             return 0
         through = cursor + usable * MINUTE
@@ -208,8 +233,14 @@ class StrategyJournal:
             if row and row["state"]:
                 (work / "state.in").write_bytes(row["state"])
             async with self.pool.acquire() as con:
-                await con.copy_from_query(CANDLES_SQL, symbol, cursor, through, output=str(work / "candles.csv"),
-                                          format="csv")
+                if strategy == POC:
+                    async with con.transaction(isolation="repeatable_read", readonly=True):
+                        quiet = await minute_source.quiet_days(con, symbol, cursor + MINUTE, through)
+                        await con.copy_from_query(POC_SQL, symbol, cursor, through, sorted(quiet),
+                                                  output=str(work / "candles.csv"), format="csv")
+                else:
+                    await con.copy_from_query(CANDLES_SQL, symbol, cursor, through,
+                                              output=str(work / "candles.csv"), format="csv")
             result = await self.math("journal-step", work)
             if (result["strategy_id"], result["strategy_version"]) != strategy or dt_of(result["through"]) != through \
                     or result["minutes"] != usable:
@@ -391,6 +422,9 @@ def build_router(get_pool, read_auth):
           extract(epoch FROM now()-min(updated_at) FILTER (WHERE updated_at>now()-interval '1 hour' AND status='done'))
             ::float8 AS seconds
           FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3""", *key, symbol)
+        files = await get_pool().fetchrow("""SELECT count(*) AS retained_days,COALESCE(sum(bytes),0)::bigint AS retained_bytes
+          FROM orderbook_archive_files WHERE symbol=$1""", symbol)
+        base = {**base, "book_archive": dict(files)}
         if not d["done"]:
             return {**base, "status": "NOT_STARTED", "variants": [], "days": {"total": d["total"], "done": 0}}
         left = d["total"] - d["done"] - d["unavailable"] - d["failed"]
@@ -422,7 +456,7 @@ def build_router(get_pool, read_auth):
     @router.get("/trades")
     async def trades(symbol: str, variant: str, start_ms: int | None = None, end_ms: int | None = None,
                      limit: int = 200, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
-        """Entries and exits of one variant, newest entry first, entered in [start_ms, end_ms)."""
+        """Positions opened or closed in the visible period, newest entry first."""
         read_auth(x_grid_token)
         key, base = identity(strategy, symbol)
         try:
@@ -431,7 +465,8 @@ def build_router(get_pool, read_auth):
             raise HTTPException(400, "invalid window") from None
         limit = max(1, min(int(limit), MAX_TRADES))
         rows = await get_pool().fetch("""SELECT * FROM strategy_journal_trades WHERE symbol=$1 AND variant=$2
-          AND entry_ts>=$3 AND entry_ts<$4 AND strategy_id=$5 AND strategy_version=$6
+          AND entry_ts<$4 AND (entry_ts>=$3 OR (exit_ts>=$3 AND exit_ts<$4))
+          AND strategy_id=$5 AND strategy_version=$6
           ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *key, limit + 1)
         return {**base, "variant": variant, "truncated": len(rows) > limit,
                 "trades": [trade_view(r) for r in rows[:limit]]}

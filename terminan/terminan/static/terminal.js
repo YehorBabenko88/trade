@@ -212,12 +212,16 @@ function visible() {
   const end = Math.max(Math.min(n, count), n - Math.round(S.offset)); const start = Math.max(0, end - count);
   return {start, end, count};
 }
+function timeframeMs(tf) {
+  const scale = {m: 60000, h: 3600000, d: 86400000};
+  return Number(tf.slice(0, -1)) * scale[tf.slice(-1)] || 60000;
+}
 function candleIndex(t) {
   const rows = S.rows; if (!rows.length) return -1;
   let lo = 0, hi = rows.length - 1;
   if (t < rows[0].t) return -1;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rows[mid].t <= t) lo = mid; else hi = mid - 1; }
-  return lo;
+  return t < rows[lo].t + timeframeMs(S.tf) ? lo : -1;
 }
 function drawChart() {
   const c = $('chart'); if (!c) return;
@@ -587,8 +591,23 @@ window.TerminanTerminal = {
   },
   // Trades of the strategy journal to draw (static/strategy_journal.js), or null.
   journal(value) { S.journal = value; if (value && $('showbacktest')) $('showbacktest').checked = true; redraw(); },
-  // Loaded chart range, so the journal asks only for trades that can be seen.
-  range() { return S.rows.length ? {start: S.rows[0].t, end: S.rows[S.rows.length - 1].t + 86400000} : null; },
+  range() {
+    const {start, end} = visible();
+    return end > start ? {start: S.rows[start].t, end: S.rows[end - 1].t + timeframeMs(S.tf)} : null;
+  },
+  async focusTrade(ts) {
+    const symbol = S.symbol, tf = S.tf;
+    const query = new URLSearchParams({symbol, timeframe: tf, end_ms: ts + 30 * timeframeMs(tf)});
+    const rows = await P.api('/api/candles?' + query, GRID);
+    if (symbol !== S.symbol || tf !== S.tf || !rows.length) return false;
+    this.candles(rows, tf);
+    const i = candleIndex(ts);
+    if (i < 0) return false;
+    S.offset = Math.max(0, S.rows.length - i - Math.floor(S.count / 2));
+    redraw();
+    $('chart').scrollIntoView({block: 'nearest'});
+    return true;
+  },
   // Read-only snapshot for tests and diagnostics: what the chart drew and where.
   debug() {
     const r = $('chart').getBoundingClientRect();

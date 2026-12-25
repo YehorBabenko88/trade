@@ -45,11 +45,11 @@ def variants():
     return out
 
 
-def close(trade, ts, price, reason, maker):
+def close(trade, ts, price, reason, maker, *, entry_fee=MAKER_FEE):
     qty = trade['notional'] / trade['entry_price']
     side = 1 if trade['direction'] == 'LONG' else -1
     gross = side * qty * (price - trade['entry_price'])
-    fees = trade['notional'] * MAKER_FEE + qty * price * (MAKER_FEE if maker else TAKER_FEE)
+    fees = trade['notional'] * entry_fee + qty * price * (MAKER_FEE if maker else TAKER_FEE)
     trade.update(exit_time=ts, exit_price=price, exit_reason=reason, gross_pnl=gross, fees=fees, net_pnl=gross - fees)
     return trade
 

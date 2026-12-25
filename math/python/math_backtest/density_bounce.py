@@ -38,9 +38,10 @@ import zlib
 from pathlib import Path
 
 from .journal import AUTHORITY, HOUR_MS, TRADE_COLUMNS, JournalError, _Context
-from .volatility_harvest import POSITION_USD, close
+from .volatility_harvest import MAKER_FEE, POSITION_USD, close
+from .scalp_costs import target_price
 
-STRATEGY = ('density_bounce', '1.0')
+STRATEGY = ('density_bounce', '2.0')
 DAY_SCHEMA = 'math.journal.density-day.v1'
 DAY_RESULT_SCHEMA = 'math.journal.density-day.result.v1'
 DAY_MS = 24 * HOUR_MS
@@ -51,14 +52,15 @@ LATENCY_MS, LIFE_MS, GAP_MS, LOOK_MS = 100, 1_800_000, 5_000, 1_000
 MAX_LINE = 4_000_000
 
 
-def variants():
+def variants(strict=False):
     """{name: (minimum ratio, minimum age ms, take profit, kind)}"""
     out = {}
+    targets = (100, 150, 200) if strict else (5, 10, 20)
     for r in (.25, .5):
         for a in (5, 60):
-            for tp in (5, 10, 20):
+            for tp in targets:
                 out[f'R{int(100 * r):03d}_A{a:02d}_TP{tp:02d}'] = (r, a * 1000, tp / 1e4, 'WALL')
-    for tp in (5, 10, 20):
+    for tp in targets:
         out[f'HOLD_TP{tp:02d}'] = (.25, 5000, tp / 1e4, 'HOLD')
         out[f'CONTROL_TP{tp:02d}'] = (.25, 5000, tp / 1e4, 'CONTROL')
     return out
@@ -88,7 +90,7 @@ class _Order:
 class DensityDay:
     """Feed messages in order with ``message``; then call ``finish``."""
 
-    def __init__(self, first_id=1, context=lambda ts: (None, None)):
+    def __init__(self, first_id=1, context=lambda ts: (None, None), *, strict=False):
         self.books = ({}, {})                       # bids, asks: price -> size
         self.best = [None, None]
         self.big = ({}, {})                         # price -> resting since
@@ -98,7 +100,9 @@ class DensityDay:
         self.tick = None
         self.last = self.looked = None
         self.counts = {'messages': 0, 'snapshots': 0, 'gaps': 0, 'densities': 0, 'reached': 0, 'pulled': 0}
-        self.specs = variants()
+        self.specs = variants(strict)
+        self.strict = strict
+        self.needs_snapshot = False
 
     # ------------------------------------------------------------- the book
     def _apply(self, k, levels, ts):
@@ -129,6 +133,12 @@ class DensityDay:
         if self.last is not None and ts < self.last:
             return                                  # an older message changes nothing now
         gap = self.last is not None and ts - self.last > GAP_MS
+        if self.strict and gap and not self.needs_snapshot:
+            c['gaps'] += 1
+            self.needs_snapshot = True
+            self.orders = [o for o in self.orders if o.trade is not None]
+        if self.needs_snapshot and kind != 'snapshot':
+            return
         if kind == 'snapshot':
             c['snapshots'] += 1
             kept = [dict(b) for b in self.big]
@@ -136,7 +146,7 @@ class DensityDay:
                 self.books[k].clear(); self.big[k].clear()
             self.best = [None, None]
             self._apply(0, bids, ts); self._apply(1, asks, ts)
-            if not gap:
+            if not gap and not self.needs_snapshot:
                 for k in (0, 1):
                     for p in self.big[k]:
                         self.big[k][p] = min(ts, kept[k].get(p, ts))
@@ -150,9 +160,11 @@ class DensityDay:
         bid, ask = self.best
         if bid is None or ask is None or bid >= ask or self.tick is None:
             return
-        if gap:
-            c['gaps'] += 1
+        if gap or self.needs_snapshot:
+            if not self.strict:
+                c['gaps'] += 1
             self._close_all(ts, bid, ask, 'GAP')
+            self.needs_snapshot = False
             for k in (0, 1):
                 self.walls[k].clear()
                 for p in self.big[k]:
@@ -197,6 +209,8 @@ class DensityDay:
             for name, (least, age, tp, kind) in self.specs.items():
                 if ratio < least or ts - since < age or wall is not None and name in wall.armed:
                     continue
+                if self.strict and any(o.variant == name for o in self.orders):
+                    continue
                 if wall is None:
                     wall = self.walls[k][p] = _Wall(1 if k == 0 else -1, p, since, size)
                     self.counts['densities'] += 1
@@ -213,7 +227,12 @@ class DensityDay:
                     stop = (price + side * -self.tick) * (1 - side * STOP)
                 else:
                     stop = p * (1 - side * STOP)
-                self.orders.append(_Order(name, kind, side, price, wall, ts + LATENCY_MS, price * (1 + side * tp), stop))
+                target = (target_price(price, side, MAKER_FEE, MAKER_FEE, tp)
+                          if self.strict else price * (1 + side * tp))
+                if self.strict:
+                    ticks = target / self.tick
+                    target = (math.ceil(ticks) if side > 0 else math.floor(ticks)) * self.tick
+                self.orders.append(_Order(name, kind, side, price, wall, ts + LATENCY_MS, target, stop))
 
     # ------------------------------------------------------------- trading
     def _trade(self, ts, bid, ask):
@@ -221,9 +240,12 @@ class DensityDay:
         for o in self.orders:
             t, side = o.trade, o.side
             if t is None:
-                if ts >= o.active and ((ask <= o.price) if side > 0 else (bid >= o.price)):
+                expired = o.wall.gone is not None and ts >= o.wall.gone + LATENCY_MS or ts - o.active > LIFE_MS
+                if self.strict and expired:
+                    o.reason, done = 'CANCEL', True
+                elif ts >= o.active and ((ask <= o.price) if side > 0 else (bid >= o.price)):
                     self._enter(o, ts)
-                elif o.wall.gone is not None and ts >= o.wall.gone + LATENCY_MS or ts - o.active > LIFE_MS:
+                elif expired:
                     o.reason, done = 'CANCEL', True
                 continue
             out = bid if side > 0 else ask
@@ -266,7 +288,7 @@ class DensityDay:
     def finish(self):
         bid, ask = self.best
         if self.last is not None and bid is not None and ask is not None:
-            self._close_all(self.last, bid, ask, 'DAY_END')
+            self._close_all(self.last, bid, ask, 'GAP_LAST_QUOTE' if self.needs_snapshot else 'DAY_END')
         return self.trades
 
 
@@ -284,9 +306,9 @@ def day_context(hourly, day_ms):
     return lambda ts: known.get(ts - ts % HOUR_MS, (None, None))
 
 
-def run_day(lines, day_ms, hourly=()):
+def run_day(lines, day_ms, hourly=(), *, strict=False):
     """Simulate one UTC day of archive lines; returns (trades, counts)."""
-    day = DensityDay(day_ms // DAY_MS * 1_000_000 + 1, day_context(hourly, day_ms))
+    day = DensityDay(day_ms // DAY_MS * 1_000_000 + 1, day_context(hourly, day_ms), strict=strict)
     first = last = None
     for line in lines:
         if len(line) > MAX_LINE:
@@ -329,7 +351,7 @@ def day_files(directory):
             if len(names) != 1 or f'_{symbol}_ob' not in names[0]:
                 raise JournalError(f'unexpected archive content {names[:3]!r}')
             with z.open(names[0]) as f:
-                trades, counts = run_day(io.BufferedReader(f, 1 << 20), day_ms, hourly)
+                trades, counts = run_day(io.BufferedReader(f, 1 << 20), day_ms, hourly, strict=True)
     except (zipfile.BadZipFile, zlib.error, EOFError, KeyError, TypeError, ValueError) as exc:
         raise JournalError(f'unreadable order book file: {type(exc).__name__}: {str(exc)[:200]}') from exc
     with open(root / 'trades.csv', 'w', newline='', encoding='ascii') as f:
