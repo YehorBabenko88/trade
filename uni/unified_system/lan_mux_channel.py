@@ -12,6 +12,8 @@ from .lan_transport import TransportError, _uuid
 HEADER=struct.Struct('!4sBBH16s16sQ16s16s32sIIII32s')
 CHUNK_SIZE=65536-HEADER.size
 MESSAGE_LIMITS={1:16384,2:133120,3:133128,4:2097152}
+# Default whole-message deadline (seconds) per kind, for send and reassembly.
+MESSAGE_DEADLINES={1:10,2:10,3:10,4:60}
 
 
 class MuxError(TransportError):
@@ -128,7 +130,7 @@ class Reassembler:
                 _need(part.index==0)
                 _need(self.memory.take(2*part.total),'MUX_MEMORY_LIMIT')
                 self.reserved=2*part.total
-                self.active=identity;self.deadline=self.clock()+(60 if part.kind==4 else 10)
+                self.active=identity;self.deadline=self.clock()+MESSAGE_DEADLINES[part.kind]
                 self.buffer=bytearray(part.total);self.next_index=0
             _need(identity==self.active and part.index==self.next_index)
             offset=part.index*CHUNK_SIZE;self.buffer[offset:offset+len(part.chunk)]=part.chunk
@@ -225,7 +227,7 @@ class LanMuxChannel:
     def send(self,kind,payload,*,deadline=None,cancel=None):
         _need(type(kind) is int and kind in self.allowed_send_kinds,'MUX_KIND_POLICY_REJECTED')
         _need(type(payload) is bytes and 1<=len(payload)<=MESSAGE_LIMITS[kind],'MUX_MESSAGE_BOUNDS')
-        deadline=self._deadline(deadline,60 if kind==4 else 10)
+        deadline=self._deadline(deadline,MESSAGE_DEADLINES[kind])
         if cancel is not None and cancel.is_set():raise MuxError('CANCELLED')
         acquired=False;reserved=False;attempted=False
         try:

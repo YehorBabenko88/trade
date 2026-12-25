@@ -328,9 +328,10 @@ class MuxTlsTests(unittest.TestCase):
         return client,server,c,s,left,right,binding
 
     def test_complete_large_messages_real_mtls_and_budget_overhead(self):
-        import queue,re,threading,time
+        import math,queue,re,threading,time
         from contextlib import contextmanager
         from unittest.mock import patch
+        from unified_system import lan_transport
         client,server,c,s,left,right,binding=self.channels()
         def error_label(value):
             if value is None:return 'NONE'
@@ -338,8 +339,17 @@ class MuxTlsTests(unittest.TestCase):
             # Never include arbitrary exception text, payload or peer credentials.
             if re.fullmatch(r'[A-Z][A-Z0-9_]{0,80}',code):return code
             return type(value).__name__
+        # Wall-clock bound: the module's own per-kind message deadline. Each
+        # fragment record (HEADER+CHUNK_SIZE) is exactly one transport credit
+        # WINDOW, so delivery is stop-and-wait: per fragment four serial durable
+        # (synchronous=FULL) SQLite budget commits -- client tx, server rx,
+        # server CREDIT tx, client CREDIT rx. A 2 MiB message is 33 fragments,
+        # 132 commits; hosted windows-latest measured 15-37 ms per commit
+        # (2.3-5.0+ s), so a fixed 5 s bound failed on disk latency alone.
+        # Budget contention/retry regressions are caught deterministically by
+        # the per-fragment transaction bound below instead of by wall clock.
         for kind,size in ((3,133128),(4,2097152)):
-            payload=b'Z'*size;outcome=queue.Queue();beforetx=client.budget.counters()['tx'];beforerx=server.budget.counters()['rx']
+            payload=b'Z'*size;message_seconds=mux.MESSAGE_DEADLINES[kind];outcome=queue.Queue();beforetx=client.budget.counters()['tx'];beforerx=server.budget.counters()['rx']
             fragment_started=[];fragment_elapsed=[]
             budget_timings={};phase_timings={};budget_lock=threading.Lock()
             def record(target,key,elapsed):
@@ -386,7 +396,7 @@ class MuxTlsTests(unittest.TestCase):
                 finally:fragment_elapsed.append(time.monotonic()-started)
             def send():
                 started=time.monotonic()
-                try:result=left.send(kind,payload,deadline=started+5)
+                try:result=left.send(kind,payload,deadline=started+message_seconds)
                 except Exception as exc:result=exc
                 outcome.put((result,time.monotonic()-started))
             receive_error=None;got=None
@@ -398,9 +408,9 @@ class MuxTlsTests(unittest.TestCase):
                  patch.object(c,'_emit',new=observe_emit(c,'client')), \
                  patch.object(s,'_emit',new=observe_emit(s,'server')):
                 t=threading.Thread(target=send);t.start();started=time.monotonic()
-                try:got=right.receive(deadline=started+5)
+                try:got=right.receive(deadline=started+message_seconds)
                 except Exception as exc:receive_error=exc
-                finally:receive_elapsed=time.monotonic()-started;t.join(5)
+                finally:receive_elapsed=time.monotonic()-started;t.join(message_seconds)
             try:result,send_elapsed=outcome.get_nowait()
             except queue.Empty:result=None;send_elapsed=None
             with budget_lock:
@@ -425,7 +435,17 @@ class MuxTlsTests(unittest.TestCase):
             if isinstance(result,Exception):
                 result.add_note(detail);raise result
             self.assertEqual((got.kind,got.transfer_id,got.payload),(kind,result,payload))
-            minimum=size+mux.HEADER.size*((size+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE)
+            fragments=(size+mux.CHUNK_SIZE-1)//mux.CHUNK_SIZE
+            self.assertEqual(len(fragment_started),fragments,detail)
+            # One budget transaction per frame per side: a fragment and its
+            # CREDIT, plus at most the stream OPEN and its CREDIT, plus a
+            # PING/PONG pair per elapsed heartbeat interval. More means
+            # wait_take retried (rate wait or store contention).
+            heartbeats=2*math.ceil(max(receive_elapsed,send_elapsed)/lan_transport.HEARTBEAT_INTERVAL)
+            for side in ('client','server'):
+                with budget_lock:transactions=phase_timings.get(side+'_total',[0])[0]
+                self.assertLessEqual(transactions,2*fragments+2+heartbeats,detail)
+            minimum=size+mux.HEADER.size*fragments
             self.assertGreater(client.budget.counters()['tx']-beforetx,minimum)
             self.assertGreater(server.budget.counters()['rx']-beforerx,minimum)
         left.close();right.close();self.assertEqual((client.memory.used,server.memory.used),(0,0))
