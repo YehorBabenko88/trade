@@ -17,12 +17,15 @@ class StrategyJournalTests(unittest.TestCase):
         data.strategy_journal("BTCUSDT")
         data.strategy_journal("BTCUSDT", "patterns", strategy="density_bounce")
         data.strategy_journal("BTCUSDT", "trades", variant="LOW_TP20", start_ms=None, limit=5)
+        data.strategy_journal("BTCUSDT", "stats", strategy="poc_reversion", variant="ALL")
         data.level_reactions("BTCUSDT", 240)
         self.assertEqual(self.calls, [
             ("strategy-journal", {"symbol": "BTCUSDT", "strategy": "legacy_grid", "wait": 20}),
             ("strategy-journal/patterns", {"symbol": "BTCUSDT", "strategy": "density_bounce", "wait": 5}),
             ("strategy-journal/trades", {"symbol": "BTCUSDT", "strategy": "legacy_grid", "wait": 5,
                                          "variant": "LOW_TP20", "limit": 5}),
+            ("strategy-journal/stats", {"symbol": "BTCUSDT", "strategy": "poc_reversion", "wait": 20,
+                                        "variant": "ALL"}),
             ("level-reactions", {"symbol": "BTCUSDT", "horizon": 240})])
 
     def test_refuses_bad_input_and_works_without_grid(self):
@@ -42,6 +45,7 @@ class StrategyJournalTests(unittest.TestCase):
         for path, schema in (("strategy-journal", "grid.strategy-journal.v1"),
                              ("strategy-journal/trades", "grid.strategy-journal.v1"),
                              ("strategy-journal/patterns", "grid.strategy-journal.v1"),
+                             ("strategy-journal/stats", "grid.strategy-journal.v1"),
                              ("level-reactions", "grid.level-reactions.v1")):
             self.assertEqual(data.GRID_DOCUMENT_SCHEMAS[path], schema)
 

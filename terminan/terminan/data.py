@@ -38,6 +38,7 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal": "grid.strategy-journal.v1",
     "strategy-journal/trades": "grid.strategy-journal.v1",
     "strategy-journal/patterns": "grid.strategy-journal.v1",
+    "strategy-journal/stats": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
 }
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
