@@ -77,7 +77,11 @@ def test_journal_resumes_exactly_waits_for_gaps_and_reports(env):
         # the same history in one step gives the same trades
         await pool.execute("TRUNCATE strategy_journal_state,strategy_journal_trades,strategy_journal_reports")
         whole = StrategyJournal(pool, step_minutes=10_000, lock_key=journal.lock_key)
-        assert [(await whole.run_once(now))[SYMBOL] for _ in range(2)] == [6000, 0]
+        assert (await whole.run_once(now))[SYMBOL] == 6000
+        # the pass that catches up already searches: a live symbol never has a pass without new minutes
+        assert await pool.fetchval("SELECT count(*) FROM strategy_journal_reports") == 1
+        assert await pool.fetchval("SELECT status FROM strategy_journal_state") == "CURRENT"
+        assert (await whole.run_once(now))[SYMBOL] == 0
         assert await trades(pool) == resumed and len(resumed) > 300
         assert any(r[4] is None for r in resumed) and any(r[6] == "TP" for r in resumed)
 

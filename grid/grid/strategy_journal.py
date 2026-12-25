@@ -175,8 +175,8 @@ class StrategyJournal:
         end = min(now - CLOSED_AFTER, cursor + self.step_minutes * MINUTE)
         found = await self.pool.fetchrow(CONTIGUOUS_SQL, symbol, cursor, end)
         usable = int(found["usable"])
+        gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
         if usable < MIN_NEW_MINUTES:
-            gap = found["newest"] is not None and found["newest"] > cursor + usable * MINUTE
             await self._wait(symbol, "MISSING_MINUTE" if gap else "CURRENT",
                              cursor + (usable + 1) * MINUTE if gap else None)
             return 0
@@ -200,13 +200,14 @@ class StrategyJournal:
                                             columns=STAGE, format="csv")
                     await con.execute(STORE_SQL, *STRATEGY, symbol)
                     await con.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,
-                      first_ts,through,minutes,state,status) VALUES($1,$2,$3,$4,$5,$6,$7,'RUNNING')
+                      first_ts,through,minutes,state,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
                       ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET
                       first_ts=COALESCE(strategy_journal_state.first_ts,EXCLUDED.first_ts),through=EXCLUDED.through,
                       minutes=strategy_journal_state.minutes+EXCLUDED.minutes,state=EXCLUDED.state,
-                      status='RUNNING',waiting_for=NULL,updated_at=now()""",
+                      status=EXCLUDED.status,waiting_for=NULL,updated_at=now()""",
                                       *STRATEGY, symbol, cursor + MINUTE, through, usable,
-                                      (work / "state.out").read_bytes())
+                                      (work / "state.out").read_bytes(),
+                                      "RUNNING" if gap or usable >= self.step_minutes else "CURRENT")
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return usable
@@ -248,7 +249,9 @@ class StrategyJournal:
                         break
                     try:
                         out[symbol] = await self.step(symbol, now)
-                        if not out[symbol] and await self.report(symbol):
+                        # Caught up: a live symbol has new minutes in every pass, so waiting for
+                        # a pass without any would postpone the search forever.
+                        if out[symbol] < self.step_minutes and await self.report(symbol):
                             log.info("strategy patterns searched", extra={
                                 "event": "strategy_journal_report", "component": symbol})
                     except asyncio.CancelledError:
