@@ -25,7 +25,9 @@ async def _simulate(pool,signals,fold,sim_cfg,rejected=None):
               tp_bps=sim_cfg.get("tp_bps",40),sl_bps=sim_cfg.get("sl_bps",25),
               horizon_bars=sim_cfg.get("horizon_bars",60),fee_bps=sim_cfg.get("fee_bps",5.5),
               slippage_bps=sim_cfg.get("slippage_bps",1.5),
-              notional=sim_cfg.get("notional",100.0))
+              notional=sim_cfg.get("notional",100.0),
+              # docs/EXIT-POLICY.md: a simulated TP nets >= 1 % after costs.
+              min_net_profit_pct=sim_cfg.get("min_net_profit_pct",1.0))
         except IncompleteCandleWindow as exc:
             if rejected is not None:
                 rejected.append({"signal_id":x["signal_id"],"fold":fold,"reason":exc.reason})

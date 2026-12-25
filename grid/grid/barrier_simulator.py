@@ -65,8 +65,25 @@ def _cost(notional_bps, price):
     return abs(float(price)) * float(notional_bps) / 10000.0
 
 
+def min_net_tp_bps(fee_bps, slippage_bps, min_net_profit_pct, side=1):
+    """Smallest TP distance (bp of the entry) whose net result after fee and
+    slippage on both fills (as ``simulate_barrier`` charges them) is at least
+    ``min_net_profit_pct`` % of the notional (docs/EXIT-POLICY.md)::
+
+        long:  X >= E (1 + c + m) / (1 - c)      short: X <= E (1 - c - m) / (1 + c)
+
+    with ``c`` = (fee + slippage) per fill and ``m`` the minimum net fraction."""
+    c = (float(fee_bps) + float(slippage_bps)) / 10000.0
+    m = float(min_net_profit_pct) / 100.0
+    if side > 0:
+        return ((1 + c + m) / (1 - c) - 1) * 10000.0
+    return (1 - (1 - c - m) / (1 + c)) * 10000.0
+
+
 def simulate_barrier(signal, candles, tp_bps=40, sl_bps=25, horizon_bars=60,
-                     fee_bps=5.5, slippage_bps=1.5, notional=100.0):
+                     fee_bps=5.5, slippage_bps=1.5, notional=100.0, min_net_profit_pct=None):
+    """``min_net_profit_pct`` (research runs pass 1.0): a ``tp_bps`` below the
+    minimum net take-profit is lifted to it, never kept (``tp_lifted``)."""
     if not isinstance(horizon_bars, int) or isinstance(horizon_bars, bool) or horizon_bars <= 0:
         raise ValueError("horizon_bars must be a positive integer")
     tp_bps = _number(tp_bps, "tp_bps", positive=True)
@@ -104,6 +121,12 @@ def simulate_barrier(signal, candles, tp_bps=40, sl_bps=25, horizon_bars=60,
 
     # Market entry at the open of the first post-signal minute.
     entry = validated[0][1]
+    requested_tp_bps, tp_lifted = tp_bps, False
+    if min_net_profit_pct is not None:
+        floor = min_net_tp_bps(fee_bps, slippage_bps, _number(min_net_profit_pct, "min_net_profit_pct",
+                                                              positive=True), side)
+        if tp_bps < floor:
+            tp_bps, tp_lifted = floor, True
     tp = entry * (1 + side * tp_bps / 10000.0)
     sl = entry * (1 - side * sl_bps / 10000.0)
     if tp <= 0 or sl <= 0 or not isfinite(tp) or not isfinite(sl):
@@ -167,7 +190,9 @@ def simulate_barrier(signal, candles, tp_bps=40, sl_bps=25, horizon_bars=60,
         "entry_basis": "NEXT_BAR_OPEN", "exit": exit_price,
         "notional": notional, "quantity": qty, "initial_tp": tp, "initial_sl": sl,
         "exit_ts": exit_ts, "side": "LONG" if side > 0 else "SHORT", "exit_reason": reason,
-        "pnl": gross, "fees": fees, "slippage": slippage,
+        "pnl": gross, "fees": fees, "slippage": slippage, "net_pnl": gross - fees - slippage,
+        "tp_bps": tp_bps, "requested_tp_bps": requested_tp_bps, "tp_lifted": tp_lifted,
+        "min_net_profit_pct": min_net_profit_pct,
         "mfe": max_fav * qty, "mae": -max_adv * qty, "bars": used,
     }
 
