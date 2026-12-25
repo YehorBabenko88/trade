@@ -57,14 +57,56 @@ async def checkpoint(pool,symbol,timeframe,oldest,newest,next_end_ms):
       next_end_ms=$5,updated_at=now() WHERE symbol=$1 AND timeframe=$2""",
       symbol,timeframe,oldest,newest,next_end_ms)
 
+async def reopen_forward_gaps(pool,lag_minutes=15):
+    """Requeue finished histories whose newest stored candle is older than ``lag_minutes``.
+
+    The backward walk ends at the first run's start. Without this, minutes after
+    it (later downtime, stopped PC) never reach ohlcv_1m."""
+    return await pool.execute("""UPDATE market_backfill_state SET status='queued',updated_at=now()
+      WHERE status='done' AND timeframe ~ '^[0-9]+$' AND newest_loaded_ts IS NOT NULL
+        AND newest_loaded_ts<now()-($1*interval '1 minute')""",int(lag_minutes))
+
+def _closed_end_ms(interval):
+    # Bybit includes the forming candle without a cutoff. A stored partial
+    # candle would later look closed and conflict with a complete row.
+    interval_ms=int(interval)*60_000
+    return int(time.time()*1000)//interval_ms*interval_ms-1
+
+async def fill_forward_gap(pool,base_url,symbol,interval,newest,max_pages=500,pause=.08):
+    """Fill (newest, last closed candle] walking back from the top.
+
+    Returns the newest stored candle time once the whole gap is stored, else None.
+    newest_loaded_ts may only move after the gap is complete: a partial walk would
+    otherwise hide the unfilled minutes below it."""
+    newest_ms=int(newest.timestamp()*1000)
+    end_ms=_closed_end_ms(interval);top=None
+    if end_ms<=newest_ms+int(interval)*60_000-1:return newest
+    for _ in range(int(max_pages)):
+        rows=await fetch_kline_page(base_url,symbol,interval,end_ms)
+        if not rows:return top or newest
+        lo,hi=await store_kline_page(pool,symbol,rows)
+        top=hi if top is None else max(top,hi)
+        lo_ms=int(lo.timestamp()*1000)
+        if lo_ms<=newest_ms or len(rows)<1000:return top
+        if lo_ms-1>=end_ms:raise RuntimeError(f"OHLCV forward fill stalled for {symbol}")
+        end_ms=lo_ms-1
+        if not await market_work_allowed(pool):return None
+        await asyncio.sleep(float(pause))
+    return None
+
 async def backfill_symbol(pool,base_url,state,max_pages=50,pause=.08):
     symbol=state["symbol"];end_ms=state.get("next_end_ms");oldest=newest=None
     interval=state.get("timeframe","1")
+    if state.get("newest_loaded_ts") is not None:
+        filled=await fill_forward_gap(pool,base_url,symbol,interval,state["newest_loaded_ts"],pause=pause)
+        if filled is None:
+            # Paused or page limit: keep the claim queued, newest unchanged.
+            await pool.execute("""UPDATE market_backfill_state SET status='queued',updated_at=now(),
+              last_error=NULL WHERE symbol=$1 AND timeframe=$2""",symbol,interval)
+            return {"symbol":symbol,"oldest":None,"newest":None,"complete":False,"pages":0}
+        newest=filled
     if end_ms is None:
-        # Bybit includes the forming candle without a cutoff. A stored partial
-        # candle would later look closed and conflict with a complete row.
-        interval_ms=int(interval)*60_000
-        end_ms=int(time.time()*1000)//interval_ms*interval_ms-1
+        end_ms=_closed_end_ms(interval)
     launch_ms=int(state.get("launch_time_ms") or 0)
     complete=False;pages=0
     for _ in range(int(max_pages)):

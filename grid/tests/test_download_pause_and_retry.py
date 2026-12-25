@@ -255,8 +255,106 @@ def test_history_is_retried_while_archives_are_still_downloading(monkeypatch):
         monkeypatch.setattr(archive_service, "run_backfill_worker", history)
         monkeypatch.setattr(archive_service.derivatives_backfill, "run_worker", nothing)
         monkeypatch.setattr(archive_service, "recover_stale_backfills", nothing)
+        monkeypatch.setattr(archive_service, "reopen_forward_gaps", nothing)
         monkeypatch.setattr(archive_service, "wait_or_stop", wait)
         await asyncio.wait_for(archive_service.run_history(object(), asyncio.ensure_future(archives.wait()), stop), 5)
 
     asyncio.run(scenario())
     assert len(rounds) >= 3
+
+
+def test_ohlcv_history_and_stale_recovery_do_not_wait_for_a_long_derivatives_walk(monkeypatch):
+    """A claim left 'running' by a stopped process is recovered while derivatives still run."""
+    from grid import archive_service
+    events = []
+
+    async def scenario():
+        stop, archives = asyncio.Event(), asyncio.Event()
+        derivatives_release = asyncio.Event()
+
+        async def derivatives(*args, **kwargs):
+            events.append("derivatives-start")
+            await derivatives_release.wait()
+
+        async def ohlcv(*args, **kwargs):
+            events.append("ohlcv")
+            if events.count("ohlcv") == 3:
+                archives.set()
+                derivatives_release.set()
+
+        async def recover(pool):
+            events.append("recover")
+
+        async def reopen(pool):
+            events.append("reopen")
+
+        async def wait(event, seconds):
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(archive_service, "run_backfill_worker", ohlcv)
+        monkeypatch.setattr(archive_service.derivatives_backfill, "run_worker", derivatives)
+        monkeypatch.setattr(archive_service, "recover_stale_backfills", recover)
+        monkeypatch.setattr(archive_service, "reopen_forward_gaps", reopen)
+        monkeypatch.setattr(archive_service, "wait_or_stop", wait)
+        await asyncio.wait_for(archive_service.run_history(object(), asyncio.ensure_future(archives.wait()), stop), 5)
+
+    asyncio.run(scenario())
+    # Three OHLCV rounds, each after a stale-claim recovery and a forward reopen,
+    # all while the single derivatives walk was still blocked.
+    first_release = events.index("ohlcv", events.index("ohlcv", events.index("ohlcv") + 1) + 1)
+    assert events.count("derivatives-start") == 1
+    assert events[:first_release + 1].count("recover") >= 3
+    assert events[:first_release + 1].count("reopen") == 3
+
+
+def forward_pages(newest_ms, top_ms):
+    calls = []
+
+    async def fetch(base, symbol, interval, end_ms):
+        calls.append(end_ms)
+        hi = (end_ms + 1) - 60_000
+        rows = [[str(hi - i * 60_000), "1", "1", "1", "1", "1"] for i in range(1000) if hi - i * 60_000 > newest_ms - 60_000 * 5]
+        return rows
+    return fetch, calls
+
+
+def test_finished_history_fills_the_forward_gap_before_moving_newest(monkeypatch):
+    utc = datetime.timezone.utc
+    newest = datetime.datetime.fromtimestamp(7_000 * 60, utc)
+    monkeypatch.setattr(market_backfill.time, "time", lambda: 10_000 * 60 + 15)
+    monkeypatch.setattr(market_backfill, "store_kline_page", store)
+    monkeypatch.setattr(market_backfill, "market_work_allowed", Gate(99))
+    fetch, calls = forward_pages(7_000 * 60_000, 10_000 * 60_000)
+    monkeypatch.setattr(market_backfill, "fetch_kline_page", fetch)
+    pool = Pool()
+    state = {"symbol": "BTCUSDT", "timeframe": "1", "newest_loaded_ts": newest, "next_end_ms": 1}
+    result = asyncio.run(market_backfill.backfill_symbol(pool, "u", state, pause=0))
+    # The walk starts at the last closed minute and goes down to the stored newest minute.
+    assert calls[0] == 10_000 * 60_000 - 1
+    assert result["newest"] == datetime.datetime.fromtimestamp(9_999 * 60, utc)
+    assert result["complete"]
+
+
+def test_paused_forward_gap_keeps_newest_and_requeues(monkeypatch):
+    utc = datetime.timezone.utc
+    newest = datetime.datetime.fromtimestamp(1_000 * 60, utc)
+    monkeypatch.setattr(market_backfill.time, "time", lambda: 10_000 * 60 + 15)
+    monkeypatch.setattr(market_backfill, "store_kline_page", store)
+    monkeypatch.setattr(market_backfill, "market_work_allowed", Gate(1))
+    fetch, calls = forward_pages(1_000 * 60_000, 10_000 * 60_000)
+    monkeypatch.setattr(market_backfill, "fetch_kline_page", fetch)
+    pool = Pool()
+    state = {"symbol": "BTCUSDT", "timeframe": "1", "newest_loaded_ts": newest, "next_end_ms": 1}
+    result = asyncio.run(market_backfill.backfill_symbol(pool, "u", state, pause=0))
+    assert result == {"symbol": "BTCUSDT", "oldest": None, "newest": None, "complete": False, "pages": 0}
+    assert len(calls) == 2
+    sql, args = pool.calls[-1]
+    assert "status='queued'" in sql and "newest_loaded_ts" not in sql and args == ("BTCUSDT", "1")
+
+
+def test_reopen_only_touches_finished_minute_histories_that_lag():
+    pool = Pool()
+    asyncio.run(market_backfill.reopen_forward_gaps(pool, lag_minutes=15))
+    sql, args = pool.calls[0]
+    assert "status='queued'" in sql and "WHERE status='done'" in sql
+    assert "timeframe ~ '^[0-9]+$'" in sql and "newest_loaded_ts<now()-" in sql and args == (15,)

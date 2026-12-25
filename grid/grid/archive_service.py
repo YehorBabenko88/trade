@@ -3,7 +3,7 @@ from .service import prepare_database,bootstrap_logging
 from .config import settings
 from .bybit import configured_linear_symbols as linear_symbols
 from .archive_discovery_service import seed_discovery
-from .market_backfill import seed_backfill,run_backfill_worker
+from .market_backfill import seed_backfill,run_backfill_worker,reopen_forward_gaps
 from . import derivatives_backfill
 from .archive_pipeline_service import run_discovery_worker,run_archive_worker
 from .background_guard import background_work_allowed
@@ -14,16 +14,25 @@ from . import resources
 
 log=logging.getLogger("archive_service")
 
-async def run_history(pool,archives,stop_event):
-    """Look for history work every minute while the (hours long) archive queue runs."""
+async def _history_loop(pool,archives,stop_event,work):
     while True:
         await recover_stale_backfills(pool)
-        await asyncio.gather(
-            run_backfill_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50),
-            derivatives_backfill.run_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50),
-        )
+        await work()
         if archives.done() or stop_event.is_set():return
         await wait_or_stop(stop_event,60)
+
+async def run_history(pool,archives,stop_event):
+    """Look for history work every minute while the (hours long) archive queue runs.
+
+    OHLCV and derivatives histories loop independently: a derivatives walk can take
+    hours, and a claim abandoned by a stopped process must not wait for it."""
+    async def ohlcv():
+        await reopen_forward_gaps(pool)
+        await run_backfill_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50)
+    async def derivatives():
+        await derivatives_backfill.run_worker(pool,settings.bybit_rest_url,stop_event,max_pages=50)
+    await asyncio.gather(_history_loop(pool,archives,stop_event,ohlcv),
+                         _history_loop(pool,archives,stop_event,derivatives))
 
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
