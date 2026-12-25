@@ -199,6 +199,86 @@ class MuxTlsTests(unittest.TestCase):
 
     def tearDown(self):self.fixture.tearDown()
 
+    @staticmethod
+    def _pair_observer():
+        import threading
+        return {},threading.Lock()
+
+    @staticmethod
+    def _pair_summary(timings,lock):
+        with lock:
+            return ','.join(f'{key}:{count}/{total:.6f}/{maximum:.6f}'
+                for key,(count,total,maximum) in sorted(timings.items()))
+
+    @staticmethod
+    def _observe_pair(client,server,record):
+        """Time each phase of the two-channel mTLS connect/accept handshake.
+
+        tls = wrap_socket incl. handshake; hello_tx/hello_rx = HELLO frame write
+        or read (read includes waiting for the peer); wait_take = budget debit;
+        txn_enter = lock+open+PRAGMA+BEGIN IMMEDIATE, txn_exit = COMMIT+close
+        (synchronous=FULL); connection_start = Connection() incl. thread start.
+        """
+        import time
+        from contextlib import ExitStack,contextmanager
+        from unittest.mock import patch
+        from unified_system import lan_transport
+        def side(budget):return 'client' if budget is client.budget else 'server'
+        def timed(label,original):
+            def observed(*args,**kwargs):
+                started=time.perf_counter()
+                try:return original(*args,**kwargs)
+                finally:record(label,'tls',time.perf_counter()-started)
+            return observed
+        def frame(original,key):
+            def observed(sock,lock_or_budget,*args,**kwargs):
+                # _read_frame(sock,budget,...); _write_frame(sock,lock,budget,peer,kind,...)
+                budget,kind=(lock_or_budget,None) if key=='rx' else (args[0],args[2])
+                started=time.perf_counter()
+                try:
+                    result=original(sock,lock_or_budget,*args,**kwargs)
+                    if key=='rx':kind=result[0]['kind']
+                    return result
+                finally:
+                    record(side(budget),('hello_' if kind=='HELLO' else 'frame_'+str(kind)+'_')+key,time.perf_counter()-started)
+            return observed
+        def waits(budget):
+            original=budget.wait_take
+            def observed(*args,**kwargs):
+                started=time.perf_counter()
+                try:return original(*args,**kwargs)
+                finally:record(side(budget),'wait_take',time.perf_counter()-started)
+            return observed
+        def transactions(budget):
+            original=budget.transaction
+            @contextmanager
+            def observed():
+                started=time.perf_counter();body_end=None
+                try:
+                    with original() as con:
+                        entered=time.perf_counter();record(side(budget),'txn_enter',entered-started)
+                        try:yield con
+                        finally:body_end=time.perf_counter()
+                finally:
+                    now=time.perf_counter();record(side(budget),'txn_total',now-started)
+                    if body_end is not None:record(side(budget),'txn_exit',now-body_end)
+            return observed
+        connection_type=lan_transport.Connection
+        def connection(owner,*args,**kwargs):
+            started=time.perf_counter()
+            try:return connection_type(owner,*args,**kwargs)
+            finally:record('client' if owner is client else 'server','connection_start',time.perf_counter()-started)
+        stack=ExitStack()
+        stack.enter_context(patch.object(client.client_context,'wrap_socket',new=timed('client',client.client_context.wrap_socket)))
+        stack.enter_context(patch.object(server.server_context,'wrap_socket',new=timed('server',server.server_context.wrap_socket)))
+        stack.enter_context(patch.object(lan_transport,'_read_frame',new=frame(lan_transport._read_frame,'rx')))
+        stack.enter_context(patch.object(lan_transport,'_write_frame',new=frame(lan_transport._write_frame,'tx')))
+        stack.enter_context(patch.object(lan_transport,'Connection',new=connection))
+        for budget in (client.budget,server.budget):
+            stack.enter_context(patch.object(budget,'wait_take',new=waits(budget)))
+            stack.enter_context(patch.object(budget,'transaction',new=transactions(budget)))
+        return stack
+
     def pair(self,server_protocol='unified-lan-mux-v1',client_protocol='unified-lan-mux-v1'):
         from pathlib import Path
         import queue,threading,time
@@ -215,24 +295,34 @@ class MuxTlsTests(unittest.TestCase):
             f.transports.append(t);return t
         server=transport('LS5',server_protocol);port=server.listen();doc['nodes'][0]['endpoints'][0]['port']=port
         client=transport('PC1',client_protocol);q=queue.Queue()
-        accept_elapsed=[]
+        timings,timing_lock=self._pair_observer()
+        def record(side,key,elapsed):
+            with timing_lock:
+                entry=timings.setdefault(side+'_'+key,[0,0.,0.])
+                entry[0]+=1;entry[1]+=elapsed;entry[2]=max(entry[2],elapsed)
+        accept_elapsed=[];thread_started=[]
         def accept():
-            started=time.perf_counter()
+            started=time.perf_counter();thread_started.append(started)
             try:q.put(server.accept(deadline=time.monotonic()+3))
             except Exception as exc:q.put(exc)
             finally:accept_elapsed.append(time.perf_counter()-started)
-        thread=threading.Thread(target=accept);thread.start()
-        started=time.perf_counter();connect_error=None
-        try:c=client.connect('LS5',deadline=time.monotonic()+3)
-        except Exception as exc:connect_error=exc
-        finally:connect_elapsed=time.perf_counter()-started;thread.join(4)
+        with self._observe_pair(client,server,record):
+            thread=threading.Thread(target=accept);spawned=time.perf_counter();thread.start()
+            started=time.perf_counter();connect_error=None
+            try:c=client.connect('LS5',deadline=time.monotonic()+3)
+            except Exception as exc:connect_error=exc
+            finally:connect_elapsed=time.perf_counter()-started;thread.join(4)
+        detail=(f'client_connect_seconds={connect_elapsed:.6f} '
+                f'server_accept_seconds={f"{accept_elapsed[-1]:.6f}" if accept_elapsed else None} '
+                f'accept_thread_start_seconds={f"{thread_started[0]-spawned:.6f}" if thread_started else None} '
+                f'accept_alive={thread.is_alive()} '
+                f'phase_calls_total_max_seconds={self._pair_summary(timings,timing_lock)}')
+        print('MUX_PAIR_TIMING '+detail,flush=True)
         if connect_error is not None:
             try:server_result=q.get_nowait()
             except queue.Empty:server_result=None
-            connect_error.add_note(f'MUX_PAIR_PHASE client_connect_seconds={connect_elapsed:.6f} '
-                f'server_accept_seconds={accept_elapsed[-1] if accept_elapsed else None} '
-                f'accept_alive={thread.is_alive()} '
-                f'accept_result={type(server_result).__name__ if server_result is not None else "PENDING"}')
+            connect_error.add_note('MUX_PAIR_PHASE '+detail+
+                f' accept_result={type(server_result).__name__ if server_result is not None else "PENDING"}')
             raise connect_error
         s=q.get(timeout=1)
         if isinstance(s,Exception):raise s
