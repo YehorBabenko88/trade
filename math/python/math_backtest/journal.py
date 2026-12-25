@@ -287,7 +287,7 @@ def find_patterns(request, rows):
     cuts = {}
     for f, v in samples.items():
         v.sort()
-        if len(v) >= 30 and v[len(v) // 3] < v[2 * len(v) // 3]:
+        if len(v) >= 30 and v[0] < v[-1]:
             cuts[f] = (v[len(v) // 3], v[2 * len(v) // 3])
     del samples
 
@@ -309,7 +309,10 @@ def find_patterns(request, rows):
             for f, v in numeric(t, vol, trend):
                 if v is not None and f in cuts:
                     lo, hi = cuts[f]
-                    shared.append((f, 'low' if v <= lo else 'high' if v > hi else 'mid'))
+                    # Funding sits at its base rate for a third of the time and longer: both
+                    # cuts are then this one value, which is the middle by itself.
+                    low = v < lo if lo == hi else v <= lo
+                    shared.append((f, 'low' if low else 'high' if v > hi else 'mid'))
             if len(memo) > 50_000:
                 memo.clear()
             memo[t] = shared

@@ -45,7 +45,7 @@ LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute
 CLOSED_AFTER = timedelta(minutes=2)
-REPORT_EVERY = timedelta(days=7)
+REPORT_EVERY = timedelta(days=1)       # the archive keeps adding trade-side context to older hours
 MAX_TRADES = 1000
 MINUTE = timedelta(minutes=1)
 AUTHORITY = {"trading_authorized": False, "execution_authority": False, "qualified": False}

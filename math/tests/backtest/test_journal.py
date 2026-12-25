@@ -120,6 +120,16 @@ def test_hourly_context_becomes_a_condition():
         patterns(rows, hourly={'price_tomorrow': funding})
 
 
+def test_funding_at_its_base_rate_most_of_the_time_still_splits():
+    rows = trades((), 0, 3)
+    funding = [[r[3], .0003 if i % 5 == 0 else -.0002 if i % 5 == 1 else .0001] for i, r in enumerate(rows)]
+    rows = [(*r[:5], r[5] + (.8 if f[1] == .0003 else 0), *r[6:]) for r, f in zip(rows, funding)]
+    r = patterns(rows, hourly={'funding_rate': funding})
+    assert r['cuts']['funding_rate'] == [.0001, .0001]
+    good = [p['conditions'].get('funding_rate') for p in r['patterns'] if p['confirmed']]
+    assert 'high' in good and not {'low', 'mid'} & set(good)
+
+
 def test_command_line_files(tmp_path):
     from math_backtest.__main__ import main
     rows = walk(4_000)
