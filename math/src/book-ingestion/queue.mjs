@@ -31,6 +31,25 @@ function checkFiles(directory){
    assert(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1,'Unsafe queue storage');assert(s.size<=32*1024*1024,'Invalid queue state');}catch(e){if(e.code!=='ENOENT')throw e;}
  }
 }
+// Cross-process queue lock. A writer's COMMIT creates and unlinks the rollback
+// journal; a concurrent opener's checkFiles could observe two detached
+// journals in a row (measured on a busy store) and fail closed although the
+// store is valid. Every storage check and every COMMIT/ROLLBACK (the only
+// points where this module's rollback journal is unlinked) runs under one
+// exclusive lock on a separate, always-empty SQLite file, so a check never
+// overlaps another writer's journal removal. The lock is held only for those
+// short steps, never across a whole transaction. The journal guards are unchanged.
+const LOCK_FILE='queue.lock';
+function lockQueue(directory){
+ const file=join(directory,LOCK_FILE);
+ try{const s=lstatSync(file);assert(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size===0,'Unsafe queue storage');}catch(e){if(e.code!=='ENOENT')throw e;}
+ const lock=new DatabaseSync(file);
+ // MEMORY journal and no writes: the lock file stays empty and never gets a journal.
+ try{lock.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE');}catch(e){lock.close();throw e;}
+ return lock;
+}
+function unlockQueue(lock){try{lock.exec('ROLLBACK')}catch{}lock.close();}
+function underQueueLock(directory,fn){const lock=lockQueue(directory);try{return fn();}finally{unlockQueue(lock);}}
 export function readBookSnapshot(db,maxAttempts){
  assert(db.prepare('SELECT count(*) AS n FROM queue_metadata').get().n===1,'Invalid queue state');
  const meta=db.prepare('SELECT version,maxAttempts FROM queue_metadata WHERE singleton=1').get();assert(meta?.version===1&&meta.maxAttempts===maxAttempts,'Invalid queue state');
@@ -50,12 +69,12 @@ export async function openBookQueue(options={}){
  assert(Reflect.ownKeys(descriptors).every(k=>['directory','now','maxAttempts'].includes(k)&&Object.hasOwn(descriptors[k],'value')));
  const {directory,now=Date.now,maxAttempts=3}=options;
  assert(typeof now==='function'&&integer(maxAttempts,1,10));let path;
- try{path=safePath(directory);checkFiles(path);}catch{throw Error('Invalid queue directory');}
+ try{path=safePath(directory);underQueueLock(path,()=>checkFiles(path));}catch{throw Error('Invalid queue directory');}
  function clock(){const n=now();assert(integer(n,0,Number.MAX_SAFE_INTEGER-86400000),'Invalid queue clock');return n;}
  function transaction(fn,{initialize=false,readOnly=false}={}){
   let db;
   try{
-   checkFiles(path);let exists=true,existingSize;try{existingSize=lstatSync(join(path,'queue.sqlite')).size;}catch(e){if(e.code==='ENOENT')exists=false;else throw e;}
+   underQueueLock(path,()=>checkFiles(path));let exists=true,existingSize;try{existingSize=lstatSync(join(path,'queue.sqlite')).size;}catch(e){if(e.code==='ENOENT')exists=false;else throw e;}
    db=new DatabaseSync(join(path,'queue.sqlite'));
    // Existing files may be WAL databases with live readers. Reconfiguring their
    // journal mode is a persistent write, including on a frozen read/reopen.
@@ -75,8 +94,8 @@ export async function openBookQueue(options={}){
    // expired leases remain intact for the explicit restore path to invalidate.
    const frozen=db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='book_cutover_control'").get().n!==0;
    if(frozen&&!readOnly&&!initialize)throw Error('Book source frozen');
-   const document=readBookSnapshot(db,maxAttempts),before=JSON.stringify(document),time=clock();const result=frozen&&initialize?undefined:fn(document,time);state(document,maxAttempts);if(JSON.stringify(document)!==before)save(db,document);db.exec('COMMIT');return result===undefined?undefined:json(result,MAX_BYTES);
-  }catch(e){if(db){try{db.exec('ROLLBACK')}catch{}}// Never include SQL, paths, payloads or parser errors.
+   const document=readBookSnapshot(db,maxAttempts),before=JSON.stringify(document),time=clock();const result=frozen&&initialize?undefined:fn(document,time);state(document,maxAttempts);if(JSON.stringify(document)!==before)save(db,document);underQueueLock(path,()=>db.exec('COMMIT'));return result===undefined?undefined:json(result,MAX_BYTES);
+  }catch(e){if(db){try{underQueueLock(path,()=>db.exec('ROLLBACK'))}catch{try{db.exec('ROLLBACK')}catch{}}}// Never include SQL, paths, payloads or parser errors.
    if(['Invalid queue input','Invalid queue state','Invalid queue clock','Lease rejected','Queue is not empty','Queue capacity reached','Book source frozen'].includes(e.message))throw e;
    throw Error('Invalid queue state');
   }finally{db?.close();}

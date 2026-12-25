@@ -121,3 +121,21 @@ test('targeted acquire leases only the requested queued job atomically',async t=
  const [j,none]=await Promise.all([a.acquire({workerId:'x',leaseMs:10000,jobId:second.id}),b.acquire({workerId:'y',leaseMs:10000,jobId:second.id})]);assert.equal(j.id,second.id);assert.equal(none,null);assert.equal((await a.get(first.id)).state,'queued');
  await a.complete(j.id,j.token,{result:{},metrics:{}});assert.equal(await a.acquire({workerId:'x',leaseMs:10000,jobId:second.id}),null);assert.equal((await a.acquire({workerId:'x',leaseMs:10000})).id,first.id);
 });
+test('storage check and commit wait for the cross-process queue lock',async t=>{
+ const d=directory(t),q=await openBookQueue({directory:d});
+ // Another process holds the queue lock; neither a new opener's storage check
+ // nor a COMMIT (journal removal) may run until it is released.
+ const script=`import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync(${JSON.stringify(join(d,'queue.lock'))});db.exec('PRAGMA journal_mode=MEMORY;BEGIN EXCLUSIVE');console.log('locked');setTimeout(()=>{db.exec('ROLLBACK');db.close();},400);`;
+ const child=spawn(process.execPath,['--input-type=module','-e',script],{stdio:['ignore','pipe','inherit']});t.after(()=>{if(child.exitCode===null)child.kill('SIGKILL')});
+ await once(child.stdout,'data');const started=performance.now();
+ const reopened=await openBookQueue({directory:d});assert.ok(performance.now()-started>=300,'opener must wait for the lock');
+ await reopened.enqueue(input);assert.equal((await q.list()).length,1);await once(child,'exit');
+});
+test('unsafe queue lock file fails closed',async t=>{
+ for(const kind of ['nonempty','symlink']){
+  const d=directory(t);
+  if(kind==='nonempty')writeFileSync(join(d,'queue.lock'),'x');
+  else{writeFileSync(join(d,'other'),'');try{symlinkSync(join(d,'other'),join(d,'queue.lock'));}catch(e){if(process.platform==='win32')continue;throw e;}}
+  await assert.rejects(openBookQueue({directory:d}),/Invalid queue directory/);
+ }
+});
