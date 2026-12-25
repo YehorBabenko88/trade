@@ -282,6 +282,7 @@ class MuxTlsTests(unittest.TestCase):
     def pair(self,server_protocol='unified-lan-mux-v1',client_protocol='unified-lan-mux-v1'):
         from pathlib import Path
         import queue,threading,time
+        from unified_system import lan_transport
         from unified_system.lan_transport import LanTransport,PeerRegistry,tls_context
         from unified_system.network_budget import BandwidthPolicy,NodeBudget
         f=self.fixture;doc=f.document()
@@ -300,18 +301,28 @@ class MuxTlsTests(unittest.TestCase):
             with timing_lock:
                 entry=timings.setdefault(side+'_'+key,[0,0.,0.])
                 entry[0]+=1;entry[1]+=elapsed;entry[2]=max(entry[2],elapsed)
+        # Wall-clock bound: the transport's own connect/accept contract. The
+        # handshake is a serial chain of 8 durable (synchronous=FULL) SQLite
+        # budget commits -- per channel client HELLO tx, server rx, server
+        # reply tx, client rx -- and COMMIT is ~90% of its time. Hosted
+        # windows-latest measured 20-140 ms per commit (connect 0.22-0.48 s)
+        # and, on a slow-disk runner, uninterruptible ~1 s commit stalls, so
+        # the former fixed 3 s failed on disk latency alone. Budget retry or
+        # extra-commit regressions are caught by the exact count below.
+        connect_seconds=lan_transport.CONNECT_SECONDS
         accept_elapsed=[];thread_started=[]
         def accept():
             started=time.perf_counter();thread_started.append(started)
-            try:q.put(server.accept(deadline=time.monotonic()+3))
+            try:q.put(server.accept(deadline=time.monotonic()+connect_seconds))
             except Exception as exc:q.put(exc)
             finally:accept_elapsed.append(time.perf_counter()-started)
         with self._observe_pair(client,server,record):
             thread=threading.Thread(target=accept);spawned=time.perf_counter();thread.start()
             started=time.perf_counter();connect_error=None
-            try:c=client.connect('LS5',deadline=time.monotonic()+3)
+            try:c=client.connect('LS5',deadline=time.monotonic()+connect_seconds)
             except Exception as exc:connect_error=exc
-            finally:connect_elapsed=time.perf_counter()-started;thread.join(4)
+            # A commit already in progress at the deadline is not interruptible.
+            finally:connect_elapsed=time.perf_counter()-started;thread.join(connect_seconds+3)
         detail=(f'client_connect_seconds={connect_elapsed:.6f} '
                 f'server_accept_seconds={f"{accept_elapsed[-1]:.6f}" if accept_elapsed else None} '
                 f'accept_thread_start_seconds={f"{thread_started[0]-spawned:.6f}" if thread_started else None} '
@@ -326,6 +337,16 @@ class MuxTlsTests(unittest.TestCase):
             raise connect_error
         s=q.get(timeout=1)
         if isinstance(s,Exception):raise s
+        # Deterministic handshake cost: one HELLO each way per channel, one
+        # budget debit per HELLO frame, so exactly 4 wait_take per side (all 96
+        # hosted pairs measured exactly 4 transactions). Buckets start empty and
+        # refill ~51 KB/ms (control class), so only a side's first tx and first
+        # rx debit can meet a bucket created <1 ms earlier and retry once; any
+        # more transactions mean budget contention/retry or extra commits.
+        with timing_lock:counts={k:v[0] for k,v in timings.items()}
+        for side in ('client','server'):
+            self.assertEqual((counts.get(side+'_hello_tx'),counts.get(side+'_hello_rx'),counts.get(side+'_wait_take')),(2,2,4),detail)
+            self.assertLessEqual(counts.get(side+'_txn_total',0),counts[side+'_wait_take']+2,detail)
         return client,server,c,s
 
     def test_queued_app_and_mux_receive_preserve_cancel_and_deadline(self):

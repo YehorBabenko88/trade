@@ -31,6 +31,8 @@ MAX_PEER_BYTES=1048576
 MAX_NODE_BYTES=8388608
 HEARTBEAT_INTERVAL=10
 IDLE_TIMEOUT=30
+# Whole connect/accept budget (seconds): both channels' TCP, mTLS and HELLO.
+CONNECT_SECONDS=5
 _PREFIX=struct.Struct('!HI')
 _ROLES={'control':'control','live':'ingestion','bulk':'storage'}
 
@@ -571,9 +573,9 @@ class LanTransport:
         if receive_first:send()
 
     def connect(self,peer,*,deadline=None,cancel=None):
-        deadline=time.monotonic()+5 if deadline is None else deadline
+        deadline=time.monotonic()+CONNECT_SECONDS if deadline is None else deadline
         _need(type(deadline) in (int,float) and math.isfinite(deadline),'DEADLINE')
-        deadline=min(deadline,time.monotonic()+5)
+        deadline=min(deadline,time.monotonic()+CONNECT_SECONDS)
         with self.lock:
             old=self.connections.get(peer)
             if old is not None and not old.closed:return old
@@ -621,7 +623,7 @@ class LanTransport:
 
     def accept(self,*,deadline=None):
         _need(self.listener is not None)
-        deadline=time.monotonic()+5 if deadline is None else deadline
+        deadline=time.monotonic()+CONNECT_SECONDS if deadline is None else deadline
         channels={};identity=None;nonce=None;raw=None;handed_off=False
         with self.accept_lock:
             with self.lock:admitted=self.registry
@@ -659,7 +661,7 @@ class LanTransport:
         old=self.connections.get(peer)
         if old is not None and time.monotonic()-old.created_at>=60:attempt=0
         while time.monotonic()<deadline:
-            try:return self.connect(peer,deadline=min(deadline,time.monotonic()+5),cancel=cancel)
+            try:return self.connect(peer,deadline=min(deadline,time.monotonic()+CONNECT_SECONDS),cancel=cancel)
             except TransportError as exc:
                 if not policy.retryable(str(exc)):raise
                 wait=min(policy.delay(attempt),max(0,deadline-time.monotonic()));attempt+=1;self.retry_counts[peer]=attempt
