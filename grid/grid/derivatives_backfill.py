@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 import aiohttp
 
 from .download_retry import retry_delay, wait_or_stop
-from .market_backfill import checkpoint
+from .market_backfill import BackfillClaimLost, checkpoint, fenced_execute
 from .runtime_gate import market_work_allowed
 
 log = logging.getLogger("derivatives_backfill")
@@ -132,9 +132,10 @@ async def claim(pool):
               ORDER BY b.updated_at FOR UPDATE OF b SKIP LOCKED LIMIT 1""", list(DATASETS))
             if not row:
                 return None
-            await con.execute("""UPDATE market_backfill_state SET status='running',attempts=attempts+1,
-              updated_at=now(),last_error=NULL WHERE symbol=$1 AND timeframe=$2""", row["symbol"], row["timeframe"])
-            return dict(row)
+            claim = await con.fetchval("""UPDATE market_backfill_state SET status='running',attempts=attempts+1,
+              updated_at=now(),last_error=NULL WHERE symbol=$1 AND timeframe=$2 RETURNING attempts""",
+                                       row["symbol"], row["timeframe"])
+            return dict(row, claim=claim)
 
 
 async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fetch_page):
@@ -163,11 +164,11 @@ async def backfill(pool, base_url, state, *, max_pages=50, pause=0.08, fetch=fet
         if end_ms is not None and next_end >= int(end_ms):
             raise RuntimeError(f"{dataset} backfill stalled for {symbol}")
         end_ms = next_end
-        await checkpoint(pool, symbol, dataset, to_dt(lo), to_dt(hi), end_ms)
+        await checkpoint(pool, symbol, dataset, to_dt(lo), to_dt(hi), end_ms, state)
         if not await market_work_allowed(pool):
             break
         await asyncio.sleep(pause)
-    await pool.execute("""UPDATE market_backfill_state SET status=$3,
+    await fenced_execute(pool, state, """UPDATE market_backfill_state SET status=$3,
       oldest_loaded_ts=CASE WHEN $4::timestamptz IS NULL THEN oldest_loaded_ts
         ELSE LEAST(COALESCE(oldest_loaded_ts,$4),$4) END,
       newest_loaded_ts=CASE WHEN $5::timestamptz IS NULL THEN newest_loaded_ts
@@ -238,10 +239,17 @@ async def run_worker(pool, base_url, stop_event=None, max_pages=50):
             streak = 0
         except asyncio.CancelledError:
             raise
+        except BackfillClaimLost:
+            log.warning("derivatives backfill claim lost", extra={
+                "event": "derivatives_backfill_claim_lost", "component": f"{state['symbol']}:{state['timeframe']}"})
         except Exception as exc:
             failed += 1
             streak += 1
-            await pool.execute("""UPDATE market_backfill_state SET status='retry',last_error=$3,updated_at=now()
-              WHERE symbol=$1 AND timeframe=$2""", state["symbol"], state["timeframe"], str(exc)[:4000])
+            try:
+                await fenced_execute(pool, state, """UPDATE market_backfill_state SET status='retry',last_error=$3,
+                  updated_at=now() WHERE symbol=$1 AND timeframe=$2""",
+                                     state["symbol"], state["timeframe"], str(exc)[:4000])
+            except BackfillClaimLost:
+                pass
             await wait_or_stop(stop_event, retry_delay(streak))
     return {"completed": done, "failed": failed}

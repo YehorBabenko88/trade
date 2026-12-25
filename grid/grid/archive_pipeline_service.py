@@ -1,5 +1,5 @@
 import asyncio,logging
-from .archive_discovery_service import claim_discovery,scan_symbol
+from .archive_discovery_service import DiscoveryClaimLost,claim_discovery,scan_symbol
 from .archive_job_queue import claim_archive_job,fail_archive_job,finish_archive_job,recover_stale_archive_jobs,release_archive_job
 from .archive_worker import process_archive
 from .archive_download import ArchiveUnavailable
@@ -16,10 +16,13 @@ async def run_discovery_worker(pool,base_url,probe_days=30,stop_event=None):
         job=await claim_discovery(pool)
         if not job:break
         try:
-            await scan_symbol(pool,base_url,job["symbol"],probe_days)
+            await scan_symbol(pool,base_url,job["symbol"],probe_days,claimed_at=job.get("claimed_at"))
             done+=1
         except asyncio.CancelledError:
             raise
+        except DiscoveryClaimLost:
+            log.warning("archive discovery claim lost to a newer scan",
+                        extra={"event":"archive_discovery_claim_lost","component":job["symbol"]})
         except Exception:
             failed+=1
             log.exception("archive discovery failed",extra={"event":"archive_discovery_failed","component":job["symbol"]})
