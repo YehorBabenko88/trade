@@ -63,7 +63,11 @@ def test_replay_is_paced_and_staggered_across_nodes():
         assert rate in s
         assert "record_id in self.replay_ids" in s
         assert "wait=interval-(asyncio.get_running_loop().time()-self._last_replay_send)" in s
-        assert "self.replay_ids.discard(record_id)" in s
+        if rate=="replay_micro_per_second":
+            assert "interval=replay_count/max(0.1,rate)" in s
+            assert "self.replay_ids.difference_update(record_ids)" in s
+        else:
+            assert "self.replay_ids.discard(record_id)" in s
         assert "replay_backlog_bytes" in s
 
 
