@@ -20,10 +20,16 @@ async def _load_evidence(pool,hypothesis_id):
     rows=await pool.fetch("""SELECT experiment_key,symbol,regime,split_key,sample_count,
       mean_return_bps,hit_rate,cost_bps,dataset_cutoff,metrics
       FROM scientific_hypothesis_evidence WHERE hypothesis_id=$1 ORDER BY created_at""",hypothesis_id)
-    return [Evidence(str(r["experiment_key"]),str(r["symbol"]),str(r["regime"]),str(r["split_key"]),
-        int(r["sample_count"]),float(r["mean_return_bps"]),float(r["hit_rate"]),float(r["cost_bps"]),
-        str(r["dataset_cutoff"]) if r["dataset_cutoff"] is not None else None,
-        dict(r["metrics"]) if r["metrics"] is not None else {}) for r in rows]
+    evidence=[]
+    for r in rows:
+        metrics=r["metrics"]
+        if isinstance(metrics,str):
+            metrics=json.loads(metrics)
+        evidence.append(Evidence(str(r["experiment_key"]),str(r["symbol"]),str(r["regime"]),str(r["split_key"]),
+            int(r["sample_count"]),float(r["mean_return_bps"]),float(r["hit_rate"]),float(r["cost_bps"]),
+            str(r["dataset_cutoff"]) if r["dataset_cutoff"] is not None else None,
+            dict(metrics) if metrics is not None else {}))
+    return evidence
 
 async def record_evidence(pool,hypothesis_id,spec:HypothesisSpec,evidence:Evidence,
                           min_samples=30,min_edge_bps=.5,min_hit_rate=.52):

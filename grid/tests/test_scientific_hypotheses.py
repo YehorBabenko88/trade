@@ -1,6 +1,23 @@
 from grid.scientific_hypotheses import HypothesisSpec,Evidence,lifecycle
 from grid.scientific_hypotheses import evidence_passes
+import asyncio
+import uuid
+
 import pytest
+
+def test_stored_jsonb_evidence_preserves_significance():
+    from grid.scientific_memory import _load_evidence
+
+    class Pool:
+        async def fetch(self, query, hypothesis_id):
+            return [{"experiment_key": "A", "symbol": "BTCUSDT", "regime": "NORMAL",
+                     "split_key": "W1", "sample_count": 80, "mean_return_bps": 3,
+                     "hit_rate": .6, "cost_bps": 1, "dataset_cutoff": None,
+                     "metrics": '{"corrected_p_value": 0.1}'}]
+
+    evidence, = asyncio.run(_load_evidence(Pool(), uuid.uuid4()))
+    assert evidence.details == {"corrected_p_value": .1}
+    assert not evidence_passes(spec(), evidence)
 
 @pytest.mark.parametrize('bad',[float('nan'),float('inf'),-1,1.1,'invalid'])
 def test_invalid_corrected_significance_never_passes(bad):
