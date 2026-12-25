@@ -9,7 +9,7 @@ search over its parameters is accounted for?
 
 Identity and idempotency
     ``experiment_id = sha256(canonical [spec_sha256, data_version,
-    protocol_version, cost_model])``; ``data_version`` holds the symbols, the
+    protocol_version, cost_model, normalized_protocol])``; ``data_version`` holds the symbols, the
     timeframe, the closed window and its holdout boundary. Creating the same
     experiment twice returns the stored row (``ON CONFLICT DO NOTHING``).
 
@@ -158,8 +158,11 @@ def sha256_hex(value):
     return hashlib.sha256(canonical_json(value)).hexdigest()
 
 
-def experiment_id(spec_sha256, data_version, protocol_version, cost_model):
-    return sha256_hex([spec_sha256, data_version, protocol_version, cost_model])
+def experiment_id(spec_sha256, data_version, protocol_version, cost_model, *, protocol=None):
+    identity = [spec_sha256, data_version, protocol_version, cost_model]
+    if protocol is not None:
+        identity.append(protocol)
+    return sha256_hex(identity)
 
 
 def _json(value):
@@ -267,9 +270,10 @@ async def create_experiment(pool, spec_result, *, symbols, peer, start_ms, end_m
     doc = spec_result["spec"]
     tf = doc["data"]["timeframe"]
     step = TIMEFRAME_MS[tf]
-    protocol = dict(protocol or {})
-    if "fold_index" in protocol or "reveal_holdout" in protocol:
-        raise ExperimentRefused("BAD_PROTOCOL", "fold_index/reveal are not experiment options")
+    try:
+        protocol = _math().normalize_experiment_protocol(protocol)
+    except ValueError as exc:
+        raise ExperimentRefused("BAD_PROTOCOL", str(exc)) from None
     if not symbols or any(type(s) is not str or not SYMBOL.match(s) for s in symbols):
         raise ExperimentRefused("BAD_SYMBOLS")
     if type(start_ms) is not int or type(end_ms) is not int or start_ms % step or end_ms % step or end_ms <= start_ms:
@@ -280,7 +284,7 @@ async def create_experiment(pool, spec_result, *, symbols, peer, start_ms, end_m
     data_version = {"symbols": sorted(symbols), "peer_symbol": peer, "timeframe": tf, "start_ms": start_ms,
                     "end_ms": end_ms, "holdout_start_ms": holdout_start, "holdout_end_ms": end_ms}
     cost = doc["cost_model"]
-    eid = experiment_id(spec_result["spec_sha256"], data_version, PROTOCOL_VERSION, cost)
+    eid = experiment_id(spec_result["spec_sha256"], data_version, PROTOCOL_VERSION, cost, protocol=protocol)
     lineage = spec_result["lineage_sha256"]
     async with pool.acquire() as con:
         async with con.transaction():
@@ -321,7 +325,7 @@ async def claim(pool, eid):
 
 async def publish(pool, eid, attempt_id, result):
     """Fenced, atomic publication of a result and its attempt ledger."""
-    ledger = list(result.get("attempt_ledger") or [])[:MAX_ATTEMPTS_PER_RUN]
+    ledger = result.get("attempt_ledger", [])
     stored = {k: v for k, v in result.items() if k not in ("attempt_ledger", "holdout")}
     stored["holdout"] = {k: v for k, v in (result.get("holdout") or {}).items() if k in ("state", "start_ms")}
     compute = result.get("compute") or {}
@@ -331,11 +335,19 @@ async def publish(pool, eid, attempt_id, result):
                 WHERE experiment_id=$1 AND status='RUNNING' AND attempt_id=$2 FOR UPDATE""", eid, attempt_id)
             if owner is None:
                 return False
+            if type(ledger) is not list or len(ledger) > MAX_ATTEMPTS_PER_RUN:
+                raise ExperimentRefused("BAD_ATTEMPT_LEDGER", "invalid list or attempt limit exceeded")
+            numbers = set()
+            for a in ledger:
+                number = a.get("attempt_no") if type(a) is dict else None
+                if type(number) is not int or number <= 0 or number in numbers:
+                    raise ExperimentRefused("BAD_ATTEMPT_LEDGER", "attempt numbers must be positive and unique")
+                numbers.add(number)
             for a in ledger:
                 await con.execute("""INSERT INTO research_attempts(experiment_id,lineage_sha256,run_attempt_id,
                     attempt_no,kind,fold,variant,params,objective,status,error,cpu_seconds,source)
-                    VALUES($1,$2,$3,$4,'search',$5,$6,$7::jsonb,$8,$9,$10,$11,'protocol')
-                    ON CONFLICT DO NOTHING""", eid, owner["lineage_sha256"], attempt_id, int(a["attempt_no"]),
+                    VALUES($1,$2,$3,$4,'search',$5,$6,$7::jsonb,$8,$9,$10,$11,'protocol')""",
+                                  eid, owner["lineage_sha256"], attempt_id, a["attempt_no"],
                                   a.get("fold"), a.get("variant"), _dumps(a.get("params") or {}), a.get("objective"),
                                   str(a.get("status"))[:32], (a.get("error") or None), a.get("cpu_seconds"))
             verdict = result.get("dev_verdict") or result.get("verdict")
@@ -381,18 +393,35 @@ async def run_experiment(pool, eid, *, loader=None):
             prior = await prior_attempts(con, row["lineage_sha256"], eid)
         result = await asyncio.to_thread(_math().run_strategy_experiment, _request(row, histories, books, prior))
         result["history_sha256"] = hashes
+        result["books_sha256"] = sha256_hex(books)
+        if not await publish(pool, eid, attempt, result):
+            return {"experiment_id": eid, "status": "SKIPPED_STALE_ATTEMPT", "claimed": True}
     except (ExperimentRefused, ValueError) as exc:
         await fail(pool, eid, attempt, getattr(exc, "code", None) or str(exc))
         return {"experiment_id": eid, "status": "FAILED", "error": str(exc)[:200], "claimed": True}
-    if not await publish(pool, eid, attempt, result):
-        return {"experiment_id": eid, "status": "SKIPPED_STALE_ATTEMPT", "claimed": True}
     return await get_experiment(pool, eid)
 
 
 async def reveal_holdout(pool, eid, actor, reason=None, *, loader=None):
     """Operator action: compute the sealed holdout once, record it, return it."""
+    initial = await pool.fetchrow("SELECT * FROM research_experiments WHERE experiment_id=$1", eid)
+    if initial is None:
+        raise ExperimentRefused("UNKNOWN_EXPERIMENT")
+    if initial["holdout_state"] == "REVEALED":
+        return holdout_view(dict(initial), idempotent=True)
+    if initial["status"] != "DONE":
+        raise ExperimentRefused("NOT_DONE", "reveal only after the development run is DONE")
+    dv = _json(initial["data_version"])
+    # Read a self-contained snapshot BEFORE reserving the publication connection.
+    # Otherwise concurrent reveals can exhaust the pool while each waits for
+    # another connection in load_inputs (even a single reveal deadlocks at size 1).
+    histories, books, hashes = await (loader or load_inputs)(pool, dv["symbols"], dv.get("peer_symbol"),
+                                                            dv["timeframe"], dv["start_ms"], dv["end_ms"])
     async with pool.acquire() as con:
         async with con.transaction():
+            # Same lock and order as creation: overlapping holdouts of a lineage
+            # cannot both be judged independent by concurrent operators.
+            await con.execute("SELECT pg_advisory_xact_lock(hashtext('grid.research.lineage:' || $1))", initial["lineage_sha256"])
             row = await con.fetchrow("SELECT * FROM research_experiments WHERE experiment_id=$1 FOR UPDATE", eid)
             if row is None:
                 raise ExperimentRefused("UNKNOWN_EXPERIMENT")
@@ -404,8 +433,9 @@ async def reveal_holdout(pool, eid, actor, reason=None, *, loader=None):
             others = await con.fetchval("""SELECT count(*) FROM research_holdout_reveals WHERE lineage_sha256=$1
                 AND experiment_id<>$2 AND holdout_end_ms>=$3""", row["lineage_sha256"], eid, dv["holdout_start_ms"])
             contaminated = bool(row["contaminated"]) or bool(others)
-            histories, books, _ = await (loader or load_inputs)(pool, dv["symbols"], dv.get("peer_symbol"),
-                                                                dv["timeframe"], dv["start_ms"], dv["end_ms"])
+            development = _json(row["result"]) or {}
+            if development.get("history_sha256") != hashes or development.get("books_sha256") != sha256_hex(books):
+                raise ExperimentRefused("INPUT_DATA_CHANGED", "history/book snapshot differs or has no recorded version; run a new experiment")
             prior = await prior_attempts(con, row["lineage_sha256"], eid)
             result = await asyncio.to_thread(_math().run_strategy_experiment,
                                              _request(row, histories, books, prior, reveal=True))

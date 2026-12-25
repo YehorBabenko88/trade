@@ -67,8 +67,9 @@ DEV_END = T0 + (NBARS - 1) * STEP
 
 
 class Grid:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, max_size=8):
         self.tmp = tmp_path
+        self.max_size = max_size
 
     async def __aenter__(self):
         import asyncpg
@@ -82,7 +83,7 @@ class Grid:
 
         async def setup(conn):
             await conn.execute(f'SET search_path TO "{self.schema}"')
-        self.pool = await asyncpg.create_pool(dsn, min_size=1, max_size=8, setup=setup)
+        self.pool = await asyncpg.create_pool(dsn, min_size=1, max_size=self.max_size, setup=setup)
         db = Database()
         db.pool = self.pool
         await db.ensure_schema()
@@ -128,6 +129,115 @@ async def _experiment(g, raw=None, start=T0, end=DEV_END, protocol=PROTOCOL):
     sp = rx.normalize_spec(raw or spec())
     return await rx.create_experiment(g.pool, sp, symbols=["BTCUSDT"], peer=None, start_ms=start, end_ms=end,
                                       protocol=protocol)
+
+
+def test_protocol_settings_are_part_of_experiment_identity(tmp_path):
+    async def scenario():
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            first, made = await _experiment(g)
+            assert made
+            other, made = await _experiment(g, protocol={**PROTOCOL, "folds": 3})
+            assert made and other["experiment_id"] != first["experiment_id"]
+            same, made = await _experiment(g, protocol={**PROTOCOL, "seed": 0})
+            assert not made and same["experiment_id"] == first["experiment_id"]
+            for bad in ({"folds": 0}, {"unknown": True}, [], False):
+                with pytest.raises(rx.ExperimentRefused, match="BAD_PROTOCOL"):
+                    await _experiment(g, protocol=bad)
+            assert await g.pool.fetchval("SELECT count(*) FROM research_experiments") == 2
+    _run(scenario())
+
+
+@pytest.mark.parametrize("corruption", ["oversized", "duplicate"])
+def test_incomplete_attempt_ledger_cannot_complete_experiment(tmp_path, monkeypatch, corruption):
+    async def scenario():
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            row, _ = await _experiment(g)
+            eid = row["experiment_id"]
+            owner = await rx.claim(g.pool, eid)
+            monkeypatch.setattr(rx, "MAX_ATTEMPTS_PER_RUN", 2)
+            numbers = [1, 2, 3] if corruption == "oversized" else [1, 1]
+            result = {"dev_verdict": "REJECTED", "attempt_ledger": [
+                {"attempt_no": n, "params": {"x": i}, "status": "FAILED"}
+                for i, n in enumerate(numbers)]}
+            with pytest.raises(rx.ExperimentRefused, match="BAD_ATTEMPT_LEDGER"):
+                await rx.publish(g.pool, eid, owner, result)
+            assert await g.pool.fetchval("SELECT count(*) FROM research_attempts") == 0
+            assert await g.pool.fetchval("SELECT status FROM research_experiments WHERE experiment_id=$1", eid) == "RUNNING"
+            # A stale worker remains fenced even when its payload is invalid.
+            assert not await rx.publish(g.pool, eid, uuid.uuid4(), result)
+    _run(scenario())
+
+
+@pytest.mark.parametrize("changed", ["history", "book"])
+def test_holdout_refuses_changed_inputs(tmp_path, changed):
+    async def scenario():
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            row, _ = await _experiment(g)
+            eid = row["experiment_id"]
+            await rx.run_experiment(g.pool, eid)
+
+            async def revised(*args):
+                histories, books, hashes = await rx.load_inputs(*args)
+                if changed == "history":
+                    hashes["BTCUSDT"] = "0" * 64
+                else:
+                    books["BTCUSDT"] = [{"t": T0, "bids": [["99", "1"]], "asks": [["101", "1"]]}]
+                return histories, books, hashes
+
+            with pytest.raises(rx.ExperimentRefused, match="INPUT_DATA_CHANGED"):
+                await rx.reveal_holdout(g.pool, eid, "test", loader=revised)
+            assert await g.pool.fetchval("SELECT count(*) FROM research_holdout_reveals") == 0
+            assert await g.pool.fetchval("SELECT holdout_state FROM research_experiments WHERE experiment_id=$1", eid) == "SEALED"
+    _run(scenario())
+
+
+def test_invalid_worker_ledger_marks_run_failed_without_partial_publication(tmp_path, monkeypatch):
+    async def scenario():
+        from types import SimpleNamespace
+        from grid import research_experiments as rx
+        async with Grid(tmp_path) as g:
+            row, _ = await _experiment(g)
+            eid = row["experiment_id"]
+            monkeypatch.setattr(rx, "_math", lambda: SimpleNamespace(run_strategy_experiment=lambda req: {
+                "dev_verdict": "REJECTED", "attempt_ledger": [{"attempt_no": 1}, {"attempt_no": 1}]}))
+            result = await rx.run_experiment(g.pool, eid)
+            assert result["status"] == "FAILED" and "BAD_ATTEMPT_LEDGER" in result["error"]
+            assert await g.pool.fetchval("SELECT status FROM research_experiments WHERE experiment_id=$1", eid) == "FAILED"
+            assert await g.pool.fetchval("SELECT count(*) FROM research_attempts") == 0
+    _run(scenario())
+
+
+@pytest.mark.parametrize("pool_size", [1, 8])
+def test_parallel_holdout_reveals_serialize_by_lineage(tmp_path, monkeypatch, pool_size):
+    async def scenario():
+        from types import SimpleNamespace
+        from grid import research_experiments as rx
+        async with Grid(tmp_path, max_size=pool_size) as g:
+            first, _ = await _experiment(g)
+            second, _ = await _experiment(g, protocol={**PROTOCOL, "seed": 1})
+            histories, books, hashes = await rx.load_inputs(g.pool, ["BTCUSDT"], None, "5m", T0, DEV_END)
+            for row in (first, second):
+                eid = row["experiment_id"]
+                owner = await rx.claim(g.pool, eid)
+                await rx.publish(g.pool, eid, owner, {
+                    "dev_verdict": "OOS_RESEARCH_CANDIDATE", "attempt_ledger": [],
+                    "history_sha256": hashes, "books_sha256": rx.sha256_hex(books)})
+
+            async def slow_loader(*args):
+                await asyncio.sleep(0.1)
+                return await rx.load_inputs(*args)
+
+            monkeypatch.setattr(rx, "_math", lambda: SimpleNamespace(run_strategy_experiment=lambda req: {
+                "holdout": {"state": "REVEALED", "passed": True}, "dev_verdict": "OOS_RESEARCH_CANDIDATE"}))
+            results = await asyncio.wait_for(asyncio.gather(*[
+                rx.reveal_holdout(g.pool, r["experiment_id"], "test", loader=slow_loader)
+                for r in (first, second)]), timeout=5)
+            assert sorted(r["contaminated"] for r in results) == [False, True]
+            assert sum(r["final_verdict"] == "HOLDOUT_PASSED" for r in results) == 1
+    _run(scenario())
 
 
 def test_experiment_ids_are_idempotent_and_claims_are_fenced(tmp_path):

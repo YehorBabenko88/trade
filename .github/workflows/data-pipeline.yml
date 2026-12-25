@@ -33,6 +33,9 @@ jobs:
       - run: python -m pip install -r grid/requirements.txt ./math ./terminan pytest pytest-asyncio
       - name: Native persisted snapshot through Grid, Math and Terminan
         run: python -m pytest -q tests/integration/test_data_pipeline.py
+      - name: Hypotheses, experiments, holdout fencing and distributed campaigns
+        working-directory: grid
+        run: python -m pytest -q tests/test_research_experiments_postgres.py tests/test_compute_experiment_jobs.py tests/test_paper_engine.py tests/test_paper_trading.py tests/test_strategy_fill_parity.py
       - name: Bounded observations and native storage
         working-directory: grid
         run: python -m pytest -q tests/test_market_api.py tests/test_footprint_compaction.py tests/test_scheduler.py tests/test_fleet_pause_resume_postgres.py tests/test_observations.py tests/test_trade_tape_connection_context.py tests/test_public_trade_stream_admission.py tests/test_archive_claim_fencing.py tests/test_history_analysis.py tests/test_scientific_composition_boundaries.py tests/test_series_research.py

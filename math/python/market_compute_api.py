@@ -46,6 +46,24 @@ def strategy_spec(request):
             "trading_authorized": False, "execution_authority": False, "qualified": False}
 
 
+def normalize_experiment_protocol(protocol=None):
+    """Canonical settings for a complete experiment, before Grid registers it.
+
+    Fold selection belongs to distributed jobs, not experiment identity.
+    """
+    from math_backtest.research.experiment_protocol import ProtocolError, _protocol
+    if protocol is not None and type(protocol) is not dict:
+        raise ValueError("BAD_PROTOCOL")
+    if protocol is not None and ("fold_index" in protocol or "reveal_holdout" in protocol):
+        raise ValueError("BAD_PROTOCOL: fold_index/reveal are not experiment options")
+    try:
+        normalized = _protocol(protocol)
+    except ProtocolError as exc:
+        raise ValueError(f"BAD_PROTOCOL: {exc}") from None
+    normalized.pop("fold_index")
+    return normalized
+
+
 def run_strategy_experiment(request):
     """Full experiment-protocol result (holdout numbers only when revealed)."""
     from math_backtest.research.experiment_protocol import ProtocolError, run_protocol

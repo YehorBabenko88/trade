@@ -404,15 +404,18 @@ def test_paper_routes_send_nothing_outbound(monkeypatch, tokens):
         raise AssertionError("outbound connection from a paper route")
     app = FastAPI()
     app.include_router(pt.build_router(lambda: NoPool(), coordinator.read_auth, coordinator.operator_auth))
-    client = TestClient(app, raise_server_exceptions=False)
-    monkeypatch.setattr(socket.socket, "connect", refuse)
-    monkeypatch.setattr(socket, "create_connection", refuse)
     h = {"x-grid-token": OPERATOR}
     body = {"client_id": "safety-0001", "symbol": "BTCUSDT", "side": "buy", "type": "market", "qty": "1"}
     # The pool is the only dependency; without one the route fails inside Grid.
-    for method, url in (("post", "/paper/v1/orders"), ("post", "/paper/v1/orders/1/modify"),
-                        ("post", "/paper/v1/orders/1/cancel"), ("post", "/paper/v1/positions/close"),
-                        ("get", "/paper/v1/orders"), ("get", "/paper/v1/stats"),
-                        ("get", "/paper/v1/matching?symbol=BTCUSDT"), ("get", "/paper/v1/strategy-history?symbol=BTCUSDT")):
-        response = getattr(client, method)(url, headers=h, **({"json": body} if method == "post" else {}))
-        assert response.status_code in (200, 500), (url, response.status_code)
+    # Create the shared portal before forbidding sockets: Windows uses a local
+    # socketpair to bootstrap its event loop. Routes still run with ALL connects
+    # forbidden, including loopback, and cannot contact a trading endpoint.
+    with TestClient(app, raise_server_exceptions=False) as client, monkeypatch.context() as blocked:
+        blocked.setattr(socket.socket, "connect", refuse)
+        blocked.setattr(socket, "create_connection", refuse)
+        for method, url in (("post", "/paper/v1/orders"), ("post", "/paper/v1/orders/1/modify"),
+                            ("post", "/paper/v1/orders/1/cancel"), ("post", "/paper/v1/positions/close"),
+                            ("get", "/paper/v1/orders"), ("get", "/paper/v1/stats"),
+                            ("get", "/paper/v1/matching?symbol=BTCUSDT"), ("get", "/paper/v1/strategy-history?symbol=BTCUSDT")):
+            response = getattr(client, method)(url, headers=h, **({"json": body} if method == "post" else {}))
+            assert response.status_code in (200, 500), (url, response.status_code)

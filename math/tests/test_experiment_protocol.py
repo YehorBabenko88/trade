@@ -59,6 +59,18 @@ def request(h, s=None, **kw):
     return out
 
 
+class ProtocolNormalizationTest(unittest.TestCase):
+    def test_registration_uses_math_defaults_without_job_selector(self):
+        from market_compute_api import normalize_experiment_protocol
+        defaults = normalize_experiment_protocol()
+        self.assertNotIn("fold_index", defaults)
+        self.assertEqual(defaults, normalize_experiment_protocol({"folds": 4, "seed": 0}))
+        self.assertNotEqual(defaults, normalize_experiment_protocol({"seed": 1}))
+        for raw in ([], False, {"folds": 0}, {"unknown": 1}, {"fold_index": None}, {"reveal_holdout": True}):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "BAD_PROTOCOL"):
+                normalize_experiment_protocol(raw)
+
+
 class StrategySpecTest(unittest.TestCase):
     def test_canonical_sha_defaults_and_lineage(self):
         a = ss.normalize_spec(spec())

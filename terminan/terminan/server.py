@@ -24,6 +24,11 @@ _JSON_HEADERS = (
 
 class Handler(BaseHTTPRequestHandler):
     def finish(self):
+        # GET responses have no pending POST body to drain. Let the server close
+        # them normally; a half-close followed by recv/settimeout can stall a
+        # Windows client reading a large static asset after earlier requests.
+        if getattr(self, "command", None) != "POST":
+            return super().finish()
         # A refusal may leave POST bytes in flight. Closing immediately can
         # reset TCP on Windows and discard the response before the peer reads
         # it. Half-close first, then discard a bounded amount until EOF.
