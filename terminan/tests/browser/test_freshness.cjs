@@ -130,7 +130,10 @@ test('a failed monitor refresh leaves no previous fleet state on screen', async 
         if (down) return route.fulfill({status: 503, json: {error: 'Grid unavailable'}});
         return route.fulfill({json: {runtime_state: 'PAUSED', online: 1, total: 1, source: 'grid', nodes: [],
           totals: {cpu_count: 8, cpu_pct: 5, instrument_count: 3}, database_sizes: {state: 'OK', database_bytes: 2048},
-          queues: {compute_jobs: {queued: 4}}}});
+          queues: {compute_jobs: {queued: 4},
+            orderbook_progress: [{symbol: 'BTCUSDT', planned: 10, saved: 4, running: 1,
+              unavailable: 2, failed: 1, zip_bytes: 3 * 2 ** 30}],
+            trade_archive_progress: [{symbol: 'BTCUSDT', planned: 20, saved: 15, running: 1, retry: 1, failed: 0}]}}});
       }
       return route.fulfill({json: {state: 'UNAVAILABLE'}});
     });
@@ -139,12 +142,17 @@ test('a failed monitor refresh leaves no previous fleet state on screen', async 
     assert.equal(await page.locator('#fleetpause').isDisabled(), true);
     assert.equal(await page.locator('#fleetresume').isEnabled(), true);
     assert.equal(await page.locator('#cdb').innerText(), '2.0 KiB');
+    assert.equal(await page.locator('#cbookzip').innerText(), '3.0 GiB');
+    assert.match(await page.getByRole('progressbar', {name: 'ZIP стакана, BTCUSDT'}).getAttribute('aria-valuetext'), /40\s*%/);
+    assert.match(await page.getByRole('progressbar', {name: 'Архивные дни сделок, BTCUSDT'}).getAttribute('aria-valuetext'), /75\s*%/);
+    assert.match(await page.locator('#queues').innerText(), /Осталось 4.*в работе 1.*с ошибкой 1.*нет у биржи 2/);
     assert.match(await page.locator('#queues').innerText(), /queued: 4/);
     down = true;
     await page.locator('#reload').click();
     await page.locator('#error').filter({hasText: 'Мониторинг недоступен'}).waitFor({timeout: 4000});
     assert.equal(await page.locator('#fleetstate').innerText(), 'нет данных');
-    for (const id of ['#cdb', '#ccores', '#cinstr']) assert.equal(await page.locator(id).innerText(), 'нет данных');
+    for (const id of ['#cdb', '#cbookzip', '#ccores', '#cinstr']) assert.equal(await page.locator(id).innerText(), 'нет данных');
+    assert.equal(await page.getByRole('progressbar').count(), 0);
     assert.doesNotMatch(await page.locator('#queues').innerText(), /queued/);
     assert.equal(await page.locator('#capacity').innerText(), '');
     assert.deepEqual(errors, []);

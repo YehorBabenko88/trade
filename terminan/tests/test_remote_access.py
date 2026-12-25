@@ -29,7 +29,9 @@ SUMMARY = {"runtime_state": "STOPPED",
     "disk_total_bytes": 1000 * GB, "disk_free_bytes": 500 * GB, "local_data_bytes": 1,
     "assigned_symbols": 3, "instrument_count": 600,
     "queues": {"database_bytes": 123456, "compute_jobs": {"running": 2, "queued": 5},
-               "archive_days": {"done": 10}, "ohlcv_backfill": None, "compute_by_node": {"pc-1": 2}},
+               "archive_days": {"done": 10}, "ohlcv_backfill": None, "compute_by_node": {"pc-1": 2},
+               "orderbook_progress": [{"symbol": "BTCUSDT", "planned": 4, "saved": 1,
+                                       "running": 1, "unavailable": 1, "failed": 0, "zip_bytes": GB}]},
 }
 
 
@@ -123,6 +125,8 @@ class ClusterViewTests(unittest.TestCase):
         self.assertEqual(mon["totals"]["cpu_count"], 16)
         self.assertEqual(mon["database_sizes"], {"state": "OK", "database_bytes": 123456})
         self.assertEqual(mon["queues"]["compute_jobs"], {"running": 2, "queued": 5})
+        self.assertEqual(mon["queues"]["orderbook_progress"], SUMMARY["queues"]["orderbook_progress"])
+        self.assertIsNone(mon["queues"]["trade_archive_progress"])
         self.assertEqual(mon["nodes"][0]["capacity_share"], 0.7)
         self.assertEqual(mon["runtime_state"], "STOPPED")
         self.assertEqual(cluster["state"], "OK")

@@ -8,6 +8,8 @@ heartbeat periods, as everywhere else in the coordinator.
 import math
 import time
 
+from asyncpg import UndefinedTableError
+
 GB = 1024 ** 3
 _NODE_FIELDS = ("hostname", "node_role", "platform", "agent_version", "cpu_count", "cpu_pct",
                 "load_1m", "ram_total", "ram_available", "ram_pct", "disk_total", "disk_free",
@@ -88,14 +90,47 @@ async def _counts(c, sql):
         return None
 
 
+TRADE_ARCHIVE_PROGRESS_SQL = """
+SELECT symbol,count(*) AS planned,count(*) FILTER (WHERE status='done') AS saved,
+       count(*) FILTER (WHERE status='running') AS running,
+       count(*) FILTER (WHERE status='retry') AS retry,
+       count(*) FILTER (WHERE status='failed') AS failed
+FROM trade_archive_backfill GROUP BY symbol ORDER BY symbol
+"""
+
+ORDERBOOK_PROGRESS_SQL = """
+WITH plan AS (
+    SELECT symbol,day,status FROM orderbook_archive_days WHERE strategy_id=$1 AND strategy_version=$2
+)
+SELECT symbol,count(*) AS planned,count(f.day) AS saved,
+       count(*) FILTER (WHERE p.status='running' AND f.day IS NULL) AS running,
+       count(*) FILTER (WHERE p.status='unavailable' AND f.day IS NULL) AS unavailable,
+       count(*) FILTER (WHERE p.status='failed' AND f.day IS NULL) AS failed,
+       coalesce(sum(f.bytes),0)::bigint AS zip_bytes
+FROM plan p FULL JOIN orderbook_archive_files f USING (symbol,day)
+GROUP BY symbol ORDER BY symbol
+"""
+
+
+async def _archive_progress(c, sql, *args):
+    try:
+        return [dict(row) for row in await c.fetch(sql, *args)]
+    except UndefinedTableError:
+        return None
+
+
 async def queue_stats(pool):
     """Database size and work queues by state (missing tables are ``None``)."""
+    from .strategy_journal import DENSITY
+
     async with pool.acquire() as c:
         size = await c.fetchval("SELECT pg_database_size(current_database())")
         return {
             "database_bytes": int(size or 0),
             "compute_jobs": await _counts(c, "SELECT status,count(*) FROM ml_jobs GROUP BY status"),
             "archive_days": await _counts(c, "SELECT status,count(*) FROM trade_archive_backfill GROUP BY status"),
+            "trade_archive_progress": await _archive_progress(c, TRADE_ARCHIVE_PROGRESS_SQL),
+            "orderbook_progress": await _archive_progress(c, ORDERBOOK_PROGRESS_SQL, *DENSITY),
             "ohlcv_backfill": await _counts(c, "SELECT status,count(*) FROM market_backfill_state GROUP BY status"),
             "compute_by_node": await _counts(c, """SELECT lease_owner,count(*) FROM ml_jobs
               WHERE status IN ('assigned','running') AND lease_owner IS NOT NULL GROUP BY lease_owner"""),

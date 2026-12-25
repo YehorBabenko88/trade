@@ -1,11 +1,14 @@
 """Cluster diagnostics served to Terminan at GET /cluster/summary."""
 import asyncio
 import os
+from datetime import date, timedelta
 
 import pytest
 
 from grid.cluster_summary import queue_stats, summarize
 from grid.resources import capacity_score
+from grid.strategy_journal import DENSITY, SCALP
+from tests.test_history_analysis import env  # noqa: F401
 
 GB = 1024 ** 3
 NOW = 1_000_000.0
@@ -50,8 +53,38 @@ def test_queue_stats_on_real_postgres():
             await pool.close()
         assert out["database_bytes"] > 0
         assert set(out) == {"database_bytes", "compute_jobs", "archive_days", "ohlcv_backfill",
-                            "compute_by_node"}
+                            "compute_by_node", "trade_archive_progress", "orderbook_progress"}
     asyncio.run(run())
+
+
+def test_archive_progress_counts_unique_zips_and_separate_instrument_plans(env):
+    loop, pool = env
+    day = date(2024, 3, 1)
+
+    async def run():
+        await pool.executemany("""INSERT INTO orderbook_archive_days
+          (strategy_id,strategy_version,symbol,day,status,priority) VALUES($1,$2,$3,$4,$5,1)""", [
+            (*DENSITY, "BTCUSDT", day, "done"),
+            (*DENSITY, "BTCUSDT", day + timedelta(days=1), "running"),
+            (*DENSITY, "BTCUSDT", day + timedelta(days=2), "unavailable"),
+            (*SCALP, "BTCUSDT", day, "done"),
+            (*DENSITY, "ETHUSDT", day, "failed"),
+        ])
+        await pool.execute("INSERT INTO orderbook_archive_files(symbol,day,bytes,sha256) VALUES('BTCUSDT',$1,512,'receipt')", day)
+        await pool.executemany("INSERT INTO trade_archive_backfill(symbol,archive_date,status) VALUES($1,$2,$3)", [
+            ("BTCUSDT", day, "done"), ("BTCUSDT", day + timedelta(days=1), "retry"), ("ETHUSDT", day, "queued"),
+        ])
+        out = await queue_stats(pool)
+        assert out["orderbook_progress"] == [
+            dict(symbol="BTCUSDT", planned=3, saved=1, running=1, unavailable=1, failed=0, zip_bytes=512),
+            dict(symbol="ETHUSDT", planned=1, saved=0, running=0, unavailable=0, failed=1, zip_bytes=0),
+        ]
+        assert out["trade_archive_progress"] == [
+            dict(symbol="BTCUSDT", planned=2, saved=1, running=0, retry=1, failed=0),
+            dict(symbol="ETHUSDT", planned=1, saved=0, running=0, retry=0, failed=0),
+        ]
+
+    loop.run_until_complete(run())
 
 
 def test_coordinator_serves_the_summary_route():

@@ -139,6 +139,10 @@ _CLUSTER_TOTALS = ("nodes_total", "nodes_online", "cpu_count", "cpu_pct", "ram_t
                    "ram_used_bytes", "ram_pct", "disk_total_bytes", "disk_free_bytes",
                    "local_data_bytes", "assigned_symbols", "instrument_count")
 _QUEUES = ("compute_jobs", "archive_days", "ohlcv_backfill", "compute_by_node")
+_ARCHIVE_PROGRESS = {
+    "trade_archive_progress": ("planned", "saved", "running", "retry", "failed"),
+    "orderbook_progress": ("planned", "saved", "running", "unavailable", "failed", "zip_bytes"),
+}
 
 
 def _number(value):
@@ -157,6 +161,22 @@ def _counts(value):
         if type(key) is not str or type(count) is not int:
             raise ContractError("count")
         out[key[:128]] = count
+    return out
+
+
+def _archive_progress(rows, fields):
+    if rows is None:
+        return None
+    if type(rows) is not list or len(rows) > 1000:
+        raise ContractError("archive progress")
+    out = []
+    for row in rows:
+        if type(row) is not dict or type(row.get("symbol")) is not str or not data.SYMBOL.fullmatch(row["symbol"]):
+            raise ContractError("archive progress symbol")
+        counts = {field: row.get(field) for field in fields}
+        if any(type(n) is not int or n < 0 for n in counts.values()):
+            raise ContractError("archive progress count")
+        out.append({"symbol": row["symbol"], **counts})
     return out
 
 
@@ -185,6 +205,7 @@ def cluster():
             out["queues"] = None
         elif type(queues) is dict:
             out["queues"] = {k: _counts(queues.get(k)) for k in _QUEUES}
+            out["queues"].update({k: _archive_progress(queues.get(k), fields) for k, fields in _ARCHIVE_PROGRESS.items()})
             out["queues"]["database_bytes"] = _number(queues.get("database_bytes"))
         else:
             raise ContractError("cluster queues")
