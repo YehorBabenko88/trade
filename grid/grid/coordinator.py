@@ -17,7 +17,7 @@ from .update_protocol import ensure_update_schema,note_heartbeat,register_releas
 from .enrollment import ensure_enrollment_schema,enroll,authenticate_agent,registered_install_mode,create_enrollment_token,issue_node_credential,valid_node_id
 from .rollout import begin_stable_rollout,note_rollout_heartbeat,expire_rollout_nodes
 from .telegram_bot import telegram_loop
-from .scheduler import weighted_assign,stabilize_assignments
+from .scheduler import weighted_assign,stabilize_assignments,keep_unplaced
 from .control_replica_builder import build_replica
 from .integrity_coordinator import handle_integrity_heartbeat
 from .repair_circuit_breaker import RepairCircuitBreaker
@@ -1132,9 +1132,12 @@ async def rebalance():
     work_alive={k:v for k,v in alive.items() if node_accepts_work(v)}
     scores={k:capacity_score(v,settings.resource_cpu_limit,settings.resource_ram_limit,
                              settings.resource_disk_free_gb,settings.resource_reserve_cores) for k,v in work_alive.items()}
+    # Over the CPU limit in this heartbeat, but with memory and disk to spare.
+    busy={k:v for k,v in work_alive.items() if scores[k]<=0 and capacity_score(
+        v,float("inf"),settings.resource_ram_limit,settings.resource_disk_free_gb,settings.resource_reserve_cores)>0}
     scores={k:v for k,v in scores.items() if v>0}
     if not scores:
-        assignments={}
+        assignments=keep_unplaced({},assignments,busy,instruments)
         return
 
     eligible={}
@@ -1162,8 +1165,9 @@ async def rebalance():
 
     eligible_heartbeats={nid:alive[nid] for nid in eligible}
     proposed=weighted_assign(universe,eligible,eligible_heartbeats)
-    assignments=stabilize_assignments(proposed,assignments,eligible_heartbeats,
-                                      getattr(settings,"assignment_max_churn_fraction",.10))
+    assignments=keep_unplaced(stabilize_assignments(proposed,assignments,eligible_heartbeats,
+                                      getattr(settings,"assignment_max_churn_fraction",.10)),
+                              assignments,busy,instruments)
 
 @app.on_event("startup")
 async def startup():

@@ -76,3 +76,34 @@ def test_rebalance_stability_limits_healthy_churn():
     moved=sum(old_owner[s]!=new_owner[s] for s in symbols)
     assert moved <= 10
     assert len(set(s for ss in out.values() for s in ss))==100
+
+
+def _rebalance(monkeypatch,nodes,current):
+    import asyncio,time
+    from types import SimpleNamespace
+    from grid import coordinator
+    async def normal(*args):return "NORMAL"
+    monkeypatch.setattr(coordinator,"db",SimpleNamespace(pool=None))
+    monkeypatch.setattr(coordinator,"registered_install_mode",normal)
+    monkeypatch.setattr(coordinator,"node_live_mode",normal)
+    monkeypatch.setattr(coordinator,"instruments",{"BTCUSDT":{}})
+    monkeypatch.setattr(coordinator,"assignments",current)
+    base={"node_role":"WORKER","last_seen":time.time(),"cpu_count":16,"cpu_pct":20,"ram_pct":40,"ram_available":60,
+          "ram_total":100,"disk_free":10**12,"disk_total":2*10**12,"pressure_state":"NORMAL"}
+    monkeypatch.setattr(coordinator,"nodes",{n:{**base,**v} for n,v in nodes.items()})
+    asyncio.run(coordinator.rebalance())
+    return {n:v for n,v in coordinator.assignments.items() if v}
+
+def test_the_only_collector_keeps_its_symbol_through_a_cpu_peak(monkeypatch):
+    owned={"PC1":["BTCUSDT"]}
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},owned)==owned
+    # Another machine takes over when there is one.
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97},"PC2":{}},owned)=={"PC2":["BTCUSDT"]}
+    # Memory, disk, sustained pressure and a lost node still end the ownership.
+    for problem in ({"cpu_pct":97,"ram_pct":95},{"cpu_pct":97,"disk_free":10**9},{"cpu_pct":97,"last_seen":0},
+                    {"cpu_pct":97,"pressure_state":"CRITICAL"},
+                    {"cpu_pct":97,"pressure_state":"REDUCE_LOAD","drained_symbols":["BTCUSDT"]}):
+        assert _rebalance(monkeypatch,{"PC1":problem},owned)=={}
+    # A symbol that left the universe is not kept, and a busy machine gets nothing new.
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{"PC1":["OLDUSDT"]})=={}
+    assert _rebalance(monkeypatch,{"PC1":{"cpu_pct":97}},{})=={}
