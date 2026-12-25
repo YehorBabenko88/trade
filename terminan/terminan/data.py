@@ -396,7 +396,7 @@ def footprint(symbol, minutes=60):
         return []
     minutes = max(1, min(int(minutes), 240))
     levels = {}
-    for r in _list(grid_get("footprint", symbol=symbol, minutes=minutes), "rows"):
+    for r in _list(grid_get("footprint", symbol=symbol, minutes=minutes, group_by_price="true", wait=8), "rows"):
         try:
             price = Decimal(r["price"])
             buy, sell = Decimal(r["buy_v"]), Decimal(r["sell_v"])

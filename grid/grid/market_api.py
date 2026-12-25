@@ -152,6 +152,13 @@ FROM footprint_1m
 WHERE symbol=$1 AND ts > (SELECT max(ts) FROM footprint_1m WHERE symbol=$1) - $2::interval
 ORDER BY ts, price
 """
+FOOTPRINT_BY_PRICE_SQL = """
+SELECT max(ts) AS ts, price, sum(buy_volume) AS buy_volume, sum(sell_volume) AS sell_volume,
+       sum(delta) AS delta, sum(volume) AS volume, sum(buy_count) AS buy_count, sum(sell_count) AS sell_count
+FROM footprint_1m
+WHERE symbol=$1 AND ts > (SELECT max(ts) FROM footprint_1m WHERE symbol=$1) - $2::interval
+GROUP BY price ORDER BY price DESC
+"""
 
 NODES_SQL = """
 SELECT node_id, hostname, last_seen, cpu_pct, ram_pct, disk_free, assigned_symbols
@@ -500,15 +507,19 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
 
     @router.get("/footprint")
     async def footprint(symbol: str, minutes: int = 60, start_ms: int | None = None,
-                        end_ms: int | None = None, x_grid_token: str = Header(default="")):
+                        end_ms: int | None = None, x_grid_token: str = Header(default=""),
+                        group_by_price: bool = False):
         """Latest ``minutes``, or the window [start_ms, end_ms) of at most 24h."""
         authenticate(x_grid_token)
         validate_symbol(symbol)
         async with get_pool().acquire() as con:
             if start_ms is None and end_ms is None:
                 span = bounded(minutes, MAX_FOOTPRINT_MINUTES)
-                rows = await con.fetch(FOOTPRINT_SQL, symbol, timedelta(minutes=span))
+                sql = FOOTPRINT_BY_PRICE_SQL if group_by_price else FOOTPRINT_SQL
+                rows = await con.fetch(sql, symbol, timedelta(minutes=span))
             else:
+                if group_by_price:
+                    raise HTTPException(400, "group_by_price requires the latest-minutes window")
                 if start_ms is None or end_ms is None or not 0 <= start_ms < end_ms <= start_ms + 86_400_000:
                     raise HTTPException(400, "start_ms < end_ms within 24h required")
                 rows = await con.fetch(FOOTPRINT_WINDOW_SQL, symbol, _ts(start_ms), _ts(end_ms))

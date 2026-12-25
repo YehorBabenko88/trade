@@ -232,6 +232,9 @@ def test_endpoints_against_postgres():
             assert [x["o"] for x in one["candles"]] == ["109", "110"]
             fp = client.get("/market/v1/footprint", params={"symbol": "BTCUSDT", "minutes": 2}, headers=h).json()
             assert [r["price"] for r in fp["rows"]] == ["109", "110"]
+            grouped = client.get("/market/v1/footprint", params={"symbol": "BTCUSDT", "minutes": 2,
+                                 "group_by_price": "true"}, headers=h).json()["rows"]
+            assert grouped == list(reversed(fp["rows"]))
             assert client.get("/market/v1/candles", params={"symbol": "x"}, headers=h).status_code == 400
             empty = client.get("/market/v1/candles", params={"symbol": "ETHUSDT"}, headers=h).json()
             assert empty["candles"] == []
