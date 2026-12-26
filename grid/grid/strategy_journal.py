@@ -46,8 +46,9 @@ from .runtime_gate import market_work_allowed
 
 log = logging.getLogger("strategy_journal")
 
-STRATEGY = ("legacy_grid", "1.0")
-HARVEST = ("volatility_harvest", "2.0")
+# Entry semantics changed. Never resume the checkpoint or mix the old fills with these journals.
+STRATEGY = ("legacy_grid", "2.0")
+HARVEST = ("volatility_harvest", "3.0")
 DENSITY = ("density_bounce", "2.0")
 POC = ("poc_reversion", "2.0")
 SCALP = ("book_tape_scalp", "2.0")

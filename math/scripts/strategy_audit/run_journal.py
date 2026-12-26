@@ -19,7 +19,8 @@ import numpy as np
 
 from . import data, engine, evaluate, stats
 
-LATEST = (("legacy_grid", "1.0"), ("volatility_harvest", "2.0"), ("poc_reversion", "2.0"), ("density_bounce", "2.0"),
+LATEST = (("legacy_grid", "1.0"), ("legacy_grid", "2.0"),
+          ("volatility_harvest", "2.0"), ("volatility_harvest", "3.0"), ("poc_reversion", "2.0"), ("density_bounce", "2.0"),
           ("book_tape_scalp", "2.0"), ("book_tape_scalp", "1.0"))
 DEFAULTS = {"legacy_grid": "BASE", "poc_reversion": "ALL"}
 SQL = """COPY (SELECT v.n::float8,(extract(epoch FROM entry_ts)*1000)::float8,(extract(epoch FROM exit_ts)*1000)::float8,
@@ -67,8 +68,13 @@ def main(directory):
     labels = stats.regimes(m)
     records = []
     for name, version in LATEST:
-        with np.load(Path(directory) / f"journal-{name}-{version}.npz") as z:
+        path = Path(directory) / f"journal-{name}-{version}.npz"
+        if not path.is_file():
+            continue
+        with np.load(path) as z:
             rows, names, reasons = z["rows"], [str(x) for x in z["variants"]], [str(x) for x in z["reasons"]]
+        if not len(rows):
+            continue
         variants = {v: trades(m, rows[rows[:, 0] == k + 1], name == "legacy_grid") for k, v in enumerate(names)}
         default = DEFAULTS.get(name) or max(variants, key=lambda v: len(variants[v]))
         walked = name in ("legacy_grid", "poc_reversion", "volatility_harvest")

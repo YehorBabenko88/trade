@@ -12,7 +12,7 @@ def test_entry_uses_next_open_and_stop_wins_if_both_hit():
     trades = []
     result = rr.run([bar(0,100,110,99,106),bar(60000,108,115,100,103)],base,fields,trades.append)
     t, = trades
-    assert t['entry_ms'] == 60000 and t['entry_price'] == 108*(1+rr.SLIPPAGE)
+    assert t['decision_ms'] == t['entry_ms'] == 60000 and t['entry_price'] == 108*(1+rr.SLIPPAGE)
     assert t['exit_reason'] == 'SL' and t['net_pct'] < -3 and result['trades'] == 1
 
 
@@ -23,6 +23,14 @@ def test_missing_minute_cancels_pending_order_and_small_tp_is_rejected():
                     rule,fields,lambda _: None)
     assert result['trades'] == 0 and result['missing_minutes'] == 1
     assert result['skipped'] == {'TP_BELOW_MIN_NET':1}
+
+
+def test_does_not_open_when_market_already_past_stop():
+    rule, fields = rr.normalize(json.dumps({'kind':'strategy','side':'long','stop_loss_pct':.001,
+                                             'when':['close','>',105]}))
+    trades=[]
+    result=rr.run([bar(0,100,110,99,106),bar(60000,108,115,100,103)],rule,fields,trades.append)
+    assert trades==[] and result['skipped']=={'OPEN_BEYOND_STOP':1}
 
 
 def test_week_and_delta_only_appear_after_period_has_closed():

@@ -319,6 +319,8 @@ def journal(m, path, tape=None):
     strategy after the other. Older versions are replaced: they are counted, not judged by rules they never had.
     ``tape``: the trade archive's minutes; without them the prices of ``poc_reversion`` can only be confirmed."""
     contracts = {tuple(c.strategy.split(" ")): c for c in ec.journal_contracts().values()}
+    for sid, old, current in (("legacy_grid", "1.0", "2.0"), ("volatility_harvest", "2.0", "3.0")):
+        contracts[sid, current] = replace(contracts[sid, old], strategy=f"{sid} {current}")
     columns = _journal_columns(path, set(contracts))
     for (sid, version), x in sorted(columns.items()):
         c = contracts.get((sid, version))

@@ -274,7 +274,7 @@ def run(rows, rule, fields, record):
 
     def finish(ts, raw, reason):
         nonlocal trade, count, pnl, fees, funding, wins, peak, max_drawdown
-        side, entry, start, tp, sl, signal, regime, plan = trade
+        side, entry, start, tp, sl, signal, regime, plan, decision_ms = trade
         maker = reason == 'TP'
         price = raw if maker else raw * (1-side*SLIPPAGE)
         qty = rule['notional']/entry
@@ -288,7 +288,7 @@ def run(rows, rule, fields, record):
         order = dict(entry_ms=start,exit_ms=ts,entry_price=entry,exit_price=price, take_profit=tp,stop_loss=sl,
                     net_pnl=net,net_pct=100*net/rule['notional'],fee=fee,funding=carry,qty=qty,notional=rule['notional'],
                     side='LONG' if side>0 else 'SHORT', exit_reason=reason,signal=signal,
-                    chart_timeframe=chart_tf,regime=regime)
+                    chart_timeframe=chart_tf,regime=regime,decision_ms=decision_ms)
         if plan is not None and plan.zone is not None:
             zone = plan.zone
             order['smc_zone'] = dict(low=zone.low,high=zone.high,known_ms=zone.known,
@@ -309,7 +309,7 @@ def run(rows, rule, fields, record):
             if trade:
                 finish(ts,o,'GAP')
         if pending and not trade:
-            side, signal, signal_regime, plan = pending
+            side, signal, signal_regime, plan, decision_ms = pending
             entry=o*(1+side*SLIPPAGE); tp=entry*(1+side*rule['take_profit_pct']/100); sl=entry*(1-side*rule['stop_loss_pct']/100)
             floor=min_take_profit_price('long' if side>0 else 'short',entry,COSTS,DEFAULT_EXIT_POLICY,rule['max_holding_minutes']*MINUTE)
             valid_risk = True
@@ -322,13 +322,15 @@ def run(rows, rule, fields, record):
                     if tp is None: skips['NO_ELIGIBLE_LIQUIDITY_TARGET'] += 1
                 else:
                     skips['STRUCTURAL_STOP_OUT_OF_RANGE'] += 1
-            if valid_risk and tp is not None and side*(tp-floor) >= 0:
-                trade = (side,entry,ts,tp,sl,signal,signal_regime,plan)
+            if valid_risk and tp is not None and side*(o-sl) <= 0:
+                skips['OPEN_BEYOND_STOP'] += 1
+            elif valid_risk and tp is not None and side*(tp-floor) >= 0:
+                trade = (side,entry,ts,tp,sl,signal,signal_regime,plan,decision_ms)
             elif valid_risk and tp is not None:
                 skips['TP_BELOW_MIN_NET'] += 1
         pending = None
         if trade:
-            side, _, start, tp, sl, _, _, _ = trade
+            side, _, start, tp, sl, _, _, _, _ = trade
             if side*(o-sl) <= 0:
                 finish(ts,o,'SL')
             elif side*(o-tp) >= 0:
@@ -342,7 +344,7 @@ def run(rows, rule, fields, record):
         if smc:
             signal = smc.push(ts,data,gap)
             if signal and not trade:
-                pending = signal.side,signal.reason,regime,signal
+                pending = signal.side,signal.reason,regime,signal,ts+MINUTE
             elif signal:
                 skips['POSITION_ALREADY_OPEN'] += 1
             prev,prev_close = ts,c
@@ -390,7 +392,7 @@ def run(rows, rule, fields, record):
             if side:
                 parts = [f'{f}={ctx[f]:.6g}' for f in fields if ctx.get(f) is not None]
                 label = 'Выбранный уровень' if fixed else 'Недельный уровень'
-                pending = side, ' · '.join(([f'{label} {level:.6g}'] if level is not None else [])+parts), regime,None
+                pending = side, ' · '.join(([f'{label} {level:.6g}'] if level is not None else [])+parts), regime,None,ts+MINUTE
     if trade:
         finish(last+MINUTE,prev_close,'END_OF_DATA')
     result = dict(first_ms=first,through_ms=last,bars=bars,missing_minutes=missing,source_ready_minutes=eligible,

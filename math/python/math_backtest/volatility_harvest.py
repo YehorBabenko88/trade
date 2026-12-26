@@ -31,7 +31,7 @@ from .scalp_costs import FUNDING_BPS_PER_8H, SLIPPAGE_BPS, funding_paid, target_
 
 MINUTE_MS = 60_000
 DAY_MS = 86_400_000
-STRATEGY = ('volatility_harvest', '2.0')
+STRATEGY = ('volatility_harvest', '3.0')
 POSITION_USD = 100.0
 MAKER_FEE, TAKER_FEE = .0002, .00055      # Bybit linear perpetuals, no VIP level
 MIN_STEP = .001                           # below 10 bp fees decide the result

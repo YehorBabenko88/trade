@@ -158,6 +158,9 @@ def _candles(raw, last):
         yield MinuteCandle(t, o, h, l, c)
 
 
+LEGACY_JOURNAL_VERSION = '2.0'
+
+
 def run_step(request):
     """Advance the journal; ``state`` of the result is the next request's ``state``."""
     if type(request) is not dict or request.get('schema') != STEP_SCHEMA:
@@ -166,7 +169,7 @@ def run_step(request):
     if type(symbol) is not str or not symbol:
         raise JournalError('symbol required')
     configs = legacy_variants()
-    identity = [STATE_SCHEMA, LegacyGridStrategy.id, LegacyGridStrategy.version, symbol, sorted(configs)]
+    identity = [STATE_SCHEMA, LegacyGridStrategy.id, LEGACY_JOURNAL_VERSION, symbol, sorted(configs)]
     if state is not None and state.get('identity') != identity:
         raise JournalError('state belongs to another strategy version or symbol')
     raw = state or {'engines': {}, 'bars': {}, 'last': None}
@@ -187,7 +190,7 @@ def run_step(request):
         count += 1
     opened = [(n, t) for n, e in engines.items() for t in e.open_positions.values()]
     return {'schema': STEP_RESULT_SCHEMA, 'symbol': symbol, 'strategy_id': LegacyGridStrategy.id,
-            'strategy_version': LegacyGridStrategy.version, 'minutes': count, 'through': last,
+            'strategy_version': LEGACY_JOURNAL_VERSION, 'minutes': count, 'through': last,
             'closed': [_row(n, t, context) for n, e in engines.items() for t in e.closed_trades],
             'open': [_row(n, t, context) for n, t in opened],
             'state': {'identity': identity, 'last': last,
