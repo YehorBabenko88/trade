@@ -140,7 +140,10 @@ def test_average_cost_rounding_is_exact():
 
 
 def run_oco(case):
-    policy = e.Policy(D(case["maker_bps"]) / D(10000), D(case["taker_bps"]) / D(10000), D(0))
+    # The Lean OCO model proves order mechanics only; it has no take-profit
+    # admission rule, so the 1% net TP policy is switched off for this parity.
+    policy = e.Policy(D(case["maker_bps"]) / D(10000), D(case["taker_bps"]) / D(10000), D(0),
+                      min_net_tp_fraction=None)
     entry = {"id": 1, "account": "A", "side": case["entry_side"], "type": "market", "qty": D(case["qty"]),
              "price": None, "tp": D(case["tp"]), "sl": D(case["sl"]), "reduce_only": False, "role": "entry",
              "parent_id": None, "placed_ms": 0, "queue_ahead": None, "touch_volume": D(0),
@@ -182,3 +185,12 @@ def test_grid_oco_equals_lean(case):
         assert D(trip["net_pnl"]) == money(ledger["realized"] - ledger["fees"])
     else:
         assert trips == []
+
+
+def test_default_policy_refuses_a_take_profit_below_one_percent_net():
+    # The same mechanics with the product default: a near TP is cancelled, not filled.
+    case = next(c for c in OCO["cases"] if c["expected"]["fill_leg"] == "tp")
+    entry = D(case["entry"])
+    near = entry * (D(1) + D("0.002")) if case["entry_side"] == "buy" else entry * (D(1) - D("0.002"))
+    assert not e.profitable_tp(case["entry_side"], entry, near, e.Policy())
+    assert e.profitable_tp(case["entry_side"], entry, near, e.Policy(min_net_tp_fraction=None))

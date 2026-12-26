@@ -80,6 +80,9 @@ class Policy:
     maker_fee_rate: Decimal = D("0.0002")
     taker_fee_rate: Decimal = D("0.0006")      # = Math PAPER_POLICY_DEFAULTS fee_rate
     fallback_slippage_bps: Decimal = D("2")    # = Math PAPER_POLICY_DEFAULTS slippage_bps
+    # Simulated take-profits must clear this net return after both fees.
+    # None only for pure order-mechanics models (the Lean OCO reference).
+    min_net_tp_fraction: Decimal | None = D("0.01")
 
 
 @dataclass
@@ -181,8 +184,10 @@ def _signed(side, qty):
 def profitable_tp(side, entry, target, policy):
     from math_backtest.scalp_costs import meets_net_target
 
+    if policy.min_net_tp_fraction is None:
+        return True
     rate = max(policy.maker_fee_rate, policy.taker_fee_rate)
-    return meets_net_target(entry, target, 1 if side == "buy" else -1, rate, rate, D("0.01"))
+    return meets_net_target(entry, target, 1 if side == "buy" else -1, rate, rate, policy.min_net_tp_fraction)
 
 
 def match(orders, trades, books, policy, positions, *, averages=None):
