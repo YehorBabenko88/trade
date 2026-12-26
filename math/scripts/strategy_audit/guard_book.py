@@ -14,7 +14,8 @@ of ``run_guards journal-export``:
 * ``wall_share``: at some whole second of that rest it lay within 5 bp of the best price of its side and was at
   least 0.25 (R025, HOLD, CONTROL) or 0.5 (R050) of everything else resting there;
 * ``wall_in_front``: just before the entry at least half of that density was left
-  (WALL variants; the order is cancelled 100 ms after it is gone);
+  (WALL variants; the order is cancelled 100 ms after it is gone; not judged when price had moved so far that the
+  density lay beyond the recorded levels);
 * ``limit_reached``: the opposite best price was at the limit or beyond it.
 
 ``book_tape_scalp``
@@ -70,6 +71,13 @@ class Book:
             self.apply(k, [(p, 0) for p in list(self.side[k]) if p not in now], ts)
             self.apply(k, now.items(), ts)
 
+    def size(self, k, price):
+        """USD at ``price``; None beyond the recorded levels, where neither the strategy nor the record knows it."""
+        book = self.side[k]
+        if price not in book and book and (price < min(book) if k == 0 else price > max(book)):
+            return None
+        return book.get(price, 0.0) * price
+
     def best(self):
         b, a = self.side
         return (max(b), min(a)) if b and a else (None, None)
@@ -110,7 +118,7 @@ def check_day(messages, trades):
             if t["at"] > ts:
                 break
             k = 0 if t["level_type"] == "BID" else 1
-            before[id(t)] = book.side[k].get(t["level"], 0.0) * t["level"]
+            before[id(t)] = book.size(k, t["level"])
         if kind == "snapshot":
             book.snapshot(bids, asks, ts)
         else:
@@ -150,7 +158,7 @@ def check_day(messages, trades):
                     for at, x in rows if at - since >= age and t["at"] - ORDER_LIFE - 1100 <= at <= t["at"]]
             note(t, "wall_share", any(x >= least for x in seen), max(seen, default=None))
             note(t, "limit_reached", ask <= t["price"] if side > 0 else bid >= t["price"], [bid, ask])
-            if not t["variant"].startswith("CONTROL"):
+            if not t["variant"].startswith("CONTROL") and before[id(t)] is not None:
                 gone = [z for _, z in book.ended[k].get(t["level"], ()) if ts - z <= LATENCY + 500]
                 note(t, "wall_in_front", before[id(t)] >= LEFT * WALL_USD or bool(gone), round(before[id(t)]))
     return out

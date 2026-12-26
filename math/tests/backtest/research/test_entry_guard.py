@@ -591,3 +591,19 @@ def test_poc_journal_is_checked_on_the_minutes_it_was_walked_over(tmp_path):
     np.savez(tmp_path / "tape.npz", **tape)
     both = check()
     assert both["signal_known_before_fill"] == both["poc_level_untouched"] == (1, 0, 0)
+
+
+def test_a_density_beyond_the_recorded_book_is_not_called_gone():
+    """21 November 2025: price moved away from the density, the record's 200 levels no longer reached it, and one message
+    later price jumped through the order. Nine entries were called entries without a density."""
+    from strategy_audit import guard_book as gb
+    def day(asks_left):
+        return [("snapshot", 1000, [["99.4", "1"]], [["99.6", "1"], ["99.96", "1"], ["100", "6000"], ["100.3", "1"]]),
+                ("delta", 9000, [["99.95", "1"]], []),
+                ("delta", 10_000, [["99.95", "0"]], [["100", "0"], *asks_left]),
+                ("delta", 12_000, [["99.97", "1"]], [["99.6", "0"], ["99.96", "0"], ["100.3", "1"]])]
+    t = dict(strategy_id="density_bounce", variant="HOLD_TP100", level_type="ASK", direction="SHORT", level=100.0, price=99.97, at=12_000)
+    beyond = {k[1]: v[:2] for k, v in gb.check_day(day([["100.3", "0"]]), [t]).items()}
+    assert "wall_in_front" not in beyond and beyond["limit_reached"] == beyond["wall_rested"] == [1, 0]
+    inside = {k[1]: v[:2] for k, v in gb.check_day(day([]), [t]).items()}
+    assert inside["wall_in_front"] == [0, 1]                # levels behind it are still recorded: it was taken away
