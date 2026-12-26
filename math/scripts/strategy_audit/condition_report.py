@@ -131,7 +131,7 @@ def render(records, markets=(), cfg=None):
             t = mk.m["t"]
             a, b = (dt.datetime.fromtimestamp(int(x) / 1000, dt.timezone.utc).date() for x in (t[0], t[-1]))
             out.append(f"* {mk.name}: {len(t)} минут, {a} — {b}; источники: " +
-                       ", ".join(f"{k} — {v}" for k, v in sorted(mk.sources.items())))
+                       (", ".join(f"{k} — {v}" for k, v in sorted(mk.sources.items())) or "все — биржа стратегии"))
         out.append("")
     marks = {}
     for r in records.values():

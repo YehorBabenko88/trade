@@ -225,6 +225,14 @@ def test_the_report_describes_the_run_it_belongs_to():
     assert "Один инструмент" in store
 
 
+def test_a_run_without_source_marks_says_so():
+    """A run made from the store has no sources.json: the line ended with "источники: " and nothing after it."""
+    from types import SimpleNamespace
+    from strategy_audit import condition_report
+    mk = SimpleNamespace(name="BTCUSDT", m={"t": np.array([T0, T0 + data.MIN])}, sources={})
+    assert "источники: все — биржа стратегии\n" in condition_report.render({}, [mk], cfg())
+
+
 def test_a_market_can_be_named_apart_from_its_directory(tmp_path):
     """On a machine whose directory is called "research" the report named the market "research"."""
     (tmp_path / "research").mkdir()
