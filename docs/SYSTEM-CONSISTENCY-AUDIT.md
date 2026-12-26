@@ -278,6 +278,49 @@ Math `load_market_history` → `roll_up`, и `history_analysis` (`range_pct`,
 | `scientific_simulation_gate` | часы БД | истечение RUNNING через 24 ч | инфраструктура, не данные |
 | `UnifiedFeatureBuilder`, `HistoricalLevelGenerator`, `PocLifecycleTracker`, Math `roll_up` | биржевые (`ts`/`open_time`) | все признаки и уровни | ✔ |
 
+## 6a. Доступ к базе: блокировки, затирание, непрерывность (аудит E)
+
+Исправлено (каждое — с тестом, который падает на старом коде):
+
+| Проблема | Где | Исправление | Тест |
+|---|---|---|---|
+| Брошенный claim поиска архивов (`status='running'`) не возвращался в очередь; старый владелец перезаписывал итог нового | `archive_discovery_service.claim_discovery`, `scan_symbol` | stale-возврат через 30 мин; итоговый UPDATE ограничен `last_scan_at` claim-а, потеря claim откатывает вставки скана | `test_claim_recovery_and_fencing.py` |
+| REST-дозагрузка klines/деривативов: курсор и итог писались без проверки владельца; долгий forward-fill терял claim по stale | `market_backfill`, `derivatives_backfill` | fencing `status='running' AND attempts=claim`, продление `updated_at` по страницам, `BackfillClaimLost` | `test_claim_recovery_and_fencing.py` |
+| Math holdout-раскрытия выполнялся внутри транзакции с xact-lock линии | `research_experiments.reveal_holdout` | Math вне транзакции, повторная проверка входов и попыток под блокировкой, до 3 пересчётов | `test_research_experiments_postgres.py` (2 новых) |
+| N+1: 6 запросов на снимок реплики при каждом heartbeat | `control_replica_builder.build_replica` | один запрос `= ANY($1)` | `test_replica_heartbeat_queries.py` |
+| `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` при каждом старте ставит ACCESS EXCLUSIVE в очередь на горячих таблицах; все SELECT встают за ним | `footprint_compaction`, `history_analysis`, `instrument_lifecycle` | `db.add_missing_columns`: ALTER только если колонки нет в `pg_attribute` | `test_startup_ddl_lock_queue.py` |
+| Повторно доставленная живая минута (ретрай WAL, replay после рестарта, передача сборщика) считалась разрывом: сброс скользящего состояния и перезапись признаков минуты как DEGRADED | `storage._save_direct_locked`, `unified_features` | минута не новее последней поданной не идёт в признаки, уровни и POC; каноническая свеча сохраняется | `test_minute_redelivery.py` |
+
+Найдено, не исправлено (файлы вне зоны или проектное решение):
+
+- **Очередь скальп-повторов (M, мультиПК).** `orderbook_archive.run_lane` после
+  `LocalArchiveMissing` сразу берёт следующий день без паузы. ПК без локального ZIP
+  в цикле захватывает всю очередь `book_tape` и ставит каждому дню `retry_at=+600 с`
+  с возвратом попытки; ПК, у которого файлы есть, почти не получает работы.
+  Нужно: claim только дней, чей ZIP есть у этого узла (колонка узла в
+  `orderbook_archive_files`), или пауза после серии `LocalArchiveMissing`.
+- **Публикация ZIP внутри транзакции (L).** `orderbook_archive.process` и
+  `book_tape_archive.process` делают `store.publish` (hard link) до
+  `store_trades` и вставки квитанции. Ошибка после публикации (сбой `store_trades`,
+  несовпадение квитанции, обрыв на COMMIT) откатывает БД, но файл остаётся. Повтор на
+  том же ПК «усыновляет» файл без квитанции (корректно, если байты те же). Если день
+  затем уходит в `failed`/`unavailable`, файл остаётся без квитанции навсегда: он не
+  виден мониторингу и не учитывается в покрытии. Если байты другие (архив
+  перевыложен), каждая попытка падает на сравнении с квитанцией. Нужно: `publish`
+  возвращает признак «создан», при откате транзакции удалять созданный файл.
+- **Нет продления claim дня стакана (L).** `STALE_MINUTES=90` при скачивании до 20 мин
+  и Math до 60 мин; без heartbeat медленный ПК теряет день, и работа повторяется.
+  Fencing по `claim_generation` защищает от перезаписи.
+- **`retention_v2` BOOK_COVERAGE (M, рост).** Подзапрос — два поиска по PK на строку
+  снимка, это дёшево. Но удерживаемые снимки (дни без архива, с `gaps>0`, до
+  2023-01-18) никогда не удаляются и при каждом батче просматриваются заново:
+  на синтетике 1,3 млн старых снимков одного символа дают 1,3 с последовательного
+  чтения на батч с нулём удалённых строк, и время растёт линейно с историей.
+- `strategy_jobs`: воркер не запущен, `finish_job` без fencing; `historical_experiment`
+  не подключён; `scientific_simulation_gate` RUNNING держится 24 ч после падения;
+  `archive_worker._heartbeat` игнорирует потерю claim; `BoundedWriteQueue` без
+  dead-letter (ядовитая запись блокирует WAL); пулы без `idle_in_transaction_session_timeout`.
+
 ## 7. Проверки
 
 После исправлений (на `origin/main` 4e7e6ada + исправления):
