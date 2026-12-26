@@ -25,8 +25,11 @@ CPU_LIMIT = 75
 
 
 def low_priority():
+    if os.name != "nt":
+        os.nice(10)
+        return
     import psutil
-    psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 10)
+    psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
 
 
 def one(source, target):

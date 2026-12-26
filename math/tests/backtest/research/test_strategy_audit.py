@@ -1,4 +1,5 @@
 """The arrays of the strategy audit give the decisions and results of the audited code."""
+import json
 import math
 import random
 import sys
@@ -38,6 +39,10 @@ def arrays(rows):
     return dict(b, buy=np.maximum(d, 0), sell=np.maximum(-d, 0))
 
 
+def days_of(rows):
+    return {r["t"] // 86_400_000 for r in rows}
+
+
 @pytest.fixture(scope="module")
 def case():
     rows = bars()
@@ -62,8 +67,10 @@ def test_signals_are_those_of_the_generators(case, name):
                 "retest": lambda: se.breakout_retest_volume_entries(rows, smc, vol, **kw),
                 "expansion": lambda: se.volatility_expansion_entries(rows, vol, **kw),
                 "poc": lambda: se.poc_reclaim_entries(rows, profiles, flow, vol, **kw)}[name]()
+    # the generator takes any daily profile; the audit gives it the volume profile (tested below)
+    daily = (np.array(sorted(days_of(rows))), np.array([(p.poc, p.vah, p.val) for p in profiles]).T)
     got = {"sweep": lambda: signals.sweep_reclaim(b), "retest": lambda: signals.breakout_retest(b, STEP),
-           "expansion": lambda: signals.expansion(b), "poc": lambda: signals.poc_reclaim(b, STEP)}[name]()
+           "expansion": lambda: signals.expansion(b), "poc": lambda: signals.poc_reclaim(b, STEP, daily)}[name]()
     every = original(None)
     assert len(every) > 15
     want = sorted((e.decision_time, e.direction) for e in every)
@@ -162,6 +169,91 @@ def test_resampling_keeps_only_complete_bars():
     assert [int(x - m["t"][0]) // 300_000 for x in b["t"]] == [0, 1, 3, 4, 5, 6, 7]
     assert b["o"][2] == 16 and b["h"][2] == 21 and b["l"][2] == 15 and b["c"][2] == 20.5 and b["v"][2] == 5
     assert m["t"][b["i1"][0]] == m["t"][0] + 300_000
+
+
+def walk(days, seed=0, start=T0):
+    """Minutes of a random walk from midnight of the day of ``start``."""
+    rng = np.random.default_rng(seed)
+    n = days * 1440
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 4e-4, n)))
+    o = np.r_[100, c[:-1]]
+    v = rng.lognormal(0, 1, n)
+    buy = v * rng.uniform(0, 1, n)
+    return {"t": start // 86_400_000 * 86_400_000 + np.arange(n) * 60_000, "o": o, "h": np.maximum(o, c) * 1.0002, "l": np.minimum(o, c) * .9998,
+            "c": c, "v": v, "buy": buy, "sell": v - buy, "n": np.ones(n), "poc": c, "funding": np.full(n, np.nan)}
+
+
+def test_weeks_begin_on_monday():
+    m = walk(30)
+    b = data.resample(m, 10_080)
+    assert len(b["t"]) == 3
+    assert all((np.datetime64(int(t), "ms").astype("datetime64[D]").astype(int) + 3) % 7 == 0 for t in b["t"])
+    assert len(data.resample(m, 1440)["t"]) == 30
+
+
+def test_the_poc_is_of_the_volume_profile_and_of_the_day_before():
+    from math_backtest.research import entry_guard
+    m = walk(8, 3)
+    days, area = signals.day_profiles(m)
+    guard = entry_guard.Market(m)
+    assert len(days) == 8
+    for d, poc, high, low in zip(days, *area):
+        assert poc == pytest.approx(guard.day_poc(int(d) * 86_400_000, .001), rel=1e-12) and low < poc < high
+    # by hand: nearly all volume of a day at one price
+    m["v"][:1440] = 1e-6
+    m["v"][700] = 1e6
+    poc = signals.day_profiles(m)[1][0, 0]
+    assert m["l"][700] * .999 <= poc <= m["h"][700] * 1.001
+    # the whole third day is missing: no POC on the fourth, whatever the second had
+    keep = (np.arange(len(m["t"])) // 1440 != 2)
+    x = {k: v[keep] for k, v in m.items()}
+    got = signals.previous_day(signals.day_profiles(x), m["t"][0] + np.arange(8) * 86_400_000)
+    assert np.isfinite(got[0]).tolist() == [False, True, True, False, True, True, True, True]
+    b = data.resample(x, 5)
+    s = signals.poc_reclaim(b, 300_000, signals.day_profiles(x))
+    at = (b["t"][s.bar] + 300_000 - m["t"][0]) // 86_400_000
+    assert len(s) and not (at == 3).any() and (at > 3).any()
+
+
+def test_a_day_with_a_missing_minute_has_no_poc():
+    m = {k: np.delete(v, 100) for k, v in walk(2).items()}
+    days, area = signals.day_profiles(m)
+    assert len(days) == 1 and area.shape == (3, 1)
+    assert np.isnan(signals.previous_day(signals.day_profiles({k: v[:50] for k, v in m.items()}), m["t"][:3])).all()
+
+
+def test_a_signal_is_dropped_when_its_fill_comes_after_a_hole():
+    m = minutes([FLAT] * 60)
+    m["t"][30:] += 86_400_000
+    kw = dict(side=[1] * 4, stop=[95.0] * 4, target=[np.nan] * 4, hold_min=[3] * 4, overlap=True)
+    assert list(engine.simulate(m, [0, 29, 30, 31], **kw).entry) == [0, 29, 31]       # row 30: a day after the decision
+    assert list(engine.simulate(m, [5, 30, 49, 50], history=20, **kw).entry) == [5, 50]
+    assert engine.history(15) == 315
+
+
+def test_one_bar_templates_say_that_they_are_no_strategies(tmp_path, monkeypatch):
+    from strategy_audit import run_templates as rt
+    m = walk(12, 5)
+    monkeypatch.setattr(rt, "TIMEFRAMES", {"1h": 60})
+    monkeypatch.setattr(rt.data, "load", lambda _: m)
+    np.savez(tmp_path / "bars-1h.npz", **data.resample(m, 60))
+    (tmp_path / "templates").mkdir()
+    np.savez(tmp_path / "templates" / "1h-0000000.npz", feature=np.random.default_rng(0).normal(size=288))
+    event = {k: np.arange(40, 280, 9) for k in rt.TOKENS}
+    monkeypatch.setattr(rt, "agent_events", lambda b: event)
+    rt.assess(tmp_path)
+    got = json.loads((tmp_path / "audit-templates.json").read_text(encoding="utf-8"))
+    assert got and {r["kind"] for r in got} == {"event_statistics"}
+    assert all(set(r["whole_history"]["exits"]) and r["whole_history"]["exits"]["TP"] == 0 for r in got)
+
+
+def test_the_condition_search_runs_below_normal_priority(tmp_path, monkeypatch):
+    from strategy_audit import books, run_conditions
+    called = []
+    monkeypatch.setattr(books, "low_priority", lambda: called.append(1))
+    monkeypatch.setattr(run_conditions, "strategies", lambda *a, **k: {})
+    run_conditions.main([str(tmp_path / "BTC")])
+    assert called == [1]
 
 
 def test_binary_copy_is_read_back():

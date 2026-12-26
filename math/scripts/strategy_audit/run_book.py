@@ -106,9 +106,8 @@ def features(directory, processes=4):
             print(*f.result(), flush=True)
 
 
-def assess(directory):
-    m = data.load(directory)
-    labels = stats.regimes(m)
+def found_signals(directory):
+    """({template: {"timeframe/liquidity": [(side, rows)]}}, {timeframe: bars with a book, (timeframe, "b"): bars})."""
     found, bars = {}, {}
     for tf in TIMEFRAMES:
         with np.load(Path(directory) / f"book-bars-{tf}.npz") as z:
@@ -125,23 +124,36 @@ def assess(directory):
         template, liquidity, side = name.split("/")
         for tf, x in by_tf.items():
             merged.setdefault(template, {}).setdefault(f"{tf}/{liquidity}", []).append((1 if side == "long" else -1, x))
+    return merged, bars
+
+
+def trades(m, template, key, both, bars):
+    """(signals found, trades, signal bars) of one template on one timeframe and liquidity."""
+    tf = key.split("/")[0]
+    b = bars[tf, "b"]
+    rows = np.concatenate([np.c_[np.full(len(x), s), x] for s, x in both])
+    if template == "level_imbalance_filter":
+        # The protocol fits the 0.6 / 0.4 quantiles per fold; here: the imbalance leans to the trade.
+        rows = rows[np.isfinite(rows[:, 5]) & (rows[:, 5] * rows[:, 0] > 0)]
+    found = len(rows)
+    rows = rows[np.argsort(rows[:, 2], kind="stable")]
+    rows = rows[np.isfinite(rows[:, 3]) & np.isfinite(rows[:, 4])]
+    i = np.searchsorted(b["t"], rows[:, 2])
+    side, px = rows[:, 0].astype("i8"), b["c"][i]
+    tr = engine.simulate(m, b["i1"][i], side, px * (1 - side * rows[:, 4] / 1e4), px * (1 + side * rows[:, 3] / 1e4),
+                         np.full(len(i), HOLDING[tf] * TIMEFRAMES[tf]), history=engine.history(TIMEFRAMES[tf]))
+    return found, tr, i
+
+
+def assess(directory):
+    m = data.load(directory)
+    labels = stats.regimes(m)
+    merged, bars = found_signals(directory)
     records, kept = [], {}
     for template, sets in merged.items():
         v, signals = {}, {}
         for key, both in sets.items():
-            tf = key.split("/")[0]
-            b = bars[tf, "b"]
-            rows = np.concatenate([np.c_[np.full(len(x), s), x] for s, x in both])
-            if template == "level_imbalance_filter":
-                # The protocol fits the 0.6 / 0.4 quantiles per fold; here: the imbalance leans to the trade.
-                rows = rows[np.isfinite(rows[:, 5]) & (rows[:, 5] * rows[:, 0] > 0)]
-            signals[key] = len(rows)
-            rows = rows[np.argsort(rows[:, 2], kind="stable")]
-            rows = rows[np.isfinite(rows[:, 3]) & np.isfinite(rows[:, 4])]
-            i = np.searchsorted(b["t"], rows[:, 2])
-            side, px = rows[:, 0].astype("i8"), b["c"][i]
-            v[key] = engine.simulate(m, b["i1"][i], side, px * (1 - side * rows[:, 4] / 1e4), px * (1 + side * rows[:, 3] / 1e4),
-                                     np.full(len(i), HOLDING[tf] * TIMEFRAMES[tf]))
+            signals[key], v[key], _ = trades(m, template, key, both, bars)
         v = {k: t for k, t in v.items() if len(t)}
         if not v:
             records.append({"strategy": template, "whole_history": {"trades": 0}, "signals": signals, "verdict": stats.VERDICTS[2]})

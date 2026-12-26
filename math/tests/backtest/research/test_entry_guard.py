@@ -1,4 +1,5 @@
 """Entry guards recompute each strategy's entry conditions from the data alone."""
+import json
 import math
 import random
 import sys
@@ -202,6 +203,32 @@ def test_book_walls():
     assert status("wall_eaten", eg.Market(m), e, tf=5) == eg.UNKNOWN
 
 
+def test_book_template_checks():
+    tf, n = 5, 40 * 5
+    m = flat_minutes(n)
+    m["buy"][:], m["sell"][:] = 1.0, 1.2
+    last = slice(n - tf, n)
+    m["sell"][last] = 3.0                                   # the last bar: heavy selling, price unchanged
+    m["h"][:], m["l"][:] = 100.2, 99.8
+    sig = T0 + n * MIN
+    row = {k: v * 2 for k, v in book_rows().items()}
+    row.update(t=[sig - 6 * MIN, sig - MIN], bid_20=[10e6, 4e6], ask_20=[5e6, 5e6])
+    mk = eg.Market(m, row)
+    long, short = entries(signal_ms=[sig]), entries(side=[-1], signal_ms=[sig])
+    assert status("absorbed_delta", mk, long, tf=tf) == eg.PASS
+    assert status("absorbed_delta", mk, short, tf=tf) == eg.FAIL              # the delta goes with the trade
+    assert status("absorbed_delta", mk, entries(signal_ms=[sig - tf * MIN]), tf=tf) == eg.FAIL    # an ordinary bar
+    assert status("absorbed_delta", mk, entries(signal_ms=[T0 + 10 * tf * MIN]), tf=tf) == eg.UNKNOWN
+    assert status("book_imbalance", mk, short) == eg.PASS and status("book_imbalance", mk, long) == eg.FAIL
+    assert status("band_change", mk, short, tf=tf, which="front", most=.5) == eg.PASS             # bids fell to 40 %
+    assert status("band_change", mk, long, tf=tf, which="back", least=.8) == eg.FAIL
+    assert status("band_change", mk, short, tf=tf, which="back", least=.8) == eg.PASS
+    assert status("sl_beyond_structure", mk, entries(signal_ms=[sig], stop=[99.9]), structure="wall") == eg.PASS   # wall 99.97
+    assert status("sl_beyond_structure", mk, entries(signal_ms=[sig], stop=[99.98]), structure="wall") == eg.FAIL
+    for check in ("book_imbalance", "band_change"):
+        assert status(check, eg.Market(m), long, tf=tf) == eg.UNKNOWN
+
+
 def test_robust_z_no_overlap_derivative_and_rule():
     tf = 15
     m = flat_minutes(tf * 80)
@@ -297,13 +324,8 @@ def test_the_audit_generators_meet_their_contracts(name, tf):
     s = guard(m, e, contract)
     assert len(e) >= 3, info
     claims = {r["condition"]: (r["fail"], r["unknown"]) for r in s["conditions"] if not r["policy"]}
-    if name == "POC_RECLAIM":
-        # Finding: after a missing day the generator keeps the POC of the last stored day.
-        after_gap = (e.signal_ms >= T0 + 10 * DAY) & (e.signal_ms < T0 + 11 * DAY)
-        assert claims["poc_proxy_reclaimed"][0] == int(after_gap.sum())
-        claims.pop("poc_proxy_reclaimed")
-        claims.pop("sl_beyond_structure")
     assert all(f == 0 for f, _ in claims.values()), claims
+    assert all(r["fail"] == 0 for r in s["conditions"] if r["policy"])   # no fill or decision across the missing day
 
 
 def test_poc_reversion_entries_meet_its_contract():
@@ -338,3 +360,184 @@ def test_unknown_is_never_counted_as_pass():
     row = s["conditions"][0]
     assert (row["pass"], row["fail"], row["unknown"]) == (0, 0, 1)
     assert s["verdict"] == eg.INSUFFICIENT
+
+
+def test_what_coarse_data_cannot_show_is_no_violation():
+    m = flat_minutes(30)
+    m["buy"][:], m["sell"][:] = .1, .9
+    e = entries(entry_ms=[T0 + 20 * MIN])
+    exact, coarse = {"mode": "minutes", "window": 1, "least": .2}, {"mode": "minutes", "window": 1, "least": .2, "approximate": True}
+    for p, want in ((exact, eg.VIOLATIONS), (coarse, eg.INSUFFICIENT)):
+        got = eg.verify(e, eg.Market(m), eg.Contract("x", "", (eg.Condition("delta_sign", p, "s", "c"),)), keep_rows=False)
+        assert got["summary"]["verdict"] == want and got["rows"] == []
+
+
+def test_journal_trades_are_checked_by_version_part_and_exact_time(tmp_path):
+    from strategy_audit import run_guards
+    m = flat_minutes(3 * 1440)
+    m["h"][60:120] = 101.0
+    head = ",".join(run_guards.JOURNAL_COLUMNS)
+    at = T0 + 1440 * MIN
+    far, near = 102.0, 100.5
+    rows = [
+        # two trades of one variant inside one minute, the second after the first has ended
+        f"density_bounce,2.0,R025_A05_TP100,1,x,BID,99.99,{at},LONG,{at + 1000},100,{far},99.9,{at + 5000}",
+        f"density_bounce,2.0,R025_A05_TP100,2,x,BID,99.99,{at},LONG,{at + 9000},100,{far},99.9,{at + 9500}",
+        f"density_bounce,2.0,CONTROL_TP100,3,x,ASK,99.99,{at},LONG,{at + 1000},100,{far},99.9,{at + 5000}",
+        # the version before had other targets: counted, not judged
+        f"density_bounce,1.0,R025_A05_TP05,1,x,BID,99.99,{at},LONG,{at + 1000},100,{near},99.9,{at + 5000}",
+        # two lines of one grid are open at the same time
+        f"volatility_harvest,2.0,GRID_S025_N3,1,L1,BUY,100,{at},LONG,{at},100,{far},99,{at + 60 * MIN}",
+        f"volatility_harvest,2.0,GRID_S025_N3,2,L2,BUY,100,{at},LONG,{at + MIN},100,{far},99,{at + 60 * MIN}",
+        # the level is the high of the hour 01:00-02:00, known at 02:00; the scalp records the latter, the grid the former
+        f"book_tape_scalp,2.0,BREAK,1,1h,HIGH,101,{T0 + 120 * MIN},LONG,{at + 1000},100.03,{far},99.5,{at + 5000}",
+        f"legacy_grid,1.0,BASE,1,1H,HIGH,101,{T0 + 60 * MIN},SHORT,{at},100,98.5,101,{at + 5 * MIN}"]
+    f = tmp_path / "journal.csv"
+    f.write_text(head + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    got, _ = run_guards.run(m, run_guards.journal(m, f))
+    by = {s["strategy"]: {r["condition"]: (r["pass"], r["fail"]) for r in s["conditions"]} for s in got}
+    assert by["density_bounce 1.0"] == {}
+    assert by["density_bounce 2.0/WALL"]["no_overlap"] == (2, 0) and "wall_present" in by["density_bounce 2.0/WALL"]
+    assert "wall_present" not in by["density_bounce 2.0/CONTROL"]
+    assert by["volatility_harvest 2.0/GRID"]["no_overlap"] == (2, 0) and "limit_away" not in by["volatility_harvest 2.0/GRID"]
+    assert by["book_tape_scalp 2.0"]["level_present"] == (1, 0) and by["book_tape_scalp 2.0"]["signal_known_before_fill"] == (1, 0)
+    assert by["legacy_grid 1.0"]["level_present"] == (1, 0)
+
+
+def test_book_strategies_are_checked_against_the_recorded_book():
+    from strategy_audit import guard_book as gb
+    wall = 6000.0                                          # 600,000 USD at 100
+    messages = [("snapshot", 1000, [["100", str(wall)], ["99.9", "1"]], [["100.2", "1"], ["100.3", "1"]]),
+                ("delta", 9000, [["99.8", "1"]], []),
+                ("delta", 10_000, [], [["100.1", "1"]]),       # the ask comes down to the order in front of the density
+                ("delta", 11_000, [["100", "10"]], []),        # the density is taken away
+                ("delta", 90_000, [], [["100.05", "1"]]),
+                ("delta", 95_000, [["100.0", "50"]], [["100.1", "0"], ["100.05", "0"], ["100.02", "1"]])]
+    t = dict(strategy_id="density_bounce", variant="R050_A05_TP100", level_type="BID", direction="LONG", level=100.0, price=100.1, at=10_000)
+    good = gb.check_day(messages, [t])
+    assert {k[1]: v[:2] for k, v in good.items()} == {"wall_rested": [1, 0], "wall_share": [1, 0], "limit_reached": [1, 0],
+                                                           "wall_in_front": [1, 0]}
+    old = {k[1]: v[:2] for k, v in gb.check_day(messages, [dict(t, variant="R050_A60_TP100")]).items()}
+    assert old["wall_rested"] == [0, 1]                    # it had rested nine seconds, not sixty
+    late = {k[1]: v[:2] for k, v in gb.check_day(messages, [dict(t, at=90_000, price=100.05)]).items()}
+    assert late["wall_in_front"] == [0, 1] and late["limit_reached"] == [1, 0]
+    crowd = [("snapshot", 1000, [["100", str(wall)], ["99.99", "20000"]], [["100.2", "1"]]), *messages[1:]]
+    small = {k[1]: v[:2] for k, v in gb.check_day(crowd, [t]).items()}
+    assert small["wall_share"] == [0, 1] and small["wall_rested"] == [1, 0]     # 0.3 of what rests beside it: enough only for R025
+    assert {k[1]: v[:2] for k, v in gb.check_day(crowd, [dict(t, variant="R025_A05_TP100")]).items()}["wall_share"] == [1, 0]
+    none = {k[1]: v[:2] for k, v in gb.check_day(messages, [dict(t, level=99.9)]).items()}
+    assert none["wall_rested"] == [0, 1]
+    s = dict(strategy_id="book_tape_scalp", variant="BREAK", level_type="HIGH", direction="LONG", level=100.0, price=100.02 * 1.0002, at=95_000)
+    pressed = messages[:-1] + [("delta", 94_800, [["100.0", "50"]], [["100.1", "0"], ["100.05", "0"], ["100.02", "1"]]), ("delta", 95_000, [], [])]
+    assert {k[1]: v[:2] for k, v in gb.check_day(pressed, [s]).items()} == {"book_pressure": [1, 0], "fill_price": [1, 0]}
+    against = {k[1]: v[:2] for k, v in gb.check_day(pressed, [dict(s, direction="SHORT")]).items()}
+    assert against == {"book_pressure": [0, 1], "fill_price": [0, 1]}
+
+
+def test_journal_run_keeps_the_audit_part_of_the_same_report(tmp_path):
+    from strategy_audit import run_guards as rg
+    meta = {"symbol": "BTCUSDT", "first": "2020-03-25", "through": "2026-12-25", "minutes": 10, "book_rows": 0}
+
+    def row(name, part, verdict="MATCH"):
+        return {"strategy": name, "run": part, "verdict": verdict, "verdict_ru": "", "entries": 1, "conditions": []}
+
+    def names(doc):
+        return [(s["strategy"], s["verdict"]) for s in doc["strategies"]]
+    rg.report([row("SWEEP/5m", "scalp"), row("OLD/5m", "scalp")], {"SWEEP/5m": {"strategy": "SWEEP/5m"}}, meta, tmp_path)
+    doc = rg.report([row("poc_reversion 2.0", "journal")], {"poc_reversion 2.0": {"strategy": "poc_reversion 2.0"}}, meta, tmp_path)
+    assert names(doc) == [("SWEEP/5m", "MATCH"), ("OLD/5m", "MATCH"), ("poc_reversion 2.0", "MATCH")]
+    assert len(doc["contracts"]) == 2 and len(doc["verdicts"]) == 3
+    doc = rg.report([row("SWEEP/5m", "scalp", "VIOLATIONS")], {}, meta, tmp_path)      # a rerun replaces its own part, whole
+    assert names(doc) == [("poc_reversion 2.0", "MATCH"), ("SWEEP/5m", "VIOLATIONS")]
+    doc = rg.report([row("SWEEP/5m", "scalp")], {}, {**meta, "minutes": 11}, tmp_path)  # other minutes: nothing is carried over
+    assert names(doc) == [("SWEEP/5m", "MATCH")]
+
+
+def test_moving_average_rule_is_checked_with_its_own_averages():
+    from math_backtest import rule_replay
+    from strategy_audit import run_guards as rg
+    n = 300 * 5
+    m = flat_minutes(n)
+    wave = 100 + 3 * np.sin(np.arange(n) / 90)
+    m["o"], m["c"] = wave.copy(), np.r_[wave[1:], wave[-1]]
+    m["h"], m["l"] = np.maximum(m["o"], m["c"]) + .01, np.minimum(m["o"], m["c"]) - .01
+    rule = {"kind": "strategy", "side": "sma_cross", "technical": {"timeframe": "5m", "fast": 5, "slow": 20}, "take_profit_pct": 1.3,
+            "stop_loss_pct": 3, "max_holding_minutes": 60, "notional": 100,
+            "when": {"any": [["sma_cross_up", "==", 1], ["sma_cross_down", "==", 1]]}}
+    (contract, e, info), = rg.rules(m, {"cross": json.dumps(rule)})
+    assert info["trades"] >= 3
+    got = {r["condition"]: r for r in eg.verify(e, eg.Market(m), contract)["summary"]["conditions"]}["field_rule"]
+    assert (got["pass"], got["fail"], got["unknown"]) == (len(e), 0, 0)
+    e.signal_ms = e.signal_ms + 5 * eg.MIN                 # one bar later there is no cross
+    e.entry_ms = e.entry_ms + 5 * eg.MIN
+    got = {r["condition"]: r for r in eg.verify(e, eg.Market(m), contract)["summary"]["conditions"]}["field_rule"]
+    assert got["fail"] == len(e)
+
+
+def test_minute_with_prices_but_no_poc_is_missing_not_quiet():
+    """The price may have crossed every level in it: Grid's journal calls such a minute missing, and so must the check."""
+    from strategy_audit import run_guards as rg
+    m = flat_minutes(20)
+    m["poc"] = np.full(20, 100.0)
+    m["poc"][7] = np.nan
+    keep = np.arange(20) != 12
+    m = {k: v[keep] for k, v in m.items()}
+    assert [r[5] for r in rg._poc_rows(m)] == ["missing" if i == 7 else "quiet" if i == 12 else "bar" for i in range(20)]
+
+
+def test_journal_export_names_every_column():
+    """The reader finds the columns by name: an expression without an alias arrives as "int8"."""
+    import re
+    from strategy_audit import run_guards as rg
+    listed = re.search(r"SELECT (.*?)\sFROM strategy_journal_trades", rg.JOURNAL_SQL, re.S)[1]
+    listed = re.sub(r"\(extract[^)]*\)\*1000\)::bigint", "x", listed)
+    assert tuple(c.split()[-1] for c in listed.split(",")) == rg.JOURNAL_COLUMNS
+
+
+def test_contracts_charge_the_slippage_the_strategies_charge():
+    from math_backtest import poc_reversion, rule_replay, tape_scalp, volatility_harvest
+
+    def params(c, check):
+        return next(q.params for q in c.conditions if q.check == check)
+    known = ec.journal_contracts()
+    for name, slip in (("poc_reversion", poc_reversion.SLIPPAGE_BPS), ("book_tape_scalp", tape_scalp.SLIPPAGE_BPS),
+                       ("volatility_harvest", volatility_harvest.SLIPPAGE_BPS)):
+        assert params(known[name], "tp_net_ge_1pct")["slip_bps"] == slip, name
+    assert params(known["poc_reversion"], "signal_known_before_fill")["max_slip_bps"] == poc_reversion.SLIPPAGE_BPS
+    assert params(known["book_tape_scalp"], "signal_known_before_fill")["max_slip_bps"] == tape_scalp.SLIPPAGE_BPS + tape_scalp.NEAR * 1e4
+    rule = ec.rule_contract(rule_replay.DEFAULT)
+    assert params(rule, "signal_known_before_fill")["max_slip_bps"] == pytest.approx(rule_replay.SLIPPAGE * 1e4)
+
+
+def test_book_templates_are_checked_like_every_other_strategy(tmp_path):
+    from strategy_audit import data, run_guards as rg
+    n = 60 * 5
+    m = flat_minutes(n)
+    m.update(poc=np.full(n, 100.0), funding=np.full(n, np.nan))
+    bars = data.resample(m, 5)
+    at = int(bars["t"][40])
+    (tmp_path / "book-templates").mkdir()
+    assert list(rg.book_templates(m, tmp_path)) == []                       # nothing replayed yet: nothing to check
+    for tf in ("5m", "15m", "1h"):
+        np.savez(tmp_path / f"book-bars-{tf}.npz", **bars)
+    np.savez(tmp_path / "book-templates" / "5m-0.npz", names=np.array(["level_imbalance_filter/band/long"]), bars=1,
+             rows=np.array([[0, at, 200.0, 50.0, .3]]))                     # template, bar, target and stop in bps, imbalance
+    (contract, e, info), = rg.book_templates(m, tmp_path)
+    assert contract.strategy == "book.level_imbalance_filter/5m/band" and info["signals"] == len(e) == 1
+    assert e.signal_ms[0] == e.entry_ms[0] == at + 5 * eg.MIN               # known at the bar's close, filled at the next open
+    book = {"t": [e.signal_ms[0] - eg.MIN], "mid": [100.0], "resolved": [1.0], "bid_20": [2e6], "ask_20": [1e6]}
+    got = {r["condition"]: (r["pass"], r["fail"]) for r in eg.verify(e, eg.Market(m, book), contract)["summary"]["conditions"]}
+    assert got["book_imbalance"] == got["tp_net_ge_1pct"] == got["signal_known_before_fill"] == (1, 0)
+
+
+def test_level_entries_of_all_four_kinds_meet_their_contracts():
+    from strategy_audit import run_guards
+    m = trending_minutes(40_000, seed=3)
+    m.update(funding=np.full(len(m["t"]), np.nan))
+    seen = {}
+    for contract, e, _ in run_guards.levels(m):
+        s = guard(m, e, contract)
+        assert not {r["condition"]: r["fail"] for r in s["conditions"] if r["fail"]}, contract.strategy
+        kind = contract.strategy.split("/")[0]
+        seen[kind] = seen.get(kind, 0) + len(e)
+    assert set(seen) == {"LEVEL_BREAKOUT", "LEVEL_FALSE_BREAKOUT", "LEVEL_RETEST", "LEVEL_BOUNCE"} and min(seen.values()) >= 10, seen

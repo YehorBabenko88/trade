@@ -18,7 +18,10 @@ One rule set for every strategy, so their results can be compared:
   position was open at;
 * one position at a time per strategy: signals during a trade are dropped
   (``overlap=True`` keeps them, for event statistics);
-* a hole in the minutes ends the trade at the last price before it.
+* a hole in the minutes ends the trade at the last price before it;
+* a signal is dropped when the minute before its fill is missing (the order would
+  fill hours after the decision) or, with ``history``, when there is a hole in
+  that many minutes before the fill (the decision compared prices across it).
 """
 from __future__ import annotations
 
@@ -132,13 +135,26 @@ class Trades:
         return Trades(**{k: v[mask] for k, v in self.__dict__.items()})
 
 
-def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False, floor=True, max_reach=None):
+def history(bar_minutes, bars=20):
+    """Minutes a decision on bars of ``bar_minutes`` looked at: its own bar and ``bars`` before it."""
+    return (bars + 1) * bar_minutes
+
+
+def unbroken(t, idx, least=1):
+    """Whether the ``least`` minutes before each row ``idx`` are stored without a hole (the start of the data is none)."""
+    starts = np.r_[0, np.flatnonzero(np.diff(t) != MIN) + 1]
+    start = starts[np.searchsorted(starts, idx, side="right") - 1]
+    return (start == 0) | (idx - start >= least)
+
+
+def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False, floor=True, max_reach=None, history=1):
     """Trades of signals that may fill at minute rows ``idx`` (ascending).
 
     ``target`` NaN: the minimum itself. ``floor=False`` leaves targets where they
     are (NaN: none), for event statistics. ``max_reach``: the farthest target
     distance (fraction) that is attainable; a signal whose minimum is beyond it
-    is skipped, a level beyond it is replaced by the minimum."""
+    is skipped, a level beyond it is replaced by the minimum. ``history``: minutes
+    before the fill that must be stored without a hole."""
     idx = np.asarray(idx, "i8")
     k = np.flatnonzero(idx < len(m["t"]))
     if (np.diff(idx) < 0).any():
@@ -148,6 +164,7 @@ def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False
     stop, hold = np.asarray(stop, "f8")[k], np.broadcast_to(np.asarray(hold_min, "i8"), np.shape(target))[k]
     goal = np.asarray(target, "f8")[k].copy()
     raw = m["o"][idx]
+    stop = np.where(unbroken(m["t"], idx, max(history, 1)), stop, np.nan)      # a NaN stop opens nothing
     if floor:
         least = min_target(side, raw * (1 + side * costs.slip_bps / 1e4), stop, hold, costs)
         nearer = ~np.isfinite(goal) | ((goal - least) * side < 0)

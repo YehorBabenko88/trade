@@ -129,6 +129,46 @@ def bins(cat, n=20):
                    *(f"{share(b[f'plus1_{s}'][0])} / {share(b[f'all_plus1_{s}'])}" for s in ("long", "short")), number(b.get("sealed_mean_bps"))) for b in rows])
 
 
+def _result(x):
+    return f"{number(x.get('net_bps'))} ({whole(x['trades'])})" if x and x.get("trades") else "—"
+
+
+def conditions(records):
+    """Per strategy: what to leave out, the best combination out of sample and whether it survives the corrections."""
+    from .conditions import best_candidate
+    rows = []
+    for r in sorted(records, key=lambda r: r["strategy"]):
+        base, best = r.get("base_oos") or {}, best_candidate(r)
+        drop = [x for x in r.get("negative", []) if x["passes"]][:3]
+        held = (r.get("holdout") or {}).get(best["key"]) if best and best["passes"] else None
+        rows.append((f"`{r['strategy']}`", whole(base.get("trades")), number(base.get("net_bps")),
+                     "; ".join(f"`{x['key']}` {number(x['net_bps'])}" for x in drop) or "нет",
+                     f"`{best['key']}`: {number(best['net_bps'])} {span(best.get('net_ci'))}, {whole(best['trades'])} сд." if best else "—",
+                     "да" if best and best["passes"] else "нет", _result(held), r.get("verdict", "—")))
+    return table(("Стратегия", "Сделок вне выборки", "После издержек", "Исключать: условие и его результат", "Лучшая комбинация вне выборки",
+                  "Прошла все поправки", "Она же в 2026", "Вердикт"), rows)
+
+
+def condition_regimes(records):
+    """Result after costs (trades) in every regime of the development period."""
+    parts = {"regime_vol": "Волатильность", "regime_trend_with": "Тренд", "session": "Сессия", "funding_paid": "Funding"}
+    return table(("Стратегия", *parts.values()), [
+        (f"`{r['strategy']}`", *("<br>".join(f"{name}: {_result(x)}" for name, x in ((r.get("regimes") or {}).get(k) or {}).items()) or "—" for k in parts))
+        for r in sorted(records, key=lambda r: r["strategy"])])
+
+
+def guards(doc):
+    """Entry violations per strategy: a condition the code states and an entry breaks; project rules stand apart."""
+    def broken(s, policy):
+        return "; ".join(f"`{c['condition']}` {whole(c['fail'])}" for c in s["conditions"] if c["policy"] == policy and c["fail"]) or "нет"
+
+    def unknown(s):
+        worst = max((c for c in s["conditions"] if not c["policy"] and c["unknown"]), key=lambda c: c["unknown"], default=None)
+        return f"`{worst['condition']}` {whole(worst['unknown'])}" if worst else "нет"
+    return table(("Стратегия", "Входов", "Нарушены свои условия", "Нарушены правила проекта", "Не хватило данных (худшее условие)"),
+                 [(f"`{s['strategy']}`", whole(s["entries"]), broken(s, False), broken(s, True), unknown(s)) for s in doc["strategies"] if s["entries"]])
+
+
 def main(directory, document):
     def read(name):
         f = Path(directory) / name
@@ -147,6 +187,12 @@ def main(directory, document):
                    **{"level-best": best_levels(events), "level-confirmations": confirmations(events)})
     if cat:
         out.update(features=features(cat), bins=bins(cat))
+    searched = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((Path(directory) / "conditions").glob("*.json"))]
+    if searched:
+        out.update({"conditions": conditions(searched), "condition-regimes": condition_regimes(searched)})
+    checked = read("guards/BTCUSDT/entry-guards.json")
+    if checked:
+        out["guards"] = guards(checked)
     path = Path(document)
     text = path.read_text(encoding="utf-8")
     for name, body in out.items():

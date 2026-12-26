@@ -31,7 +31,7 @@ for p in (HERE, HERE.parent / "python", HERE.parents[1] / "grid"):
         sys.path.insert(0, str(p))
 
 from strategy_audit import books, data, engine, evaluate, levels as lv, stats  # noqa: E402
-from strategy_audit.signals import day_pocs, mean_last                          # noqa: E402
+from strategy_audit.signals import day_profiles, mean_last, previous_day                          # noqa: E402
 
 TIMEFRAMES = {"15m": 15, "1h": 60, "4h": 240}
 HOLD = {"15m": 1440, "1h": 2 * 1440, "4h": 5 * 1440}
@@ -143,11 +143,9 @@ def features(m, b, minutes, L, tape, book, regime):
     x["funding"] = np.where(k >= 0, rate[np.maximum(k, 0)], np.nan)
     x["funding_z30d"] = np.where(k >= 0, z_last(rate, 90)[np.maximum(k, 0)], np.nan)
     x["funding_7d"] = np.where(k >= 21, mean_last(rate, 21)[np.maximum(k, 0)], np.nan)
-    days, area = day_pocs(L.bars[5])
-    q = np.searchsorted((days + 1) * data.DAY, b["t"] + minutes * data.MIN, side="right") - 1
-    names = ("poc", "va_1", "va_2")
-    for j in range(len(area)):
-        x[f"to_prev_{names[j]}_atr"] = np.where(q >= 0, (c - area[j][np.maximum(q, 0)]) / a, np.nan)
+    area = previous_day(day_profiles(m), b["t"] + minutes * data.MIN)
+    for j, name in enumerate(("poc", "va_1", "va_2")):
+        x[f"to_prev_{name}_atr"] = (c - area[j]) / a
     now = b["t"] + minutes * data.MIN
     for name in LEVEL_SETS:
         s = L.sets[name]
@@ -298,7 +296,8 @@ def outcomes(m, b, tf):
         ok = b["i1"] < len(m["t"])
         idx = b["i1"][ok]
         px = m["o"][idx]
-        tr = engine.simulate(m, idx, np.full(len(idx), s), px * (1 - s * STOP), np.full(len(idx), np.nan), np.full(len(idx), HOLD[tf]), overlap=True)
+        tr = engine.simulate(m, idx, np.full(len(idx), s), px * (1 - s * STOP), np.full(len(idx), np.nan), np.full(len(idx), HOLD[tf]), overlap=True,
+                             history=engine.history(int(b["t"][1] - b["t"][0]) // data.MIN))
         win = np.full(n, np.nan)
         win[np.flatnonzero(ok)[tr.signal]] = tr.reason == engine.TP
         out[side] = win

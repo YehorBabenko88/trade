@@ -321,7 +321,8 @@ def check_signal_known_before_fill(mk, e, k, p):
         o, side = mk.m["o"][i], e.side[k]
         obs.update(entry_price=_r(px), minute_open=_r(o))
         if p.get("fill", "next_open") == "limit":
-            if not mk.m["l"][i] * (1 - 1e-9) <= px <= mk.m["h"][i] * (1 + 1e-9):
+            slack = 1e-9 + p.get("max_slip_bps", 0.0) / 1e4
+            if not mk.m["l"][i] * (1 - slack) <= px <= mk.m["h"][i] * (1 + slack):
                 return FAIL, obs, "limit price inside the fill minute's range"
         else:
             slip = (px / o - 1) * side * 1e4
@@ -356,7 +357,8 @@ def check_tp_net_ge_1pct(mk, e, k, p):
 
 def check_sl_beyond_structure(mk, e, k, p):
     """The stop lies beyond the structure: ``structure="bar_extreme"`` the signal bar's low (long) /
-    high (short), ``"level"`` the trade's level, ``"poc"`` the previous day's POC."""
+    high (short), ``"level"`` the trade's level, ``"poc"`` the previous day's POC, ``"wall"`` the wall
+    behind the trade in the last book row before the signal."""
     side, stop = e.side[k], e.stop[k]
     if not np.isfinite(stop):
         return UNKNOWN, {"stop": None}, "stop recorded"
@@ -370,6 +372,8 @@ def check_sl_beyond_structure(mk, e, k, p):
         ref = mk.day_poc((e.signal_ms[k] // DAY - 1) * DAY, p.get("bin_pct", .001),
                          p.get("tf") if p.get("definition") == "proxy" else None) if np.isfinite(e.signal_ms[k]) else None
         ref = np.nan if ref is None else ref
+    elif what == "wall":
+        ref = _wall_price(mk.book_row(e.signal_ms[k]), "bid" if side > 0 else "ask")
     else:
         ref = e.level[k]
     if not np.isfinite(ref):
@@ -378,18 +382,24 @@ def check_sl_beyond_structure(mk, e, k, p):
     return (PASS if (ref - stop) * side > 0 else FAIL), obs, f"stop beyond the {what}"
 
 
+def _entry_exact(e):
+    """Entry times to the millisecond where recorded (``entry_ms`` names the minute row)."""
+    return e.extra.get("entry_exact", e.entry_ms)
+
+
 def check_no_overlap(mk, e, k, p):
     """One position at a time (per ``group``): the entry comes after the previous exit."""
     prev = e.extra.get("_prev_exit")
-    if prev is None or not np.isfinite(e.entry_ms[k]):
+    entry = _entry_exact(e)[k]
+    if prev is None or not np.isfinite(entry):
         return UNKNOWN, {}, "exit times recorded"
     x = prev[k]
     if x == -np.inf:
         return PASS, {"previous_exit": None}, "no open position"
     if not np.isfinite(x):
         return UNKNOWN, {}, "previous exit recorded"
-    obs = {"previous_exit": _iso(x), "entry": _iso(e.entry_ms[k])}
-    return (PASS if e.entry_ms[k] >= x else FAIL), obs, "entry after the previous exit"
+    obs = {"previous_exit": _iso(x), "entry": _iso(entry)}
+    return (PASS if entry >= x else FAIL), obs, "entry after the previous exit"
 
 
 def _unbroken(b, a, z, L, kind):
@@ -742,6 +752,53 @@ def check_wall_present(mk, e, k, p):
     return (PASS if ok else FAIL), obs, f"a {side} wall near the level"
 
 
+def _wall_price(row, side):
+    if row is None or row.get("resolved") != 1.0:
+        return np.nan
+    return row["mid"] * (1 + (-1 if side == "bid" else 1) * row.get(f"wall_{side}_bps", np.nan) / 1e4)
+
+
+def check_book_imbalance(mk, e, k, p):
+    """Resting notional within ``band`` bps of mid leans to the trade in the last book row before the signal."""
+    row = mk.book_row(e.signal_ms[k])
+    band = p.get("band", 20)
+    b, a = (np.nan, np.nan) if row is None else (row.get(f"bid_{band}", np.nan), row.get(f"ask_{band}", np.nan))
+    if not b + a > 0:
+        return UNKNOWN, {}, "order book rows at the signal"
+    x = (b - a) / (b + a)
+    return (PASS if x * e.side[k] > 0 else FAIL), {"imbalance": _r(x, 4)}, f"the book within {band} bps leans to the trade"
+
+
+def check_band_change(mk, e, k, p):
+    """Notional within ``band`` bps on the trade's ``which`` side ("back": bids for a long) in the last book row
+    of the signal bar / of the ``tf`` bar before it: at most ``most``, at least ``least``."""
+    s, band = e.signal_ms[k], p.get("band", 20)
+    side = "bid" if (e.side[k] > 0) == (p.get("which", "back") == "back") else "ask"
+    then, now = mk.book_row(s - p["tf"] * MIN), mk.book_row(s)
+    x, y = (np.nan if r is None else r.get(f"{side}_{band}", np.nan) for r in (then, now))
+    if not x > 0 or not np.isfinite(y):
+        return UNKNOWN, {}, "order book rows of the signal bar and of the bar before it"
+    return (PASS if p.get("least", 0.0) <= y / x <= p.get("most", np.inf) else FAIL), {"left": _r(y / x, 4)}, \
+        f"{side} notional within {band} bps against the bar before: {p.get('least', 0)}..{p.get('most', 'any')}"
+
+
+def check_absorbed_delta(mk, e, k, p):
+    """The signal bar's taker delta is against the trade, at least ``least`` times the mean |delta| of the last
+    ``window`` bars, and its body is at most ``still`` ATR(``atr``)."""
+    b, i = _bar_or_unknown(mk, e, k, p)
+    w, n = p.get("window", 20), p.get("atr", 14)
+    if i < max(w - 1, n):
+        return UNKNOWN, {}, "signal bar and the bars before it"
+    d = (b["buy"] - b["sell"])[i - w + 1:i + 1]
+    j = np.arange(i - n + 1, i + 1)
+    true_range = np.maximum(b["h"][j], b["c"][j - 1]) - np.minimum(b["l"][j], b["c"][j - 1])
+    if not np.isfinite(d).all() or not np.abs(d).mean() > 0:
+        return UNKNOWN, {}, "buy/sell split of the bars"
+    x, body = -d[-1] * e.side[k] / np.abs(d).mean(), abs(b["c"][i] - b["o"][i]) / true_range.mean()
+    return (PASS if x >= p.get("least", 2.0) and body <= p.get("still", .3) else FAIL), \
+        {"delta_x": _r(x, 4), "body_atr": _r(body, 4)}, f"delta against the trade >= {p.get('least', 2.0)}x, body <= {p.get('still', .3)} ATR"
+
+
 def _wall_fate(mk, e, k, p):
     s = e.signal_ms[k] if np.isfinite(e.signal_ms[k]) else e.entry_ms[k]
     row = mk.book_row(s)
@@ -852,7 +909,7 @@ def check_robust_z(mk, e, k, p):
 
 def check_field_rule(mk, e, k, p):
     """A ``rule_replay`` ``when`` tree evaluated again on the signal minute from the minutes alone.
-    Fields that cannot be computed from minutes (book, SMA without the setting) are UNKNOWN."""
+    Fields that cannot be computed from minutes (the book) are UNKNOWN."""
     rule = p["when"]
     i = mk.minute(e.signal_ms[k] - MIN) if np.isfinite(e.signal_ms[k]) else -1
     if i < 0:
@@ -932,6 +989,15 @@ def _rule_context(mk, i, p, e, k):
         if prev is not None and t >= level["available_ms"]:
             ctx.update(level_approach=int(abs(c - L) < abs(prev - L)), level_cross_up=int(prev <= L < c),
                        level_cross_down=int(prev >= L > c))
+    tech = p.get("technical")
+    if tech:                              # averages of closed bars, known at the close of their last minute only
+        b, j = mk.bar_closing_at(tech["minutes"], t + MIN)
+        n = tech["slow"] + 1
+        if j >= n - 1 and b["t"][j] - b["t"][j - n + 1] == (n - 1) * tech["minutes"] * MIN:
+            closes = b["c"][j - n + 1:j + 1]
+            now, before = ((x[-tech["fast"]:].mean() - x[-tech["slow"]:].mean()) for x in (closes[1:], closes[:-1]))
+            ctx.update(sma_fast=float(closes[-tech["fast"]:].mean()), sma_slow=float(closes[1:].mean()),
+                       sma_cross_up=int(before <= 0 < now), sma_cross_down=int(before >= 0 > now))
     day = t // DAY - 1                    # the last complete UTC day
     a, z = np.searchsorted(mk.t, [day * DAY, (day + 1) * DAY])
     if z - a == 1440:
@@ -1039,6 +1105,9 @@ CHECKS = {
     "wall_present": check_wall_present,
     "wall_eaten": check_wall_eaten,
     "wall_pulled": check_wall_pulled,
+    "book_imbalance": check_book_imbalance,
+    "band_change": check_band_change,
+    "absorbed_delta": check_absorbed_delta,
     "derivative": check_derivative,
     "robust_z": check_robust_z,
     "field_rule": check_field_rule,
@@ -1057,7 +1126,7 @@ def _previous_exits(e):
     out = np.full(n, -np.inf)
     group = e.extra.get("group", np.zeros(n, "i8"))
     last = {}
-    for k in np.argsort(e.entry_ms, kind="stable"):
+    for k in np.argsort(_entry_exact(e), kind="stable"):
         g = group[k].item() if hasattr(group[k], "item") else group[k]
         if g in last:
             out[k] = last[g]
@@ -1065,8 +1134,12 @@ def _previous_exits(e):
     return out
 
 
-def verify(entries, market, contract, *, examples=EXAMPLES):
+def verify(entries, market, contract, *, examples=EXAMPLES, keep_rows=True):
     """Status of every condition of ``contract`` for every entry, and the summary.
+
+    A condition with ``approximate`` in its parameters is looked at on coarser data than the strategy
+    used (minutes instead of seconds): not seeing it there proves nothing, so FAIL becomes UNKNOWN.
+    ``keep_rows=False``: only the summary (millions of journal trades).
 
     Returns {"rows": [{condition: status}...], "observed": [...], "summary": {...}}; the rows are in the
     order of ``entries``."""
@@ -1079,6 +1152,8 @@ def verify(entries, market, contract, *, examples=EXAMPLES):
             row, obs = {}, {}
             for c in contract.conditions:
                 status, seen, expected = CHECKS[c.check](market, entries, k, c.params)
+                if status == FAIL and c.params.get("approximate"):
+                    status = UNKNOWN
                 row[c.label] = status
                 obs[c.label] = seen
                 st = stats[c.label]
@@ -1089,8 +1164,9 @@ def verify(entries, market, contract, *, examples=EXAMPLES):
                                        "side": "LONG" if entries.side[k] > 0 else "SHORT",
                                        "price": _r(entries.entry_price[k]) if np.isfinite(entries.entry_price[k]) else None,
                                        "expected": expected, "observed": seen})
-            rows.append(row)
-            observed.append(obs)
+            if keep_rows:
+                rows.append(row)
+                observed.append(obs)
     finally:
         entries.extra.pop("_prev_exit", None)
     return {"rows": rows, "observed": observed, "summary": summarize(contract, stats, len(entries))}

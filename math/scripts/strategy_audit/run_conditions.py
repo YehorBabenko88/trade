@@ -9,6 +9,7 @@ trades per strategy. Optional, per directory: ``book-minutes/`` (order book),
 ``journal-*.npz`` (``run_journal export``), ``sources.json`` (proxy marks).
 
 Options:
+  --symbol NAME,...    names of the markets in the report (default: the directories' own names)
   --out DIR            results (default: <first directory>/conditions); one JSON per strategy
   --only TEXT          only strategies whose name contains TEXT (comma: any of them)
   --scalp TF,...       timeframes of the scalp generators (default 5m,15m,1h,4h)
@@ -40,20 +41,13 @@ for p in (HERE, HERE.parent / "python", HERE.parents[1] / "grid"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from strategy_audit import conditions as cs, data, engine, evaluate, levels as lv, signals  # noqa: E402
+from strategy_audit import books, conditions as cs, data, engine, evaluate, levels as lv, signals  # noqa: E402
 from strategy_audit.run_scalp import GENERATORS  # noqa: E402
 
 SCALP_TF = {"5m": 5, "15m": 15, "1h": 60, "4h": 240}
 SCALP_HOLD, SCALP_BUFFER = 48, .25
 KINDS = {lv.BREAK: "LEVEL_BREAKOUT", lv.FALSE: "LEVEL_FALSE_BREAKOUT", lv.RETEST: "LEVEL_RETEST", lv.BOUNCE: "LEVEL_BOUNCE"}
 CPU_LIMIT = 75
-
-
-def low_priority():
-    try:
-        os.nice(10)
-    except (AttributeError, OSError):          # pragma: no cover - Windows
-        pass
 
 
 def wait_for_cpu():
@@ -69,25 +63,13 @@ def safe(name):
     return re.sub(r"[^A-Za-z0-9_.-]+", "__", name)
 
 
-class Levels(lv.Levels):
-    """``levels.Levels`` that also takes a family without any event (a short history): its
-    ``_table`` indexes an empty array with a mask of length one (levels.py, ``same = np.r_[False, ...]``)."""
-
-    def _table(self, name, watch, w, ev):
-        if len(ev):
-            return super()._table(name, watch, w, ev)
-        i8, f8 = np.empty(0, "i8"), np.empty(0, "f8")
-        return {"bar": i8, "kind": i8, "dir": i8, "level": f8, "extreme": f8, "visits": i8, "age": i8, "held": i8,
-                "t": i8, "fill": i8, "close": f8, "atr": f8, "bar_minutes": watch}
-
-
 class Market:
     """One symbol's minutes and what is built from them, made when first needed."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, name=None):
         self.dir = Path(directory)
-        self.name = self.dir.name
-        self._m = self._ctx = self._L = None
+        self.name = name or self.dir.name
+        self._m = self._ctx = self._L = self._days = None
         self._bars = {}
         src = self.dir / "sources.json"
         raw = json.loads(src.read_text(encoding="utf-8")) if src.exists() else {}
@@ -105,9 +87,15 @@ class Market:
         return self._bars[minutes]
 
     @property
+    def days(self):
+        if self._days is None:
+            self._days = signals.day_profiles(self.m)
+        return self._days
+
+    @property
     def L(self):
         if self._L is None:
-            self._L = Levels(self.m)
+            self._L = lv.Levels(self.m)
         return self._L
 
     @property
@@ -131,11 +119,12 @@ def _pack(mk, tr, X, checks):
 def scalp(mk, gen, tf):
     minutes = SCALP_TF[tf]
     b = mk.bars(minutes)
-    s = GENERATORS[gen](b, minutes * data.MIN)
+    s = GENERATORS[gen](b, minutes * data.MIN, mk.days)
     if not len(s):
         return None
     stop, target, reach = signals.policy_exits(b, s, SCALP_HOLD, SCALP_BUFFER)
-    tr = engine.simulate(mk.m, b["i1"][s.bar], s.side, stop, target, np.full(len(s), SCALP_HOLD * minutes), overlap=True, max_reach=reach)
+    tr = engine.simulate(mk.m, b["i1"][s.bar], s.side, stop, target, np.full(len(s), SCALP_HOLD * minutes), overlap=True, max_reach=reach,
+                         history=engine.history(minutes))
     if not len(tr):
         return None
     bar = s.bar[tr.signal]
@@ -162,7 +151,8 @@ def level(mk, name, kind):
     raw = m["o"][np.minimum(e["fill"], len(m["t"]) - 1)]
     floor = engine.min_target(e["dir"], raw * (1 + e["dir"] * engine.COSTS.slip_bps / 1e4), stop, hold)
     goal = L.target(name, floor)
-    tr = engine.simulate(m, e["fill"][mine], e["dir"][mine], stop[mine], goal[mine], np.full(len(mine), hold), overlap=True)
+    tr = engine.simulate(m, e["fill"][mine], e["dir"][mine], stop[mine], goal[mine], np.full(len(mine), hold), overlap=True,
+                         history=engine.history(lv.FAMILIES[name][1]))
     if not len(tr):
         return None
     ev = mine[tr.signal]
@@ -251,7 +241,7 @@ def book_template(mk, template):
         px = b["c"][i]
         side = np.full(len(i), s)
         tr = engine.simulate(m, b["i1"][i], side, px * (1 - side * x[:, 3] / 1e4), px * (1 + side * x[:, 2] / 1e4),
-                             np.full(len(i), run_book.HOLDING[tf] * minutes), overlap=True)
+                             np.full(len(i), run_book.HOLDING[tf] * minutes), overlap=True, history=engine.history(minutes))
         if not len(tr):
             continue
         X = mk.ctx.at(tr.entry, tr.side, bars=b, bar=i[tr.signal])
@@ -367,8 +357,11 @@ def main(argv):
             args.append(a)
     if not args:
         raise SystemExit(__doc__)
-    low_priority()
-    markets = [Market(d) for d in args]
+    books.low_priority()
+    names = opts["symbol"].split(",") if "symbol" in opts else [None] * len(args)
+    if len(names) != len(args):
+        raise SystemExit("--symbol: one name per directory")
+    markets = [Market(d, n) for d, n in zip(args, names)]
     out = Path(opts.get("out") or Path(args[0]) / "conditions")
     if opts.get("force") and out.exists():
         for f in out.glob("*.json"):

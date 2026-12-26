@@ -97,7 +97,7 @@ def variants(m, b, tf, minutes, side, tag, out, holds=DAYS):
     s, px, a = side[k], b["c"][k], b["atr_1d"][k]
     for days, stop, goal in itertools.product(holds, STOPS, TARGETS):
         target = np.full(len(k), np.nan) if goal is None else px + s * goal * a
-        tr = engine.simulate(m, b["i1"][k], s, px - s * stop * a, target, np.full(len(k), days * 1440))
+        tr = engine.simulate(m, b["i1"][k], s, px - s * stop * a, target, np.full(len(k), days * 1440), history=engine.history(minutes))
         if len(tr):
             out[f"{tf}/{tag}/{days}d/sl{stop:g}/tp{'min' if goal is None else f'{goal:g}'}"] = tr
 

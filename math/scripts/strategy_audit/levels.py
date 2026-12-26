@@ -26,7 +26,7 @@ import numpy as np
 
 from . import data
 from .engine import njit
-from .signals import day_pocs, mean_last
+from .signals import day_profiles, mean_last, previous_day
 
 BREAK, FALSE, BOUNCE, RETEST = 0, 1, 2, 3
 KINDS = ("BREAK", "FALSE", "BOUNCE", "RETEST")
@@ -90,7 +90,10 @@ def _scan(h, l, c, a, price, side, start, near, away_k, max_age, confirm, retest
         last = min(n, i0 + max_age)
         alive = True
         while i < last and alive and k < cap - 4:
-            if not a[i] > 0:
+            if not a[i] > 0:                    # no event before the ATR exists: a level broken by then is gone
+                if (c[i] - L) * s > 0:
+                    dead[q] = i
+                    alive = False
                 i += 1
                 continue
             reach = ((h[i] if s > 0 else l[i]) - L) * s
@@ -196,7 +199,7 @@ class Levels:
     def _table(self, name, watch, w, ev):
         order = np.lexsort((-ev[:, 6], ev[:, 2], ev[:, 1], ev[:, 0]))      # the oldest level first
         ev = ev[order]
-        same = np.r_[False, (np.diff(ev[:, :3], axis=0) == 0).all(1)]
+        same = np.r_[False, (np.diff(ev[:, :3], axis=0) == 0).all(1)][:len(ev)]      # no event: no rows
         ev = ev[~same]
         i = ev[:, 0].astype("i8")
         e = {"bar": i, "kind": ev[:, 1].astype("i8"), "dir": ev[:, 2].astype("i8"), "level": ev[:, 3], "extreme": ev[:, 4],
@@ -214,11 +217,9 @@ class Levels:
             if FAMILIES[other][0] > FAMILIES[name][0]:
                 count += _near_any(e["t"], e["level"], s["price"], s["known"], s["dead"], CLOSE_TO, s["span"])
         if not hasattr(self, "_profile"):
-            days, area = day_pocs(self.bars[5])
-            self._profile = (days + 1) * data.DAY, area
-        known, area = self._profile
-        k = np.searchsorted(known, e["t"], side="right") - 1
-        near = (np.abs(area[:, np.maximum(k, 0)] / e["level"] - 1) <= CLOSE_TO).any(0) & (k >= 0)
+            self._profile = day_profiles(self.m)
+        with np.errstate(invalid="ignore"):
+            near = (np.abs(previous_day(self._profile, e["t"]) / e["level"] - 1) <= CLOSE_TO).any(0)
         step = 10 ** np.floor(np.log10(e["level"])) / 10
         step = np.where(e["level"] / step >= 20, step * 5, step)            # 500 at 8,000; 5,000 at 40,000
         rounded = np.abs(np.round(e["level"] / step) * step / e["level"] - 1) <= CLOSE_TO / 2

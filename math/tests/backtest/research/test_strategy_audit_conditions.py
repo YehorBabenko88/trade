@@ -210,6 +210,29 @@ def test_resumption(tmp_path, monkeypatch):
     assert "## Сводка" in text and "| B |" in text and "Прибыльной комбинации не найдено" in text
 
 
+def test_the_report_describes_the_run_it_belongs_to():
+    """The committed report said "this run is the Bybit cache, no order book" even when it was made from the store."""
+    from types import SimpleNamespace
+    from strategy_audit import condition_report
+
+    def text(source):
+        mk = SimpleNamespace(name="BTCUSDT", m={"t": np.array([T0, T0 + data.MIN])}, sources={"oi": source})
+        return condition_report.render({}, [mk], cfg())
+    cache, store = text(cs.PROXY), text("есть")
+    assert "кэш минут Bybit" in cache and "стакана и доли крупных сделок нет" in cache
+    assert "Bybit" not in store.split("## Запуск на полной истории")[1].replace("run_", "") and "стакана и доли" not in store
+    assert "Стакан есть только с начала его архива" in store and "Стакан есть только" not in cache
+    assert "Один инструмент" in store
+
+
+def test_a_market_can_be_named_apart_from_its_directory(tmp_path):
+    """On a machine whose directory is called "research" the report named the market "research"."""
+    (tmp_path / "research").mkdir()
+    np.savez(tmp_path / "research" / "minutes.npz", **market(5, seed=3))
+    assert run_conditions.Market(tmp_path / "research").name == "research"
+    assert run_conditions.Market(tmp_path / "research", "BTCUSDT").name == "BTCUSDT"
+
+
 def test_every_strategy_enters_as_its_rules_say(tmp_path):
     m = market(30, seed=8)
     (tmp_path / "X").mkdir()
@@ -235,6 +258,34 @@ def test_every_strategy_enters_as_its_rules_say(tmp_path):
 
 def test_a_family_without_events_does_not_stop_the_levels():
     m = market(3, seed=2)
-    L = run_conditions.Levels(m)
+    L = lv.Levels(m)
     assert len(L.events["period_1w"]["t"]) == 0 and len(L.events["swing_15m"]["t"]) > 0
     assert run_conditions.level(type("M", (), {"m": m, "L": L, "name": "X"})(), "period_1w", lv.BREAK) is None
+
+
+def test_the_audit_document_gets_conditions_regimes_and_entry_violations(tmp_path):
+    from strategy_audit import report
+    found = {"key": "delta_15m=T3", "passes": True, "trades": 400, "net_bps": 12.0, "net_ci": [3.0, 20.0], "stability": 1.0}
+    lost = {"key": "session=Азия", "passes": True, "trades": 300, "net_bps": -30.0}
+    weak = {"key": "weekday=1", "passes": False, "trades": 300, "net_bps": -99.0}
+    rec = {"strategy": "GOOD", "verdict": "возможно прибыльная комбинация", "base_oos": {"trades": 1000, "net_bps": -5.0}, "positive": [found],
+           "negative": [lost, weak], "holdout": {"delta_15m=T3": {"trades": 40, "net_bps": 7.0}}, "regimes": {"regime_vol": {"низкая": {"trades": 9, "net_bps": 1.5}}}}
+    bad = {**rec, "strategy": "BAD", "positive": [{**found, "passes": False}], "negative": [weak], "holdout": {}, "regimes": {}}
+    (tmp_path / "conditions").mkdir()
+    for r in (rec, bad):
+        (tmp_path / "conditions" / f"{r['strategy']}.json").write_text(json.dumps(r), encoding="utf-8")
+    one = {"policy": False, "fail": 0, "unknown": 0}
+    checked = {"strategies": [{"strategy": "S", "entries": 1200, "conditions": [
+        {**one, "condition": "delta_sign", "fail": 3}, {**one, "condition": "wall_present", "unknown": 7}, {**one, "condition": "min_stop", "policy": True, "fail": 5}]},
+        {"strategy": "EMPTY", "entries": 0, "conditions": []}]}
+    (tmp_path / "guards" / "BTCUSDT").mkdir(parents=True)
+    (tmp_path / "guards" / "BTCUSDT" / "entry-guards.json").write_text(json.dumps(checked), encoding="utf-8")
+    doc = tmp_path / "doc.md"
+    doc.write_text("".join(f"<!-- {n} -->\n<!-- /{n} -->\n" for n in ("conditions", "condition-regimes", "guards")), encoding="utf-8")
+    report.main(tmp_path, doc)
+    text = doc.read_text(encoding="utf-8")
+    good, poor = (next(x for x in text.splitlines() if x.startswith(f"| `{n}` | 1 000")) for n in ("GOOD", "BAD"))
+    assert "`session=Азия` −30,0" in good and "weekday" not in good and "| да | +7,0 (40) |" in good
+    assert "| нет | `delta_15m=T3`" in poor and "| нет | — |" in poor
+    assert "низкая: +1,5 (9)" in text
+    assert "| `S` | 1 200 | `delta_sign` 3 | `min_stop` 5 | `wall_present` 7 |" in text and "EMPTY" not in text

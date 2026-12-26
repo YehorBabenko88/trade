@@ -307,3 +307,29 @@ def test_published_trades_carry_the_prices_and_results_of_the_audit(tmp_path):
         assert (target - entry) * s > .01 * entry and (entry - stop) * s == pytest.approx(.004 * entry)
         assert (leave / entry - 1) * s == pytest.approx(g) and net == pytest.approx(100 * n) and fees > 0
     assert len(publish.label("a" * 80, "2026")) == 40
+
+
+def test_a_level_closed_through_before_the_atr_exists_gives_no_break_later():
+    n = 40
+    px = np.full(n, 99.0)
+    px[10:] = 101.0                                              # through the level at 100 while the ATR is not known
+    a = np.where(np.arange(n) < 20, np.nan, .5)
+    ev, dead = lv._scan(px + .1, px - .1, px, a, np.array([100.0]), np.array([1]), np.array([5]), lv.NEAR, lv.AWAY, lv.MAX_AGE,
+                        lv.CONFIRM, lv.RETEST_BARS)
+    assert len(ev) == 0 and dead[0] == 10
+    a[:] = .5
+    ev, _ = lv._scan(px + .1, px - .1, px, a, np.array([100.0]), np.array([1]), np.array([5]), lv.NEAR, lv.AWAY, lv.MAX_AGE,
+                     lv.CONFIRM, lv.RETEST_BARS)
+    assert [int(x) for x in ev[0, :2]] == [10, lv.BREAK]
+
+
+def test_confluence_uses_the_profile_of_the_day_before_only(two):
+    L = lv.Levels(two[0][0])
+    name = "swing_15m"
+    e = L.events[name]
+    L.confluence(name)
+    days, area = L._profile
+    later = e["t"] // data.DAY - 1
+    k = int(later[len(later) // 2])
+    L._profile = days[days < k], area[:, days < k]              # that day has no profile: older ones do not stand in
+    assert not L.confluence(name)[1][later == k].any()

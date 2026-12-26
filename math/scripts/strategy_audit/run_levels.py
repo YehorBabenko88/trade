@@ -86,7 +86,8 @@ def event_statistics(m, L, tape, book):
         with np.errstate(invalid="ignore"):
             flags = {c: np.asarray(f(x), bool) if c not in lv.NEEDS_BOOK or book is not None else np.zeros(len(e["t"]), bool)
                      for c, f in lv.CONFIRMATIONS.items()}
-        all_tr = engine.simulate(m, e["fill"], e["dir"], stops(e), np.full(len(e["t"]), np.nan), np.full(len(e["t"]), hold), overlap=True)
+        all_tr = engine.simulate(m, e["fill"], e["dir"], stops(e), np.full(len(e["t"]), np.nan), np.full(len(e["t"]), hold), overlap=True,
+                                 history=engine.history(lv.FAMILIES[name][1]))
         for kind, label in enumerate(lv.KINDS):
             mine = e["kind"][all_tr.signal] == kind
             for period, when in (("dev", m["t"][all_tr.entry] < sealed - hold * data.MIN), ("sealed", m["t"][all_tr.entry] >= sealed)):
@@ -147,7 +148,8 @@ def strategy_variants(m, L, tape, book, kind, choices):
                             ok &= np.asarray(lv.CONFIRMATIONS[part](x), bool)[mine]
                 k = mine[ok]
                 k = k[np.argsort(e["fill"][k], kind="stable")]
-                out[f"{name}/{c or 'none'}/{buffer}"] = engine.simulate(m, e["fill"][k], e["dir"][k], stop[k], goal[k], np.full(len(k), hold))
+                out[f"{name}/{c or 'none'}/{buffer}"] = engine.simulate(m, e["fill"][k], e["dir"][k], stop[k], goal[k], np.full(len(k), hold),
+                                                                         history=engine.history(lv.FAMILIES[name][1]))
     return out
 
 

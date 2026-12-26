@@ -27,6 +27,7 @@ import numpy as np
 MIN = 60_000
 DAY = 86_400_000
 FUNDING_MS = 8 * 3_600_000
+WEEK_MIN, MONDAY = 10_080, 4 * DAY       # the epoch was a Thursday
 
 BARS_SQL = """SELECT (extract(epoch FROM k.ts)*1000)::float8,k.open::float8,k.high::float8,k.low::float8,k.close::float8,
   k.volume::float8,coalesce(c.buy_volume::float8,'NaN'),coalesce(c.sell_volume::float8,'NaN'),
@@ -109,9 +110,9 @@ def load(directory):
 
 def resample(m, tf_min):
     """Closed bars of ``tf_min`` minutes with every minute present; ``t`` open time,
-    ``i1`` index of the first minute AFTER the bar (where an order can fill)."""
+    ``i1`` index of the first minute AFTER the bar (where an order can fill). Weeks begin on Monday, 00:00 UTC."""
     step = tf_min * MIN
-    group = m["t"] // step
+    group = (m["t"] - (MONDAY if tf_min == WEEK_MIN else 0)) // step
     start = np.flatnonzero(np.r_[True, group[1:] != group[:-1]])
     end = np.r_[start[1:], len(group)]
     full = end - start == tf_min

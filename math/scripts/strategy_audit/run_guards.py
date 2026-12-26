@@ -23,6 +23,7 @@ import json
 import os
 import sys
 import time
+from array import array
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,12 +36,11 @@ for p in (HERE, HERE.parent / "python", HERE.parents[1] / "grid"):
 
 from math_backtest.research import entry_contracts as ec, entry_guard as eg  # noqa: E402
 from strategy_audit import books, data, engine, signals  # noqa: E402
+from strategy_audit.run_scalp import GENERATORS  # noqa: E402
 
 SCHEMA = "math.entry-guards.v1"
 SCALP_TF = (5, 15, 60, 240)
 SCALP_HOLD, SCALP_BUFFER = 48, .25            # the default variant of run_scalp
-GENERATORS = {"SWEEP_RECLAIM": lambda b, step: signals.sweep_reclaim(b), "BREAKOUT_RETEST_VOLUME": signals.breakout_retest,
-              "VOL_EXPANSION_CONTINUATION": lambda b, step: signals.expansion(b), "POC_RECLAIM": signals.poc_reclaim}
 LEVEL_CHOICES = ("", "delta_with", "volume_spike")
 MICRO_TF = (15, 60)
 FRESH = eg.Condition("signal_known_before_fill", {"next": True, "max_delay_minutes": 1}, "",
@@ -71,14 +71,15 @@ def with_fresh(contract, tf=None):
 
 
 def scalp(m):
-    out = []
+    out, days = [], signals.day_profiles(m)
     for tf in SCALP_TF:
         b = data.resample(m, tf)
         contracts = ec.scalp_contracts(tf)
         for name, make in GENERATORS.items():
-            s = make(b, tf * data.MIN)
+            s = make(b, tf * data.MIN, days)
             stop, target, reach = signals.policy_exits(b, s, SCALP_HOLD, SCALP_BUFFER)
-            tr = engine.simulate(m, b["i1"][s.bar], s.side, stop, target, np.full(len(s), SCALP_HOLD * tf), max_reach=reach)
+            tr = engine.simulate(m, b["i1"][s.bar], s.side, stop, target, np.full(len(s), SCALP_HOLD * tf), max_reach=reach,
+                                 history=engine.history(tf))
             e = entries_from_trades(m, tr, b["t"][s.bar] + tf * data.MIN, s.level)
             out.append((with_fresh(contracts[name], tf), e, {"signals": len(s), "trades": len(tr)}))
     return out
@@ -87,13 +88,8 @@ def scalp(m):
 def levels(m, book=None):
     from strategy_audit import levels as lv, run_levels
     from strategy_audit.levels import Tape
-    try:
-        L, tape = lv.Levels(m), Tape(m)
-    except IndexError as exc:            # levels._table fails on a family without events (reported, not fixed here)
-        print("LEVELS FAILED:", repr(exc), flush=True)
-        return [(eg.Contract("LEVEL_* (levels.Levels failed)", f"levels.Levels raised {exc!r}", ()),
-                 eg.Entries(side=np.zeros(0), entry_ms=np.zeros(0)), {"error": repr(exc)[:300]})]
-    kinds = {"LEVEL_BREAKOUT": lv.BREAK, "LEVEL_FALSE_BREAKOUT": lv.FALSE, "LEVEL_RETEST": lv.RETEST}
+    L, tape = lv.Levels(m), Tape(m)
+    kinds = {"LEVEL_BREAKOUT": lv.BREAK, "LEVEL_FALSE_BREAKOUT": lv.FALSE, "LEVEL_RETEST": lv.RETEST, "LEVEL_BOUNCE": lv.BOUNCE}
     out = []
     for name, kind in kinds.items():
         for family, e in L.events.items():
@@ -115,7 +111,8 @@ def levels(m, book=None):
                 k = k[np.argsort(e["fill"][k], kind="stable")]
                 if not len(k):
                     continue
-                tr = engine.simulate(m, e["fill"][k], e["dir"][k], stop[k], goal[k], np.full(len(k), hold))
+                tr = engine.simulate(m, e["fill"][k], e["dir"][k], stop[k], goal[k], np.full(len(k), hold),
+                                     history=engine.history(lv.FAMILIES[family][1]))
                 en = entries_from_trades(m, tr, e["t"][k], e["level"][k])
                 c = ec.level_contract(name, family, tuple(filter(None, choice.split("+"))))
                 out.append((with_fresh(c, lv.FAMILIES[family][1]), en, {"events": int(len(mine)), "selected": int(len(k)), "trades": len(tr)}))
@@ -138,8 +135,9 @@ def micro(m):
 
 
 def _poc_rows(m):
-    """Contiguous minutes for ``poc_reversion``: a minute absent inside a stored day had no trades
-    (quiet); a minute of a day that is not stored at all is missing."""
+    """Contiguous minutes for ``poc_reversion`` as Grid gives them (``strategy_journal.POC_SQL``): a minute absent
+    inside a stored day had no trades (quiet). A minute of a day that is not stored at all, or one that has prices
+    but no POC of its trades, is missing: price may have crossed levels in it unseen."""
     t = m["t"]
     days = set((t // data.DAY).tolist())
     pos = {int(x): i for i, x in enumerate(t.tolist())}
@@ -152,7 +150,7 @@ def _poc_rows(m):
         vol = float(m["buy"][i] + m["sell"][i])
         poc = float(m["poc"][i])
         ok = np.isfinite(vol) and vol > 0 and np.isfinite(poc) and m["l"][i] - 1e-8 <= poc <= m["h"][i] + 1e-8
-        rows.append([ts, *(float(m[k][i]) for k in "ohlc"), "bar" if ok else "quiet", poc if ok else 0,
+        rows.append([ts, *(float(m[k][i]) for k in "ohlc"), "bar" if ok else "missing", poc if ok else 0,
                      vol if ok else 0, float(m["buy"][i] - m["sell"][i]) if ok else 0])
     return rows
 
@@ -215,13 +213,31 @@ def rules(m, texts=None):
     return out
 
 
+def book_templates(m, directory):
+    """The five order book templates on the days of ``run_book features`` (nothing before that was run)."""
+    from strategy_audit import run_book
+    if not any((Path(directory) / "book-templates").glob("*.npz")):
+        return
+    merged, bars = run_book.found_signals(directory)
+    for template, sets in merged.items():
+        for key, both in sets.items():
+            tf, liquidity = key.split("/")
+            found, tr, i = run_book.trades(m, template, key, both, bars)
+            if not len(tr):
+                continue
+            step = run_book.TIMEFRAMES[tf]
+            c = with_fresh(ec.book_template_contracts(step, liquidity)[template], step)
+            yield c, entries_from_trades(m, tr, (bars[tf, "b"]["t"][i] + step * data.MIN)[tr.signal]), {"signals": found}
+
+
 JOURNAL_SQL = """COPY (SELECT strategy_id,strategy_version,variant,level_id,timeframe,level_type,level_price,
-  (extract(epoch FROM level_start)*1000)::bigint,direction,(extract(epoch FROM entry_ts)*1000)::bigint,entry_price,
-  take_profit,stop_loss,(extract(epoch FROM exit_ts)*1000)::bigint
+  (extract(epoch FROM level_start)*1000)::bigint AS level_start_ms,direction,(extract(epoch FROM entry_ts)*1000)::bigint AS entry_ms,
+  entry_price,take_profit,stop_loss,(extract(epoch FROM exit_ts)*1000)::bigint AS exit_ms
   FROM strategy_journal_trades WHERE symbol=%s AND exit_ts IS NOT NULL ORDER BY strategy_id,entry_ts) TO STDOUT (FORMAT csv, HEADER)"""
 JOURNAL_COLUMNS = ("strategy_id", "strategy_version", "variant", "level_id", "timeframe", "level_type", "level_price",
                    "level_start_ms", "direction", "entry_ms", "entry_price", "take_profit", "stop_loss", "exit_ms")
-TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440, "1w": 10080, "1M": None}
+TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "1h": 60, "4H": 240, "4h": 240, "1D": 1440, "1d": 1440,
+              "1W": 10080, "1w": 10080}
 
 
 def journal_export(target, symbol="BTCUSDT"):
@@ -233,43 +249,93 @@ def journal_export(target, symbol="BTCUSDT"):
             fh.write(bytes(chunk))
 
 
-def journal(m, path):
-    """Journal trades (``journal-export``) checked against the journal strategies' contracts."""
+def _month_minutes(start):
+    d = np.asarray(start, "f8").astype("datetime64[ms]").astype("datetime64[M]")
+    return ((d + np.timedelta64(1, "M")).astype("datetime64[m]") - d.astype("datetime64[m]")).astype("f8")
+
+
+def _journal_columns(path, only=None):
+    """{(strategy, version): columns}; texts as small arrays, numbers as float8."""
+    number = ("level_price", "level_start_ms", "entry_ms", "entry_price", "take_profit", "stop_loss", "exit_ms")
+    text = ("variant", "level_id", "timeframe", "level_type", "direction")
+    out = {}
     with open(path, newline="", encoding="utf-8") as fh:
         r = csv.reader(fh)
-        head = next(r)
-        rows = [dict(zip(head, x)) for x in r]
-    contracts = ec.journal_contracts()
-    out = []
-    for sid in sorted({x["strategy_id"] for x in rows}):
-        c = contracts.get(sid)
-        mine = [x for x in rows if x["strategy_id"] == sid]
-        if c is None:
-            out.append((eg.Contract(sid, "нет контракта", ()), eg.Entries(side=np.zeros(0), entry_ms=np.zeros(0)),
-                        {"trades": len(mine), "note": "no contract"}))
-            continue
-        fl = lambda k: np.array([float(x[k]) if x[k] not in ("", None) else np.nan for x in mine], "f8")  # noqa: E731
-        side = np.array([1 if x["direction"].upper() in ("LONG", "BUY") else -1 for x in mine], "i8")
-        group = np.array([f"{x['variant']}/{x['level_id']}" if sid == "legacy_grid" else x["variant"] for x in mine])
-        minutes = np.array([TF_MINUTES.get(x["timeframe"]) or np.nan for x in mine], "f8")
-        entry = fl("entry_ms")
-        e = eg.Entries(side=side, entry_ms=entry // data.MIN * data.MIN, signal_ms=entry // data.MIN * data.MIN,
-                       entry_price=fl("entry_price"), stop=fl("stop_loss"), take_profit=fl("take_profit"),
-                       exit_ms=fl("exit_ms"), level=fl("level_price"),
-                       extra={"group": group, "level_start": fl("level_start_ms"), "period_minutes": minutes,
-                              "level_type": np.array([x["level_type"] for x in mine])})
-        out.append((c, e, {"trades": len(mine)}))
+        at = {k: i for i, k in enumerate(next(r))}
+        for x in r:
+            key = x[at["strategy_id"]], x[at["strategy_version"]]
+            if only is not None and key not in only:
+                out[key] = out.get(key, 0) + 1
+                continue
+            got = out.get(key)
+            if got is None:
+                got = out[key] = {**{k: array("d") for k in number}, **{k: ([], {}) for k in text}}
+            for k in number:
+                got[k].append(float(x[at[k]]) if x[at[k]] else np.nan)
+            for k in text:
+                codes, names = got[k]
+                codes.append(names.setdefault(x[at[k]], len(names)))
+    for got in out.values():
+        if isinstance(got, dict):
+            for k in number:
+                got[k] = np.frombuffer(got[k], "f8")
+            for k in text:
+                got[k] = np.array(got[k][0], "i8"), np.array(list(got[k][1]))
     return out
 
 
-def run(m, jobs, book=None):
+def journal(m, path):
+    """Journal trades (``journal-export``) checked against the contracts of the CURRENT strategy versions, one
+    strategy after the other. Older versions are replaced: they are counted, not judged by rules they never had."""
+    contracts = {tuple(c.strategy.split(" ")): c for c in ec.journal_contracts().values()}
+    columns = _journal_columns(path, set(contracts))
+    for (sid, version), x in sorted(columns.items()):
+        c = contracts.get((sid, version))
+        if c is None:
+            now = [v for s, v in contracts if s == sid]
+            why = f"заменена версией {now[0]}, не проверяется" if now else "нет контракта"
+            yield (eg.Contract(f"{sid} {version}", why, ()), eg.Entries(side=np.zeros(0), entry_ms=np.zeros(0)), {"trades": x, "note": why})
+            continue
+        names = x["variant"][1][x["variant"][0]]
+        done = np.zeros(len(names), bool)
+        for prefix, part, without in ec.JOURNAL_PARTS.get(sid, (("", "", ()),)):
+            k = np.flatnonzero(np.char.startswith(names, prefix) & ~done)
+            done[k] = True
+            if not len(k):
+                continue
+            text = {f: x[f][1][x[f][0][k]] for f in ("timeframe", "level_type", "direction")}
+            up = np.isin(text["direction"], ("LONG", "BUY"))
+            group = x["variant"][0][k]
+            if sid == "legacy_grid":                        # one position per level
+                group = group * len(x["level_id"][1]) + x["level_id"][0][k]
+            elif sid == "volatility_harvest":               # one per side (SPIKE) and line of the grid (GRID)
+                group = (group * len(x["timeframe"][1]) + x["timeframe"][0][k]) * 2 + up
+            entry, start = x["entry_ms"][k], x["level_start_ms"][k].copy()
+            minutes = np.array([TF_MINUTES.get(t, np.nan) for t in x["timeframe"][1]] or [np.nan], "f8")[x["timeframe"][0][k]]
+            month = text["timeframe"] == "1M"
+            minutes[month] = _month_minutes(start[month])
+            if sid == "book_tape_scalp":                    # records when the level became known: the END of its period
+                start -= minutes * data.MIN
+            minute = entry // data.MIN * data.MIN
+            e = eg.Entries(side=np.where(up, 1, -1), entry_ms=minute, signal_ms=minute, entry_price=x["entry_price"][k],
+                           stop=x["stop_loss"][k], take_profit=x["take_profit"][k], exit_ms=x["exit_ms"][k], level=x["level_price"][k],
+                           extra={"group": group, "level_start": start, "period_minutes": minutes, "level_type": text["level_type"],
+                                  "entry_exact": entry})
+            own = eg.Contract(f"{c.strategy}{'/' + part if part else ''}", c.description,
+                              tuple(q for q in c.conditions if q.check not in without), c.sources, c.data, c.notes)
+            yield own, e, {"trades": int(len(k)), "variants": int(len(np.unique(x["variant"][0][k])))}
+
+
+def run(m, jobs, book=None, part=None):
+    """``jobs``: (contract, entries, info) of the report's ``part``."""
     market = eg.Market(m, book)
     results, contracts = [], {}
     for contract, e, info in jobs:
         began = time.time()
-        v = eg.verify(e, market, contract)
+        v = eg.verify(e, market, contract, keep_rows=False)
         s = v["summary"]
         s["info"] = {**info, "seconds": round(time.time() - began, 1)}
+        s["run"] = part
         results.append(s)
         contracts[contract.strategy] = contract.document()
         print(f"{contract.strategy:55s} {len(e):6d} {s['verdict']:18s}", " ".join(
@@ -278,9 +344,26 @@ def run(m, jobs, book=None):
     return results, contracts
 
 
+def _kept(path, meta, parts):
+    """(results, contracts, book rows) of the parts another run wrote to the same file from the same minutes."""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], {}, 0
+    if old.get("schema") != SCHEMA or any(old.get(k) != meta.get(k) for k in ("symbol", "first", "through", "minutes")):
+        return [], {}, 0
+    results = [s for s in old["strategies"] if s.get("run") and s["run"] not in parts]
+    names = {s["strategy"] for s in results}
+    return results, {c["strategy"]: c for c in old["contracts"] if c["strategy"] in names}, old.get("book_rows") or 0
+
+
 def report(results, contracts, meta, out):
+    """One report per directory: ``all`` and ``journal`` are separate runs, and each replaces only its own parts."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    kept, their, rows = _kept(out / "entry-guards.json", meta, {s.get("run") for s in results} | {None})
+    results, contracts = kept + results, {**their, **contracts}
+    meta = {**meta, "book_rows": max(rows, meta.get("book_rows") or 0)}
     doc = {"schema": SCHEMA, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **meta,
            "verdicts": {s["strategy"]: {"verdict": s["verdict"], "verdict_ru": s["verdict_ru"],
                                         "policy_verdict": s.get("policy_verdict"), "entries": s["entries"]} for s in results},
@@ -309,9 +392,9 @@ def markdown(doc):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("what", choices=("all", "scalp", "levels", "micro", "poc", "rules", "journal", "journal-export"))
+    ap.add_argument("what", choices=("all", "scalp", "levels", "micro", "poc", "rules", "book", "journal", "journal-export"))
     ap.add_argument("directory")
-    ap.add_argument("trades", nargs="?")
+    ap.add_argument("trades", nargs="?", help="journal: the exported CSV; rules: JSON {name: instructions} instead of the two defaults")
     ap.add_argument("--symbol", default="BTCUSDT")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
@@ -319,24 +402,20 @@ def main(argv=None):
         return journal_export(a.directory, a.trades or a.symbol)
     m = data.load(a.directory)
     book = books.load(a.directory) if any((Path(a.directory) / "book-minutes").glob("*.npz")) else None
-    jobs = []
-    if a.what in ("all", "scalp"):
-        jobs += scalp(m)
-    if a.what in ("all", "levels"):
-        from strategy_audit.levels import Book
-        jobs += levels(m, Book(m, book) if book is not None else None)
-    if a.what in ("all", "micro"):
-        jobs += micro(m)
-    if a.what in ("all", "poc"):
-        jobs += poc(m, a.symbol)
-    if a.what in ("all", "rules"):
-        jobs += rules(m)
-    if a.what == "journal":
-        jobs += journal(m, a.trades)
+    from strategy_audit.levels import Book
+    own = json.loads(Path(a.trades).read_text(encoding="utf-8")) if a.what == "rules" and a.trades else None
+    parts = {"scalp": lambda: scalp(m), "levels": lambda: levels(m, Book(m, book) if book is not None else None),
+             "micro": lambda: micro(m), "poc": lambda: poc(m, a.symbol), "rules": lambda: rules(m, own),
+             "book": lambda: book_templates(m, a.directory),
+             "journal": lambda: journal(m, a.trades)}
     iso = lambda ms: datetime.fromtimestamp(int(ms) / 1000, timezone.utc).strftime("%Y-%m-%d")  # noqa: E731
     meta = {"symbol": a.symbol, "first": iso(m["t"][0]), "through": iso(m["t"][-1]), "minutes": int(len(m["t"])),
             "book_rows": 0 if book is None else int(len(book["t"])), "run": a.what}
-    results, contracts = run(m, jobs, book)
+    results, contracts = [], {}
+    for part in (list(parts)[:-1] if a.what == "all" else [a.what]):
+        got = run(m, parts[part](), book, part)
+        results += got[0]
+        contracts.update(got[1])
     report(results, contracts, meta, a.out or a.directory)
 
 

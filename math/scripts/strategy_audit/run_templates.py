@@ -9,6 +9,11 @@ is a linear regression of the next bar's return on its feature: fitted again
 every half year on everything before (less an embargo of two bars), traded when
 the forecast exceeds ``min_edge_bps``, held for one bar. The micro agents
 (``grid.micro_agents``) are fed bar by bar; their tokens are entries.
+
+These are statistics of what the price does after an event, NOT strategies: a
+position is held for a fixed number of bars, without a take-profit and with a stop
+that only guards against ruin, so ``exit_policy`` does not apply. Every record
+says so (``kind``), and none of it is published as trades of a strategy.
 """
 from __future__ import annotations
 
@@ -33,6 +38,8 @@ HOLDS = (1, 4, 16)
 CHUNK = 6000
 TOKENS = {"MICRO_UP": 1, "MICRO_DOWN": -1, "VOLUME_UP": 1, "VOLUME_DOWN": -1, "DELTA_UP": 1, "DELTA_DOWN": -1}
 SYMBOL = "BTCUSDT"
+KIND = "event_statistics"
+RUIN_STOP = .9                   # not a strategy's stop: see above
 
 
 def specs(tf):
@@ -121,7 +128,8 @@ def bar_trades(m, b, side, minutes):
     k = np.flatnonzero(side)
     s = side[k]
     px = b["c"][k]
-    return engine.simulate(m, b["i1"][k], s, px * (1 - .9 * s), np.full(len(k), np.nan), np.full(len(k), minutes), floor=False)
+    return engine.simulate(m, b["i1"][k], s, px * (1 - RUIN_STOP * s), np.full(len(k), np.nan), np.full(len(k), minutes), floor=False,
+                           history=engine.history(int(b["t"][1] - b["t"][0]) // data.MIN))
 
 
 def agent_events(b):
@@ -170,7 +178,7 @@ def assess(directory):
                     agents.setdefault(f"micro:{token}", {})[f"{tf}/{hold}"] = tr
     for name, v in {**forecast, **agents}.items():
         default = next((k for k in ("1h/0", "1h/1") if k in v), next(iter(v)))
-        rec = evaluate.assess(m, name, v, default, evaluate.TRIALS, labels, runs=20)
+        rec = dict(evaluate.assess(m, name, v, default, evaluate.TRIALS, labels, runs=20), kind=KIND)
         rec["each_variant"] = {k: {f: evaluate.describe(m, t).get(f) for f in ("trades", "gross_bps", "net_bps", "net_ci")} for k, t in v.items()}
         records.append(rec)
         print(evaluate.line(rec), flush=True)

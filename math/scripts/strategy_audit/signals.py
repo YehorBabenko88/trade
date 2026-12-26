@@ -15,6 +15,7 @@ import numpy as np
 from .engine import njit
 
 SWINGS = (20, 50, 100, 200)
+DAY = 86_400_000
 NOISE = 3.0 * 6.0 / 1e4              # exit policy: 3 full spreads of the planning costs
 
 
@@ -150,25 +151,51 @@ def expansion(b, least=1.35, percentile=.6, body=.5):
     return Signals(i, side, np.where(side > 0, b["l"][i], b["h"][i]))
 
 
-def day_pocs(b):
-    """(day, POC, value area high, low) of each stored day: typical prices weighted by volume."""
-    day = b["t"] // 86_400_000
-    typical = (b["h"] + b["l"] + b["c"]) / 3
-    days, start = np.unique(day, return_index=True)
-    out = np.empty((3, len(days)))
-    for k, (a, z) in enumerate(zip(start, np.r_[start[1:], len(day)])):
-        prices, inv = np.unique(typical[a:z], return_inverse=True)
-        volume = np.bincount(inv, b["v"][a:z])
-        order = np.argsort(-volume, kind="stable")
-        area = prices[order[:np.searchsorted(np.cumsum(volume[order]), .7 * volume.sum()) + 1]]
-        out[:, k] = prices[order[0]], area.max(), area.min()
-    return days, out
+@njit(cache=True)
+def _spread(first, last, volume, out):
+    for i in range(len(first)):
+        share = volume[i] / (last[i] - first[i] + 1)
+        for j in range(first[i], last[i] + 1):
+            out[j] += share
 
 
-def poc_reclaim(b, step):
-    days, profile = day_pocs(b)
-    known = np.searchsorted((days + 1) * 86_400_000, b["t"] + step, side="right") - 1
-    poc, high, low = np.where(known >= 0, profile[:, np.maximum(known, 0)], np.nan)
+def day_profiles(m, bin_pct=.001):
+    """(days, [POC, value area high, value area low]) of every UTC day with all its minutes.
+
+    The volume profile of the day: each minute's volume spread evenly over the
+    minute's range, in bins of ``bin_pct`` of the day's open. The POC is the middle
+    of the heaviest bin (ties: the lower price), the value area the span of the
+    heaviest bins that hold 70 % of the volume."""
+    day = m["t"] // DAY
+    every, start, count = np.unique(day, return_index=True, return_counts=True)
+    days, out = [], []
+    for d, a, n in zip(every, start, count):
+        lo, hi, v = m["l"][a:a + n], m["h"][a:a + n], np.nan_to_num(m["v"][a:a + n])
+        if n != 1440 or not v.sum() > 0:
+            continue
+        base, width = lo.min(), m["o"][a] * bin_pct
+        profile = np.zeros(int((hi.max() - base) // width) + 1)
+        _spread(((lo - base) // width).astype("i8"), ((hi - base) // width).astype("i8"), v, profile)
+        order = np.argsort(-profile, kind="stable")
+        area = order[:np.searchsorted(np.cumsum(profile[order]), .7 * profile.sum()) + 1]
+        days.append(d)
+        out.append((base + (order[0] + .5) * width, base + (area.max() + 1) * width, base + area.min() * width))
+    return np.array(days, "i8"), np.array(out, "f8").reshape(-1, 3).T
+
+
+def previous_day(profiles, at):
+    """The profile (three rows) of the UTC day before each time ``at``; NaN when THAT day has none."""
+    days, area = profiles
+    want = np.asarray(at) // DAY - 1
+    if not len(days):
+        return np.full((3, len(want)), np.nan)
+    k = np.minimum(np.searchsorted(days, want), len(days) - 1)
+    return np.where(days[k] == want, area[:, k], np.nan)
+
+
+def poc_reclaim(b, step, profiles):
+    """``profiles``: ``day_profiles`` of the minutes behind ``b``."""
+    poc, high, low = previous_day(profiles, b["t"] + step)
     prev = np.r_[np.nan, b["c"][:-1]]
     side = np.where((prev < poc) & (poc <= b["c"]), 1, np.where((prev > poc) & (poc >= b["c"]), -1, 0))
     delta = b["buy"] - b["sell"]

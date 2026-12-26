@@ -40,11 +40,18 @@
 cd math/scripts
 # минуты из БД (если ещё нет): POSTGRES_DSN=... python -m strategy_audit.data export D:/audit BTCUSDT
 python -m strategy_audit.run_guards all D:/audit --symbol BTCUSDT --out D:/audit/guards/BTCUSDT
-# по частям: scalp | levels | micro | poc | rules
+# по частям: scalp | levels | micro | poc | rules | book (после `run_book features`)
 python -m strategy_audit.run_guards levels D:/audit --out D:/audit/guards/BTCUSDT
 # сделки журнала (legacy_grid, density_bounce, book_tape_scalp, volatility_harvest, poc_reversion):
 POSTGRES_DSN=... python -m strategy_audit.run_guards journal-export D:/audit/journal.csv BTCUSDT
 python -m strategy_audit.run_guards journal D:/audit D:/audit/journal.csv --out D:/audit/guards/BTCUSDT
+```
+
+`all` и `journal` дополняют один и тот же отчёт. Сделки по плотностям и сквизам внутри минуты по минутным строкам
+не проверить — их сверяет с записанным стаканом, сообщение за сообщением, отдельная выборочная проверка:
+
+```bash
+python -m strategy_audit.guard_book <каталог ZIP стакана> D:/audit/journal.csv D:/audit/guard-book.json 12
 ```
 
 Если в `D:/audit/book-minutes/` есть дни стакана (`strategy_audit.books`), проверки стен
@@ -79,53 +86,36 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 | rule_replay: правило по умолчанию (недельный уровень + дельта 5м) | 1 997 | 0 нарушений (when пересчитан на минуте сигнала) | — |
 | rule_replay: Smart Money по умолчанию | 94 | 0 нарушений (первый ретест зоны, стоп за зоной, TP ≥ пола) | — |
 
-Находки (код не правился — эти файлы принадлежат LS5/Codex):
+Что из этого следовало и как исправлено (каждое исправление закрыто тестом, который падает на прежнем коде):
 
-1. **`strategy_audit/data.py:114` — недели не календарные.** `resample` группирует по
-   `t // step`; для 10080 минут неделя начинается в **четверг 00:00 UTC** (эпоха — четверг).
-   Уровни `period_1w` в `levels.py` — это экстремумы недель «чт–чт», а не ISO-недель (пн–вс), как
-   недельные уровни `rule_replay`/`smc_replay` и как их понимает трейдер. 468 из 746 входов на
-   `period_1w` не совпадают ни с одним экстремумом календарной недели (проверено: цены уровней
-   совпадают с экстремумами недель, начинающихся в четверг). Исправление: в `resample`
-   группировать `(t - 4*DAY) // step` для 10080 (или отдельная функция недель).
-2. **`strategy_audit/signals.py:168-172` (POC_RECLAIM) — POC «прошлого» дня после дыры.**
-   `known = searchsorted(...)` берёт последний *сохранённый* день, сколь угодно старый. После дыры
-   BTC 2025-11-05…2026-04-07 сделка 2026-04-08 00:05 SHORT по 71 875 открыта «через POC» ноябрьского
-   дня и получила стоп 103 383 (44 % от входа). 6 таких входов. Исправление: требовать, чтобы
-   профиль был от дня `t // DAY - 1`.
-3. **POC_RECLAIM торгует POC_PROXY, а не POC.** Код (`signals.day_pocs`, `volume_profile.proxy_profile`)
-   честно берёт «типичную цену бара этого ТФ с наибольшим объёмом» — это не POC объёмного профиля.
-   Контракт проверяет оба: по прокси — 0 нарушений, по профилю дня (минуты, корзины 0,1 %,
-   допуск 0,1 %) **71 % входов (5 579 из 7 830) не пересекают POC**. Название стратегии обещает больше,
-   чем делает код; статистика POC_RECLAIM — это статистика прокси.
-4. **`strategy_audit/levels.py:93` — пробой во время прогрева ATR.** Пока ATR(20) не определён
-   (первые 20 баров ряда), бары пропускаются; закрытие за уровнем в это время не видно, и BREAK
-   ставится на следующий бар, хотя предыдущее закрытие уже за уровнем. 16 входов LEVEL_BREAKOUT
-   (в основном 2025-11-01 и сразу после дыр). Исправление: не создавать события, пока ATR не готов.
-5. **`strategy_audit/levels.py:199-200` — падение на семействе без событий.** Если у семейства нет
-   ни одного уровня (BNB: ни одной полной недели из-за пропусков минут → `period_1w` пуст),
-   `ev[~same]` падает `IndexError`, и `Levels(m)` не строится вообще. `run_guards` это ловит и пишет
-   в отчёт; исправление — `same = np.r_[False, ...][:len(ev)]` или ранний выход при `len(ev) == 0`.
-6. **Движок исполняет сигнал после дыры в данных** (`engine.py:5-6`, `data.resample` → `i1`):
-   «следующая сохранённая минута» может быть через сутки (SWEEP_RECLAIM/15m BTC: сигнал
-   2025-11-04 00:00, вход 2025-11-05 00:00). Политика `fill_not_stale` это ловит. Плюс 2–9 %
-   входов на 1m-кэше приняты по барам, перед которыми в 20 барах была дыра (`no_hole_before_signal`):
-   сравнение цен до и после дыры. На полных данных LS5 это реже, но стоит отсекать.
-7. **Шаблоны и микроагенты без цели**: `run_templates.bar_trades` (`run_templates.py:120-124`)
-   держит один бар без TP и со стопом 90 % — проект требует TP ≥ 1 % чистыми; это не нарушение
-   их собственных условий, но их статистика несравнима со стратегиями с целью.
-8. **book_tape_scalp**: стоп — фиксированные 0,5 % от входа (`tape_scalp.py:148`), не за уровнем;
-   в контракте это отмечено (на кэше не проверялось — нужны сделки журнала и стакан).
+1. **Недели начинались в четверг.** `data.resample` теперь делит время на недели с понедельника 00:00 UTC;
+   уровни `period_1w` — экстремумы календарных недель.
+2. **POC «прошлого» дня после дыры.** `signals.previous_day` берёт профиль только дня `t // DAY - 1` и только
+   если этот день сохранён целиком; иначе сделки нет.
+3. **POC_RECLAIM торговал POC_PROXY.** `signals.day_profiles` строит объёмный профиль дня по минутам (корзины
+   0,1 %), стратегия входит и ставит стоп по нему. Условие `poc_profile_reclaimed` теперь заявленное, а не политика.
+   Тот же профиль используют конфлюэнс уровней и каталог признаков.
+4. **Пробой во время прогрева ATR.** Уровень, закрытый насквозь до появления ATR(20), считается пробитым и
+   событий больше не даёт.
+5. **Падение на семействе без событий.** Пустая таблица событий обрабатывается, `Levels(m)` строится.
+6. **Сигнал исполнялся после дыры.** `engine.simulate(…, history=…)` отбрасывает сигнал, если следующей минуты
+   нет или в 20 барах до него есть дыра; все раннеры аудита передают это требование.
+7. **Шаблоны и микроагенты без цели** помечены как статистика событий (`kind = event_statistics`), а не стратегии:
+   у них нет тейк-профита, сравнивать их со стратегиями нельзя.
+8. **Два запуска затирали отчёт друг друга.** `all` и `journal` пишут в один `entry-guards.json`; теперь каждый
+   запуск заменяет только свои части отчёта, если минуты те же.
+9. **Пять шаблонов стакана не проверялись вовсе**: контракты были, запуска не было. Добавлена часть `book`.
 
-Не проверено здесь (нужны данные LS5): density_bounce, book_tape_scalp, пять шаблонов
-`book_strategies`, legacy_grid, volatility_harvest — их контракты готовы, запуск —
-`run_guards journal` с экспортом журнала и `book-minutes`.
+<!-- ls5 -->
+<!-- /ls5 -->
 
 Ограничения проверок (что проверяется только как необходимое условие):
 * BREAKOUT_RETEST_VOLUME: тренд BOS/CHOCH не проверяется, только «свинг закрыт насквозь ≤ 20 баров
   назад»; SWEEP_RECLAIM: проверяется «любой не закрытый насквозь свинг», генератор берёт последний.
 * Микроагенты: рефрактерность не моделируется (|z| ≥ 3 — необходимое условие).
-* `rule_replay`: поля стакана (`book_imbalance`, `book_spread`) и SMA — `UNKNOWN`.
+* `rule_replay`: поля стакана (`book_imbalance`, `book_spread`) — `UNKNOWN`.
+* Условия, проверенные по более грубым данным, чем видела стратегия (плотность внутри минуты, уровень вне набора
+  свингов), могут быть только подтверждены: несовпадение — `UNKNOWN`, а не нарушение.
 * Тесты (`math/tests/backtest/research/test_entry_guard.py`) требуют numpy; в окружении тестов
   math без numpy они пропускаются (как и существующие тесты `strategy_audit`).
 
@@ -142,8 +132,8 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `sweep_then_reclaim` | `sweep_then_reclaim` | бар сигнала проколол подтверждённый (2 бара с каждой стороны) свинг против сделки и закрылся обратно; свинг не был закрыт насквозь после подтверждения | `math/scripts/strategy_audit/signals.py:74-107,110-114; math/python/math_backtest/research/scalp_entries.py:60-79` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп за экстремумом бара снятия | `math/scripts/strategy_audit/signals.py:113,179-184; math/python/math_backtest/research/scalp_entries.py:71-73` |
+| `sweep_then_reclaim` | `sweep_then_reclaim` | бар сигнала проколол подтверждённый (2 бара с каждой стороны) свинг против сделки и закрылся обратно; свинг не был закрыт насквозь после подтверждения | `math/scripts/strategy_audit/signals.py:75-108,111-115; math/python/math_backtest/research/scalp_entries.py:60-79` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за экстремумом бара снятия | `math/scripts/strategy_audit/signals.py:114,206-211; math/python/math_backtest/research/scalp_entries.py:71-73` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
@@ -154,11 +144,11 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | уровень — подтверждённый свинг, известный до сигнала (цена уровня совпадает с найденным свингом) | `math/scripts/strategy_audit/signals.py:74-107,135-142; math/python/math_backtest/research/scalp_entries.py:82-88` |
-| `breakout_close_beyond` | `breakout_close_beyond` | свинг впервые закрыт насквозь не раньше чем за 20 баров до ретеста (тренд BOS/CHOCH не проверяется) | `math/scripts/strategy_audit/signals.py:91-93,99-101,135-138; math/python/math_backtest/research/scalp_entries.py:87-92` |
-| `retest_touch` | `retest_touch` | бар сигнала коснулся уровня (допуск 0,15 %) и закрылся за ним | `math/scripts/strategy_audit/signals.py:117-132; math/python/math_backtest/research/scalp_entries.py:93-95` |
-| `volume_spike` | `volume_spike` | объём бара ≥ 1,2× среднего 19 предыдущих | `math/scripts/strategy_audit/signals.py:62-71,129; math/python/math_backtest/research/scalp_entries.py:96-97` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп за пробитым уровнем | `math/scripts/strategy_audit/signals.py:179-184; math/python/math_backtest/research/scalp_entries.py:100` |
+| `level_present` | `level_present` | уровень — подтверждённый свинг, известный до сигнала (цена уровня совпадает с найденным свингом) | `math/scripts/strategy_audit/signals.py:75-108,136-143; math/python/math_backtest/research/scalp_entries.py:82-88` |
+| `breakout_close_beyond` | `breakout_close_beyond` | свинг впервые закрыт насквозь не раньше чем за 20 баров до ретеста (тренд BOS/CHOCH не проверяется) | `math/scripts/strategy_audit/signals.py:92-94,100-102,136-139; math/python/math_backtest/research/scalp_entries.py:87-92` |
+| `retest_touch` | `retest_touch` | бар сигнала коснулся уровня (допуск 0,15 %) и закрылся за ним | `math/scripts/strategy_audit/signals.py:118-133; math/python/math_backtest/research/scalp_entries.py:93-95` |
+| `volume_spike` | `volume_spike` | объём бара ≥ 1,2× среднего 19 предыдущих | `math/scripts/strategy_audit/signals.py:63-72,130; math/python/math_backtest/research/scalp_entries.py:96-97` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за пробитым уровнем | `math/scripts/strategy_audit/signals.py:206-211; math/python/math_backtest/research/scalp_entries.py:100` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
@@ -169,10 +159,10 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `volatility_rank` | `volatility_rank` | ATR(20) бара в верхних 40 % последних 252 значений | `math/scripts/strategy_audit/signals.py:47-59,62-71,145-148; math/python/math_backtest/research/scalp_entries.py:119` |
-| `volume_spike` | `volume_spike` | объём бара ≥ 1,35× среднего 19 предыдущих | `math/scripts/strategy_audit/signals.py:69-71,148; math/python/math_backtest/research/scalp_entries.py:119` |
-| `body_atr` | `body_atr` | тело бара ≥ 0,5 ATR и направлено по сделке | `math/scripts/strategy_audit/signals.py:147-150; math/python/math_backtest/research/scalp_entries.py:120-122` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп за экстремумом бара сигнала | `math/scripts/strategy_audit/signals.py:150,179-184; math/python/math_backtest/research/scalp_entries.py:124-125` |
+| `volatility_rank` | `volatility_rank` | ATR(20) бара в верхних 40 % последних 252 значений | `math/scripts/strategy_audit/signals.py:48-60,63-72,146-149; math/python/math_backtest/research/scalp_entries.py:119` |
+| `volume_spike` | `volume_spike` | объём бара ≥ 1,35× среднего 19 предыдущих | `math/scripts/strategy_audit/signals.py:70-72,149; math/python/math_backtest/research/scalp_entries.py:119` |
+| `body_atr` | `body_atr` | тело бара ≥ 0,5 ATR и направлено по сделке | `math/scripts/strategy_audit/signals.py:148-151; math/python/math_backtest/research/scalp_entries.py:120-122` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за экстремумом бара сигнала | `math/scripts/strategy_audit/signals.py:151,206-211; math/python/math_backtest/research/scalp_entries.py:124-125` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
@@ -183,10 +173,9 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `poc_proxy_reclaimed` | `poc_reclaimed` | закрытие пересекло POC_PROXY последнего завершённого дня в сторону сделки (как в коде: типичная цена бара этого ТФ с наибольшим объёмом) | `math/scripts/strategy_audit/signals.py:153-176; math/python/math_backtest/research/scalp_entries.py:138-143; math/python/math_backtest/research/volume_profile.py:11-29` |
-| `poc_profile_reclaimed` (политика) | `poc_reclaimed` | то, что обещает имя: закрытие пересекло POC объёмного профиля прошлого дня (минуты, корзины 0,1 %, допуск 0,1 %) | `math/scripts/strategy_audit/signals.py:153-176` |
-| `delta_sign` | `delta_sign` | дельта бара по сделке (неизвестная дельта генератором не отклоняется → здесь UNKNOWN) | `math/scripts/strategy_audit/signals.py:174-175; math/python/math_backtest/research/scalp_entries.py:145-148` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп за POC_PROXY | `math/scripts/strategy_audit/signals.py:176,179-184; math/python/math_backtest/research/scalp_entries.py:153-154` |
+| `poc_profile_reclaimed` | `poc_reclaimed` | закрытие пересекло в сторону сделки POC объёмного профиля именно прошлого дня (минуты, корзины 0,1 %) | `math/scripts/strategy_audit/signals.py:155-203; math/python/math_backtest/research/scalp_entries.py:138-143` |
+| `delta_sign` | `delta_sign` | дельта бара по сделке (неизвестная дельта генератором не отклоняется → здесь UNKNOWN) | `math/scripts/strategy_audit/signals.py:201-202; math/python/math_backtest/research/scalp_entries.py:145-148` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за POC прошлого дня | `math/scripts/strategy_audit/signals.py:203,206-211; math/python/math_backtest/research/scalp_entries.py:153-154` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
@@ -197,8 +186,8 @@ LEVEL_BREAKOUT на уровнях swing_1h (бары наблюдения 60m)
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,177-192` |
-| `breakout_close_beyond` | `breakout_close_beyond` | бар сигнала — первое закрытие за уровнем (предыдущее закрытие по эту сторону) | `math/scripts/strategy_audit/levels.py:8-9,77-106` |
+| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,180-195` |
+| `breakout_close_beyond` | `breakout_close_beyond` | бар сигнала — первое закрытие за уровнем (предыдущее закрытие по эту сторону) | `math/scripts/strategy_audit/levels.py:8-9,77-109` |
 | `sl_beyond_structure` | `sl_beyond_structure` | стоп за уровнем | `math/scripts/strategy_audit/run_levels.py:33-39` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
@@ -210,8 +199,8 @@ LEVEL_FALSE_BREAKOUT на уровнях swing_1h (бары наблюдения
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,177-192` |
-| `sweep_then_reclaim` | `sweep_then_reclaim` | уровень проколот на баре сигнала или за 3 бара до него, бар сигнала закрылся обратно | `math/scripts/strategy_audit/levels.py:11-12,107-120,134-137` |
+| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,180-195` |
+| `sweep_then_reclaim` | `sweep_then_reclaim` | уровень проколот на баре сигнала или за 3 бара до него, бар сигнала закрылся обратно | `math/scripts/strategy_audit/levels.py:11-12,110-123,137-140` |
 | `sl_beyond_structure` | `sl_beyond_structure` | стоп за уровнем и экстремумом прокола | `math/scripts/strategy_audit/run_levels.py:33-39` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
@@ -223,9 +212,22 @@ LEVEL_RETEST на уровнях swing_1h (бары наблюдения 60m)
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,177-192` |
-| `breakout_close_beyond` | `breakout_close_beyond` | раньше было закрытие за уровнем (удержанный пробой) | `math/scripts/strategy_audit/levels.py:15-16,121-132` |
-| `retest_touch` | `retest_touch` | бар сигнала вернулся к уровню на 0,1 ATR и закрылся за ним | `math/scripts/strategy_audit/levels.py:15-16,124-129` |
+| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,180-195` |
+| `breakout_close_beyond` | `breakout_close_beyond` | раньше было закрытие за уровнем (удержанный пробой) | `math/scripts/strategy_audit/levels.py:15-16,124-135` |
+| `retest_touch` | `retest_touch` | бар сигнала вернулся к уровню на 0,1 ATR и закрылся за ним | `math/scripts/strategy_audit/levels.py:15-16,127-132` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за уровнем | `math/scripts/strategy_audit/run_levels.py:33-39` |
+| `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
+| `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
+
+#### LEVEL_BOUNCE/swing_1h/none
+
+LEVEL_BOUNCE на уровнях swing_1h (бары наблюдения 60m)
+
+| Условие | Проверка | Что заявлено | Источник |
+|---|---|---|---|
+| `level_present` | `level_present` | уровень — подтверждённый свинг 60m, известный до сигнала | `math/scripts/strategy_audit/levels.py:6,48-60,180-195` |
+| `touch_without_pierce` | `touch_without_pierce` | бар сигнала подошёл к уровню на 0,1 ATR и не проколол его | `math/scripts/strategy_audit/levels.py:14-15,133-140` |
 | `sl_beyond_structure` | `sl_beyond_structure` | стоп за уровнем | `math/scripts/strategy_audit/run_levels.py:33-39` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/scripts/strategy_audit/engine.py:10-16` |
@@ -233,68 +235,68 @@ LEVEL_RETEST на уровнях swing_1h (бары наблюдения 60m)
 
 #### micro:MICRO_UP/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### micro:MICRO_DOWN/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### micro:DELTA_UP/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### micro:DELTA_DOWN/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### micro:VOLUME_UP/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### micro:VOLUME_DOWN/60m
 
-Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу.
+Микроагенты: робастный z (медиана/MAD последних 600 баров) ≥ 3; MICRO_* — два агента сразу. Статистика событий, не стратегия.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `robust_z` | `robust_z` | возбуждение агента |z| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:127-145` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:120-124; math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у шаблона нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:120-124` |
+| `robust_z` | `robust_z` | возбуждение агента \|z\| ≥ 3 с направлением сделки (рефрактерность не проверяется — проверяется необходимое условие) | `grid/grid/micro_agents.py:19-49,63-67,92-110; math/scripts/strategy_audit/run_templates.py:135-153` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход по OPEN минуты после закрытия бара | `math/scripts/strategy_audit/run_templates.py:127-131; math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` (политика) | `tp_net_ge_1pct` | у статистики событий нет тейк-профита: удержание один бар | `math/scripts/strategy_audit/run_templates.py:127-131` |
 | `no_overlap` | `no_overlap` | одна позиция за раз | `math/scripts/strategy_audit/engine.py:19-20` |
 
 #### legacy_grid 1.0
@@ -314,40 +316,36 @@ LEVEL_RETEST на уровнях swing_1h (бары наблюдения 60m)
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `wall_present` | `wall_present` | стена на стороне входа ≥ 500 тыс. USD у уровня входа (нужны строки стакана) | `math/python/math_backtest/density_bounce.py:51-52,201-234` |
-| `signal_known_before_fill` | `signal_known_before_fill` | лимит исполнен, когда противоположная лучшая цена дошла до него | `math/python/math_backtest/density_bounce.py:237-246` |
+| `wall_present` | `wall_present` | стена на стороне входа ≥ 500 тыс. USD у уровня входа (строка стакана минутой раньше — приближение) | `math/python/math_backtest/density_bounce.py:51-52,201-234` |
+| `signal_known_before_fill` | `signal_known_before_fill` | лимит исполнен, когда противоположная лучшая цена стакана дошла до него (минута видит только сделки; точно — guard_book) | `math/python/math_backtest/density_bounce.py:237-246` |
 | `sl_beyond_structure` | `sl_beyond_structure` | стоп в 5 bp за плотностью | `math/python/math_backtest/density_bounce.py:229-231` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | TP100/150/200 bp чистыми после двух maker-комиссий | `math/python/math_backtest/density_bounce.py:17-18,232-233` |
 | `no_overlap` | `no_overlap` | одна заявка на вариант (strict) | `math/python/math_backtest/density_bounce.py:214-215` |
 
 #### book_tape_scalp 2.0
 
-Пробой/отскок/ретест структурного уровня, лента ≥ 20 % дисбаланса, стакан ≥ 10 % в ту же сторону. Данные: book.
-
-> Стоп стратегии — фиксированные 0,5 % от входа, не за структурой: FAIL условия sl_beyond_structure ожидаем.
+Пробой/отскок/ретест структурного уровня, лента ≥ 20 % дисбаланса, стакан ≥ 10 % в ту же сторону. Стоп стратегии — фиксированные 0,5 % от входа; место за структурой она не заявляет. Данные: book.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
 | `level_present` | `level_present` | уровень известен до сигнала (доступен с level_start) | `math/python/math_backtest/tape_scalp.py:158-162` |
-| `delta_sign` | `delta_sign` | необходимая часть: дельта минуты сигнала ≥ 20 % по сделке (стратегия смотрит 5 с ленты — минутные данные лишь приближение) | `math/python/math_backtest/tape_scalp.py:82-87,201` |
+| `delta_sign` | `delta_sign` | дельта минуты до входа ≥ 20 % по сделке (стратегия смотрит 5 с ленты: минута может подтвердить, но не опровергнуть) | `math/python/math_backtest/tape_scalp.py:82-87,201` |
 | `wall_present` | `wall_present` | стакан ≥ 10 % в сторону сделки (нужны строки стакана) | `math/python/math_backtest/tape_scalp.py:203-210` |
-| `signal_known_before_fill` | `signal_known_before_fill` | вход через 100 мс по лучшей цене + 3 bp | `math/python/math_backtest/tape_scalp.py:134-141` |
+| `signal_known_before_fill` | `signal_known_before_fill` | вход через 100 мс по лучшей цене + 2 bp (внутри минуты; 5 bp — допустимый спред) | `math/python/math_backtest/tape_scalp.py:134-141` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | цель — уровень, дающий ≥ 1 % чистыми | `math/python/math_backtest/tape_scalp.py:31-34,212-214` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп 0,5 % от входа (за уровнем не обязательно) | `math/python/math_backtest/tape_scalp.py:148` |
+| `sl_beyond_structure` (политика) | `sl_beyond_structure` | стоп за уровнем; стратегия ставит его на 0,5 % от входа | `math/python/math_backtest/tape_scalp.py:148` |
 | `no_overlap` | `no_overlap` | одна позиция на вариант | `math/python/math_backtest/tape_scalp.py:201` |
 
 #### volatility_harvest 2.0
 
-SPIKE: лимит на k·σ от прошлого закрытия, цель — возврат половины/всего хода; GRID: сетка вокруг якоря. Данные: journal.
-
-> limit_away проверяет только SPIKE; для GRID_* вариантов его FAIL не означает нарушения.
+SPIKE: лимит на k·σ от прошлого закрытия, цель — возврат половины/всего хода; GRID: сетка вокруг якоря. limit_away относится только к SPIKE_* (см. JOURNAL_PARTS). Данные: journal.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
 | `signal_known_before_fill` | `signal_known_before_fill` | лимит исполнен внутри минуты | `math/python/math_backtest/volatility_harvest.py:205-214` |
 | `limit_away` | `limit_away` | SPIKE: лимит ≥ 2·MIN_STEP = 0,2 % от прошлого закрытия | `math/python/math_backtest/volatility_harvest.py:37,201-207` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | цель не ближе least_target (≥ 1 % чистыми) | `math/python/math_backtest/volatility_harvest.py:87-90,110-122,212` |
-| `no_overlap` | `no_overlap` | одна позиция на сторону | `math/python/math_backtest/volatility_harvest.py:206` |
+| `no_overlap` | `no_overlap` | одна позиция на сторону (SPIKE) или на линию сетки (GRID) | `math/python/math_backtest/volatility_harvest.py:206` |
 
 #### poc_reversion 2.0
 
@@ -355,70 +353,70 @@ SPIKE: лимит на k·σ от прошлого закрытия, цель �
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `signal_known_before_fill` | `signal_known_before_fill` | решение по закрытию прошлой минуты, вход по OPEN этой минуты + 3 bp | `math/python/math_backtest/poc_reversion.py:132-138,62` |
+| `signal_known_before_fill` | `signal_known_before_fill` | решение по закрытию прошлой минуты, вход по OPEN этой минуты + 2 bp | `math/python/math_backtest/poc_reversion.py:132-138,62` |
 | `poc_level_untouched` | `poc_level_untouched` | цель — POC минуты, сформированной до входа, моложе 7 дней, к которому цена не возвращалась (и не перепрыгивала гэпом) | `math/python/math_backtest/poc_reversion.py:14,20-51,133,144-145` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | цель не ближе target_price (≥ 1 % чистыми) | `math/python/math_backtest/poc_reversion.py:45-51` |
 | `no_overlap` | `no_overlap` | одна позиция на вариант | `math/python/math_backtest/poc_reversion.py:134-138` |
 
-#### book.density_bounce_level/5m
+#### book.breakout_eaten/5m/wall
 
-Стена на уровне (конфлюэнция), ретест зоны и закрытие за ней. Данные: book.
-
-| Условие | Проверка | Что заявлено | Источник |
-|---|---|---|---|
-| `wall_present` | `wall_present` | стена на стороне сделки, осталось ≥ 50 % | `math/python/math_research_methods/nodes/book.py:180-201` |
-| `level_present` | `level_present` | уровень в 0,5 ATR от стены (прокси: свинг того же ТФ) | `math/python/math_research_methods/nodes/book.py:192-194` |
-| `sl_beyond_structure` | `sl_beyond_structure` | стоп за стеной | `math/python/math_research_methods/nodes/book.py:165-177; math/python/math_backtest/research/book_strategies.py:86-89` |
-| `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
-| `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
-| `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
-
-#### book.breakout_eaten/5m
-
-Пробой уровня закрытием после того, как агрессоры съели стену. Данные: book.
+Пробой уровня закрытием после того, как агрессоры съели встречную ликвидность. Данные: book.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
 | `level_present` | `level_present` | уровень в 1 ATR от прошлого закрытия | `math/python/math_research_methods/nodes/book.py:213-217` |
 | `delta_sign` | `delta_sign` | покупки > продаж для лонга | `math/python/math_research_methods/nodes/book.py:218-219` |
-| `wall_eaten` | `wall_eaten` | встречная стена потеряла ≥ 50 % и цена до неё дошла | `math/python/math_research_methods/nodes/book.py:220-231` |
+| `wall_eaten` | `wall_eaten` | встречная стена потеряла ≥ 50 % и цена до неё дошла | `math/python/math_research_methods/nodes/book.py:226-231` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
 
-#### book.false_breakout/5m
+#### book.false_breakout/5m/wall
 
-Возврат за уровень после того, как стену, нёсшую пробой, сняли. Данные: book.
+Возврат за уровень после того, как ликвидность, нёсшую пробой, сняли. Данные: book.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | уровень в 1 ATR | `math/python/math_research_methods/nodes/book.py:247-250` |
-| `wall_pulled` | `wall_pulled` | стена потеряла ≥ 50 % без касания ценой | `math/python/math_research_methods/nodes/book.py:256-264` |
+| `level_present` | `level_present` | уровень в 1 ATR | `math/python/math_research_methods/nodes/book.py:247-255` |
+| `wall_pulled` | `wall_pulled` | стена потеряла ≥ 50 % без касания ценой | `math/python/math_research_methods/nodes/book.py:263-264` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
 
-#### book.absorption/5m
+#### book.absorption/5m/wall
 
 Крупная дельта агрессора в стоящую ликвидность при неизменной цене. Данные: book.
 
-> Условие |дельта| ≥ 2× средней против сделки и тело ≤ 0,3 ATR пока не выражено отдельной проверкой.
-
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `wall_present` | `wall_present` | стена держится (≥ 80 % осталось) | `math/python/math_research_methods/nodes/book.py:267-298` |
+| `absorbed_delta` | `absorbed_delta` | дельта против сделки ≥ 2× средней за 20 баров, тело ≤ 0,3 ATR | `math/python/math_research_methods/nodes/book.py:267-283` |
+| `wall_present` | `wall_present` | стена держится (≥ 80 % осталось) | `math/python/math_research_methods/nodes/book.py:290-298` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за стеной | `math/python/math_research_methods/nodes/book.py:165-177; math/python/math_backtest/research/book_strategies.py:86-94` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
 
-#### book.level_imbalance_filter/5m
+#### book.level_imbalance_filter/5m/wall
 
 Касание уровня, отфильтрованное дисбалансом стакана у уровня. Данные: book.
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `level_present` | `level_present` | закрытие в 0,5 ATR от уровня | `math/python/math_research_methods/nodes/book.py:149-162; math/python/math_backtest/research/book_strategies.py:100-104` |
-| `wall_present` | `wall_present` | дисбаланс в сторону сделки (нужны строки стакана) | `math/python/math_backtest/research/book_strategies.py:101-104` |
+| `level_present` | `level_present` | закрытие в 0,5 ATR от уровня | `math/python/math_research_methods/nodes/book.py:149-162; math/python/math_backtest/research/book_strategies.py:95-104` |
+| `book_imbalance` | `book_imbalance` | стакан в 20 bp наклонён в сторону сделки | `math/python/math_research_methods/nodes/book.py:149-162; math/scripts/strategy_audit/run_book.py:130-138` |
+| `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
+| `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
+| `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
+
+#### book.density_bounce_level/5m/wall
+
+Стена на уровне (конфлюэнция), ретест зоны и закрытие за ней. Данные: book.
+
+| Условие | Проверка | Что заявлено | Источник |
+|---|---|---|---|
+| `wall_present` | `wall_present` | стена на стороне сделки, осталось ≥ 50 % | `math/python/math_research_methods/nodes/book.py:180-191` |
+| `level_present` | `level_present` | уровень в 0,5 ATR от стены | `math/python/math_research_methods/nodes/book.py:192-194` |
+| `sl_beyond_structure` | `sl_beyond_structure` | стоп за стеной | `math/python/math_research_methods/nodes/book.py:165-177; math/python/math_backtest/research/book_strategies.py:86-94` |
 | `signal_known_before_fill` | `signal_known_before_fill` | сигнал известен на закрытии бара, заявка исполняется по OPEN следующей минуты, не по цене сигнала | `math/scripts/strategy_audit/engine.py:5-6` |
 | `tp_net_ge_1pct` | `tp_net_ge_1pct` | тейк-профит даёт ≥ 1 % чистыми после комиссий, проскальзывания и фандинга | `math/python/math_backtest/research/book_strategies.py:8-13,42-53,84` |
 | `no_overlap` | `no_overlap` | одна позиция за раз на стратегию | `math/scripts/strategy_audit/engine.py:19-20` |
