@@ -4,6 +4,7 @@ from .history_analysis import SCHEMA as HISTORY_ANALYSIS_SQL, RULES_SCHEMA as HI
 from .strategy_journal import SCHEMA as STRATEGY_JOURNAL_SQL
 from .orderbook_archive import SCHEMA as ORDERBOOK_ARCHIVE_SQL
 from .orderbook_archive import FILES_SCHEMA as ORDERBOOK_FILES_SQL
+from .pattern_events import SCHEMA as PATTERN_EVENTS_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -565,7 +566,9 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 "CREATE INDEX IF NOT EXISTS scientific_outcomes_hypothesis_idx ON scientific_outcome_requests(hypothesis_fingerprint,status)"]),
 (69,"orderbook_archive_days",ORDERBOOK_ARCHIVE_SQL),
 (70,"orderbook_archive_files",ORDERBOOK_FILES_SQL),
-# 71-77 assigned to parallel sessions.
+# Candle, cluster and order book patterns and level touches (grid.pattern_events).
+(71,"pattern_events",PATTERN_EVENTS_SQL),
+# 72-77 assigned to parallel sessions.
 # Live market events packed into compressed blocks before deletion, per-minute
 # order book aggregates, BRIN on market_events.ingest_ts (lz4 measured: larger, not used).
 (78,"market_event_blocks",MARKET_EVENT_BLOCKS_SQL),

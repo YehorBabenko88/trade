@@ -1,11 +1,15 @@
 from __future__ import annotations
 import json
+import logging
 from .level_pipeline import LevelPipeline
+from .pattern_events import PatternRecorder
 from .level_generator import _period
 from .poc_lifecycle import PocLifecycleTracker,PocLevel
 from .control_state import set_consumer_watermarks
 from .retention_v2 import register_consumer
 from .minute_source import minutes_sql
+
+log=logging.getLogger("derived_pipeline")
 
 WARM_SQL=f"""SELECT min(ts) min_ts,max(ts) max_ts,max(high) high,min(low) low,
   (array_agg(open ORDER BY ts))[1] open,(array_agg(close ORDER BY ts DESC))[1] close
@@ -25,6 +29,7 @@ class DerivedPipeline:
         self.pool=pool
         self.levels=LevelPipeline(pool)
         self.poc=PocLifecycleTracker(max_open=int(poc_max_open))
+        self.patterns=PatternRecorder(pool)
         self.warmed=set()
         self.restored=set()
         self.started=False
@@ -99,8 +104,22 @@ class DerivedPipeline:
         if new is not None:
             await self._insert_poc(symbol,ts,row,built)
 
+        patterns=await self._patterns(row)
+
         await self._set_watermarks(symbol,ts)
-        return {"level_events":len(level_events),"poc_changes":len(changed),"poc_registered":new is not None}
+        return {"level_events":len(level_events),"poc_changes":len(changed),"poc_registered":new is not None,
+                "pattern_events":patterns}
+
+    async def _patterns(self,row):
+        # Closed-bar candle/cluster patterns (grid.pattern_events). A failure here
+        # must not stop levels, POCs or the minute itself: the symbol's pattern
+        # state is rebuilt from the database on its next minute.
+        try:
+            return await self.patterns.on_candle(row)
+        except Exception:
+            self.patterns.reset(row["symbol"])
+            log.exception("pattern events failed",extra={"event":"pattern_events_failed","component":row["symbol"]})
+            return 0
 
     async def _set_watermarks(self,symbol,ts):
         await set_consumer_watermarks(self.pool,[

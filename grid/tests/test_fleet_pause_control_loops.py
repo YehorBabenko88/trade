@@ -23,6 +23,7 @@ GATED = {
     "compaction_scheduler(heavy,settings)",
     "pack_scheduler(heavy,settings)",  # market event blocks; gated per window
     "HistoryAnalysis(heavy).run()", "strategy_journal.StrategyJournal(heavy).run()",  # gated per symbol in run_once
+    "PatternJob(heavy).run()",  # background_work_allowed per symbol in run_once
     "maintenance_scheduler(heavy,settings)",
     "ml_orchestrator.run()",
     "scientific_service.run()",

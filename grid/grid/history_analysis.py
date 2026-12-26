@@ -54,7 +54,9 @@ CHECKPOINT_EVERY = 1440
 # Raise when the level or POC rules change: a symbol analyzed with older rules is
 # replayed from its first minute. Stored rows stay; the replay adds what is missing.
 # 2: bounces (REJECTION) exist and a level that held a false break stays armed.
-RULES_VERSION = 2
+# 3: closed-bar candle/cluster patterns (pattern_events) are recorded on every
+#    timeframe; the replay attaches each minute's stored footprint.
+RULES_VERSION = 3
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS history_analysis_state(
@@ -139,6 +141,26 @@ async def _quiet_between(pool, symbol, first, last):
     return await minute_source.quiet_days(pool, symbol, first, last)
 
 
+FOOTPRINT_SQL = """SELECT ts,price,buy_volume,sell_volume FROM footprint_1m
+  WHERE symbol=$1 AND ts>=$2 AND ts<=$3 ORDER BY ts,price"""
+
+
+async def attach_footprint(pool, symbol, rows):
+    """Each stored minute gets its stored footprint as ``levels`` (the live
+    row's shape) when footprint_1m still holds it; pattern_events needs it for
+    cluster patterns. Quiet minutes have no trades and no footprint."""
+    stored = [r for r in rows if not r.get("quiet")]
+    if not stored:
+        return
+    by = {}
+    for r in await pool.fetch(FOOTPRINT_SQL, symbol, stored[0]["ts"], stored[-1]["ts"]):
+        by.setdefault(r["ts"], []).append(
+            {"price": r["price"], "buy_volume": r["buy_volume"], "sell_volume": r["sell_volume"]})
+    for r in stored:
+        if r["ts"] in by:
+            r["levels"] = by[r["ts"]]
+
+
 def _feature_row(row):
     out = dict(row)
     verified = out.pop("verified_archive", False)
@@ -199,6 +221,7 @@ class ReplayDerived(DerivedPipeline):
         self.started = True
         self.inserts = []
         self.updates = {}
+        self.patterns.buffered = True
 
     async def _persist_poc(self, symbol, x, ts):
         self.updates[(symbol, x.source_ts)] = (
@@ -218,6 +241,7 @@ class ReplayDerived(DerivedPipeline):
             await con.executemany(POC_INSERT_SQL, self.inserts)
         if self.updates:
             await con.executemany(POC_UPDATE_SQL, list(self.updates.values()))
+        await self.patterns.flush(con)
         self.inserts = []
         self.updates = {}
 
@@ -292,6 +316,7 @@ class SymbolReplay:
                 {"ts": self.last[0], "close": self.last[1]}]
             quiet = await _quiet_between(self.pool, self.symbol, (head or rows)[0]["ts"], rows[-1]["ts"])
             rows = with_quiet(self.symbol, head + [dict(r) for r in rows], quiet, None)[len(head):]
+            await attach_footprint(self.pool, self.symbol, rows)
         for raw in rows:
             row = _feature_row(raw)
             built = await self.features.build(self.pool, row)
