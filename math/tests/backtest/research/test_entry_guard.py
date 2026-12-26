@@ -529,7 +529,7 @@ def test_contracts_charge_the_slippage_the_strategies_charge():
 
 def test_book_templates_are_checked_like_every_other_strategy(tmp_path):
     from strategy_audit import data, run_guards as rg
-    n = 60 * 5
+    n = 60 * 30
     m = flat_minutes(n)
     m.update(poc=np.full(n, 100.0), funding=np.full(n, np.nan))
     bars = data.resample(m, 5)
@@ -539,13 +539,13 @@ def test_book_templates_are_checked_like_every_other_strategy(tmp_path):
     for tf in ("5m", "15m", "1h"):
         np.savez(tmp_path / f"book-bars-{tf}.npz", **bars)
     np.savez(tmp_path / "book-templates" / "5m-0.npz", names=np.array(["level_imbalance_filter/band/long"]), bars=1,
-             rows=np.array([[0, at, 200.0, 50.0, .3]]))                     # template, bar, target and stop in bps, imbalance
+             rows=np.array([[0, int(x), 200.0, 50.0, .3] for x in bars["t"][[40, 41, 300]]]))      # template, bar, target and stop in bps, imbalance
     (contract, e, info), = rg.book_templates(m, tmp_path)
-    assert contract.strategy == "book.level_imbalance_filter/5m/band" and info["signals"] == len(e) == 1
-    assert e.signal_ms[0] == e.entry_ms[0] == at + 5 * eg.MIN               # known at the bar's close, filled at the next open
-    book = {"t": [e.signal_ms[0] - eg.MIN], "mid": [100.0], "resolved": [1.0], "bid_20": [2e6], "ask_20": [1e6]}
+    assert contract.strategy == "book.level_imbalance_filter/5m/band" and (info["signals"], len(e)) == (3, 2)     # the second came while the first was open
+    assert e.signal_ms.tolist() == e.entry_ms.tolist() == [at + 5 * eg.MIN, int(bars["t"][300]) + 5 * eg.MIN]               # known at the bar's close, filled at the next open
+    book = {"t": e.signal_ms - eg.MIN, "mid": [100.0] * 2, "resolved": [1.0] * 2, "bid_20": [2e6] * 2, "ask_20": [1e6] * 2}
     got = {r["condition"]: (r["pass"], r["fail"]) for r in eg.verify(e, eg.Market(m, book), contract)["summary"]["conditions"]}
-    assert got["book_imbalance"] == got["tp_net_ge_1pct"] == got["signal_known_before_fill"] == (1, 0)
+    assert got["book_imbalance"] == got["tp_net_ge_1pct"] == got["signal_known_before_fill"] == (2, 0)
 
 
 def test_level_entries_of_all_four_kinds_meet_their_contracts():

@@ -228,7 +228,7 @@ def book_templates(m, directory):
                 continue
             step = run_book.TIMEFRAMES[tf]
             c = with_fresh(ec.book_template_contracts(step, liquidity)[template], step)
-            yield c, entries_from_trades(m, tr, (bars[tf, "b"]["t"][i] + step * data.MIN)[tr.signal]), {"signals": found}
+            yield c, entries_from_trades(m, tr, bars[tf, "b"]["t"][i] + step * data.MIN), {"signals": found}
 
 
 JOURNAL_SQL = """COPY (SELECT strategy_id,strategy_version,variant,level_id,timeframe,level_type,level_price,
