@@ -17,7 +17,7 @@ table.grid td.num,table.grid th.num{text-align:right;font-family:var(--mono)}
 #selected{font:600 15px/1 var(--mono);color:#fff;margin:0}#last-price{font:600 15px var(--mono)}
 .bar .spacer{flex:1}.bar nav{display:flex;gap:12px;align-items:center}.noorders{font:600 10px var(--mono);color:var(--warn);letter-spacing:.08em}
 #sim-status{font:11px var(--mono);color:var(--muted)}#sim-status[data-stale=true]{color:var(--warn)}
-main.term{display:grid;grid-template-columns:184px minmax(0,1fr) 330px;grid-template-rows:minmax(430px,62vh) auto;gap:1px;background:var(--line)}
+main.term{display:grid;grid-template-columns:184px minmax(0,1fr) 400px;grid-template-rows:minmax(480px,76vh) auto;gap:1px;background:var(--line)}
 main.term>section{background:var(--panel);padding:8px 10px;overflow:auto;min-width:0}
 #instruments{grid-row:1;display:flex;flex-direction:column}#instruments #symbols{overflow:auto;flex:1}
 #search{width:100%}.instrument{display:flex;width:100%;justify-content:space-between;align-items:center;gap:4px;margin:1px 0;padding:3px 6px;border:1px solid transparent;background:transparent;font:11px var(--mono);text-align:left}
@@ -31,16 +31,49 @@ main.term>section{background:var(--panel);padding:8px 10px;overflow:auto;min-wid
 #chart-trade-popup{position:absolute;top:26px;right:10px;z-index:3;max-width:min(315px,88%);padding:10px;background:#102131f5;border:1px solid var(--line);border-radius:8px}#chart-trade-popup pre{white-space:pre-wrap;margin:0 20px 6px 0}#chart-trade-close{float:right}
 #chartfoot{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}#chartfoot p{margin:4px 0}#error{color:var(--sell)}
 #dompane{display:flex;flex-direction:column;padding:6px 8px}
-.ladder-head,.ladder-row{display:grid;grid-template-columns:34px 1fr 82px 1fr 34px;font:11px/18px var(--mono);font-variant-numeric:tabular-nums}
-.ladder-head{color:var(--dim);font-size:10px;border-bottom:1px solid var(--line)}.ladder-head span{text-align:center}
-#bookrows{flex:1;overflow:auto;min-height:160px;margin:0;user-select:none;font:11px var(--mono)}
-.ladder-row{border-bottom:1px solid #0f1822;cursor:pointer;position:relative}.ladder-row:hover{background:#142233}
-.ladder-row span{padding:0 4px;overflow:hidden;white-space:nowrap}.ladder-row .px{text-align:center;color:#aebccb}
-.ladder-row .bid{text-align:right;color:#7fe0c4;position:relative}.ladder-row .ask{text-align:left;color:#ffa1ab;position:relative}
-.ladder-row .bid i,.ladder-row .ask i{position:absolute;top:2px;bottom:2px;opacity:.28;pointer-events:none}.ladder-row .bid i{right:0;background:var(--buy)}.ladder-row .ask i{left:0;background:var(--sell)}
-.ladder-row.best-bid .px{color:#7fe0c4;font-weight:700}.ladder-row.best-ask .px{color:#ffa1ab;font-weight:700}.ladder-row.last .px{outline:1px solid #8fd3ff}
-.ladder-row .mine{font-size:10px;text-align:center;border-radius:2px;cursor:grab}.mine.b{background:#14523f;color:#bff5e3}.mine.s{background:#5a1f29;color:#ffd0d6}.mine.tp{background:#0e4d43;color:#c3fff0}.mine.sl{background:#5a3412;color:#ffe0bf}
-.ladder-row.pos .px{background:#1a2f45}
+:root{--ladder-fixed:212px;--row-h:18px}
+.ladder-head,.ladder-row{display:grid;grid-template-columns:minmax(56px,1fr) 34px 70px 74px 34px;font:11px var(--mono);font-variant-numeric:tabular-nums}
+.ladder-head{color:var(--dim);font-size:10px;line-height:16px;border-bottom:1px solid var(--line)}.ladder-head span{text-align:center}
+#bookrows{position:relative;flex:1 1 0;overflow:hidden;min-height:220px;margin:0;user-select:none;font:11px var(--mono);background:#0a0e14;overscroll-behavior:contain}
+.ladder-body{position:absolute;inset:0;z-index:2}
+.ladder-row[hidden],.tape-dot[hidden]{display:none!important}
+.ladder-body.stale{filter:grayscale(.85);opacity:.55}
+.ladder-tape{position:absolute;left:0;top:0;bottom:0;right:var(--ladder-fixed);z-index:1;overflow:hidden;pointer-events:none;border-right:1px solid #18222e;background:repeating-linear-gradient(90deg,transparent 0 59px,#111a24 59px 60px)}
+.ladder-stale{position:absolute;left:8px;right:8px;top:4px;z-index:3;padding:2px 6px;text-align:center;font:700 11px var(--mono);color:#ffe2b0;background:#6a3c0ce6;border:1px solid #c47a1d;border-radius:3px;pointer-events:none}
+.ladder-row{height:var(--row-h);line-height:calc(var(--row-h) - 1px);box-sizing:border-box;border-bottom:1px solid #0c121a;cursor:pointer;position:relative}
+.ladder-row:hover .px{background:#1c3148!important}
+.ladder-row span{padding:0 4px;overflow:hidden;white-space:nowrap;grid-row:1}
+.ladder-row .lastvol{grid-column:1;justify-self:end;align-self:center;line-height:14px;color:#e9f6ff;font-size:10px;font-weight:700;pointer-events:none;padding:0 4px;border-radius:2px}.ladder-row .lastvol:not(:empty){background:#203a55e6;box-shadow:0 0 0 1px #8fd3ff}
+.ladder-row .mine-b{grid-column:2}.ladder-row .mine-s{grid-column:5}
+.ladder-row .bid,.ladder-row .ask{grid-column:3;position:relative;text-align:right}
+.ladder-row .bid b,.ladder-row .ask b{position:relative;font-weight:400}
+.ladder-row .bid i,.ladder-row .ask i{position:absolute;top:1px;bottom:1px;right:0;opacity:.55;pointer-events:none}
+.ladder-row .ask i{background:#e0526a}.ladder-row .bid i{background:#2fc488}
+.ladder-row em{position:absolute;left:2px;top:0;font:700 8px/var(--row-h) var(--mono);font-style:normal;color:#ffe08a}
+.ladder-row .px{grid-column:4;text-align:right;color:#aebccb}
+.ladder-row.spread-zone .px{background:#0d141c}
+.ladder-row.ask-zone .ask,.ladder-row.ask-zone .px{background:#33131c;color:#ff9fac}
+.ladder-row.bid-zone .bid,.ladder-row.bid-zone .px{background:#0e2c22;color:#8ff0c8}
+.ladder-row.best-ask .ask,.ladder-row.best-ask .px{background:#b0263e;color:#fff;font-weight:700}
+.ladder-row.best-bid .bid,.ladder-row.best-bid .px{background:#17885a;color:#fff;font-weight:700}
+.ladder-row.density .ask,.ladder-row.density .bid{box-shadow:inset 0 0 0 1px #ffd24a;color:#fff;font-weight:700}
+.ladder-row.density i{opacity:.85}
+.ladder-row.last .px{box-shadow:inset 0 0 0 1px #8fd3ff}
+.ladder-row.pos .px{background:#1a2f45!important;color:#d9ecff}
+.ladder-row.flash-eaten .ask,.ladder-row.flash-eaten .bid,.ladder-row.flash-eaten .px{animation:dom-eaten 1.5s ease-out}
+.ladder-row.flash-pulled .ask,.ladder-row.flash-pulled .bid,.ladder-row.flash-pulled .px{animation:dom-pulled 1.5s ease-out}
+@keyframes dom-eaten{0%,40%{background:#ff9d1a;color:#1b0f00}}@keyframes dom-pulled{0%,40%{background:#5a6bff;color:#fff}}
+.ladder-row .mine{font-size:10px;text-align:center;border-radius:2px;cursor:grab;display:block}.mine.b{background:#14523f;color:#bff5e3}.mine.s{background:#5a1f29;color:#ffd0d6}.mine.tp{background:#0e4d43;color:#c3fff0}.mine.sl{background:#5a3412;color:#ffe0bf}
+.tape-dot{position:absolute;left:0;top:0;box-sizing:border-box;border-radius:50%;display:flex;align-items:center;justify-content:center;overflow:visible;white-space:nowrap;font:600 8px var(--mono);color:#effff8;background:#1d9c6dbb;border:1px solid #47e0a6;will-change:transform}
+.tape-dot.sell{background:#c23a55bb;border-color:#ff7891;color:#fff1f4}
+.ladder-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:11px var(--mono);padding:3px 0;border-top:1px solid var(--line)}
+.ladder-foot #ladder-last{font-weight:700;color:#e8f2fb}.ladder-foot .spacer,.ladder-tools .spacer{flex:1}
+.ladder-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-bottom:3px}
+.ladder-tools [role=group]{display:flex;gap:2px;flex-wrap:wrap}.ladder-tools button,.ladder-foot button{font:11px var(--mono);padding:1px 6px}
+.ladder-tools button[aria-pressed=true],.ladder-foot button[aria-pressed=true]{background:#1d3550;border-color:#4a7aa8;color:#fff}
+#ladder-settings{font-size:11px;margin-bottom:4px;position:relative}#ladder-settings .dom-pop{position:absolute;left:0;right:0;bottom:calc(100% + 18px);z-index:6;padding:6px 8px;background:var(--panel2);border:1px solid var(--line2);border-radius:4px;box-shadow:0 6px 18px #000a}#ladder-settings .dom-pop p{margin:4px 0 0}#ladder-settings summary{cursor:pointer;color:var(--muted)}
+#ladder-settings .grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px}#ladder-settings label{display:flex;flex-direction:column;gap:1px;color:var(--muted);font-size:10px}#ladder-settings input,#ladder-settings select{width:100%;font-family:var(--mono)}
+#ladder-settings .wide{grid-column:1/-1}
 .ticket{border-top:1px solid var(--line);padding-top:6px;display:grid;grid-template-columns:1fr 1fr;gap:5px}
 .ticket label{display:flex;flex-direction:column;gap:2px;color:var(--muted);font-size:10px}.ticket input{width:100%;font-family:var(--mono)}
 .ticket .wide{grid-column:1/-1}.modes{display:flex;gap:3px}.modes button{flex:1;font-size:11px;padding:3px}.modes button[aria-pressed=true],#strategy-journal-choice button[aria-pressed=true]{background:#1d3550;border-color:#4a7aa8;color:#fff}
@@ -48,14 +81,6 @@ main.term>section{background:var(--panel);padding:8px 10px;overflow:auto;min-wid
 #position{font:11px/1.5 var(--mono);border:1px solid var(--line);border-radius:3px;padding:5px 7px;background:var(--panel2)}
 #ticket-msg{min-height:14px}
 #tapepane{padding:6px 8px}#taperows{font:11px/1.45 var(--mono)}
-.ladder-head,.ladder-row{grid-template-columns:minmax(65px,1fr) 34px minmax(40px,.7fr) 82px 34px}
-.ladder-row .tape-strip{display:flex;justify-content:flex-end;align-items:center;gap:2px;grid-column:1;grid-row:1;cursor:default}
-.tape-strip .tape-dot{flex:0 0 auto;padding:0 3px;border-radius:20px;line-height:13px;font-size:9px;color:#dcfff3;background:#165845;border:1px solid #347a67}
-.tape-strip .tape-dot.sell{color:#ffe0e4;background:#662e3d;border-color:#a34e66}
-.ladder-row .mine-slot:first-of-type{grid-column:2}.ladder-row .mine-slot:nth-child(4){grid-column:5}
-.ladder-row .mine-slot,.ladder-row .bid,.ladder-row .ask,.ladder-row .px{grid-row:1}
-.ladder-row .bid,.ladder-row .ask{grid-column:3;text-align:right}.ladder-row .px{grid-column:4;text-align:right}
-.ladder-row.bid-zone .bid,.ladder-row.bid-zone .px{background:#102e2b}.ladder-row.ask-zone .ask,.ladder-row.ask-zone .px{background:#321d2b}
 #tapepane{padding:0;border:0;margin:3px 0 6px;max-height:none;overflow:visible}#taperows{max-height:105px;overflow:auto;margin:5px 0}#tapestatus,#bookstatus{margin:4px 0}#tapepane summary{font-size:11px;cursor:pointer}
 #bottom{grid-column:1/-1;background:var(--panel);min-height:300px;padding:0 10px 12px}
 [role=tablist]{display:flex;gap:2px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:2;flex-wrap:wrap}
@@ -71,8 +96,8 @@ canvas.spark{width:100%;height:180px;display:block;background:#080d14;border:1px
 #geo-view canvas{display:block}#geo-view .fallback{padding:16px;color:var(--muted)}
 .geo-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}#geo-window{flex:1;min-width:120px}.geo-legend{font-size:11px;color:var(--muted)}
 textarea{width:100%;max-width:100%}
-@media(max-width:1280px){main.term{grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:minmax(420px,60vh) auto auto}#instruments{grid-column:1/-1;grid-row:auto;max-height:180px}#chartpane{grid-row:1}#dompane{grid-row:1}#tapepane{grid-column:1/-1;max-height:220px}}
-@media(max-width:760px){.bar{gap:8px}main.term{display:flex;flex-direction:column}#chartwrap{min-height:300px}#bookrows{max-height:340px}#instruments{max-height:200px}#geo-view{height:320px}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1280px){main.term{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(420px,60vh) auto auto}#instruments{grid-column:1/-1;grid-row:auto;max-height:180px}#chartpane{grid-row:1}#dompane{grid-row:1}#tapepane{grid-column:1/-1;max-height:220px}}
+@media(max-width:760px){.bar{gap:8px}main.term{display:flex;flex-direction:column}#chartwrap{min-height:300px}#bookrows{flex:none;height:340px}#instruments{max-height:200px}#geo-view{height:320px}.cols{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <header class="bar"><h1 class="brand">TERMINAN</h1><span class="sim" title="Все ордера и сделки в этом терминале — симуляция на сохранённых данных Grid. Реальных ордеров нет.">СИМУЛЯЦИЯ</span><h2 id="selected">BTCUSDT</h2><span id="last-price" class="muted"></span><span id="sim-status" role="status"></span><span class="spacer"></span><nav><a href="/strategies" target="_blank" rel="noopener" title="Отдельное окно: входы и выходы стратегий на графике, статистика">Стратегии на графике ↗</a><a href="/monitor">Мониторинг системы</a><strong class="noorders">NO ORDERS · БЕЗ РЕАЛЬНОЙ ТОРГОВЛИ</strong></nav></header>
@@ -89,14 +114,13 @@ textarea{width:100%;max-width:100%}
 <div id="chartwrap"><canvas id="chart" aria-label="Свечи, уровни, ордера и сделки симуляции"></canvas><div id="chart-tip"></div><aside id="chart-trade-popup" aria-label="Историческая сделка" hidden><button type="button" id="chart-trade-close" aria-label="Закрыть сведения сделки">×</button><pre id="chart-trade-text"></pre><a id="chart-trade-link" href="/strategies">Журнал на графике ↗</a></aside></div>
 <div id="chartfoot"><p id="chartasof" class="muted"></p><p id="chartmsg" class="muted"></p><div id="levels" class="muted"></div><p id="error"></p></div>
 <div id="metalevels" class="muted" hidden><h2>ИМПОРТИРОВАННЫЕ УРОВНИ META · АРХИВ (только чтение)</h2><p class="muted">Записи владения MetaScalp из импортированного архива Meta: подпись → id уровня в терминале. Цен нет; это не текущее состояние терминала.</p><table class="grid"><thead><tr><th>Подпись</th><th>MetaScalp id</th></tr></thead><tbody id="metalevelrows"></tbody></table></div></section>
-<section id="dompane" aria-label="Стакан, лента и заявка"><h2>СТАКАН И ЛЕНТА</h2><p id="bookstatus" class="muted">Нет наблюдений</p><div class="ladder-head" aria-hidden="true"><span>Исполнения</span><span>мои</span><span>Объём</span><span>Цена</span><span>мои</span></div><div id="bookrows" role="grid" aria-label="Стакан: клик по BID — покупка, по ASK — продажа"></div>
-<p id="tapestatus" class="muted"></p><details id="tapepane" aria-label="Лента"><summary>Последние исполнения</summary><pre id="taperows"></pre></details>
+<section id="dompane" aria-label="Стакан, лента и заявка"><h2>СТАКАН И ЛЕНТА</h2><p id="bookstatus" class="muted">Нет наблюдений</p><div class="ladder-head" aria-hidden="true"><span>Лента · время →</span><span>мои</span><span>Объём</span><span>Цена</span><span>мои</span></div><div id="bookrows" role="grid" aria-label="Стакан: клик по BID — покупка, по ASK — продажа (симуляция); колесо — прокрутка цен"></div><div class="ladder-foot"><span id="ladder-last" title="Последняя цена">—</span><span id="ladder-posqty" title="Позиция симуляции">поз. —</span><span id="ladder-change" class="muted" title="Изменение цены по свечам графика"></span><span class="spacer"></span><button type="button" id="ladder-center" aria-pressed="true" title="Авто-центр по спреду (Пробел)">⊙ Центр</button></div><div class="ladder-tools"><div id="ladder-lots" role="group" aria-label="Лот для кликов по стакану"></div><span class="spacer"></span><div id="ladder-scale" role="group" aria-label="Шаг стакана (+ / −)"><button type="button" data-agg="1">×1</button><button type="button" data-agg="2">×2</button><button type="button" data-agg="4">×4</button><button type="button" data-agg="8">×8</button><button type="button" data-agg="10">×10</button></div></div><details id="ladder-settings"><summary>Настройки стакана (для этого инструмента)</summary><div class="dom-pop"><div class="grid2"><label>Плотность: × медианы<input id="dom-mult" inputmode="decimal" aria-label="Плотность: во сколько раз больше медианы"></label><label>Плотность: от объёма в котировке<input id="dom-minquote" inputmode="decimal" aria-label="Плотность: минимальный объём в котировке (0 — выкл.)"></label><label>Условия плотности<select id="dom-logic" aria-label="Как сочетать условия плотности"><option value="or">любое (или)</option><option value="and">оба (и)</option></select></label><label>Лента: мин. объём<input id="dom-tapemin" inputmode="decimal" aria-label="Лента: минимальный объём кружка"></label><label>Лента: секунд на ширину<input id="dom-tapesec" inputmode="numeric" aria-label="Лента: секунд на ширину"></label><label class="wide">Лоты (через пробел)<input id="dom-lots" aria-label="Список лотов"></label></div><p class="muted">Клик по BID — лимитная покупка, по ASK — лимитная продажа, Shift+клик — рыночный ордер. Пробел — авто-центр, + / − — шаг. Всё — СИМУЛЯЦИЯ.</p></div></details>
 <div class="ticket" id="ticket"><div class="wide modes" role="group" aria-label="Клик по стакану ставит"><button type="button" data-mode="entry" aria-pressed="true">Вход</button><button type="button" data-mode="tp" aria-pressed="false">TP</button><button type="button" data-mode="sl" aria-pressed="false">SL</button></div>
 <label>Кол-во<input id="qty" value="0.01" inputmode="decimal" aria-label="Количество"></label><label>Тип клика<select id="click-type" aria-label="Тип ордера по клику"><option value="limit">Limit</option><option value="stop">Stop</option></select></label>
 <label>TP (цена)<input id="ticket-tp" inputmode="decimal" placeholder="—" aria-label="Тейк-профит"></label><label>SL (цена)<input id="ticket-sl" inputmode="decimal" placeholder="—" aria-label="Стоп-лосс"></label>
 <button id="buy-market" class="btn-buy" type="button">BUY MKT</button><button id="sell-market" class="btn-sell" type="button">SELL MKT</button>
 <button id="close-position" class="wide" type="button">Закрыть позицию (рынок)</button>
-<div id="position" class="wide" aria-live="polite">Позиции нет</div><p id="ticket-msg" class="wide muted" role="status"></p></div></section>
+<div id="position" class="wide" aria-live="polite">Позиции нет</div><p id="ticket-msg" class="wide muted" role="status"></p></div><p id="tapestatus" class="muted"></p><details id="tapepane" aria-label="Лента"><summary>Последние исполнения</summary><pre id="taperows"></pre></details></section>
 <section id="bottom"><div role="tablist" aria-label="Разделы"><button role="tab" id="tab-orders" aria-controls="panel-orders" aria-selected="true">Ордера и сделки</button><button role="tab" id="tab-stats" aria-controls="panel-stats" aria-selected="false">Статистика симуляции</button><button role="tab" id="tab-strategies" aria-controls="panel-strategies" aria-selected="false">Стратегии на истории</button><button role="tab" id="tab-research" aria-controls="panel-research" aria-selected="false">Исследование</button><button role="tab" id="tab-system" aria-controls="panel-system" aria-selected="false">Система</button></div>
 <div role="tabpanel" id="panel-orders" aria-labelledby="tab-orders"><div class="cols"><div><h2>РАБОЧИЕ ОРДЕРА <span class="muted">симуляция · Grid</span></h2><div id="orders-working" class="muted">Нет данных</div></div><div><h2>ЗАКРЫТЫЕ СДЕЛКИ ПО ИНСТРУМЕНТУ</h2><div id="orders-trades" class="muted">Нет данных</div></div></div><h2>ИСПОЛНЕНИЯ</h2><div id="orders-fills" class="muted">Нет данных</div><h2>ИСТОРИЯ ОРДЕРОВ</h2><div id="orders-history" class="muted">Нет данных</div></div>
 <div role="tabpanel" id="panel-stats" aria-labelledby="tab-stats" hidden><div class="toolbar"><label><input type="radio" name="stats-scope" value="all" checked> Все инструменты</label><label><input type="radio" name="stats-scope" value="symbol"> Только выбранный</label><span id="stats-upd" class="muted"></span></div><div id="stats-cards" class="cards"></div><h2>КРИВАЯ КАПИТАЛА</h2><canvas id="equity" class="spark" aria-label="Кривая капитала симуляции"></canvas><div class="cols"><div><h2>ПО ИНСТРУМЕНТАМ</h2><div id="stats-symbols" class="muted"></div></div><div><h2>ПО СЕССИЯМ (UTC, по времени входа)</h2><div id="stats-sessions" class="muted"></div></div></div><h2>СДЕЛКИ</h2><div id="stats-trades" class="muted"></div></div>
@@ -174,14 +198,15 @@ async function refreshObservations(){
  const request={symbol,controller:new AbortController()};
  observationsRequest=request;
  try{
-  const d=await api('/api/observations?symbol='+encodeURIComponent(request.symbol),null,
+  const d=await api('/api/observations?symbol='+encodeURIComponent(request.symbol)+'&depth=200',null,
    AbortSignal.any([request.controller.signal,AbortSignal.timeout(5500)]));
   if(observationsRequest!==request||request.symbol!==symbol)return;
   // Ages come from Grid's clock (book_age_ms); the browser clock is only a fallback.
   const age=d.book?(Number.isInteger(d.book_age_ms)?d.book_age_ms:Math.max(0,Date.now()-d.book.t)):null;
   el('bookstatus').textContent=(age===null?'Нет сохранённого стакана':'Снимок L2 · '+(age/1000).toFixed(1)+' с назад · '+(age>15000?'УСТАРЕЛ':'наблюдение'))+(d.dropped_levels?' · отброшено некорректных уровней: '+d.dropped_levels:'');
   el('tapestatus').textContent=coverageText(d)+(Number.isInteger(d.trades_age_ms)?' · последняя сделка '+(d.trades_age_ms/1000).toFixed(1)+' с назад':'')+(d.dropped_trades?' · отброшено некорректных исполнений: '+d.dropped_trades:'');el('tapestatus').className=d.coverage==='CONTINUOUS'?'ok':'warn';
-  if(window.TerminanTerminal)window.TerminanTerminal.observations(request.symbol,d,d.book&&age<=15000?d.book:null,age);
+  // A stale book still reaches the ladder, which greys it out and marks it УСТАРЕЛ (never mixed with a live one).
+  if(window.TerminanTerminal)window.TerminanTerminal.observations(request.symbol,d,d.book||null,age);
    else el('bookrows').textContent=d.book&&age<=15000?['BID qty @ price | ASK price @ qty',...Array.from({length:Math.min(15,Math.max(d.book.bids.length,d.book.asks.length))},(_,i)=>{const b=d.book.bids[i],a=d.book.asks[i];return (b?b[1]+' @ '+b[0]:'—')+' | '+(a?a[0]+' @ '+a[1]:'—')})].join('\n'):'';
   el('taperows').textContent=d.trades.slice(-30).reverse().map(t=>new Date(t.t).toISOString().slice(11,23)+' '+t.side+' '+t.v+' @ '+t.p).join('\n')||'Нет отдельных исполнений за последнюю минуту';
   if(d.truncated)el('taperows').textContent+='\nВыборка ограничена';

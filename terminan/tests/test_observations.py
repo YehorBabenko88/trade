@@ -75,7 +75,7 @@ class ObservationsTests(unittest.TestCase):
 
     def test_envelope_stays_strict(self):
         for mutate in (lambda b:b.update(trades='x'),lambda b:b.update(trades=[None]*201),
-                       lambda b:b.update(book=[]),lambda b:b['book'].update(bids=[['1','1']]*51),
+                       lambda b:b.update(book=[]),lambda b:b['book'].update(bids=[['1','1']]*201),
                        lambda b:b['book'].update(t=-1)):
             body=self.body();mutate(body)
             with self.assertRaises(data.GridUnavailable):self.fetch(body)

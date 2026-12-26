@@ -184,6 +184,8 @@ jobs:
           persist-credentials: false
       - name: Install exact Playwright test package (no browser download)
         run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Unit-test the DOM ladder logic (node --test)
+        run: node --test tests/js/*.test.mjs
       - name: Test source-quality UI in a real browser
         shell: bash
         run: |

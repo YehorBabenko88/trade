@@ -44,7 +44,10 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   await page.waitForFunction(()=>document.querySelector('#paperinput').value.includes('terminan.paper.replay.v1'));
   assert.match(await page.locator('#paperresult').innerText(),/непрерывность неизвестна/);
   stale=true;await page.evaluate(()=>refreshObservations());
-  assert.equal(await page.locator('#bookrows').innerText(),'');
+  // A stale book is not silently mixed with live data: greyed out, every row marked stale, a banner says УСТАРЕЛ.
+  await page.locator('#bookrows .ladder-stale').filter({hasText:'СТАКАН УСТАРЕЛ'}).waitFor();
+  assert.ok(await page.locator('#bookrows .ladder-body.stale').count()===1);
+  assert.equal(await page.locator('#bookrows .ladder-row:not([hidden]):not(.stale)').count(),0);
   assert.match(await page.locator('#bookstatus').innerText(),/УСТАРЕЛ/);
   holdBtc=true;
   const pending=page.waitForRequest(r=>r.url().includes('/api/observations?symbol=BTCUSDT'));

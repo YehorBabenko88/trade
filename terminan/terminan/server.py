@@ -283,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             timeframe = q.get("timeframe",["1m"])[0]
             try:
                 if url.path == '/api/runtime-policy': result=system._view('grid:runtime-policy',lambda:system._get('/control/runtime-policy'))
-                elif url.path == '/api/observations':result=data.observations(symbol)
+                elif url.path == '/api/observations':result=data.observations(symbol,depth=_int_param(q,'depth',data.OBSERVATION_DEPTH),seconds=_int_param(q,'seconds',60))
                 elif url.path == '/api/paper-input':result=data.paper_input(symbol)
                 elif url.path == '/api/strategy-readiness':result=data.strategy_readiness(symbol,_int_param(q,'end_ms'))
                 elif url.path == '/api/history-analysis':result=data.history_analysis()
@@ -362,6 +362,7 @@ _VENDOR_CACHE = "public, max-age=604800"  # pinned versions; see static/vendor/R
 STATIC_FILES = {
     "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
     "/static/terminal.js": ("static/terminal.js", _JS, "no-cache"),
+    "/static/dom_ladder.js": ("static/dom_ladder.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),

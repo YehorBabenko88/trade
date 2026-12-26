@@ -695,10 +695,36 @@ def paper_input(symbol):
     return {**body,'coverage':coverage,'capture':capture}
 
 
-def observations(symbol):
+OBSERVATION_DEPTH=50      # levels per side served by default (Grid stores the top 50)
+MAX_OBSERVATION_DEPTH=200 # hard bound of the depth parameter and of a Grid book side
+MAX_OBSERVATION_SECONDS=600
+
+
+def instrument_tick(symbol):
+    """The instrument's tick size from Grid's instrument list as text, or None.
+
+    The DOM ladder builds its price grid from it instead of guessing the step
+    from gaps between book prices. A failed instrument read is not fatal here.
+    """
+    try:rows=_instrument_rows()
+    except GridUnavailable:return None
+    for r in rows:
+        if type(r) is dict and r.get('symbol')==symbol:
+            value=r.get('tick_size')
+            if type(value) not in (str,int,float) or type(value) is bool:return None
+            try:number=Decimal(str(value))
+            except InvalidOperation:return None
+            return str(number.normalize()) if number.is_finite() and number>0 else None
+    return None
+
+
+def observations(symbol,depth=OBSERVATION_DEPTH,seconds=60):
+    """Grid's persisted book and tape: ``depth`` levels per side (1..200), trades of the last ``seconds`` (1..600)."""
     validate(symbol)
-    if grid_endpoint() is None:return {'state':'NOT_CONFIGURED','symbol':symbol,'book':None,'trades':[],'coverage':'UNKNOWN','capture':{'reason':None,'covered_until_ms':None}}
-    body=grid_get('observations',symbol=symbol,seconds=60)
+    if type(depth) is not int or not 1<=depth<=MAX_OBSERVATION_DEPTH:raise ValueError('invalid depth')
+    if type(seconds) is not int or not 1<=seconds<=MAX_OBSERVATION_SECONDS:raise ValueError('invalid seconds')
+    if grid_endpoint() is None:return {'state':'NOT_CONFIGURED','symbol':symbol,'book':None,'trades':[],'coverage':'UNKNOWN','capture':{'reason':None,'covered_until_ms':None},'depth':depth,'tick_size':None}
+    body=grid_get('observations',symbol=symbol,seconds=seconds)
     if body.get('schema')!='grid.market.observations.v1' or body.get('symbol')!=symbol or body.get('execution_authority') is not False:
         raise GridUnavailable('invalid observations contract')
     coverage,capture=capture_verdict({**body,'coverage':body.get('coverage','UNKNOWN')})
@@ -727,7 +753,7 @@ def observations(symbol):
         out={'t':stamp(book.get('t'))}
         for side in ('bids','asks'):
             levels=book.get(side)
-            if type(levels) is not list or len(levels)>50:raise GridUnavailable('invalid depth')
+            if type(levels) is not list or len(levels)>MAX_OBSERVATION_DEPTH:raise GridUnavailable('invalid depth')
             out[side]=[]
             for level in levels:
                 try:
@@ -736,6 +762,9 @@ def observations(symbol):
                 except GridUnavailable:
                     dropped_levels+=1
         if out['bids'] and out['asks'] and max(Decimal(x[0]) for x in out['bids'])>=min(Decimal(x[0]) for x in out['asks']):raise GridUnavailable('crossed book')
+        # Best levels first whatever Grid's order, then the requested depth.
+        out['bids']=sorted(out['bids'],key=lambda x:Decimal(x[0]),reverse=True)[:depth]
+        out['asks']=sorted(out['asks'],key=lambda x:Decimal(x[0]))[:depth]
     rows=body.get('trades')
     if type(rows) is not list or len(rows)>200:raise GridUnavailable('invalid tape')
     trades=[]
@@ -749,7 +778,8 @@ def observations(symbol):
             'book_age_ms':age('book_age_ms') if out is not None else None,
             'trades_age_ms':age('trades_age_ms') if trades else None,
             'dropped_levels':dropped_levels,'dropped_trades':dropped_trades,
-            'coverage':coverage,'capture':capture,'truncated':body.get('truncated') is True,'execution_authority':False}
+            'coverage':coverage,'capture':capture,'truncated':body.get('truncated') is True,'execution_authority':False,
+            'depth':depth,'tick_size':instrument_tick(symbol)}
 
 
 def grid_source_status():

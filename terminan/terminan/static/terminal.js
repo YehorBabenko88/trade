@@ -3,6 +3,7 @@
 // Terminan's /api/paper/* routes, which forward to Grid's paper engine; Grid
 // fills them on STORED market data. There is no exchange path anywhere here.
 // Everything is polled REST with backoff; there is no streaming socket.
+import * as D from './dom_ladder.js';
 const P = window.TerminanPage;
 const $ = id => document.getElementById(id);
 const GRID = 'grid.market.v1';
@@ -119,12 +120,22 @@ function ladderClick(side, price) {
 }
 
 // ------------------------------------------------------------ DOM ladder
-function tickOf(prices) {
-  let tick = Infinity;
-  const sorted = [...new Set(prices.filter(Number.isFinite))].sort((a, b) => a - b);
-  for (let i = 1; i < sorted.length; i++) { const d = sorted[i] - sorted[i - 1]; if (d > 1e-12 && d < tick) tick = d; }
-  return Number.isFinite(tick) ? tick : null;
+// A continuous scalper ladder (CScalp style): price grows upwards, asks sit
+// above the spread and bids below, densities are framed, the trade tape runs
+// as circles on a time axis to the left. Rows and tape circles are recycled
+// DOM nodes updated in place; renders are coalesced to animation frames.
+// The pure logic lives in static/dom_ladder.js.
+const ROW_H = 18, DOM_KEY = 'terminan.dom.v1.', MAX_DOTS = 400, FLASH_MS = 1500, TAPE_FRAME_MS = 200;
+function loadDomSettings(symbol) {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(DOM_KEY + symbol) || 'null'); } catch (e) { v = null; }
+  return D.sanitizeSettings(v);
 }
+function saveDomSettings() { try { localStorage.setItem(DOM_KEY + S.symbol, JSON.stringify(S.dom.settings)); } catch (e) { /* storage off */ } }
+S.dom = {settings: loadDomSettings(S.symbol), auto: true, topPrice: null, tick: null, tape: new D.TapeBuffer(),
+  serverOffset: 0, prev: null, flashes: new Map(), raf: 0, dirty: false, lastRender: -1e9, tapeAt: 0, height: 0, tapeWidth: 0,
+  model: null, view: null, stats: {renders: 0, total: 0, max: 0, last: 0}};
+
 function orderTags() {
   // [{price, side:'b'|'s', cls, label, order, field}]
   const tags = [];
@@ -137,67 +148,257 @@ function orderTags() {
   }
   return tags;
 }
+function ensureLadder() {
+  const box = $('bookrows'); if (!box) return null;
+  const L = S.dom.view;
+  // The page clears #bookrows on errors and instrument switches: rebuild then.
+  if (L && L.box === box && L.body.parentNode === box) return L;
+  box.replaceChildren();
+  const body = document.createElement('div'); body.className = 'ladder-body';
+  const tape = document.createElement('div'); tape.className = 'ladder-tape'; tape.setAttribute('aria-hidden', 'true');
+  const banner = document.createElement('div'); banner.className = 'ladder-stale'; banner.hidden = true; banner.setAttribute('role', 'status');
+  box.append(body, tape, banner);
+  S.dom.view = {box, body, tape, banner, rows: [], dots: []};
+  return S.dom.view;
+}
+function makeRow() {
+  const el = document.createElement('div'); el.className = 'ladder-row'; el.setAttribute('role', 'row');
+  const span = (cls, side) => { const c = document.createElement('span'); c.className = cls; if (side) c.dataset.side = side; el.append(c); return c; };
+  const lastVol = span('lastvol'), mineB = span('mine-slot mine-b', 'buy'), vol = span('bid', 'buy');
+  const bar = document.createElement('i'), txt = document.createElement('b'), dens = document.createElement('em');
+  vol.append(bar, txt, dens);
+  const px = span('px'), mineS = span('mine-slot mine-s', 'sell');
+  return {el, lastVol, mineB, vol, bar, txt, dens, px, mineS, s: {}};
+}
+// Write a DOM property only when its value changed.
+function put(r, key, value, apply) { if (r.s[key] !== value) { r.s[key] = value; apply(value); } }
+function visibleRows() {
+  const h = S.dom.height || $('bookrows')?.clientHeight || 0;
+  return h > 0 ? Math.max(4, Math.min(600, Math.ceil(h / ROW_H))) : 30;  // a partly visible last row is filled too
+}
+function ladderModel(book) {
+  const st = S.dom.settings;
+  const nb = D.normalizeBook(book);
+  if (!nb.bids.length && !nb.asks.length) return null;
+  const grid = D.makeGrid(nb, S.dom.tick, st.agg);
+  const agg = D.aggregate(nb, grid);
+  const stale = nb.crossed || (S.bookAge != null && S.bookAge > D.STALE_MS);
+  const count = visibleRows(), step = grid.agg;
+  // The ladder is anchored at its top price: a resize adds or removes rows at
+  // the bottom and never shifts the prices under the mouse.
+  const half = Math.floor((count - 1) / 2) * step, target = D.centerTarget(agg, step);
+  let top = S.dom.topPrice == null ? null : D.unitOf(S.dom.topPrice, grid, 'round');
+  const center = top == null ? null : top - half;
+  const wanted = S.dom.auto ? D.autoCenter(center, target, count, step) : (center ?? target);
+  if (wanted !== center && wanted != null) top = wanted + half;
+  if (top != null) S.dom.topPrice = grid.anchor + top * grid.tick;
+  const units = top == null ? [] : D.ladderUnits(top - half, count, grid);
+  const index = new Map(units.map((u, i) => [u, i]));
+  const levels = [];
+  for (const u of units) { const x = agg.asks.get(u) || agg.bids.get(u); if (x) levels.push({u, qty: x.qty, quote: x.quote}); }
+  const dens = D.findDensities(levels, {mult: st.densityMult, minQuote: st.densityMinQuote, logic: st.densityLogic});
+  // Bars scale to the largest ordinary level; a density simply fills its cell.
+  const plain = levels.filter(l => !dens.has(l.u)).map(l => l.qty);
+  const maxQty = Math.max(1e-12, ...(plain.length ? plain : levels.map(l => l.qty)));
+  const tags = new Map();
+  for (const t of orderTags()) {
+    const u = D.unitOf(t.price, grid, 'round');
+    if (!index.has(u)) continue;
+    if (!tags.has(u)) tags.set(u, {});
+    tags.get(u)[t.side] = t;
+  }
+  const pos = position();
+  const lastU = S.last != null ? D.unitOf(S.last, grid, 'round') : null;
+  // Buy | sell volume of the last minute of trades at the last price's row.
+  let lastBuy = 0, lastSell = 0;
+  const now = Date.now() + S.dom.serverOffset;
+  if (lastU != null) for (const t of S.dom.tape.toArray()) {
+    if (t.t < now - 60000) continue;
+    const sell = String(t.side).toLowerCase() === 'sell';
+    if (D.unitOf(t.p, grid, sell ? 'floor' : 'ceil') !== lastU) continue;
+    if (sell) lastSell += num(t.v) || 0; else lastBuy += num(t.v) || 0;
+  }
+  return {nb, grid, agg, stale, crossed: nb.crossed, units, index, dens, maxQty, tags, lastU, lastBuy, lastSell,
+    posU: pos ? D.unitOf(pos.avg_price, grid, 'round') : null};
+}
+function tagNode(t) {
+  const tag = document.createElement('span'); tag.className = 'mine ' + t.cls; tag.textContent = t.label; tag.draggable = false;
+  tag.title = 'Симуляция · #' + t.order.id + ' · перетащите, чтобы изменить цену; правый клик — отменить';
+  tag.dataset.order = t.order.id; tag.dataset.field = t.field;
+  return tag;
+}
+function updateRow(r, u, v, now) {
+  const {bestBidU: bb, bestAskU: ba} = v.agg;
+  const price = D.priceOf(u, v.grid);
+  put(r, 'price', price, p => { r.el.dataset.price = p; r.px.textContent = p; });
+  const zone = ba != null && u >= ba ? 'ask-zone' : bb != null && u <= bb ? 'bid-zone' : 'spread-zone';
+  const side = zone === 'ask-zone' ? 'sell' : zone === 'bid-zone' ? 'buy'
+    : bb == null ? 'buy' : ba == null ? 'sell' : u > (ba + bb) / 2 ? 'sell' : 'buy';
+  const flash = S.dom.flashes.get(price);
+  const dens = v.dens.get(u);
+  const cls = 'ladder-row ' + zone + (u === ba ? ' best-ask' : '') + (u === bb ? ' best-bid' : '') + (u === v.lastU ? ' last' : '')
+    + (u === v.posU ? ' pos' : '') + (dens ? ' density' : '') + (flash && flash.until > now ? ' flash-' + flash.kind : '') + (v.stale ? ' stale' : '');
+  put(r, 'cls', cls, c => { r.el.className = c; });
+  put(r, 'side', side, s => { r.el.dataset.side = s; r.vol.className = s === 'buy' ? 'bid' : 'ask'; r.vol.dataset.side = s; });
+  const level = zone === 'ask-zone' ? v.agg.asks.get(u) : zone === 'bid-zone' ? v.agg.bids.get(u) : null;
+  put(r, 'qty', level ? level.qty : 0, q => { r.txt.textContent = q ? D.formatVolume(q) : ''; r.vol.title = q ? String(+q.toPrecision(12)) + (level ? ' · ' + D.formatVolume(level.quote) + ' в котировке' : '') : ''; });
+  put(r, 'bar', level ? Math.max(2, Math.min(100, Math.round(100 * level.qty / v.maxQty))) : 0, w => { r.bar.style.width = w + '%'; });
+  put(r, 'dens', dens ? '×' + (dens.ratio != null ? Math.round(dens.ratio) : '') : '', t => { r.dens.textContent = t; });
+  put(r, 'lastvol', u === v.lastU && (v.lastBuy || v.lastSell) ? D.formatVolume(v.lastBuy) + ' | ' + D.formatVolume(v.lastSell) : '', t => { r.lastVol.textContent = t; });
+  const tags = v.tags.get(u) || {};
+  for (const [key, slot] of [['b', r.mineB], ['s', r.mineS]]) {
+    const t = tags[key];
+    put(r, 'tag' + key, t ? [t.order.id, t.field, t.label, t.cls].join('|') : '', sig => { slot.replaceChildren(...(sig ? [tagNode(t)] : [])); });
+  }
+}
+function renderTape(v) {
+  const L = S.dom.view; if (!L) return;
+  S.dom.tapeAt = performance.now();
+  let circles = [];
+  if (v && v.units.length && S.dom.tape.length) {
+    const st = S.dom.settings, spanMs = st.tapeSeconds * 1000;
+    const width = S.dom.tapeWidth || (S.dom.tapeWidth = L.tape.clientWidth);
+    if (width > 0) circles = D.tapeCircles(S.dom.tape.toArray(), {nowMs: Date.now() + S.dom.serverOffset, spanMs, width,
+      bucketMs: D.tapeBucketMs(spanMs, width, 20), minVolume: st.tapeMin, minR: 6, maxR: 16,
+      unitFor: (p, side) => D.unitOf(p, v.grid, side === 'sell' ? 'floor' : 'ceil'),
+      yOf: u => { const i = v.index.get(u); return i == null ? null : i * ROW_H + ROW_H / 2; }}).slice(-MAX_DOTS)
+      .sort((a, b) => b.vol - a.vol);  // small circles are drawn last, on top of big ones
+  }
+  while (L.dots.length < circles.length) {
+    const el = document.createElement('span'); el.className = 'tape-dot'; L.tape.append(el);
+    L.dots.push({el, s: {}});
+  }
+  for (let i = 0; i < L.dots.length; i++) {
+    const d = L.dots[i], c = circles[i];
+    put(d, 'hidden', !c, h => { d.el.hidden = h; });
+    if (!c) continue;
+    put(d, 'side', c.side, s => { d.el.className = 'tape-dot ' + s; });
+    // The label is written only when it fits in the circle; the tooltip always has the volume.
+    put(d, 'label', 2 * c.r >= c.label.length * 5.2 + 3 ? c.label : '', t => { d.el.textContent = t; });
+    put(d, 'title', c.side + c.vol + c.n, () => { d.el.title = (c.side === 'sell' ? 'Продажи ' : 'Покупки ') + c.vol + (c.n > 1 ? ' · сделок: ' + c.n : ''); });
+    const size = Math.round(c.r * 2);
+    put(d, 'size', size, s => { d.el.style.width = d.el.style.height = s + 'px'; d.el.style.fontSize = (s >= 26 ? 9 : 8) + 'px'; });
+    put(d, 'pos', Math.round(c.x - c.r) + ',' + Math.round(c.y - c.r), p => { const [x, y] = p.split(','); d.el.style.transform = `translate(${x}px,${y}px)`; });
+  }
+  S.dom.circles = circles.length;
+}
+function changeText() {
+  const rows = S.liveRows.length ? S.liveRows : S.rows;
+  const last = num(S.last ?? rows[rows.length - 1]?.c);
+  if (!rows.length || !Number.isFinite(last)) return '';
+  const end = rows[rows.length - 1].t, day = rows.find(r => r.t >= end - 86400000) || rows[0];
+  const open = num(day.o); if (!(open > 0)) return '';
+  const pct = (last / open - 1) * 100;
+  const label = day.t <= end - 86400000 + timeframeMs(S.tf) ? 'за 24 ч' : 'с ' + hhmm(day.t) + ' UTC';
+  return (pct > 0 ? '+' : '') + pct.toFixed(2).replace('.', ',') + '% ' + label;
+}
+function renderLadderFoot() {
+  const pos = position();
+  const set = (id, text, cls) => { const e = $(id); if (e && e.textContent !== text) e.textContent = text; if (e && cls != null && e.className !== cls) e.className = cls; };
+  set('ladder-last', S.last != null ? String(S.last) : '—');
+  set('ladder-posqty', pos ? 'поз. ' + D.formatVolume(Math.abs(num(pos.qty))) + (num(pos.qty) > 0 ? ' L' : ' S') : 'поз. —');
+  const ch = changeText();
+  set('ladder-change', ch, ch.startsWith('+') ? 'ok' : ch.startsWith('-') ? 'bad' : 'muted');
+}
+function renderLadderNow() {
+  const L = ensureLadder(); if (!L) return;
+  const t0 = performance.now();
+  S.dom.lastRender = t0;
+  for (const [k, f] of S.dom.flashes) if (f.until <= t0) S.dom.flashes.delete(k);
+  const v = S.book ? ladderModel(S.book) : null;
+  S.dom.model = v;
+  const units = v ? v.units : [];
+  while (L.rows.length < units.length) { const r = makeRow(); L.rows.push(r); L.body.append(r.el); }
+  for (let i = 0; i < L.rows.length; i++) {
+    const r = L.rows[i];
+    put(r, 'hidden', i >= units.length, h => { r.el.hidden = h; });
+    if (i < units.length) updateRow(r, units[i], v, t0);
+    else put(r, 'price', '', () => { r.el.removeAttribute('data-price'); });
+  }
+  const banner = v && v.stale ? (v.crossed ? 'СТАКАН ПЕРЕСЕЧЁН · не используется' : 'СТАКАН УСТАРЕЛ · ' + (S.bookAge / 1000).toFixed(0) + ' с') : '';
+  if (L.banner.textContent !== banner) L.banner.textContent = banner;
+  L.banner.hidden = !banner;
+  L.body.classList.toggle('stale', !!(v && v.stale));
+  renderTape(v);
+  renderLadderFoot();
+  const ms = performance.now() - t0, st = S.dom.stats;
+  st.renders++; st.total += ms; st.max = Math.max(st.max, ms); st.last = ms;
+}
+function ladderFrame() {
+  S.dom.raf = 0;
+  if (S.drag && S.drag.kind === 'ladder') { S.dom.raf = requestAnimationFrame(ladderFrame); return; }
+  const now = performance.now();
+  if (S.dom.dirty || [...S.dom.flashes.values()].some(f => f.until <= now)) { S.dom.dirty = false; renderLadderNow(); }
+  else if (now - S.dom.tapeAt >= TAPE_FRAME_MS) renderTape(S.dom.model);
+  keepTicking();
+}
+// While circles drift or densities flash the ladder keeps a frame loop; it stops when idle.
+function keepTicking() {
+  if (!S.dom.raf && S.book && (S.dom.tape.length || S.dom.flashes.size)) S.dom.raf = requestAnimationFrame(ladderFrame);
+}
+// At most one render per frame: render now when the last one is a frame old, else on the next frame.
 function renderLadder() {
-  const box = $('bookrows'); if (!box) return;
-  const book = S.book;
-  if (!book) { box.replaceChildren(); return; }
-  const bids = (book.bids || []).slice(0, 25).map(r => [String(r[0]), num(r[1])]).filter(r => Number.isFinite(num(r[0])) && Number.isFinite(r[1]));
-  const asks = (book.asks || []).slice(0, 25).map(r => [String(r[0]), num(r[1])]).filter(r => Number.isFinite(num(r[0])) && Number.isFinite(r[1]));
-  const tags = orderTags(), pos = position();
-  const all = [...bids, ...asks].map(r => num(r[0]));
-  const dp = Math.max(0, ...[...bids, ...asks].map(r => decimals(r[0])));
-  const tick = tickOf(all);
-  const bidMap = new Map(bids.map(r => [num(r[0]).toFixed(dp), r[1]])), askMap = new Map(asks.map(r => [num(r[0]).toFixed(dp), r[1]]));
-  let prices;
-  const hi = Math.max(...all), lo = Math.min(...all);
-  if (tick && Number.isFinite(hi) && (hi - lo) / tick <= 160) {
-    prices = []; for (let p = hi; p >= lo - tick / 2; p -= tick) prices.push(p.toFixed(dp));
-  } else prices = [...new Set(all.map(p => p.toFixed(dp)))].sort((a, b) => num(b) - num(a));
-  for (const t of tags) { const k = num(t.price).toFixed(dp); if (!prices.includes(k) && num(k) <= hi + (tick || 0) * 20 && num(k) >= lo - (tick || 0) * 20) prices.push(k); }
-  const maxQty = Math.max(1e-12, ...bids.map(r => r[1]), ...asks.map(r => r[1]));
-  const bestBid = bids.length ? num(bids[0][0]).toFixed(dp) : null, bestAsk = asks.length ? num(asks[0][0]).toFixed(dp) : null;
-  const last = S.last != null ? num(S.last).toFixed(dp) : null, avg = pos ? num(pos.avg_price).toFixed(dp) : null;
-  const recent = new Map();
-  for (const trade of (S.tape || []).slice(-120)) {
-    const value = num(trade.p), price = value.toFixed(dp);
-    if (!Number.isFinite(value) || value < lo || value > hi || !Number.isFinite(trade.t)) continue;
-    if (!recent.has(price)) recent.set(price, []);
-    recent.get(price).push(trade);
+  S.dom.dirty = true;
+  if (S.dom.raf) return;
+  if (performance.now() - S.dom.lastRender >= 16 && !(S.drag && S.drag.kind === 'ladder')) { S.dom.dirty = false; renderLadderNow(); keepTicking(); }
+  else S.dom.raf = requestAnimationFrame(ladderFrame);
+}
+// Densities of the previous live book that vanished: eaten (traded) or pulled (cancelled).
+function trackDensities(book) {
+  const nb = book ? D.normalizeBook(book) : null;
+  if (!nb || nb.crossed || nb.t == null || (S.bookAge != null && S.bookAge > D.STALE_MS)) { S.dom.prev = null; return; }
+  const st = S.dom.settings, grid = D.makeGrid(nb, S.dom.tick, st.agg), agg = D.aggregate(nb, grid);
+  const key = S.symbol + '|' + grid.tick + '|' + grid.anchor + '|' + grid.agg, prev = S.dom.prev;
+  if (prev && prev.key === key && agg.t > prev.agg.t) {
+    const dens = D.bookDensities(prev.agg, {mult: st.densityMult, minQuote: st.densityMinQuote, logic: st.densityLogic});
+    const until = performance.now() + FLASH_MS;
+    for (const x of D.classifyRemovals(prev.agg, agg, dens, S.dom.tape.toArray(), grid))
+      S.dom.flashes.set(D.priceOf(x.u, grid), {kind: x.kind, side: x.side, until});
   }
-  prices = [...new Set([...prices, ...recent.keys()])].sort((a,b) => num(b)-num(a));
-  const frag = document.createDocumentFragment();
-  for (const p of prices) {
-    const row = document.createElement('div'); row.className = 'ladder-row'; row.dataset.price = p; row.setAttribute('role', 'row');
-    if (p === bestBid) row.classList.add('best-bid'); if (p === bestAsk) row.classList.add('best-ask');
-    if (p === last) row.classList.add('last'); if (p === avg) row.classList.add('pos');
-    const cell = (cls, text, side) => { const c = document.createElement('span'); c.className = cls; if (text != null) c.textContent = text; if (side) c.dataset.side = side; row.append(c); return c; };
-    const mineB = cell('mine-slot', null, 'buy');
-    const side = bestAsk != null && num(p) >= num(bestAsk) || bestBid == null ? 'sell' : 'buy';
-    row.classList.add(side === 'buy' ? 'bid-zone' : 'ask-zone');
-    const depth = cell(side === 'buy' ? 'bid' : 'ask', null, side);
-    cell('px', p); const mineS = cell('mine-slot', null, 'sell');
-    const tape = cell('tape-strip');
-    for (const trade of (recent.get(p) || []).slice(-6)) {
-      const dot = document.createElement('span');
-      const sell = String(trade.side).toLowerCase() === 'sell';
-      dot.className = 'tape-dot ' + (sell ? 'sell' : 'buy');
-      dot.textContent = trade.v;
-      dot.title = `${sell ? 'Продажа' : 'Покупка'} ${trade.v} @ ${trade.p} · ${new Date(trade.t).toISOString()}`;
-      tape.append(dot);
+  S.dom.prev = {key, agg};
+}
+function setAuto(on) {
+  S.dom.auto = on;
+  if (on) S.dom.topPrice = null;
+  $('ladder-center')?.setAttribute('aria-pressed', String(on));
+}
+function setAgg(agg) {
+  if (S.dom.settings.agg === agg) return;
+  S.dom.settings.agg = agg; S.dom.prev = null; S.dom.flashes.clear(); saveDomSettings(); domSettingsUI(); renderLadder();
+}
+function chooseLot(lot) {
+  const q = $('qty'); if (q) q.value = lot;
+  S.dom.settings.lot = lot; saveDomSettings(); markLot();
+}
+function markLot() {
+  const q = $('qty')?.value.trim().replace(',', '.');
+  for (const b of document.querySelectorAll('#ladder-lots button')) b.setAttribute('aria-pressed', String(b.dataset.lot === q));
+}
+function domSettingsUI() {
+  const st = S.dom.settings;
+  const lots = $('ladder-lots');
+  if (lots) {
+    const want = st.lots.join(' ');
+    if (lots.dataset.lots !== want) {
+      lots.dataset.lots = want;
+      lots.replaceChildren(...st.lots.map(lot => {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.lot = lot; b.textContent = D.formatLot(lot);
+        b.title = 'Лот ' + lot + ' для кликов по стакану (симуляция)'; return b;
+      }));
     }
-    const q = (side === 'buy' ? bidMap : askMap).get(p);
-    if (q != null) {
-      const bar = document.createElement('i'); bar.style.width = Math.max(2, 100 * q / maxQty) + '%'; depth.append(bar, document.createTextNode(String(q)));
-    }
-    for (const t of tags) if (num(t.price).toFixed(dp) === p) {
-      const tag = document.createElement('span'); tag.className = 'mine ' + t.cls; tag.textContent = t.label; tag.draggable = false;
-      tag.title = 'Симуляция · #' + t.order.id + ' · перетащите, чтобы изменить цену; правый клик — отменить';
-      tag.dataset.order = t.order.id; tag.dataset.field = t.field;
-      (t.side === 'b' ? mineB : mineS).replaceChildren(tag);
-    }
-    frag.append(row);
+    markLot();
   }
-  box.replaceChildren(frag);
+  for (const b of document.querySelectorAll('#ladder-scale button')) b.setAttribute('aria-pressed', String(Number(b.dataset.agg) === st.agg));
+  const val = (id, v) => { const e = $(id); if (e && document.activeElement !== e) e.value = v; };
+  val('dom-mult', st.densityMult); val('dom-minquote', st.densityMinQuote); val('dom-logic', st.densityLogic);
+  val('dom-tapemin', st.tapeMin); val('dom-tapesec', st.tapeSeconds); val('dom-lots', st.lots.map(D.formatLot).join(' '));
+  $('ladder-center')?.setAttribute('aria-pressed', String(S.dom.auto));
+}
+function domSymbolChanged() {
+  S.dom.settings = loadDomSettings(S.symbol);
+  S.dom.tape.clear(); S.dom.prev = null; S.dom.flashes.clear(); S.dom.tick = null; S.dom.serverOffset = 0;
+  setAuto(true); domSettingsUI();
+  if (S.dom.settings.lot) { const q = $('qty'); if (q) q.value = S.dom.settings.lot; markLot(); }
 }
 function ladderEvents() {
   const box = $('bookrows'); if (!box) return;
@@ -211,12 +412,15 @@ function ladderEvents() {
     if (!S.drag || S.drag.kind !== 'ladder') return;
     const d = S.drag; S.drag = null;
     const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.ladder-row');
-    if (target && target.dataset.price !== d.from) modify(d.order, d.field, target.dataset.price);
+    if (target && target.dataset.price && target.dataset.price !== d.from) modify(d.order, d.field, target.dataset.price);
+    renderLadder();
   });
   box.addEventListener('click', e => {
     if (e.target.closest('.mine')) return;
-    const row = e.target.closest('.ladder-row'); if (!row) return;
+    const row = e.target.closest('.ladder-row'); if (!row || !row.dataset.price) return;
     const side = e.target.closest('[data-side]')?.dataset.side; if (!side) return;
+    // Shift-click: a simulated market order on that side (entry mode only).
+    if (e.shiftKey && S.mode === 'entry') return placeEntry(side, 'market');
     ladderClick(side, row.dataset.price);
   });
   box.addEventListener('contextmenu', e => {
@@ -226,6 +430,50 @@ function ladderEvents() {
     if (tag.dataset.field === 'price') cancelOrder(order);
     else send('/api/paper/orders/' + order.id + '/modify', {client_id: clientId(), [tag.dataset.field]: null}, o => 'Снят ' + tag.dataset.field.toUpperCase() + ' у #' + o.id);
   });
+  // Wheel scrolls the prices; the ladder then stays put until auto-centre is back on.
+  box.addEventListener('wheel', e => {
+    const v = S.dom.model; if (!v) return;
+    e.preventDefault();
+    const rows = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 50));
+    if (!rows) return;
+    const top = S.dom.topPrice ?? (v.grid.anchor + v.units[0] * v.grid.tick);
+    setAuto(false);
+    S.dom.topPrice = top - rows * v.grid.agg * v.grid.tick;
+    renderLadder();
+  }, {passive: false});
+  // Sizes are cached; the tape width is measured again on the next render after a resize.
+  new ResizeObserver(entries => {
+    for (const en of entries) { S.dom.height = en.contentRect.height; S.dom.tapeWidth = 0; }
+    renderLadder();
+  }).observe(box);
+  $('ladder-center')?.addEventListener('click', () => { setAuto(true); renderLadder(); });
+  for (const b of document.querySelectorAll('#ladder-scale button')) b.addEventListener('click', () => setAgg(Number(b.dataset.agg)));
+  $('ladder-lots')?.addEventListener('click', e => { const b = e.target.closest('button[data-lot]'); if (b) chooseLot(b.dataset.lot); });
+  $('qty')?.addEventListener('input', markLot);
+  const numeric = (id, key, lo, hi) => $(id)?.addEventListener('change', () => {
+    const v = Number(String($(id).value).replace(',', '.'));
+    if (Number.isFinite(v) && v >= lo && v <= hi) { S.dom.settings[key] = v; saveDomSettings(); renderLadder(); }
+    domSettingsUI();
+  });
+  numeric('dom-mult', 'densityMult', 0, 1000); numeric('dom-minquote', 'densityMinQuote', 0, 1e12);
+  numeric('dom-tapemin', 'tapeMin', 0, 1e12); numeric('dom-tapesec', 'tapeSeconds', 10, 600);
+  $('dom-logic')?.addEventListener('change', () => { S.dom.settings.densityLogic = $('dom-logic').value === 'and' ? 'and' : 'or'; saveDomSettings(); renderLadder(); });
+  $('dom-lots')?.addEventListener('change', () => {
+    const lots = D.parseLots($('dom-lots').value);
+    if (lots.length) { S.dom.settings.lots = lots; if (!lots.includes(S.dom.settings.lot)) S.dom.settings.lot = null; saveDomSettings(); }
+    domSettingsUI();
+  });
+  // Hotkeys outside text fields: Space = auto-centre, + / - = coarser / finer step.
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.code === 'Space') { e.preventDefault(); setAuto(true); renderLadder(); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, 1)); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, -1)); }
+  });
+  domSettingsUI();
+  if (S.dom.settings.lot) { const q = $('qty'); if (q) q.value = S.dom.settings.lot; markLot(); }
 }
 
 // ------------------------------------------------------------ chart
@@ -733,7 +981,15 @@ window.TerminanTerminal = {
     S.book = book; S.bookAge = age;
     const trades = d && Array.isArray(d.trades) ? d.trades : [];
     S.tape = trades;
+    // The instrument tick comes from Grid's instrument list; without it the ladder guesses from the book.
+    const tick = num(d?.tick_size); S.dom.tick = tick > 0 ? String(d.tick_size) : null;
+    // Grid's clock: the tape's time axis ends at Grid's "now", not the browser's.
+    if (trades.length && Number.isInteger(d.trades_age_ms)) S.dom.serverOffset = trades[trades.length - 1].t + d.trades_age_ms - Date.now();
+    else if (book && Number.isInteger(d?.book_age_ms)) S.dom.serverOffset = book.t + d.book_age_ms - Date.now();
+    S.dom.tape.add(trades.filter(x => x && Number.isFinite(x.t) && Number.isFinite(num(x.p)) && num(x.v) > 0));
+    S.dom.tape.prune(Date.now() + S.dom.serverOffset - D.TAPE_KEEP_MS);
     if (trades.length) S.last = trades[trades.length - 1].p;
+    trackDensities(book);
     const lp = $('last-price'); if (lp) lp.textContent = S.last != null ? S.last + (age != null ? ' · стакан ' + (age / 1000).toFixed(1) + ' с' : '') : '';
     renderLadder(); renderPosition(); redraw();
   },
@@ -743,6 +999,7 @@ window.TerminanTerminal = {
     S.last = null; S.overview = null; S.strategies = null; S.offset = 0; S.olderDone = false;
     S.selectedTrade=null; if ($('chart-trade-popup')) $('chart-trade-popup').hidden=true;
     S.studyLevel=null;
+    domSymbolChanged();
     renderLadder(); renderPosition(); redraw(); pollOverview(true);
     if (!$('panel-strategies').hidden || $('showbacktest').checked) loadStrategies();
     if (!$('panel-stats').hidden) loadStats();
@@ -776,6 +1033,17 @@ window.TerminanTerminal = {
     return {symbol: S.symbol, rows: S.rows.length, first: S.rows[0]?.t ?? null, drawn: {...S.drawn}, offset: S.offset,
       studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]},
       lines: S.lines.map(l => ({id: l.order.id, field: l.field, x: r.left + 20, y: r.top + l.Y})), mode: S.mode};
+  },
+  // Read-only snapshot of the DOM ladder for tests and diagnostics.
+  ladder() {
+    const v = S.dom.model, st = S.dom.stats, price = u => D.priceOf(u, v.grid);
+    return {symbol: S.symbol, rows: v ? v.units.length : 0, top: v && v.units.length ? price(v.units[0]) : null,
+      bottom: v && v.units.length ? price(v.units[v.units.length - 1]) : null, auto: S.dom.auto, agg: v ? v.grid.agg : S.dom.settings.agg,
+      tick: v ? v.grid.tick : null, tickKnown: v ? v.grid.known : null, stale: !!v?.stale,
+      bestBid: v && v.agg.bestBidU != null ? price(v.agg.bestBidU) : null, bestAsk: v && v.agg.bestAskU != null ? price(v.agg.bestAskU) : null,
+      densities: v ? [...v.dens.keys()].map(price) : [], circles: S.dom.circles || 0, tape: S.dom.tape.length,
+      flashes: [...S.dom.flashes].map(([p, f]) => ({price: p, kind: f.kind})), settings: {...S.dom.settings},
+      renders: st.renders, renderMsMean: st.renders ? st.total / st.renders : 0, renderMsMax: st.max};
   },
 };
 
