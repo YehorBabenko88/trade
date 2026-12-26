@@ -17,11 +17,12 @@ KEEP_SQL={"level_events":"NOT EXISTS (SELECT 1 FROM ml_event_samples s WHERE s.e
 # Preserve captured L2 while the matching timestamp has no uninterrupted
 # compressed exchange archive. A completed simulation alone is insufficient:
 # old replays removed the ZIP after processing.
-BOOK_COVERAGE = """(t.event_type<>'orderbook_snapshot' OR EXISTS (
-  SELECT 1 FROM orderbook_archive_files f JOIN orderbook_archive_days d
+BOOK_ARCHIVED_DAYS = """orderbook_archive_files f JOIN orderbook_archive_days d
     ON d.symbol=f.symbol AND d.day=f.day AND d.sha256=f.sha256 AND d.bytes=f.bytes
+    AND d.strategy_id='density_bounce' AND d.status='done' AND d.gaps=0"""
+BOOK_COVERAGE = f"""(t.event_type<>'orderbook_snapshot' OR EXISTS (
+  SELECT 1 FROM {BOOK_ARCHIVED_DAYS}
   WHERE f.symbol=t.symbol AND f.day=(t.event_ts AT TIME ZONE 'UTC')::date
-    AND d.strategy_id='density_bounce' AND d.status='done' AND d.gaps=0
     AND t.event_ts>=d.first_ts AND t.event_ts<=d.last_ts))"""
 KEEP_SQL["market_events"] = BOOK_COVERAGE
 # market_event_blocks packs live events into compressed blocks; the packer is a
@@ -39,6 +40,17 @@ DERIVED_CONSUMER="history_analysis"
 # historical_levels: one row per period and side, small. Active levels are kept;
 # inactive ones beyond the newest LEVELS_MAX_PER_SERIES per (symbol, timeframe) go.
 LEVELS_MAX_PER_SERIES=100_000
+
+# Kept book snapshots must not be read again on every pass, so market_events goes in
+# parts: everything else through its own partial index, and snapshots day by day,
+# only days with an archive (all of them at once while the packer is active).
+MARKET_EVENTS_SQL=["""CREATE INDEX IF NOT EXISTS market_events_not_book_idx
+  ON market_events(symbol,event_ts) WHERE event_type<>'orderbook_snapshot'"""]
+BOOK_DAYS_SQL=f"""SELECT f.symbol,min(d.first_ts) AS first_ts,max(d.last_ts) AS last_ts
+  FROM {BOOK_ARCHIVED_DAYS}
+  WHERE d.first_ts<now()-($1::int*interval '1 day')
+    AND d.last_ts>=(SELECT min(event_ts) FROM market_events WHERE symbol=f.symbol)
+  GROUP BY f.symbol,f.day ORDER BY f.symbol,f.day"""
 
 FOOTPRINT_DELETE_LOCK=0x46504432  # one footprint deletion at a time across the fleet
 DAY=timedelta(days=1)
@@ -58,6 +70,29 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
         raise ValueError("retention_days must be nonnegative; batch_size and max_batches positive")
     if dataset=="footprint_1m":
         return await delete_compacted_days(pool,retention_days,max_days=min(max_batches,FOOTPRINT_DELETE_DAYS_PER_PASS),gate=gate)
+    if dataset!="market_events":
+        return await _delete_batches(pool,dataset,retention_days,batch_size,max_batches,gate=gate)
+    # The parts share the pass's batch budget; what is left waits for the next pass.
+    left=[max_batches]
+    deleted=await _delete_batches(pool,dataset,retention_days,batch_size,left,
+                                  where="AND t.event_type<>'orderbook_snapshot'",gate=gate)
+    if left[0]<1 or not await pool.fetchval("""SELECT count(*) FROM retention_consumers
+          WHERE dataset='market_events' AND required=true AND active=true"""):
+        return deleted
+    book="AND t.event_type='orderbook_snapshot'"
+    if await pool.fetchval(f"SELECT {PACKER_ACTIVE}"):
+        return deleted+await _delete_batches(pool,dataset,retention_days,batch_size,left,where=book,gate=gate)
+    for d in await pool.fetch(BOOK_DAYS_SQL,retention_days):
+        if left[0]<1:break
+        deleted+=await _delete_batches(pool,dataset,retention_days,batch_size,left,gate=gate,
+            where=book+" AND t.symbol=$4 AND t.event_ts BETWEEN $5 AND $6",args=(d["symbol"],d["first_ts"],d["last_ts"]))
+    return deleted
+
+
+async def _delete_batches(pool,dataset,retention_days,batch_size,budget,*,where="",args=(),gate=None):
+    """Delete batches of ``dataset`` rows that match ``where`` until none is left or
+    ``budget`` (a number, or a one-item list that is counted down) is used up."""
+    left=budget if isinstance(budget,list) else [budget]
     ts=TABLE_TS[dataset]; deleted=0
     keep=f"AND {KEEP_SQL[dataset]}" if dataset in KEEP_SQL else ""
     sql=f"""WITH safe AS (
@@ -74,7 +109,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
       SELECT t.tableoid,t.ctid FROM {dataset} t
       JOIN safe w ON w.symbol=t.symbol
       WHERE t.{ts}<now()-($1::int*interval '1 day') AND t.{ts}<=w.safe_through
-      {keep}
+      {where} {keep}
       AND NOT EXISTS (
         SELECT 1 FROM retention_holds h WHERE h.dataset=$3
         AND (h.symbol IS NULL OR h.symbol=t.symbol)
@@ -87,9 +122,11 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
     async with pool.acquire() as c:
         # Stabilize required-consumer membership and retention holds for each delete
         # batch. Watermarks only rise, so they need no lock (see _delete_compacted_day).
-        for _ in range(int(max_batches)):
+        while left[0]>0:
             if gate is not None and not await gate(c):
+                left[0]=0
                 break
+            left[0]-=1
             async with c.transaction():
                 await c.execute("LOCK TABLE retention_consumers, retention_holds IN SHARE MODE")
                 required = await c.fetchval(
@@ -100,7 +137,7 @@ async def cleanup_dataset_safe(pool,dataset,retention_days,batch_size=10000,max_
                     log.info("retention blocked: no required consumers registered",
                              extra={"event":"retention_blocked","dataset":dataset})
                     break
-                r=await c.execute(sql,int(retention_days),int(batch_size),dataset)
+                r=await c.execute(sql,int(retention_days),int(batch_size),dataset,*args)
             n=int(r.split()[-1]);deleted+=n
             if n<int(batch_size):break
             await asyncio.sleep(.05)

@@ -6,15 +6,15 @@ from collections import deque
 import math
 
 from .journal import AUTHORITY, MINUTE_MS, STEP_RESULT_SCHEMA, STEP_SCHEMA, JournalError, _candles
-from .scalp_costs import target_price
+from .scalp_costs import FUNDING_BPS_PER_8H, SLIPPAGE_BPS, target_price
 from .volatility_harvest import MAKER_FEE, POSITION_USD, TAKER_FEE, close
 
-STRATEGY = ("poc_reversion", "1.0")
+STRATEGY = ("poc_reversion", "2.0")
 VARIANTS = ("ALL", "FLOW")
 LEVEL_LIFE = 7 * 24 * 60 * MINUTE_MS
 TRADE_LIFE = 30 * MINUTE_MS
 STOP = .005
-SLIPPAGE = .0002
+SLIPPAGE = SLIPPAGE_BPS / 1e4
 
 
 class Levels:
@@ -43,7 +43,9 @@ class Levels:
             self.expiry.append((stamp, price))
 
     def target(self, entry, side):
-        threshold = target_price(entry, side, TAKER_FEE, MAKER_FEE)
+        threshold = target_price(entry, side, TAKER_FEE, MAKER_FEE, exit_adverse_bps=SLIPPAGE_BPS,
+                                 funding_bps_per_8h=FUNDING_BPS_PER_8H, holding_ms=TRADE_LIFE,
+                                 stop=entry * (1 - side * STOP))
         index = (bisect_left(self.prices, threshold) if side > 0
                  else bisect_right(self.prices, threshold) - 1)
         return self.prices[index] if 0 <= index < len(self.prices) else None
@@ -84,10 +86,11 @@ def _exit(trade, candle, after_gap):
     elif ts - trade["entry_time"] >= TRADE_LIFE:
         price, reason = o, "TIME"
     elif ts > trade["entry_time"] and (h > tp if side > 0 else low < tp):
-        return close(trade, ts, tp, "TP", True, entry_fee=TAKER_FEE)
+        return close(trade, ts, tp, "TP", True, entry_fee=TAKER_FEE, funding_bps=FUNDING_BPS_PER_8H)
     else:
         return None
-    return close(trade, ts, price * (1 - side * SLIPPAGE), reason, False, entry_fee=TAKER_FEE)
+    return close(trade, ts, price * (1 - side * SLIPPAGE), reason, False, entry_fee=TAKER_FEE,
+                 funding_bps=FUNDING_BPS_PER_8H)
 
 
 def run_step(request):

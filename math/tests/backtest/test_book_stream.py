@@ -144,3 +144,4 @@ def test_refusals_stay_refusals():
 
 def test_parser_is_named():
     assert bs.PARSER in ('orjson', 'json')
+    assert db.loads is ts.loads is bs.loads             # the strategies' own replays use it as well

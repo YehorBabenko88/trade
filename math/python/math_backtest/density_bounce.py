@@ -14,7 +14,8 @@ Every variant and every density is judged separately, once per density:
   sample days of 2023-2026 the largest level passes these for roughly 10 % and 1 %
   of the time; the thresholds were chosen from sizes alone, not from results;
 * ``A05/A60``: it has rested for at least 5 or 60 seconds;
-* ``TP05/TP10/TP20``: take profit in bp;
+* ``TP100/TP150/TP200``: take profit in bp of the position AFTER the fees of both
+  sides, so never less than the 1 % minimum of ``research.exit_policy``;
 * ``HOLD_*``: does not leave when the density disappears;
 * ``CONTROL_*``: the same order at the same moment and distance on the *other*
   side, where no density rests. ``HOLD`` against ``CONTROL`` shows whether the
@@ -37,6 +38,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from .book_json import loads
 from .journal import AUTHORITY, HOUR_MS, TRADE_COLUMNS, JournalError, _Context
 from .volatility_harvest import MAKER_FEE, POSITION_USD, close
 from .scalp_costs import target_price
@@ -52,17 +54,17 @@ LATENCY_MS, LIFE_MS, GAP_MS, LOOK_MS = 100, 1_800_000, 5_000, 1_000
 MAX_LINE = 4_000_000
 
 
-def variants(strict=False):
-    """{name: (minimum ratio, minimum age ms, take profit, kind)}"""
+def variants():
+    """{name: (minimum ratio, minimum age ms, net take profit, kind)}"""
     out = {}
-    targets = (100, 150, 200) if strict else (5, 10, 20)
+    targets = (100, 150, 200)
     for r in (.25, .5):
         for a in (5, 60):
             for tp in targets:
-                out[f'R{int(100 * r):03d}_A{a:02d}_TP{tp:02d}'] = (r, a * 1000, tp / 1e4, 'WALL')
+                out[f'R{int(100 * r):03d}_A{a:02d}_TP{tp}'] = (r, a * 1000, tp / 1e4, 'WALL')
     for tp in targets:
-        out[f'HOLD_TP{tp:02d}'] = (.25, 5000, tp / 1e4, 'HOLD')
-        out[f'CONTROL_TP{tp:02d}'] = (.25, 5000, tp / 1e4, 'CONTROL')
+        out[f'HOLD_TP{tp}'] = (.25, 5000, tp / 1e4, 'HOLD')
+        out[f'CONTROL_TP{tp}'] = (.25, 5000, tp / 1e4, 'CONTROL')
     return out
 
 
@@ -100,7 +102,7 @@ class DensityDay:
         self.tick = None
         self.last = self.looked = None
         self.counts = {'messages': 0, 'snapshots': 0, 'gaps': 0, 'densities': 0, 'reached': 0, 'pulled': 0}
-        self.specs = variants(strict)
+        self.specs = variants()
         self.strict = strict
         self.needs_snapshot = False
 
@@ -227,11 +229,8 @@ class DensityDay:
                     stop = (price + side * -self.tick) * (1 - side * STOP)
                 else:
                     stop = p * (1 - side * STOP)
-                target = (target_price(price, side, MAKER_FEE, MAKER_FEE, tp)
-                          if self.strict else price * (1 + side * tp))
-                if self.strict:
-                    ticks = target / self.tick
-                    target = (math.ceil(ticks) if side > 0 else math.floor(ticks)) * self.tick
+                ticks = target_price(price, side, MAKER_FEE, MAKER_FEE, tp) / self.tick
+                target = (math.ceil(ticks) if side > 0 else math.floor(ticks)) * self.tick
                 self.orders.append(_Order(name, kind, side, price, wall, ts + LATENCY_MS, target, stop))
 
     # ------------------------------------------------------------- trading
@@ -313,7 +312,7 @@ def run_day(lines, day_ms, hourly=(), *, strict=False):
     for line in lines:
         if len(line) > MAX_LINE:
             raise JournalError('order book line too long')
-        d = json.loads(line)
+        d = loads(line)
         ts, x = d['ts'], d['data']
         if type(ts) is not int or not day_ms - HOUR_MS <= ts <= day_ms + DAY_MS + HOUR_MS:
             raise JournalError(f'message outside the day: {ts!r}')

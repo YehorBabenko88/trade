@@ -92,7 +92,7 @@ async def process(pool, job, root, math=run_math, fetch=download_verified):
         if (result["strategy_id"], result["strategy_version"], result["symbol"], result["day_ms"]) != (
                 *SCALP, symbol, day_ms):
             raise RuntimeError("Math scalp replay returned another strategy or UTC day")
-        async with pool.acquire() as con:
+        async with book.published(pool, job, SCALP) as publish, pool.acquire() as con:
             async with con.transaction():
                 done = await con.execute("""UPDATE orderbook_archive_days SET status='done',updated_at=now(),
                   last_error=NULL,retry_at=NULL,bytes=$6,sha256=$7,messages=$8,gaps=$9,densities=$10,reached=$11,
@@ -102,8 +102,8 @@ async def process(pool, job, root, math=run_math, fetch=download_verified):
                   result["trades"],float(result["first_ms"]),float(result["last_ms"]))
                 if done != "UPDATE 1":
                     raise RuntimeError("scalp replay lost its day claim")
-                await asyncio.to_thread(store.publish, local_tape, tape, fetched)
                 await store_trades(con, SCALP, symbol, work / "trades.csv")
+                await publish(local_tape, tape, fetched)
         return result
     finally:
         await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
@@ -115,7 +115,8 @@ async def run(pool, root, stop, idle_seconds=300):
             if settings.orderbook_scalp_enabled and await market_work_allowed(pool):
                 await book.recover_stale(pool, SCALP)
                 await seed(pool)
-                await book.run_lane(pool, root, stop, process, strategy=SCALP)
+                await book.run_lane(pool, root, stop, process, strategy=SCALP,
+                                    local=lambda: store.local_days(root))
         except asyncio.CancelledError:
             raise
         except Exception:

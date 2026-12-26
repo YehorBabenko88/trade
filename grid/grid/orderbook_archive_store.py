@@ -1,6 +1,7 @@
 """Immutable, lossless storage for exchange-compressed order book archives."""
 from __future__ import annotations
 
+from datetime import date
 import hashlib
 import os
 from pathlib import Path
@@ -20,8 +21,19 @@ def inspect(path):
     return {"path": str(path), "bytes": size, "sha256": digest}
 
 
+def local_days(root):
+    """``(symbol, day)`` of every order book archive on this PC."""
+    out = []
+    for path in (Path(root) / "orderbook-history").glob("*/*.zip"):
+        try:
+            out.append((path.parent.name, date.fromisoformat(path.stem)))
+        except ValueError:
+            continue
+    return out
+
+
 def publish(source, destination, expected):
-    """Publish a complete file without replacing an earlier copy."""
+    """Publish a complete file without replacing an earlier copy. True when it was not there before."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, destination)
@@ -30,3 +42,5 @@ def publish(source, destination, expected):
         found = inspect(destination)
         if any(found[key] != expected[key] for key in comparison):
             raise ValueError("retained order book differs from replay input")
+        return False
+    return True

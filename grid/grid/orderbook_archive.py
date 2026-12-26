@@ -45,7 +45,9 @@ FIRST_DAY = date(2023, 1, 18)
 DEPTH_CHANGED = date(2025, 8, 21)      # 500 levels before, 200 since
 STRIDES = (28, 14, 7)
 MAX_ATTEMPTS = 3
-STALE_MINUTES = 90                     # more than one download and one Math run may take
+STALE_MINUTES = 90                     # without a sign of life; a running day renews its claim
+LEASE_SECONDS = 300
+MISSING_PAUSE, MISSING_PAUSE_MAX = 600.0, 6 * 3600.0
 DOWNLOAD_SECONDS = 1200
 PUBLISHED_WITHIN = timedelta(days=5)   # a missing file of a newer day is only late
 WORK_PREFIX = "orderbook-day-"
@@ -68,14 +70,17 @@ FILES_SCHEMA = ["""CREATE TABLE IF NOT EXISTS orderbook_archive_files(
     symbol text NOT NULL, day date NOT NULL, bytes bigint NOT NULL CHECK(bytes>0), sha256 text NOT NULL,
     retained_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(symbol,day))""",
     "ALTER TABLE orderbook_archive_days ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"]
+# With $3/$4 only the listed days: a replay of local files must not claim the days of another PC.
 # MATERIALIZED: a joined subquery may run once per row, and SKIP LOCKED would claim another day each time.
-CLAIM_SQL = """WITH x AS MATERIALIZED (SELECT symbol,day FROM orderbook_archive_days
+CLAIM_LISTED_SQL = """WITH x AS MATERIALIZED (SELECT symbol,day FROM orderbook_archive_days
     WHERE strategy_id=$1 AND strategy_version=$2 AND status='pending' AND (retry_at IS NULL OR retry_at<=now())
+    AND (symbol,day) IN (SELECT * FROM unnest($3::text[],$4::date[]))
     ORDER BY priority,day LIMIT 1 FOR UPDATE SKIP LOCKED)
   UPDATE orderbook_archive_days d SET status='running',attempts=attempts+1,
   claim_generation=claim_generation+1,updated_at=now() FROM x
   WHERE d.strategy_id=$1 AND d.strategy_version=$2 AND d.symbol=x.symbol AND d.day=x.day
   RETURNING d.symbol,d.day,d.attempts,d.claim_generation"""
+CLAIM_SQL = CLAIM_LISTED_SQL.replace("    AND (symbol,day) IN (SELECT * FROM unnest($3::text[],$4::date[]))\n", "")
 _OWNED = """ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND day=$4
     AND status='running' AND claim_generation=$5"""
 # Closed hours only: an hour with a missing minute stays unknown.
@@ -105,6 +110,57 @@ async def seed(pool, symbols, today=None):
                            *DENSITY, symbol, days, [priority(d) for d in days])
 
 
+async def claim(pool, strategy=DENSITY, local=None):
+    """The next day of the queue; with ``local`` (``(symbol, day)`` pairs) only one of those."""
+    if local is None:
+        return await pool.fetchrow(CLAIM_SQL, *strategy)
+    return await pool.fetchrow(CLAIM_LISTED_SQL, *strategy, [s for s, _ in local], [d for _, d in local])
+
+
+async def renew(pool, job, strategy=DENSITY):
+    """Tell the other PCs that this day is still being worked on; False when it was taken over."""
+    return await pool.execute("UPDATE orderbook_archive_days SET updated_at=now()" + _OWNED, *strategy,
+                              job["symbol"], job["day"], job["claim_generation"]) == "UPDATE 1"
+
+
+async def _keep_claim(pool, job, strategy):
+    while True:
+        await asyncio.sleep(LEASE_SECONDS)
+        try:
+            if not await renew(pool, job, strategy):
+                return                          # storing the result will be refused
+        except Exception:
+            log.warning("claim of an order book day not renewed", exc_info=True)
+
+
+@contextlib.asynccontextmanager
+async def published(pool, job, strategy):
+    """``publish(source, destination, file)`` for use as the last step of a transaction that
+    completes the day; when the transaction fails, a file that is new is taken back."""
+    created = []
+
+    async def publish(source, destination, file):
+        if await asyncio.to_thread(store.publish, source, destination, file):
+            created.append(destination)
+    try:
+        yield publish
+    except BaseException:
+        if created:
+            try:
+                async with pool.acquire() as con, con.transaction():
+                    # Locked: whoever completes the day has either committed (the file stays) or publishes later.
+                    status = await con.fetchval("""SELECT status FROM orderbook_archive_days WHERE strategy_id=$1
+                      AND strategy_version=$2 AND symbol=$3 AND day=$4 FOR UPDATE""", *strategy, job["symbol"], job["day"])
+                    kept = status == "done" or strategy == DENSITY and await con.fetchval(
+                        "SELECT true FROM orderbook_archive_files WHERE symbol=$1 AND day=$2", job["symbol"], job["day"])
+                    if not kept:
+                        for path in created:
+                            path.unlink(missing_ok=True)
+            except Exception:                   # unknown outcome: the next run checks and reuses the file
+                log.warning("archive file of a failed day kept", exc_info=True)
+        raise
+
+
 async def recover_stale(pool, strategy=DENSITY):
     """Requeue days of a stopped process; one that never finishes is given up."""
     await pool.execute("""UPDATE orderbook_archive_days SET status=CASE WHEN attempts>=$3 THEN 'failed' ELSE 'pending' END,
@@ -119,6 +175,7 @@ async def _settle(pool, job, status, error, *, retry_after=None, refund=False, s
                        int(refund))
 
 
+_MISSING = {}                           # day -> times in a row that its input was not there
 _LANE = contextvars.ContextVar("orderbook_lane", default=None)
 
 
@@ -139,8 +196,7 @@ async def replay_turn(pool, job, strategy=DENSITY):
         return
     lane.fetched.set()
     async with lane.turn:
-        await pool.execute("UPDATE orderbook_archive_days SET updated_at=now()" + _OWNED, *strategy,
-                           job["symbol"], job["day"], job["claim_generation"])
+        await renew(pool, job, strategy)
         yield
 
 
@@ -183,7 +239,7 @@ async def process(pool, job, root, math=run_math, fetch=download):
             r = await math("journal-density-day", work)
         if (r["strategy_id"], r["strategy_version"]) != DENSITY or (r["symbol"], r["day_ms"]) != (symbol, day_ms):
             raise RuntimeError("density day answered for another strategy or day")
-        async with pool.acquire() as con:
+        async with published(pool, job, DENSITY) as publish, pool.acquire() as con:
             async with con.transaction():
                 done = await con.execute(
                     """UPDATE orderbook_archive_days SET status='done',last_error=NULL,retry_at=NULL,updated_at=now(),
@@ -193,7 +249,6 @@ async def process(pool, job, root, math=run_math, fetch=download):
                     r["densities"], r["reached"], r["pulled"], r["trades"], float(r["first_ms"]), float(r["last_ms"]))
                 if done != "UPDATE 1":
                     raise RuntimeError("the day was taken over by another process")
-                await asyncio.to_thread(store.publish, local_book, destination, file)
                 await store_trades(con, DENSITY, symbol, work / "trades.csv")
                 await con.execute("""INSERT INTO orderbook_archive_files(symbol,day,bytes,sha256)
                   VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING""", symbol, day, file["bytes"], file["sha256"])
@@ -201,18 +256,21 @@ async def process(pool, job, root, math=run_math, fetch=download):
                     "SELECT bytes,sha256 FROM orderbook_archive_files WHERE symbol=$1 AND day=$2", symbol, day)
                 if (retained["bytes"], retained["sha256"]) != (file["bytes"], file["sha256"]):
                     raise RuntimeError("another replay retained a different archive")
+                await publish(local_book, destination, file)
         return r
     finally:
         await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
 
-async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENSITY, prefetch=False, admit=None):
+async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENSITY, prefetch=False, admit=None,
+                   local=None):
     """Work through the queue until it is empty or work is not allowed. Returns the days done.
 
     With ``prefetch`` the next day is claimed and downloaded while the previous one
     replays (``replay_turn``): at most two days per lane, one replay at a time. A
     lane that ``admit`` (or the resource guard) refuses claims nothing new; days
-    already claimed are finished."""
+    already claimed are finished. ``local`` returns the ``(symbol, day)`` pairs this
+    PC has the files of, for a replay that cannot download them."""
     done = refused = 0
     recover_after = time.monotonic() + 60
     lane = _Lane() if prefetch else None
@@ -221,12 +279,16 @@ async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENS
     async def one(job):
         nonlocal done, refused
         name, began = f"{job['symbol']} {job['day']}", time.monotonic()
+        key = (*strategy, job["symbol"], job["day"])
+        lease = asyncio.create_task(_keep_claim(pool, job, strategy))
         try:
             r = await process_day(pool, job, root)
         except asyncio.CancelledError:
             raise
         except LocalArchiveMissing as exc:
-            await _settle(pool, job, "pending", exc, retry_after=600.0, refund=True, strategy=strategy)
+            await _settle(pool, job, "pending", exc, refund=True, strategy=strategy,
+                          retry_after=min(MISSING_PAUSE * 2 ** _MISSING.get(key, 0), MISSING_PAUSE_MAX))
+            _MISSING[key] = _MISSING.get(key, 0) + 1
         except ArchiveUnavailable:
             recent = datetime.now(timezone.utc).date() - job["day"] <= PUBLISHED_WITHIN
             await _settle(pool, job, "pending" if recent else "unavailable", "no such file in the archive",
@@ -244,9 +306,12 @@ async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENS
             log.exception("order book day failed", extra={"event": "orderbook_day_failed", "component": name})
         else:
             done, refused = done + 1, 0
+            _MISSING.pop(key, None)
             log.info("order book day done", extra={
                     "event": "orderbook_day_done", "component": f"{strategy[0]} {name} signals={r['densities']} reached={r['reached']} "
                 f"trades={r['trades']} seconds={time.monotonic() - began:.0f}"})
+        finally:
+            lease.cancel()
         return False
 
     async def reap(wait):
@@ -273,7 +338,7 @@ async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENS
             if not allowed or not archive_allowed(root, MAX_BOOK_BYTES)[0] or (admit is not None and not await admit()):
                 await wait_or_stop(stop_event, 15)
                 continue
-            job = await pool.fetchrow(CLAIM_SQL, *strategy)
+            job = await claim(pool, strategy, None if local is None else await asyncio.to_thread(local))
             if job is None:
                 break
             if lane is None:

@@ -12,18 +12,26 @@ import math
 from pathlib import Path
 import zipfile
 
+from .book_json import loads
 from .density_bounce import DensityDay, GAP_MS, MAX_LINE
 from .journal import AUTHORITY, TRADE_COLUMNS, JournalError
-from .scalp_costs import eligible_target
+from .scalp_costs import FUNDING_BPS_PER_8H, SLIPPAGE_BPS, eligible_target
 from .volatility_harvest import MAKER_FEE, POSITION_USD, TAKER_FEE, close
 
-STRATEGY = ("book_tape_scalp", "1.0")
+STRATEGY = ("book_tape_scalp", "2.0")
 VARIANTS = ("BREAK", "BOUNCE", "RETEST")
 DAY_MS = 86_400_000
 NEAR = .0005
-SLIPPAGE = .0002
+SLIPPAGE = SLIPPAGE_BPS / 1e4
 LATENCY = 100
 HORIZON = 30 * 60_000
+STOP = .005
+
+
+def _eligible(entry, target, side):
+    """At least 1 % net of fees, slippage and the funding of the longest hold."""
+    return eligible_target(entry, target, side, TAKER_FEE, MAKER_FEE, exit_adverse_bps=SLIPPAGE_BPS,
+                           funding_bps_per_8h=FUNDING_BPS_PER_8H, holding_ms=HORIZON, stop=entry * (1 - side * STOP))
 
 
 def tape_rows(stream, symbol):
@@ -111,12 +119,13 @@ class Scalper:
             price = bid if side > 0 else ask
             if reason and now >= due:
                 self.closed.append(close(trade, now, price * (1 - side * SLIPPAGE), reason, False,
-                                         entry_fee=TAKER_FEE))
+                                         entry_fee=TAKER_FEE, funding_bps=FUNDING_BPS_PER_8H))
                 del self.positions[name]
             elif reason:
                 continue
             elif (price > trade["take_profit"] if side > 0 else price < trade["take_profit"]):
-                self.closed.append(close(trade, now, trade["take_profit"], "TP", True, entry_fee=TAKER_FEE))
+                self.closed.append(close(trade, now, trade["take_profit"], "TP", True, entry_fee=TAKER_FEE,
+                                         funding_bps=FUNDING_BPS_PER_8H))
                 del self.positions[name]
             elif (price <= trade["stop_loss"] if side > 0 else price >= trade["stop_loss"]):
                 self.positions[name] = (trade, "SL", now + LATENCY)
@@ -129,14 +138,14 @@ class Scalper:
             price = ask if side > 0 else bid
             fill = price * (1 + side * SLIPPAGE)
             qty = book.books[1 if side > 0 else 0].get(price, 0)
-            if qty * price < POSITION_USD or not eligible_target(fill, target, side, TAKER_FEE, MAKER_FEE):
+            if qty * price < POSITION_USD or not _eligible(fill, target, side):
                 continue
             available, tf, kind, value = level
             self.positions[name] = ({
                 "variant": name, "level_id": available, "timeframe": tf, "level_type": kind,
                 "level_price": value, "level_start": available, "direction": "LONG" if side > 0 else "SHORT",
                 "entry_time": now, "entry_price": fill, "notional": POSITION_USD, "take_profit": target,
-                "stop_loss": fill * (1 - side * .005), "vol_24h": None, "trend_7d": None,
+                "stop_loss": fill * (1 - side * STOP), "vol_24h": None, "trend_7d": None,
             }, None, 0)
             self.counts["reached"] += 1
 
@@ -200,7 +209,7 @@ class Scalper:
         if side * pressure < .1 or (ask - bid) / bid > NEAR:
             return pressure
         entry = (ask if side > 0 else bid) * (1 + side * SLIPPAGE)
-        candidates = [p for p in self.levels.values() if eligible_target(entry, p, side, TAKER_FEE, MAKER_FEE)]
+        candidates = [p for p in self.levels.values() if _eligible(entry, p, side)]
         if candidates:
             target = min(candidates) if side > 0 else max(candidates)
             self.pending[name] = (side, level, target, now + LATENCY)
@@ -214,7 +223,7 @@ class Scalper:
                 price = bid if side > 0 else ask
                 self.closed.append(close(trade, now, price * (1 - side * SLIPPAGE),
                                          "GAP_LAST_QUOTE" if self.gapped else "DAY_END", False,
-                                         entry_fee=TAKER_FEE))
+                                         entry_fee=TAKER_FEE, funding_bps=FUNDING_BPS_PER_8H))
         return self.closed
 
 
@@ -226,7 +235,7 @@ def replay(lines, ticks, levels, day_ms):
     for line in lines:
         if len(line) > MAX_LINE:
             raise JournalError("order book line too long")
-        row = json.loads(line)
+        row = loads(line)
         ts, kind, data = row["ts"], row["type"], row["data"]
         if type(ts) is not int or kind not in ("snapshot", "delta"):
             raise JournalError("invalid book message")

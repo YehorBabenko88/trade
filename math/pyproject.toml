@@ -15,6 +15,8 @@ research-oracles = ["numpy>=2,<3", "torch>=2,<3"]
 backtest-postgres = ["psycopg>=3.1,<4"]
 # Host resource sampling for the backtest worker (math_backtest.runtime.system_resources).
 backtest-worker = ["psutil>=6,<8"]
+# Faster parsing of the order book archive replays (math_backtest.book_json).
+archive-replay = ["orjson>=3.10,<4"]
 # Research workers only (math_research_methods): optional speed/cross-check
 # libraries. Every method also runs in pure Python without them; the
 # regime.ruptures_prefix node is NOT_AVAILABLE when ruptures is missing.

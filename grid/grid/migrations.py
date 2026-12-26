@@ -13,6 +13,7 @@ from .research_experiments import SCHEMA as RESEARCH_EXPERIMENTS_SQL
 from .strategy_forward import SCHEMA as STRATEGY_FORWARD_SQL
 from .research_campaigns import SCHEMA as RESEARCH_CAMPAIGNS_SQL
 from .market_event_blocks import SCHEMA as MARKET_EVENT_BLOCKS_SQL
+from .retention_v2 import MARKET_EVENTS_SQL
 from .research_orchestrator import SCHEMA_64 as RESEARCH_ORCHESTRATOR_SQL, SCHEMA_65 as RESEARCH_ORCHESTRATOR_LLM_SQL
 log=logging.getLogger("migrations")
 
@@ -572,6 +573,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Live market events packed into compressed blocks before deletion, per-minute
 # order book aggregates, BRIN on market_events.ingest_ts (lz4 measured: larger, not used).
 (78,"market_event_blocks",MARKET_EVENT_BLOCKS_SQL),
+# Retention passes over everything but the kept order book snapshots.
+(80,"market_events_not_book_index",MARKET_EVENTS_SQL),
 ]
 
 async def apply_migrations(pool):

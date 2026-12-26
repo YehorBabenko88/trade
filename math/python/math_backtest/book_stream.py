@@ -18,20 +18,12 @@ is unpacked to disk.
 """
 from __future__ import annotations
 
-import json
 import math
 
 from . import density_bounce as density
 from . import tape_scalp as scalp
+from .book_json import PARSER, loads  # noqa: F401 - the public name of the parser is here
 from .journal import JournalError
-
-try:  # optional: pure Python fallback below
-    import orjson as _orjson
-except ImportError:  # pragma: no cover - depends on the installation
-    _orjson = None
-
-PARSER = 'orjson' if _orjson is not None else 'json'
-loads = _orjson.loads if _orjson is not None else json.loads
 
 
 def _check(d, day_ms, first):

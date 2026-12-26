@@ -114,18 +114,11 @@
      той же проверкой входа, но с этим парсером;
    * `run_both` — обе стратегии за одно чтение ZIP (см. ниже).
 
-   Сейчас стратегии его **не используют**: их файлы правят другие сессии.
-   Переключение — по одной строке:
-   * `math/python/math_backtest/density_bounce.py:316`:
-     `d = json.loads(line)` → `d = loads(line)` с
-     `from .book_stream import loads` (импорт внутри функции или в начале модуля:
-     `book_stream` обращается к `density_bounce` только внутри функций, поэтому
-     циклического импорта нет);
-   * `math/python/math_backtest/tape_scalp.py:229`: `row = json.loads(line)` →
-     `row = loads(line)`, тот же импорт.
+   `density_bounce` и `tape_scalp` читают строки тем же `loads` (он лежит в
+   `math_backtest/book_json.py`, чтобы не было циклического импорта).
 
-   orjson — необязательная зависимость окружения Math (`pip install orjson`). Без
-   него всё работает как сейчас.
+   orjson — необязательная зависимость окружения Math
+   (`pip install "math-sdk[archive-replay]"`). Без него работает `json`.
 
 ## Несколько стратегий за один проход по дню
 
@@ -227,8 +220,7 @@ Math `journal-book-day` с двумя выходами. Захват, сохра
 * `resource_reserve_cores=2`, `resource_cpu_limit=75`, `resource_ram_limit=78` —
   как есть: при их превышении полосы доделывают текущий день и ждут;
 * `archive_max_lanes=6` как потолок (адаптируется), `archive_materialize_slots=4`;
-* установить `orjson` в окружение Math после переключения строк в
-  `density_bounce.py`/`tape_scalp.py` (−14 % на реплей).
+* установить `orjson` в окружение Math (−14 % на реплей).
 
 **Парк:**
 

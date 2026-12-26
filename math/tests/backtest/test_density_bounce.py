@@ -9,7 +9,7 @@ from math_backtest.journal import TRADE_COLUMNS, JournalError
 
 DAY = 1_700_006_400_000
 WALL = 99_990.0                        # bid density, ten ticks of 1 under the best bid
-V = 'R050_A05_TP05'
+V = 'R050_A05_TP100'
 
 
 class Book:
@@ -80,18 +80,19 @@ def test_order_is_not_filled_before_the_price_reaches_it():
 
 def test_take_profit_pays_the_maker_fee():
     b = entered()
-    b.rise(100_045)
+    b.send(asks=[(101_060, .1)])
+    b.rise(101_045)
     t, = b.of(V)
     assert (t['direction'], t['level_type'], t['exit_reason'], t['timeframe']) == ('LONG', 'BID', 'TP', '1-3M')
-    assert t['exit_price'] == pytest.approx(99_991 * 1.0005)
-    assert t['fees'] == pytest.approx(100 * .0002 * (1 + 1.0005))
+    assert t['exit_price'] == t['take_profit'] == 101_032
+    assert t['fees'] == pytest.approx(100 * .0002 * (1 + 101_032 / 99_991))
+    assert t['net_pnl'] >= .01 * t['notional']
     assert b.day.counts['reached'] == 1 and b.day.counts['pulled'] == 0
 
 
 def test_strict_book_targets_are_fee_aware_and_deltas_cannot_heal_a_gap():
     book = Book()
     book.day.strict = True
-    book.day.specs = d.variants(strict=True)
     book.idle(6000)
     orders = [order for order in book.day.orders if order.variant.endswith("TP100")]
     assert orders and {order.side for order in orders} == {-1, 1}
@@ -104,6 +105,15 @@ def test_strict_book_targets_are_fee_aware_and_deltas_cannot_heal_a_gap():
     assert book.day.needs_snapshot
 
 
+def test_no_variant_aims_below_one_percent_net():
+    b = armed()
+    b.idle(60_000)
+    assert {o.variant for o in b.day.orders} == set(d.variants()) and min(v[2] for v in d.variants().values()) == .01
+    for o in b.day.orders:
+        ratio = o.tp / o.price
+        assert o.side * (ratio - 1) - .0002 * (1 + ratio) >= .01
+
+
 def test_leaves_one_latency_after_the_density_is_gone_but_hold_stays():
     b = entered()
     b.send([(int(WALL), 1)])
@@ -111,7 +121,7 @@ def test_leaves_one_latency_after_the_density_is_gone_but_hold_stays():
     b.send([(99_989, .1)], wait=100)
     t, = b.of(V)
     assert (t['exit_reason'], t['exit_price']) == ('WALL_GONE', b.day.best[0])
-    assert not b.of('HOLD_TP05')
+    assert not b.of('HOLD_TP100')
 
 
 def test_pulled_density_cancels_after_the_latency():
@@ -136,7 +146,7 @@ def test_stop_is_a_market_exit():
     b = entered()
     b.send([(p, 0) for p in range(99_941, 99_991)] + [(99_935, .1)])
     b.send(wait=100)
-    t, = b.of('HOLD_TP20')
+    t, = b.of('HOLD_TP200')
     assert t['exit_reason'] == 'SL' and t['net_pnl'] < -.05
 
 
@@ -154,7 +164,7 @@ def test_time_limit_and_old_messages():
     b.day.message('delta', b.ts - 50, [['100000', '9']], [])
     assert b.day.books[0] == before
     b.idle(d.LIFE_MS + 2000)
-    assert {t['exit_reason'] for t in b.of('HOLD_TP20')} == {'TIME'}
+    assert {t['exit_reason'] for t in b.of('HOLD_TP200')} == {'TIME'}
 
 
 def test_context_uses_closed_hours_only():

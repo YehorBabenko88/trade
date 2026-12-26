@@ -8,6 +8,11 @@ funding the results are the fee-only ones this module always gave.
 from .research.exit_policy import ExitCosts, meets_min_net, min_tp_price
 
 MIN_NET_TARGET = .01
+# Assumed adverse move of a market exit and funding per settlement. Funding is a
+# cost whatever the direction: 1 bp is the exchange's base rate.
+SLIPPAGE_BPS = 2.0
+FUNDING_BPS_PER_8H = 1.0
+FUNDING_MS = 8 * 3_600_000
 
 
 def target_price(entry, side, entry_fee, exit_fee, minimum=MIN_NET_TARGET, *, exit_adverse_bps=0.0,
@@ -18,8 +23,14 @@ def target_price(entry, side, entry_fee, exit_fee, minimum=MIN_NET_TARGET, *, ex
     return min_tp_price(side, entry, costs, minimum, holding_ms, stop)
 
 
-def eligible_target(entry, target, side, entry_fee, exit_fee):
-    boundary = target_price(entry, side, entry_fee, exit_fee)
+def funding_paid(entry_ms, exit_ms, notional, bps=FUNDING_BPS_PER_8H):
+    """Funding of the settlements (00, 08, 16 UTC) in ``(entry_ms, exit_ms]``."""
+    return notional * bps / 1e4 * (exit_ms // FUNDING_MS - entry_ms // FUNDING_MS)
+
+
+def eligible_target(entry, target, side, entry_fee, exit_fee, **costs):
+    """``costs``: the keyword arguments of ``target_price``."""
+    boundary = target_price(entry, side, entry_fee, exit_fee, **costs)
     return target >= boundary if side > 0 else target <= boundary
 
 

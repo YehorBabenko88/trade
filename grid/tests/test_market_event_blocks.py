@@ -226,7 +226,7 @@ def test_migration_78_applies_to_the_current_schema(pg):
         method = await pg.fetchval("""SELECT attcompression::text FROM pg_attribute
           WHERE attrelid='market_events'::regclass AND attname='payload'""")
         assert method == ""  # pglz stays: it stores less than lz4 here (measured)
-        assert await pg.fetchval("SELECT max(version) FROM schema_migrations") == 78
+        assert await pg.fetchval("SELECT name FROM schema_migrations WHERE version=78") == "market_event_blocks"
     run(pg, check())
 
 

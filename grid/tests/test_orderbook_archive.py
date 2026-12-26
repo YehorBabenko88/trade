@@ -167,6 +167,74 @@ def test_lane_tells_missing_files_refusals_and_failures_apart(env, tmp_path, mon
     loop.run_until_complete(go())
 
 
+def test_a_failed_day_leaves_no_file_and_a_finished_one_keeps_it(env, tmp_path, monkeypatch):
+    loop, pool = env
+    from asyncpg.transaction import Transaction
+    commit = Transaction._Transaction__commit
+
+    async def refused(self):
+        await self._Transaction__rollback()
+        raise RuntimeError("commit refused")
+
+    async def go():
+        await oa.seed(pool, [SYMBOL], oa.FIRST_DAY + timedelta(days=2))
+        job = await claim(pool)
+        saved = oa.store.archive_path(tmp_path, SYMBOL, job["day"])
+
+        async def fail(*args):
+            raise RuntimeError("disk full")
+        with monkeypatch.context() as m:
+            m.setattr(oa, "store_trades", fail)
+            with pytest.raises(RuntimeError):
+                await oa.process(pool, job, tmp_path, fake_math(), fetch)
+        assert not saved.exists()
+        # everything was written and only the commit itself failed
+        link, calls = oa.store.publish, []
+
+        def publish(*args):
+            calls.append(link(*args))
+            monkeypatch.setattr(Transaction, "_Transaction__commit", refused)
+            return calls[-1]
+        with monkeypatch.context() as m:
+            m.setattr(oa.store, "publish", publish)
+            restore = asyncio.create_task(asyncio.sleep(0))
+            await restore
+            with pytest.raises(RuntimeError, match="commit refused"):
+                await oa.process(pool, job, tmp_path, fake_math(), fetch)
+        monkeypatch.setattr(Transaction, "_Transaction__commit", commit)
+        assert calls == [True] and not saved.exists()
+        assert (await states(pool))[job["day"]][0] == "running"
+        await oa.process(pool, job, tmp_path, fake_math(), fetch)
+        assert saved.is_file() and (await states(pool))[job["day"]][0] == "done"
+    loop.run_until_complete(go())
+
+
+def test_a_long_day_keeps_its_claim(env, tmp_path, monkeypatch):
+    loop, pool = env
+
+    async def allowed(pool):
+        return True, []
+
+    async def slow(pool, job, root):
+        await pool.execute("UPDATE orderbook_archive_days SET updated_at=now()-interval '2 hours'")
+        for _ in range(100):                     # the renewal comes within a few rounds
+            await asyncio.sleep(.02)
+            if await pool.fetchval("SELECT updated_at>now()-interval '1 minute' FROM orderbook_archive_days"):
+                break
+        await oa.recover_stale(pool)
+        return {**RESULT, **await oa.process(pool, job, root, fake_math(), fetch)}
+    monkeypatch.setattr(oa, "background_work_allowed", allowed)
+    monkeypatch.setattr(oa, "archive_allowed", lambda *a: (True, {}))
+    monkeypatch.setattr(oa, "LEASE_SECONDS", .05, raising=False)
+
+    async def go():
+        await oa.seed(pool, [SYMBOL], oa.FIRST_DAY + timedelta(days=1))
+        assert await oa.run_lane(pool, tmp_path, asyncio.Event(), slow) == 1
+        assert await states(pool) == {oa.FIRST_DAY: ("done", 1)}
+        assert len(asyncio.all_tasks()) == 1     # no renewal outlives its day
+    loop.run_until_complete(go())
+
+
 def test_summary_and_pattern_search(env, tmp_path):
     loop, pool = env
     reports = []

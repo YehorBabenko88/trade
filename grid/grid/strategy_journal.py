@@ -47,10 +47,10 @@ from .runtime_gate import market_work_allowed
 log = logging.getLogger("strategy_journal")
 
 STRATEGY = ("legacy_grid", "1.0")
-HARVEST = ("volatility_harvest", "1.0")
+HARVEST = ("volatility_harvest", "2.0")
 DENSITY = ("density_bounce", "2.0")
-POC = ("poc_reversion", "1.0")
-SCALP = ("book_tape_scalp", "1.0")
+POC = ("poc_reversion", "2.0")
+SCALP = ("book_tape_scalp", "2.0")
 BOOK_STRATEGIES = (DENSITY, SCALP)
 WALKED = (STRATEGY, HARVEST, POC)
 VERSIONS = dict((*WALKED, *BOOK_STRATEGIES))
