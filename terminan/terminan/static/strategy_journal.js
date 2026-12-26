@@ -106,7 +106,7 @@
         range ? getJSON('/api/strategy-journal/trades' + q({variant, limit: 1000, start_ms: range.start, end_ms: range.end})) : null,
         getJSON('/api/strategy-journal/stats' + q({variant})).catch(() => null)]);
       if (mine !== epoch || selected !== selection) return;
-      if (visible) window.TerminanTerminal.journal({symbol: symbol(), variant, trades: visible.trades});
+      if (visible) window.TerminanTerminal.journal({symbol: symbol(), strategy, variant, trades: visible.trades});
       box.replaceChildren(el('h3', variant), ...strategyStats(stats), el('h3', 'Последние входы и выходы'),
         el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
           (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
@@ -154,7 +154,7 @@
       try {
         const answer=await getJSON('/api/strategy-journal/trades' + q({
           variant,limit:1000,start_ms:range.start,end_ms:range.end}));
-        if(mine===epoch && selected===selection) window.TerminanTerminal.journal({symbol:symbol(),variant,trades:answer.trades});
+        if(mine===epoch && selected===selection) window.TerminanTerminal.journal({symbol:symbol(),strategy,variant,trades:answer.trades});
       } catch {
         if(mine===epoch && selected===selection) window.TerminanTerminal.journal(null);
       }

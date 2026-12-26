@@ -403,8 +403,22 @@ def delete(body):
         return data.grid_call("POST", "/research-lab/items/delete", {"item_id": item_id}, token=token)
 
 
+def rule_preview(body):
+    return data.grid_call('POST','/research-rules/preview',body)
+
+
+def rule_submit(body):
+    return data.grid_call('POST','/research-rules/runs',body,token=_operator_token())
+
+
+def rule_runs(symbol):
+    _symbol(symbol)
+    return data.grid_call('GET','/research-rules/runs',symbol=symbol)
+
+
 ACTIONS = {"compose": compose, "hypothesis-test": hypothesis_test, "fantasize": fantasize,
-           "validate-reply": validate_reply, "ask-claude": ask_claude, "save": save, "delete": delete}
+           "validate-reply": validate_reply, "ask-claude": ask_claude, "save": save, "delete": delete,
+           "rule-preview": rule_preview, "rule-submit": rule_submit}
 
 
 def status():

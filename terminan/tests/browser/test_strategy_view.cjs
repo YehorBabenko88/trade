@@ -112,6 +112,13 @@ test('strategy trades are drawn on the candles, a row moves the chart, the stati
     assert.match(detail, /SHORT · выход: стоп-лосс/);
     assert.match(detail, /-1\.1100 USDT · -1\.110 %/);
     assert.match(detail, /МЕНЬШЕ 1 %/);
+    await page.locator('.sv-trade-preview').getByText(/после издержек/).waitFor();
+    const marker = await page.evaluate(id => window.StrategyView.state.hits.find(h => h.id===id && h.kind==='entry'),sl.id);
+    await page.locator('#sv-chart').click({position:{x:marker.x,y:marker.y}});
+    await page.locator('#sv-popup').waitFor();
+    assert.match(await page.locator('#sv-popup-text').innerText(),/SHORT · выход: стоп-лосс/);
+    await page.locator('#sv-popup-close').click();
+    assert.equal(await page.locator('#sv-popup').isVisible(),false);
 
     // the statistics cards are the Python numbers
     const cards = Object.fromEntries(await page.locator('#sv-cards .sv-card').evaluateAll(

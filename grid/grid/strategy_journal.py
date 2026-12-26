@@ -418,6 +418,7 @@ def summarize(rows):
 
 def trade_view(r):
     return {"variant": r["variant"], "timeframe": r["timeframe"], "level_type": r["level_type"],
+            "chart_timeframe": "1m", "notional": r["notional"],
             "level_price": r["level_price"], "level_start_ms": _ms(r["level_start"]), "direction": r["direction"],
             "entry_ts_ms": _ms(r["entry_ts"]), "entry_price": r["entry_price"], "take_profit": r["take_profit"],
             "stop_loss": r["stop_loss"], "exit_ts_ms": _ms(r["exit_ts"]), "exit_price": r["exit_price"],

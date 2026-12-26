@@ -306,11 +306,14 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/series-research':result=data.series_research(symbol)
                 elif url.path == '/api/lab/items':result=lab.items(symbol,q.get('kind',[None])[0],_int_param(q,'limit',50))
                 elif url.path == '/api/lab/status':result=lab.status()
+                elif url.path == '/api/lab/rule-runs':result=lab.rule_runs(symbol)
                 elif url.path == '/api/volume-profile':result=data.volume_profile(symbol,_int_param(q,'days',7))
                 elif url.path == "/api/monitor": result = fleet_snapshot()
                 elif url.path == "/api/cluster": result = system.cluster()
                 elif url.path == "/api/instruments": result = data.instruments()
-                elif url.path == "/api/candles": result = data.candles(symbol,timeframe,end_ms=_int_param(q,'end_ms'))
+                elif url.path == "/api/candles":
+                    result = data.candles(symbol,timeframe,limit=_int_param(q,'limit',300),
+                                          poc=q.get('poc',['1'])[0]!='0',end_ms=_int_param(q,'end_ms'))
                 elif url.path == "/api/paper/overview": result = terminal.overview(symbol)
                 elif url.path == "/api/paper/stats": result = terminal.statistics(q["symbol"][0] if "symbol" in q else None)
                 elif url.path == "/api/paper/strategies": result = terminal.strategy_history(symbol)
@@ -363,6 +366,7 @@ STATIC_FILES = {
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
     "/static/strategy_view.js": ("static/strategy_view.js", _JS, "no-cache"),
+    "/static/rule_runs.js": ("static/rule_runs.js", _JS, "no-cache"),
     "/static/strategy_view.css": ("static/strategy_view.css", "text/css; charset=utf-8", "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),

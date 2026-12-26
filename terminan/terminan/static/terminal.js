@@ -154,20 +154,40 @@ function renderLadder() {
     prices = []; for (let p = hi; p >= lo - tick / 2; p -= tick) prices.push(p.toFixed(dp));
   } else prices = [...new Set(all.map(p => p.toFixed(dp)))].sort((a, b) => num(b) - num(a));
   for (const t of tags) { const k = num(t.price).toFixed(dp); if (!prices.includes(k) && num(k) <= hi + (tick || 0) * 20 && num(k) >= lo - (tick || 0) * 20) prices.push(k); }
-  prices.sort((a, b) => num(b) - num(a));
   const maxQty = Math.max(1e-12, ...bids.map(r => r[1]), ...asks.map(r => r[1]));
   const bestBid = bids.length ? num(bids[0][0]).toFixed(dp) : null, bestAsk = asks.length ? num(asks[0][0]).toFixed(dp) : null;
   const last = S.last != null ? num(S.last).toFixed(dp) : null, avg = pos ? num(pos.avg_price).toFixed(dp) : null;
+  const recent = new Map();
+  for (const trade of (S.tape || []).slice(-120)) {
+    const value = num(trade.p), price = value.toFixed(dp);
+    if (!Number.isFinite(value) || value < lo || value > hi || !Number.isFinite(trade.t)) continue;
+    if (!recent.has(price)) recent.set(price, []);
+    recent.get(price).push(trade);
+  }
+  prices = [...new Set([...prices, ...recent.keys()])].sort((a,b) => num(b)-num(a));
   const frag = document.createDocumentFragment();
   for (const p of prices) {
     const row = document.createElement('div'); row.className = 'ladder-row'; row.dataset.price = p; row.setAttribute('role', 'row');
     if (p === bestBid) row.classList.add('best-bid'); if (p === bestAsk) row.classList.add('best-ask');
     if (p === last) row.classList.add('last'); if (p === avg) row.classList.add('pos');
     const cell = (cls, text, side) => { const c = document.createElement('span'); c.className = cls; if (text != null) c.textContent = text; if (side) c.dataset.side = side; row.append(c); return c; };
-    const mineB = cell('mine-slot', null, 'buy'), bid = cell('bid', null, 'buy');
-    cell('px', p); const ask = cell('ask', null, 'sell'), mineS = cell('mine-slot', null, 'sell');
-    for (const [c, q] of [[bid, bidMap.get(p)], [ask, askMap.get(p)]]) if (q != null) {
-      const bar = document.createElement('i'); bar.style.width = Math.max(2, 100 * q / maxQty) + '%'; c.append(bar, document.createTextNode(String(q)));
+    const mineB = cell('mine-slot', null, 'buy');
+    const side = bestAsk != null && num(p) >= num(bestAsk) || bestBid == null ? 'sell' : 'buy';
+    row.classList.add(side === 'buy' ? 'bid-zone' : 'ask-zone');
+    const depth = cell(side === 'buy' ? 'bid' : 'ask', null, side);
+    cell('px', p); const mineS = cell('mine-slot', null, 'sell');
+    const tape = cell('tape-strip');
+    for (const trade of (recent.get(p) || []).slice(-6)) {
+      const dot = document.createElement('span');
+      const sell = String(trade.side).toLowerCase() === 'sell';
+      dot.className = 'tape-dot ' + (sell ? 'sell' : 'buy');
+      dot.textContent = trade.v;
+      dot.title = `${sell ? 'Продажа' : 'Покупка'} ${trade.v} @ ${trade.p} · ${new Date(trade.t).toISOString()}`;
+      tape.append(dot);
+    }
+    const q = (side === 'buy' ? bidMap : askMap).get(p);
+    if (q != null) {
+      const bar = document.createElement('i'); bar.style.width = Math.max(2, 100 * q / maxQty) + '%'; depth.append(bar, document.createTextNode(String(q)));
     }
     for (const t of tags) if (num(t.price).toFixed(dp) === p) {
       const tag = document.createElement('span'); tag.className = 'mine ' + t.cls; tag.textContent = t.label; tag.draggable = false;
@@ -232,7 +252,7 @@ function drawChart() {
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   x.font = '11px "JetBrains Mono",Consolas,monospace'; x.textBaseline = 'middle';
-  S.lines = []; S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
+  S.lines = []; S.tradeHits = []; S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
   const axisW = 70, timeH = 18, pw = w - axisW, ph = h - timeH;
   const {start, end} = visible(), view = rows.slice(start, end), dx = pw / Math.max(1, view.length);
@@ -295,12 +315,15 @@ function drawChart() {
       if (a == null && b == null) continue;
       S.drawn.journal++;
       const color = t.net_pnl == null ? '#8ab4f8' : t.net_pnl > 0 ? '#4fd1b5' : '#ef5f6f', s = t.direction === 'LONG' ? -1 : 1;
+      const selected = journalKey(t) === S.selectedTrade;
       if (a != null && b != null) {
-        x.strokeStyle = color + '99'; x.setLineDash([2, 3]); x.beginPath(); x.moveTo(a, y(t.entry_price)); x.lineTo(b, y(t.exit_price)); x.stroke(); x.setLineDash([]);
+        x.strokeStyle = selected ? color : color + '99'; x.lineWidth = selected ? 3 : 1;
+        x.setLineDash(selected ? [] : [2,3]); x.beginPath(); x.moveTo(a,y(t.entry_price)); x.lineTo(b,y(t.exit_price)); x.stroke();
+        x.setLineDash([]); x.lineWidth=1;
       }
       x.fillStyle = color;
-      if (a != null) { const Y = y(t.entry_price); x.beginPath(); x.moveTo(a, Y + 5 * s); x.lineTo(a - 4, Y - 3 * s); x.lineTo(a + 4, Y - 3 * s); x.fill(); }
-      if (b != null) x.fillRect(b - 3, y(t.exit_price) - 3, 6, 6);
+      if (a != null) { const Y = y(t.entry_price); x.beginPath(); x.moveTo(a, Y + 5 * s); x.lineTo(a - 4, Y - 3 * s); x.lineTo(a + 4, Y - 3 * s); x.fill(); S.tradeHits.push({x:a,y:Y,trade:t}); }
+      if (b != null) { const Y=y(t.exit_price); x.fillRect(b - 3, Y - 3, 6, 6); S.tradeHits.push({x:b,y:Y,trade:t}); }
     }
   }
   // simulated round trips and fills
@@ -383,6 +406,8 @@ async function loadOlder() {
   } catch (e) { $('chart-tip').textContent = 'История недоступна: ' + e.message; }
   finally { S.loadingOlder = false; redraw(); }
 }
+const journalKey = t => [t.entry_ts_ms,t.timeframe,t.level_type,t.level_price].join(':');
+
 function chartEvents() {
   const c = $('chart'); if (!c) return;
   new ResizeObserver(() => redraw()).observe(c);
@@ -393,6 +418,22 @@ function chartEvents() {
   const local = e => { const r = c.getBoundingClientRect(); return {X: e.clientX - r.left, Y: e.clientY - r.top}; };
   c.addEventListener('pointerdown', e => {
     const {X, Y} = local(e), box = S.chartBox; if (!box) return;
+    const hit = (S.tradeHits || []).map(h => ({...h,distance:Math.hypot(X-h.x,Y-h.y)})).filter(h=>h.distance<10)
+      .sort((a,b)=>a.distance-b.distance)[0];
+    if (hit && $('chart-trade-popup')) {
+      const t=hit.trade;
+      S.selectedTrade=journalKey(t);
+      const returnPct=t.net_bps ?? (t.notional && t.net_pnl != null ? t.net_pnl/t.notional*1e4 : null);
+      $('chart-trade-text').textContent=[`${t.direction} · ${t.timeframe} ${t.level_type} ${t.level_price}`,
+        `Вход ${utc(t.entry_ts_ms)} @ ${t.entry_price}`,`Выход ${t.exit_ts_ms ? utc(t.exit_ts_ms)+' @ '+t.exit_price : 'открыта'}`,
+        `Причина выхода ${t.exit_reason || '—'}`,`Итог ${t.net_pnl ?? '—'} USDT · ${returnPct == null ? '—' : (returnPct/100).toFixed(3)} %`].join('\n');
+      const params=new URLSearchParams({symbol:S.symbol,source:'journal:'+(t.strategy_id || S.journal.strategy || 'legacy_grid'),
+        run:S.journal.variant,trade:S.selectedTrade,from:new Date(t.entry_ts_ms-864e5).toISOString().slice(0,10),
+        to:new Date((t.exit_ts_ms ?? t.entry_ts_ms)+864e5).toISOString().slice(0,10)});
+      $('chart-trade-link').href='/strategies?'+params;
+      $('chart-trade-popup').hidden=false;
+      redraw(); return;
+    }
     const line = X < box.pw && S.lines.find(l => Math.abs(l.Y - Y) <= 5);
     S.drag = line ? {kind: 'chart', order: line.order, field: line.field, price: null} : {kind: 'pan', x0: X, offset0: S.offset};
     c.setPointerCapture(e.pointerId);
@@ -431,6 +472,7 @@ function chartEvents() {
   }
   c.addEventListener('dblclick', () => { S.count = 120; showLatest(); });
   $('chart-latest')?.addEventListener('click', showLatest);
+  $('chart-trade-close')?.addEventListener('click', () => { $('chart-trade-popup').hidden=true; S.selectedTrade=null; redraw(); });
   for (const id of ['showpoc', 'showtrades', 'showlevels']) $(id)?.addEventListener('change', redraw);
   $('showbacktest')?.addEventListener('change', () => { if ($('showbacktest').checked && !S.strategies) loadStrategies(); redraw(); });
 }
@@ -607,14 +649,16 @@ window.TerminanTerminal = {
     if (symbol !== S.symbol) return;
     S.book = book; S.bookAge = age;
     const trades = d && Array.isArray(d.trades) ? d.trades : [];
+    S.tape = trades;
     if (trades.length) S.last = trades[trades.length - 1].p;
     const lp = $('last-price'); if (lp) lp.textContent = S.last != null ? S.last + (age != null ? ' · стакан ' + (age / 1000).toFixed(1) + ' с' : '') : '';
     renderLadder(); renderPosition(); redraw();
   },
   symbolChanged(symbol) {
     if (symbol === S.symbol) return;
-    S.symbol = symbol; S.rows = []; S.liveRows = []; S.historical = false; S.book = null;
+    S.symbol = symbol; S.rows = []; S.liveRows = []; S.historical = false; S.book = null; S.tape = [];
     S.last = null; S.overview = null; S.strategies = null; S.offset = 0; S.olderDone = false;
+    S.selectedTrade=null; if ($('chart-trade-popup')) $('chart-trade-popup').hidden=true;
     renderLadder(); renderPosition(); redraw(); pollOverview(true);
     if (!$('panel-strategies').hidden || $('showbacktest').checked) loadStrategies();
     if (!$('panel-stats').hidden) loadStats();

@@ -30,7 +30,7 @@ import re
 import statistics as _st
 from datetime import datetime, timezone
 
-from . import data, terminal
+from . import data, lab, terminal
 
 SCHEMA = "terminan.strategy-view.v1"
 JOURNAL_PAGE = 1000            # Grid's /strategy-journal/trades maximum
@@ -60,6 +60,7 @@ SOURCES = (
     {"id": "journal:poc_reversion", "kind": "journal", "label": "Журнал · Возврат к POC", "mode": "SIMULATION"},
     {"id": "journal:book_tape_scalp", "kind": "journal", "label": "Журнал · Стакан и лента", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
+    {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},
 )
 NOT_DRAWABLE = (
@@ -133,6 +134,8 @@ def journal_trade(t):
         "tp_net_pct": _tp_net_pct(entry, _finite(t.get("take_profit")), fee_pct),
         "vol_24h": _finite(t.get("vol_24h")), "trend_7d": _finite(t.get("trend_7d")),
     }
+    if t.get('chart_timeframe'):
+        out['chart_timeframe'] = t['chart_timeframe']
     return out
 
 
@@ -361,6 +364,9 @@ def _honesty(source, start_ms, end_ms, trades, reason, extra=None):
         cost = ("комиссия 1,1 б.п., спред, проскальзывание 0,8 б.п., задержка и фандинг по модели "
                 "grid.scientific_simulation; цены входа и выхода не хранятся")
         route = "grid:/paper/v1/strategy-history"
+    elif source["kind"] == "rules":
+        cost = "Минутная симуляция: комиссия, 3 б.п. на рыночном исполнении, модель фандинга"
+        route = "grid:/research-rules/trades"
     else:
         cost = "paper engine Grid: maker 0,02 %, taker 0,06 % (по умолчанию Math); исполнение по сохранённым сделкам"
         route = "grid:/paper/v1/stats"
@@ -407,6 +413,26 @@ def _selection(symbol, source, run, start_ms, end_ms):
             raise Refused("unknown run")
         trades = [t for t in simulation_trades(runs[0]) if start_ms <= t["entry_ms"] < end_ms]
         return trades, None, {"note": "Grid отдаёт не больше 5000 сделок на 20 последних прогонов"}
+    if source["kind"] == "rules":
+        rows = []
+        hi = end_ms
+        while len(rows) < MAX_STATS_TRADES:
+            try:
+                page = data.grid_call('GET','/research-rules/trades',symbol=symbol,run_id=run,start_ms=start_ms,end_ms=hi)
+            except data.DeadlineExceeded:
+                if not rows:
+                    raise
+                return rows, 'DEADLINE', {}
+            for trade in page['trades']:
+                reason = trade['exit_reason']
+                rows.append({**trade,'exit_reason':REASONS.get(reason,'OTHER'),'exit_detail':reason,
+                             'holding_ms':trade['exit_ms']-trade['entry_ms']})
+            if not page['truncated']:
+                return rows, None, {}
+            hi = rows[-1]['entry_ms']
+            if hi <= start_ms:
+                return rows, 'MAX_TRADES', {}
+        return rows, 'MAX_TRADES', {}
     body = terminal.statistics(symbol)
     trips = body.get("trades") or []
     trades = [paper_trade(t) for t in trips if type(t) is dict and type(t.get("entry_ts_ms")) is int]
@@ -486,6 +512,17 @@ def runs(symbol, source):
                          "net_bps": stats.get("sum_net_bps"), "status": r.get("status"),
                          "first_ms": min(ts) if ts else None, "last_ms": max(ts) if ts else None})
         return {**base, "configured": True, "runs": rows}
+    if src['kind'] == 'rules':
+        try:
+            rows = lab.rule_runs(symbol).get('runs', [])
+        except data.GridRefused as exc:
+            if exc.status != 404:
+                raise
+            rows = []
+        return {**base,'configured':True,'runs':[
+            {'id':r['run_id'],'label':r['created_at'][:16].replace('T',' ')+' UTC · '+r['run_id'][:8],
+             'trades':r['result']['trades'],'net_pnl':r['result']['net_pnl']}
+            for r in rows if r['status']=='done' and r['rule']['kind']=='strategy']}
     return {**base, "configured": True, "runs": [{"id": "default", "label": "paper-счёт default"}]}
 
 

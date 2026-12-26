@@ -280,7 +280,7 @@
       .map(r => ({t: r.t, o: N(r.o), h: N(r.h), l: N(r.l), c: N(r.c), v: N(r.v), delta: N(r.delta)}));
   }
   async function candles(endMs) {
-    return cleanRows(await getJSON('/api/candles?' + qs({symbol: S.symbol, timeframe: S.tf, end_ms: endMs}), 25000));
+    return cleanRows(await getJSON('/api/candles?' + qs({symbol: S.symbol, timeframe: S.tf, end_ms: endMs, poc:0}), 25000));
   }
   function merge(rows) {
     const map = new Map(S.rows.map(r => [r.t, r]));
@@ -362,7 +362,7 @@
   async function loadLayers() {
     const wanted = [...document.querySelectorAll('[data-layer]')].filter(b => b.checked).map(b => b.dataset.layer);
     const r = viewRange();
-    if (!wanted.length || !r) { S.layers = null; $('sv-layermsg').textContent = ''; draw(); return; }
+    if (!wanted.length || !r) { S.layerKey = ''; S.layers = null; $('sv-layermsg').textContent = ''; draw(); return; }
     const start = Math.max(r.start, r.end - LAYER_WINDOW), key = [S.symbol, wanted, start, r.end].join('|');
     if (key === S.layerKey) return;
     S.layerKey = key;
@@ -469,8 +469,8 @@
         if ((key === 'net_pnl' || key === 'net_pct') && cls(x[key])) td.classList.add(cls(x[key]));
         r.append(td);
       });
-      r.addEventListener('click', () => select(x.id, true));
-      r.addEventListener('keydown', e => { if (e.key === 'Enter') select(x.id, true); });
+      r.addEventListener('click', () => previewTrade(r, x));
+      r.addEventListener('keydown', e => { if (e.key === 'Enter') previewTrade(r, x); });
       body.append(r);
     }
     t.replaceChildren(head, body);
@@ -478,10 +478,10 @@
       (S.sel && S.sel.sent_truncated ? ` (в выборке больше: таблица — последние ${S.sel.trades.length})` : '');
     $('sv-more').hidden = !(S.sel && S.sel.next_end_ms);
   }
-  function detail(t) {
-    if (!t) { $('sv-trade').textContent = 'Нажмите на маркер или строку таблицы.'; return; }
+  function detailText(t) {
+    if (!t) return 'Нажмите на маркер или строку таблицы.';
     const fee = fin(t.fee) ? num(t.fee, 4) + ' USDT' : '—';
-    $('sv-trade').textContent = [
+    return [
       `${t.side} · выход: ${REASON[t.exit_reason] || t.exit_reason}${t.exit_detail && t.exit_detail !== t.exit_reason ? ' (' + t.exit_detail + ')' : ''}`,
       `Вход   ${utc(t.entry_ms)} UTC @ ${num(t.entry_price, 6)}`,
       `Выход  ${t.exit_ms == null ? 'позиция открыта' : utc(t.exit_ms) + ' UTC @ ' + num(t.exit_price, 6)}`,
@@ -494,21 +494,65 @@
       t.regime ? `Режим  ${t.regime}` : null,
     ].filter(Boolean).join('\n');
   }
+  function detail(t) { $('sv-trade').textContent = detailText(t); }
+
+  function tradeFrame(t, bars = 120) {
+    const preferred = Object.hasOwn(TF_MS, t.chart_timeframe) ? t.chart_timeframe : S.tf;
+    const duration = (t.exit_ms ?? t.entry_ms) - t.entry_ms;
+    return duration <= TF_MS[preferred] * bars * .8 ? preferred :
+      Object.keys(TF_MS).find(tf => TF_MS[tf] * bars * .8 >= duration) || '1d';
+  }
+
+  async function previewTrade(row, t) {
+    const existing = $('sv-table').querySelector('.sv-trade-preview');
+    const closing = existing?.previousElementSibling === row;
+    existing?.remove();
+    if (closing) return;
+    select(t.id, true);
+    const line = el('tr', null, 'sv-trade-preview'), cell = el('td'), canvas = el('canvas');
+    const note = el('p', 'Загрузка свечей…', 'sv-muted');
+    canvas.setAttribute('aria-label', 'Участок сделки от входа до выхода');
+    cell.colSpan = COLUMNS.length;
+    cell.append(note, canvas); line.append(cell); row.after(line);
+    const tf = tradeFrame(t), step = TF_MS[tf], end = t.exit_ms ?? t.entry_ms;
+    try {
+      const rows = await getJSON('/api/candles?' + qs({symbol:S.symbol,timeframe:tf,limit:160,end_ms:end+12*step,poc:0}));
+      if (!line.isConnected) return;
+      const bars = rows.filter(r => r.t + step > t.entry_ms - 12 * step);
+      if (!bars.length) { note.textContent = 'Свечи сделки недоступны'; return; }
+      note.textContent = `${tf} · ${t.signal || 'Вход'} · ${fin(t.net_pct) ? signed(t.net_pct, 3) + ' % после издержек' : 'результат ещё недоступен'}`;
+      const width = Math.max(300, canvas.clientWidth), height = 155;
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d'), from = bars[0].t;
+      const prices = bars.flatMap(r => [N(r.h), N(r.l)]).concat([t.entry_price, t.exit_price].filter(fin));
+      const high = Math.max(...prices), low = Math.min(...prices);
+      const x = time => 9 + (width-18)*(time-from)/(bars.at(-1).t+step-from);
+      const y = price => 9 + (height-18)*(high-price)/(high-low || 1);
+      for (const r of bars) {
+        const X=x(r.t+step/2);
+        ctx.strokeStyle=ctx.fillStyle=N(r.c)>=N(r.o)?'#26b98f':'#ef5f6f';
+        ctx.beginPath(); ctx.moveTo(X,y(N(r.h))); ctx.lineTo(X,y(N(r.l))); ctx.stroke();
+        ctx.fillRect(X-2,Math.min(y(N(r.o)),y(N(r.c))),4,Math.max(1,Math.abs(y(N(r.c))-y(N(r.o)))));
+      }
+      if (fin(t.entry_price) && fin(t.exit_price) && t.exit_ms != null) {
+        const color = t.net_pct >= 0 ? '#55d9c0' : '#ff8797';
+        ctx.lineWidth=2; arrow(ctx,x(t.entry_ms),y(t.entry_price),x(t.exit_ms),y(t.exit_price),color);
+        for (const [time, price] of [[t.entry_ms,t.entry_price], [t.exit_ms,t.exit_price]]) {
+          ctx.beginPath(); ctx.arc(x(time),y(price),4,0,Math.PI*2); ctx.fill();
+        }
+      }
+    } catch { if (line.isConnected) note.textContent = 'Свечи сделки недоступны'; }
+  }
   function select(id, jump) {
     S.selected = id;
     const t = S.markers.get(id);
     detail(t);
-    for (const r of $('sv-table').querySelectorAll('tbody tr')) r.setAttribute('aria-selected', String(r.dataset.id === id));
+    for (const r of $('sv-table').querySelectorAll('tbody tr[data-id]')) r.setAttribute('aria-selected', String(r.dataset.id === id));
     if (t && jump) jumpTo(t); else draw();
   }
   function jumpTo(t) {
     const end = t.exit_ms == null ? t.entry_ms : t.exit_ms;
-    const span = Math.max(end - t.entry_ms, tfMs());
-    // keep the timeframe unless the trade does not fit on the screen
-    if (span > 0.8 * tfMs() * S.count) {
-      const want = Object.keys(TF_MS).find(k => TF_MS[k] * S.count * 0.8 >= span) || '1d';
-      S.tf = want; $('sv-tf').value = want;
-    }
+    S.tf = tradeFrame(t, S.count); $('sv-tf').value = S.tf;
     const mid = (t.entry_ms + end) / 2;
     if (S.rowsTf === S.tf && S.rows.length && mid >= S.rows[0].t && mid <= S.rows[S.rows.length - 1].t + tfMs()) {
       S.right = indexOfTime(mid) + S.count / 2; clampRight(); draw(); afterMove();
@@ -677,7 +721,11 @@
     });
     c.addEventListener('pointerup', e => {
       c.style.cursor = 'grab';
-      if (drag && !drag.moved) { const h = hit(e); if (h && h.id) select(h.id, false); }
+      if (drag && !drag.moved) {
+        const h = hit(e), t = h?.id ? S.markers.get(h.id) : null;
+        $('sv-popup').hidden = !t;
+        if (t) { $('sv-tip').hidden = true; $('sv-popup-text').textContent = detailText(t); select(h.id, true); }
+      }
       if (drag && drag.moved) afterMove();
       drag = null;
     });
@@ -694,6 +742,8 @@
       const r = viewRange(); S.tf = $('sv-tf').value; loadAround(r ? (r.start + r.end) / 2 : null);
     });
     $('sv-latest').addEventListener('click', () => loadAround(null));
+    $('sv-popup-close').addEventListener('click', () => { $('sv-popup').hidden = true; });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') $('sv-popup').hidden = true; });
     $('sv-prev').addEventListener('click', () => step(-1));
     $('sv-next').addEventListener('click', () => step(1));
     $('sv-source').addEventListener('change', async () => { S.source = $('sv-source').value; S.run = ''; await loadRuns(); });
@@ -752,7 +802,18 @@
     try { await loadSources(); } catch (e) { $('sv-honesty').textContent = 'Список источников недоступен: ' + e.message; return; }
     await loadRuns();
     overview(); research();
-    if (S.run) await loadSelection(); else loadAround(null);
+    if (S.run) {
+      await loadSelection();
+      const target = p.get('trade');
+      if (target) {
+        const [ms, tf, type, price] = target.split(':');
+        const trade = [...S.markers.values()].find(t => {
+          const [a,b,c,d] = t.id.split(':');
+          return a===ms && b===tf && c===type && Number(d)===Number(price);
+        });
+        if (trade) select(trade.id,true);
+      }
+    } else loadAround(null);
   }
 
   window.StrategyView = {get state() { return S; }, viewRange, select, draw};

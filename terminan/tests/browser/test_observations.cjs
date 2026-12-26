@@ -30,6 +30,8 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
   await page.goto('http://127.0.0.1:8765/');
   await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#bookrows').textContent.includes('99'));
+  await page.locator('#bookrows .tape-dot.buy').filter({hasText:'1'}).waitFor();
+  await page.locator('#tapepane summary').click();
   assert.match(await page.locator('#taperows').innerText(),/Buy 1 @ 100/);
   await page.waitForFunction(()=>document.querySelector('#readiness').textContent.includes('НЕДОСТАТОЧНО'));
   await page.waitForFunction(()=>document.querySelector('#tapestatus').textContent.includes('непрерывна'));
