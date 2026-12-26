@@ -138,3 +138,18 @@ def test_legacy_grid_variants_net_at_least_one_percent_at_tp():
         for side in ("long", "short"):
             tp = 100 * (1 + cfg.take_profit) if side == "long" else 100 * (1 - cfg.take_profit)
             assert xp.net_fraction_at_exit(side, 100, tp, costs) >= 0.01, name
+
+
+def test_scalp_costs_delegates_to_the_exit_policy_formula():
+    from decimal import Decimal
+    from math_backtest import scalp_costs as sc
+    for side in (1, -1):
+        fee_only = sc.target_price(100, side, .00055, .0002)
+        assert fee_only == pytest.approx(xp.min_tp_price(side, 100, xp.ExitCosts(.00055, .0002), .01))
+        # spread/slippage on the TP fill and funding move the minimum further out
+        full = sc.target_price(100, side, .00055, .0002, exit_adverse_bps=3, funding_bps_per_8h=1,
+                               holding_ms=3_600_000)
+        assert side * (full - fee_only) > 0
+        assert sc.meets_net_target(Decimal("100"), Decimal(str(fee_only)) + side * Decimal("0.001"), side,
+                                   Decimal("0.00055"), Decimal("0.0002"), Decimal("0.01"))
+        assert not sc.meets_net_target(100, fee_only - side * .001, side, .00055, .0002, .01)

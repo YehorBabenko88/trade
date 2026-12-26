@@ -112,7 +112,13 @@ def expected_entry_fill(side, reference, costs):
 
 
 def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, holding_ms=0, stop=None):
-    """The least favourable TP price whose net result is >= the policy minimum.
+    """The least favourable TP price whose net result is >= the policy minimum."""
+    return min_tp_price(side, entry_fill, costs, policy.min_net_fraction, holding_ms, stop)
+
+
+def min_tp_price(side, entry_fill, costs, minimum_fraction, holding_ms=0, stop=None):
+    """THE minimum-net take-profit formula (every simulator delegates here,
+    ``math_backtest.scalp_costs`` and Grid's paper engine included).
 
     Funding is charged on the mark at each settlement. While a long is open
     below its TP the mark is below the TP, so its funding is bounded by
@@ -121,7 +127,7 @@ def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, h
     pe = float(entry_fill)
     if not math.isfinite(pe) or pe <= 0:
         raise ValueError("entry_fill")
-    m = policy.min_net_fraction
+    m = float(minimum_fraction)
     phi = funding_fraction(costs, holding_ms)
     ax = costs.exit_adverse_bps / 1e4
     if _side(side) > 0:
@@ -134,6 +140,17 @@ def min_take_profit_price(side, entry_fill, costs, policy=DEFAULT_EXIT_POLICY, h
     if x <= 0:
         raise ValueError(TP_BELOW_MIN_NET)
     return x
+
+
+def meets_min_net(side, entry, target, entry_fee, exit_fee, minimum, *, exit_adverse=0, funding=0, mark=None):
+    """Exact check ``net >= minimum x entry notional`` per unit of quantity,
+    without division: works with Decimal prices when every argument is
+    Decimal (``exit_adverse``/``funding`` are fractions, ``mark`` the funding
+    mark, by default the target for a long and the entry for a short)."""
+    s = 1 if _side(side) > 0 else -1
+    px = target * (1 - s * exit_adverse) if exit_adverse else target
+    m = (target if s > 0 else entry) if mark is None else mark
+    return s * (px - entry) - entry * entry_fee - px * exit_fee - funding * m >= entry * minimum
 
 
 def net_fraction_at_exit(side, entry_fill, raw_exit, costs, holding_ms=0, *, exit_adverse_bps=None,

@@ -182,6 +182,12 @@ def _signed(side, qty):
 
 
 def profitable_tp(side, entry, target, policy):
+    """The one minimum-net formula (math_backtest.research.exit_policy, via
+    scalp_costs). ``entry`` is the FILL price, so entry spread/slippage
+    (book walk or ``fallback_slippage_bps``) is already in it; a TP is a
+    limit that fills at its price or better, so no exit slippage is due. The
+    fee rate is the larger of maker/taker on both fills (the liquidity of a
+    future fill is unknown). Paper positions pay no funding."""
     from math_backtest.scalp_costs import meets_net_target
 
     if policy.min_net_tp_fraction is None:
