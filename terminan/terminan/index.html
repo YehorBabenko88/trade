@@ -81,6 +81,7 @@ textarea{width:100%;max-width:100%}
 <section id="chartpane" aria-label="График"><div class="toolbar"><select id="tf" aria-label="Таймфрейм"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option></select><button id="refresh">Обновить</button><label><input type="checkbox" id="showlevels" checked> Неперебитые H1 / H4 / D1</label><label><input type="checkbox" id="showpoc" checked> POC</label><label><input type="checkbox" id="showtrades" checked> Мои сделки</label><label><input type="checkbox" id="showbacktest"> Бэктест</label><button id="chart-latest" type="button" title="К последней свече">⇥</button></div>
 <div class="toolbar chart-studies">
 <label><input id="show-sma" type="checkbox"> SMA</label>
+<label title="Закрытые сутки UTC, диапазон (максимум − минимум) / открытие ≥ 8%"><input id="show-wide-days" type="checkbox"> Широкие дни ≥ 8% (D1)</label>
 <label class="sma-fast">Быстрая <input id="sma-fast" type="number" min="2" max="499" step="1" value="20" aria-label="Быстрая SMA"></label>
 <label class="sma-slow">Медленная <input id="sma-slow" type="number" min="3" max="500" step="1" value="50" aria-label="Медленная SMA"></label>
 <button type="button" id="chart-ma-test">Тест SMA</button><button type="button" id="chart-level-mode" aria-pressed="false">Выбрать элемент</button>

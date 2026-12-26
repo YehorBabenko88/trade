@@ -58,6 +58,11 @@ async function setup(page, g) {
     if (url.pathname === '/api/lab/rule-runs') return route.fulfill({json:{runs:[]}});
     if (url.pathname === '/api/candles') {
       g.candleRequests.push(Object.fromEntries(url.searchParams));
+      if(url.searchParams.get('timeframe')==='1d'){
+        const day=86400000,t=Math.floor(NOW/day)*day;
+        return route.fulfill({headers:GRID,json:[{t:t-day,o:100,h:110,l:99,c:102,complete:true},
+          {t,o:102,h:115,l:92,c:104,complete:false}]});
+      }
       const end = url.searchParams.get('end_ms');
       const endMs = end ? Math.floor(Number(end) / MIN) * MIN : NOW;
       return route.fulfill({headers: GRID, json: end && endMs < NOW - 600 * MIN ? [] : candles(sym, endMs, 300)});
@@ -274,5 +279,8 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     rule=JSON.parse(await page.locator('#rule-instructions').inputValue());
     assert.deepEqual(rule.technical,{timeframe:'1m',fast:20,slow:50});
     assert.equal(await page.getByRole('tab').count(),5);
+    await page.locator('#show-wide-days').check();
+    await page.waitForFunction(()=>window.TerminanTerminal.debug().drawn.wideDays===1);
+    assert.equal(await page.locator('#tf').inputValue(),'1d');
   } finally {await browser.close();}
 });

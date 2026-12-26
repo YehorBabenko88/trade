@@ -282,7 +282,7 @@ function drawChart() {
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   x.font = '11px "JetBrains Mono",Consolas,monospace'; x.textBaseline = 'middle';
   S.lines = []; S.tradeHits = []; S.levelHits=[]; S.smaHits=[];
-  S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
+  S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0, wideDays:0};
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
   const axisW = 70, timeH = 18, pw = w - axisW, ph = h - timeH;
   const {start, end} = visible(), view = rows.slice(start, end), dx = pw / Math.max(1, view.length);
@@ -298,6 +298,14 @@ function drawChart() {
   const xAt = i => (i - start + 0.5) * dx;
   S.chartBox = {pw, ph, start, end, dx, y, py, xAt, hi, lo};
   const dp = Math.max(0, ...view.slice(-20).map(r => decimals(r.c)));
+  if(S.tf==='1d' && $('show-wide-days')?.checked){
+    x.fillStyle='#be86eb22';
+    view.forEach((r,i)=>{
+      if(r.complete===true && num(r.o)>0 && (num(r.h)-num(r.l))/num(r.o)>=.08){
+        x.fillRect(i*dx,0,dx,ph); S.drawn.wideDays++;
+      }
+    });
+  }
   // grid + price axis
   x.strokeStyle = '#122030'; x.lineWidth = 1; x.fillStyle = '#5f7286';
   const steps = 6;
@@ -465,6 +473,12 @@ function chartEvents() {
     document.dispatchEvent(new CustomEvent('terminan:study',{detail:{symbol:S.symbol,...detail}}));
   }
   selectButton?.addEventListener('click',()=>chooseMode(!S.pickingStudy));
+  $('show-wide-days')?.addEventListener('change',()=>{
+    if($('show-wide-days').checked && $('tf').value!=='1d'){
+      $('tf').value='1d'; $('tf').dispatchEvent(new Event('change'));
+    }else redraw();
+  });
+  $('tf')?.addEventListener('change',()=>{if($('tf').value!=='1d' && $('show-wide-days'))$('show-wide-days').checked=false;});
   $('chart-ma-test')?.addEventListener('click',()=>{
     const settings=chartSma();
     if(!settings){studyMessage.textContent='Укажите 2 ≤ быстрая < медленная ≤ 500';return;}
