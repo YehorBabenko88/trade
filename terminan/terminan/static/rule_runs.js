@@ -18,6 +18,31 @@
   }
   function invalidate() { approved=null; submit.disabled=true; $('rule-check').hidden=true; }
   function setExample(text) { instructions.value=text; invalidate(); status(''); }
+  function smcDiagnostics(run){
+    const r=run.result, diag=r.smc, details=document.createElement('details');
+    const heading=document.createElement('summary'); heading.textContent='События структуры и причины пропусков'; details.append(heading);
+    const table=document.createElement('table');
+    const columns=[['BOS','BOS'],['CHoCH','CHoCH'],['order_block','Ордер-блок'],['FVG','FVG'],['sweep','Снятие ликвидности']];
+    const header=table.createTHead().insertRow();
+    for(const text of ['Таймфрейм',...columns.map(([,label])=>label)]){
+      const th=document.createElement('th');th.scope='col';th.textContent=text;header.append(th);
+    }
+    const body=table.createTBody();
+    for(const [role,tf] of [['Вход',run.rule.smc.entry],['Подтверждение',run.rule.smc.confirm],['Контекст',run.rule.smc.context]]){
+      const row=body.insertRow(), counts=diag.events[tf]||{};
+      row.insertCell().textContent=`${role} · ${tf}`;
+      for(const [key] of columns)row.insertCell().textContent=number(counts[key]||0);
+    }
+    details.append(table);
+    const skipped=document.createElement('p');
+    skipped.textContent=[['Зоны взяты в работу',diag.armed],['Первые касания',diag.first_retests],
+      ['Ретест без подтверждения',diag.rejected_retest],['Нет старшей зоны',diag.no_higher_zone],
+      ['Дельта отсутствует',diag.delta_missing],['Дельта против входа',diag.delta_rejected],
+      ['Стоп за пределами риска',r.skipped?.STRUCTURAL_STOP_OUT_OF_RANGE],
+      ['Нет подходящего тейка',r.skipped?.NO_ELIGIBLE_LIQUIDITY_TARGET],['Уже была позиция',r.skipped?.POSITION_ALREADY_OPEN]]
+      .filter(([,n])=>n).map(([label,n])=>`${label}: ${number(n)}`).join(' · ');
+    details.append(skipped);return details;
+  }
   instructions.addEventListener('input',invalidate);
   $('rule-example').onclick = () => setExample(example);
   $('rule-series').onclick = () => setExample(series);
@@ -147,6 +172,7 @@
         }
         const reuse=document.createElement('button'); reuse.type='button'; reuse.textContent='Вернуть правила в редактор';
         reuse.onclick=()=>setExample(run.instructions); node.append(' ',reuse); box.append(node);
+        if(r?.smc)box.append(smcDiagnostics(run));
       }
     } catch(e){if(selected===symbol())box.textContent=e.message;}
   }
