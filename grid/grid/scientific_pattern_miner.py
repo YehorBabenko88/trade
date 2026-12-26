@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from math import erfc,sqrt
 import json,uuid
-from .scientific_hypotheses import HypothesisSpec,Evidence
+from .scientific_hypotheses import HypothesisSpec,Evidence,ROUND_TRIP_COST_BPS
 from .scientific_memory import register_hypothesis,record_evidence,negative_memory_active
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ def generate_patterns(o,min_size=2,max_size=4,max_patterns=96):
             if len(out)>=int(max_patterns):return out
     return out
 
-def directional_stats(values,direction,cost_bps=1.0):
+def directional_stats(values,direction,cost_bps=ROUND_TRIP_COST_BPS):
     signed=[float(v)*(1 if int(direction)>=0 else -1)-float(cost_bps) for v in values]
     n=len(signed)
     if not n:return {"n":0,"mean_net_bps":0.0,"hit_rate":0.0,"z":0.0,"p_value":1.0}
@@ -70,7 +70,7 @@ def holm_adjust(p_values):
     return out
 
 class ScientificPatternMiner:
-    def __init__(self,feature_version="scientific-v1",cost_bps=1.0,
+    def __init__(self,feature_version="scientific-v1",cost_bps=ROUND_TRIP_COST_BPS,
                  min_samples=30,min_size=2,max_size=4,max_patterns_per_event=96):
         self.feature_version=str(feature_version);self.cost_bps=float(cost_bps)
         self.min_samples=max(5,int(min_samples));self.min_size=int(min_size);self.max_size=int(max_size)

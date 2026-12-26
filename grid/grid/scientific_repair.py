@@ -16,6 +16,9 @@ context of the newest minute that had closed before it. The engine's return
 series starts with the exchange candles before the first row, as if it had
 been running already.
 
+A fourth one made edges look real: a round trip was charged 1 bp instead of what it
+costs (``charge_real_costs``).
+
 Nothing is deleted. A corrected request keeps its previous labels and identity
 under ``payload.repair``; a second record of the same observation is only marked
 there as ``duplicate`` and not counted; hypotheses left without requests become
@@ -29,7 +32,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from .scientific_hypotheses import HypothesisSpec
+from .scientific_hypotheses import Evidence, HypothesisSpec, ROUND_TRIP_COST_BPS
 from .scientific_memory import record_evidence, register_hypothesis
 from .scientific_orchestrator import (ScientificResearchOrchestrator, UNSCORED, _aggregate_evidence,
                                       hypothesis_parameters)
@@ -82,7 +85,31 @@ async def repair_outcomes(pool):
     """Repair every request with the old identity, all or nothing. Returns the number repaired."""
     async with pool.acquire() as con:
         async with con.transaction():
-            return await _repair(con)
+            total = await _repair(con)
+            await charge_real_costs(con)
+            return total
+
+
+async def charge_real_costs(pool):
+    """Evidence that passed with less than a real round trip is judged again with the real one.
+
+    The first records were charged 1 bp. Evidence that failed then fails now as well."""
+    rows = await pool.fetch("""SELECT e.*,h.definition FROM scientific_hypothesis_evidence e
+      JOIN scientific_hypotheses h ON h.id=e.hypothesis_id WHERE e.passed AND e.cost_bps<$1""", ROUND_TRIP_COST_BPS)
+    for r in rows:
+        spec = HypothesisSpec(**_dict(r["definition"]))
+        details = {**_dict(r["metrics"] or {}), "recosted_from_bps": r["cost_bps"]}
+        again = None
+        if not r["experiment_key"].endswith("|miner"):
+            again = await _aggregate_evidence(pool, spec, spec.fingerprint(), r["symbol"], r["regime"], r["split_key"],
+                                              ROUND_TRIP_COST_BPS)
+        # Without the single returns the hit rate stays the recorded one: an upper bound.
+        n, mean, hit = ((again.sample_count, again.mean_return_bps, again.hit_rate) if again else
+                        (r["sample_count"], r["mean_return_bps"], r["hit_rate"]))
+        await record_evidence(pool, r["hypothesis_id"], spec, Evidence(
+            r["experiment_key"], r["symbol"], r["regime"], r["split_key"], int(n), float(mean), float(hit),
+            ROUND_TRIP_COST_BPS, r["dataset_cutoff"], details))
+    return len(rows)
 
 
 async def _repair(pool):

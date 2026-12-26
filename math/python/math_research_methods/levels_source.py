@@ -69,6 +69,12 @@ def _profile(h, l, v, lo, hi, bins, value_area):
     return center(poc), bot + (b + 1) * width, bot + a * width
 
 
+def warmup_bars(step, *, lookback=288, profile_bars=288, refresh=12):
+    """Bars before a bar that its LevelSet depends on: the pivots, the profile
+    and the whole previous day."""
+    return max(lookback, profile_bars + refresh, 2 * DAY_MS // step) + 8
+
+
 def levels_asof(times, step, o, h, l, c, v, *, pivot=3, lookback=288, profile_bars=288, refresh=12,
                 bins=48, value_area=0.7, stored=None, max_levels=64):
     """LevelSet over the bars (lists aligned to ``times``; a missing bar is
@@ -105,7 +111,8 @@ def levels_asof(times, step, o, h, l, c, v, *, pivot=3, lookback=288, profile_ba
                 pivots.append((i, j, l[j], "swing_low"))
         pivots = [p for p in pivots if p[1] >= i - lookback]
         # rolling profile
-        if i % refresh == 0:
+        # On the clock, not on the position in the list: a run in pieces must agree with one pass.
+        if times[i] // step % refresh == 0:
             lo = max(0, i - profile_bars + 1)
             idx = [x for x in range(lo, i + 1) if c[x] is not None]
             if len(idx) >= max(8, profile_bars // 4):

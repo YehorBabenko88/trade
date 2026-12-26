@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from grid.micro_agents import DeltaAgent
-from grid.scientific_hypotheses import HypothesisSpec
+from grid.scientific_hypotheses import Evidence, HypothesisSpec
 from grid.scientific_memory import register_hypothesis, record_evidence
 from grid.scientific_orchestrator import ScientificResearchOrchestrator, _aggregate_evidence, hypothesis_parameters
 from grid.scientific_repair import repair_outcomes, with_basis
@@ -99,5 +99,49 @@ def test_repair_is_causal_complete_and_repeatable(env):
         o = ScientificResearchOrchestrator()
         spec = rows[quiet[0]]["spec"]["parameters"]
         assert json.loads(json.dumps(hypothesis_parameters(("volume", "delta"), "NORMAL", spec["geometry_bucket"], 3.1))) == spec
-        assert o.cost_bps == 1.0
+        assert o.cost_bps == 15.0
     loop.run_until_complete(go())
+
+
+def test_evidence_that_passed_on_one_basis_point_is_judged_with_real_costs(env):
+    loop, pool = env
+
+    async def go():
+        async def hypothesis(name, returns, key="BTCUSDT|NORMAL|2026-W52|1000"):
+            spec = HypothesisSpec("micro_geometry_consensus", name, 1000, -1, "scientific-v1", {"agents": [name]})
+            h = await register_hypothesis(pool, spec)
+            for i, r in enumerate(returns):
+                rid = uuid.uuid4()
+                await pool.execute("""INSERT INTO scientific_outcome_requests(id,event_id,hypothesis_fingerprint,symbol,
+                  event_ts_ms,due_ts_ms,horizon_ms,reference_price,event_type,payload,status,observed_ts_ms,return_bps)
+                  VALUES($1,$2,$3,'BTCUSDT',$4,$4::bigint+1000,1000,100,'micro_geometry_consensus',$5::jsonb,'DONE',
+                  $4::bigint+1000,$6)""", rid, str(rid), spec.fingerprint(), MS + i * 1000,
+                                   json.dumps({"regime": "NORMAL", "split_key": "2026-W52"}), r)
+            await record_evidence(pool, h["id"], spec, Evidence(
+                key, "BTCUSDT", "NORMAL", "2026-W52", len(returns), sum(returns) / len(returns), 1.0, 1.0,
+                "2026-12-26 00:00:00+00:00"))
+            return h["id"]
+
+        async def state(h):
+            r = await pool.fetchrow("""SELECT h.status,e.passed,e.cost_bps,e.hit_rate,e.dataset_cutoff
+              FROM scientific_hypotheses h JOIN scientific_hypothesis_evidence e ON e.hypothesis_id=h.id WHERE h.id=$1""", h)
+            return tuple(r)
+        cutoff = datetime(2026, 12, 26, tzinfo=timezone.utc)
+        small, large = await hypothesis("small", [-4.0] * 40), await hypothesis("large", [-40.0] * 30 + [-2.0] * 10)
+        mined = await hypothesis("mined", [-5.0] * 40, "BTCUSDT|NORMAL|2026-W52|1000|miner")
+        assert await state(small) == ("OBSERVED", True, 1.0, 1.0, cutoff)
+        await repair_outcomes(pool)
+        assert await state(small) == ("CANDIDATE", False, 15.0, 0.0, cutoff)
+        assert await state(large) == ("OBSERVED", True, 15.0, .75, cutoff)
+        assert (await state(mined))[:3] == ("CANDIDATE", False, 15.0)
+        first = await pool.fetch("SELECT id,created_at FROM scientific_hypothesis_evidence ORDER BY id")
+        await repair_outcomes(pool)
+        assert await pool.fetch("SELECT id,created_at FROM scientific_hypothesis_evidence ORDER BY id") == first
+    loop.run_until_complete(go())
+
+
+def test_every_live_module_charges_the_real_round_trip():
+    from grid.book_tape_paper import BookTapePaperLearner
+    from grid.scientific_pattern_miner import ScientificPatternMiner, directional_stats
+    assert {x().cost_bps for x in (BookTapePaperLearner, ScientificPatternMiner, ScientificResearchOrchestrator)} == {15.0}
+    assert directional_stats([20.0, 20.0], 1)["mean_net_bps"] == 5.0

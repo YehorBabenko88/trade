@@ -72,6 +72,28 @@ class FullHistoryTest(unittest.TestCase):
                 self.assertTrue(out["exits"]["tp_invariant_ok"])
                 self.assertFalse(out["trading_authorized"])
 
+    def test_level_features_do_not_depend_on_the_chunks(self):
+        # Pivots and the profile reach back 288 bars and the previous day's extremes a whole day.
+        store = load_market_history(history(n=60_000, sd=.0006))
+        spec = dict(SPEC, data={"timeframe": "15m"},
+                    features=[{"id": "f0", "chain": [{"method": "lvl.touch_reaction", "params": {"side": "support"}}]},
+                              {"id": "tp", "chain": [{"method": "lvl.next_level_bps", "params": {"side": "long", "min_bps": 130.0}}]},
+                              {"id": "sl", "chain": [{"method": "lvl.stop_behind_bps", "params": {"side": "long"}}]}],
+                    entry={"mode": "threshold", "side": "long",
+                           "conditions": [{"feature": "f0", "op": ">", "threshold": 0.5}]},
+                    exit={"max_holding_bars": 96, "take_profit_feature": "tp", "stop_loss_feature": "sl"})
+        runs = [fh.evaluate_full_history(spec, self.frozen, store, "BTCUSDT", chunk_bars=n, collect_returns=True)["trades"]
+                for n in (4000, 400, 333)]
+        self.assertGreater(len(runs[0]), 10)
+        for other in runs[1:]:
+            self.assertEqual([(t["entry_t"], t["exit_t"], t["exit_reason"]) for t in other],
+                             [(t["entry_t"], t["exit_t"], t["exit_reason"]) for t in runs[0]])
+
+    def test_a_strategy_that_needs_the_order_book_is_refused_not_empty(self):
+        from math_backtest.research.book_strategies import strategy
+        with self.assertRaisesRegex(fh.FullHistoryError, "BookFeatures"):
+            fh.evaluate_full_history(strategy("absorption"), self.frozen, self.store, "BTCUSDT")
+
     def test_a_window_reports_its_own_bounds(self):
         out = fh.evaluate_full_history(SPEC, self.frozen, self.store, "BTCUSDT", start_ms=T0 + 600_000,
                                        end_ms=T0 + 20_000 * 60_000, chunk_bars=3000)

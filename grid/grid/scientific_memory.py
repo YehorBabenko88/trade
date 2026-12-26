@@ -1,6 +1,7 @@
 """Persistent scientific memory for hypotheses and independent evidence."""
 from __future__ import annotations
 import json, uuid
+from datetime import datetime
 from .scientific_hypotheses import Evidence,HypothesisSpec,evidence_passes,lifecycle
 
 async def register_hypothesis(pool,spec:HypothesisSpec):
@@ -35,6 +36,8 @@ async def record_evidence(pool,hypothesis_id,spec:HypothesisSpec,evidence:Eviden
                           min_samples=30,min_edge_bps=.5,min_hit_rate=.52):
     hypothesis_id=uuid.UUID(str(hypothesis_id))
     passed=evidence_passes(spec,evidence,min_samples,min_edge_bps,min_hit_rate)
+    cutoff=evidence.dataset_cutoff
+    if isinstance(cutoff,str):cutoff=datetime.fromisoformat(cutoff)
     await pool.execute("""INSERT INTO scientific_hypothesis_evidence(
       id,hypothesis_id,experiment_key,symbol,regime,split_key,sample_count,
       mean_return_bps,hit_rate,cost_bps,dataset_cutoff,passed,metrics)
@@ -46,7 +49,7 @@ async def record_evidence(pool,hypothesis_id,spec:HypothesisSpec,evidence:Eviden
       passed=EXCLUDED.passed,metrics=EXCLUDED.metrics,created_at=now()""",
       uuid.uuid4(),hypothesis_id,evidence.experiment_key,evidence.symbol,evidence.regime,
       evidence.split_key,int(evidence.sample_count),float(evidence.mean_return_bps),
-      float(evidence.hit_rate),float(evidence.cost_bps),evidence.dataset_cutoff,bool(passed),
+      float(evidence.hit_rate),float(evidence.cost_bps),cutoff,bool(passed),
       json.dumps(evidence.details or {},sort_keys=True,separators=(",",":")))
     all_evidence=await _load_evidence(pool,hypothesis_id)
     state=lifecycle(spec,all_evidence,min_samples,min_edge_bps,min_hit_rate)

@@ -11,8 +11,10 @@ DAY = 86_400_000
 HOLDOUT = "2026-01-01"           # sealed: every choice is made on data before it
 FIRST_TEST = "2022-01-01"        # walk-forward test periods start here, half a year each
 EMBARGO_MS = 2 * DAY
-TRIALS = 3000                    # configurations tried on this market so far: about 2,000 in the
-                                 # earlier surveys (docs/STRATEGY-RESULTS.md) and those of this audit
+SPA_LEAST = 50
+TRIALS = 8000                    # looks at this market so far: about 2,000 configurations of the earlier
+                                 # surveys (docs/STRATEGY-RESULTS.md), some 1,500 of this audit and the
+                                 # 4,500 tests of the feature catalogue the new strategies come from
 
 
 def ms(day):
@@ -61,10 +63,10 @@ def describe(m, tr, labels=None):
 
 def control(m, tr, runs=100, seed=0, costs=engine.COSTS):
     """Random entries of the same number, sides, distances and holding times over the same span."""
-    if len(tr) < 2:
+    if len(tr) < 2 or not runs:
         return None
     r = engine.random_control(m, tr, int(tr.entry[0]), int(tr.entry[-1]) + 1, runs, seed, costs)
-    return {"runs": runs, "net_bps": _bps(r[:, 0].mean()), "net_95": [_bps(x) for x in np.quantile(r[:, 0], (.025, .975))],
+    return {"runs": runs, "net_bps": _bps(r[:, 0].mean()), "gross_bps": _bps(r[:, 1].mean()), "net_95": [_bps(x) for x in np.quantile(r[:, 0], (.025, .975))],
             "share_of_controls_not_worse": round(float((r[:, 0] >= tr.net.mean()).mean()), 3)}
 
 
@@ -133,7 +135,9 @@ def assess(m, name, variants, default, trials, labels, end=None, runs=100):
         d = stats.daily(m["t"][wf["oos"].exit], wf["oos"].net, first, ms(HOLDOUT))
         rec["walk_forward"]["dsr"] = round(stats.deflated_sharpe(d, trials), 4)
         start = int(m["t"][0])
-        rec["spa_p"] = round(stats.spa(np.array([stats.daily(m["t"][v.exit], v.net, start, ms(HOLDOUT)) for v in variants.values()])), 4)
+        # A variant of a handful of trades has almost no variance and would win the comparison by chance.
+        many = [v for v in variants.values() if (m["t"][v.exit] < ms(HOLDOUT)).sum() >= SPA_LEAST] or [tr]
+        rec["spa_p"] = round(stats.spa(np.array([stats.daily(m["t"][v.exit], v.net, start, ms(HOLDOUT)) for v in many])), 4)
         if wf["holdout"] is not None:
             rec["holdout"] = dict(describe(m, wf["holdout"]), variant=wf["holdout_variant"], buy_and_hold=buy_and_hold(m, ms(HOLDOUT), end))
     rec["verdict"] = judge(rec)

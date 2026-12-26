@@ -7,10 +7,11 @@ from __future__ import annotations
 from collections import defaultdict,deque
 from math import isfinite
 from .book_tape_research import BookTapeResearch
+from .scientific_hypotheses import ROUND_TRIP_COST_BPS
 
 
 class BookTapePaperLearner:
-    def __init__(self,horizon_ms=60000,cost_bps=4.0,min_samples=30,
+    def __init__(self,horizon_ms=60000,cost_bps=ROUND_TRIP_COST_BPS,min_samples=30,
                  min_hit_rate=0.52,max_pending=1024,max_exit_delay_ms=5000):
         from math import isfinite
         if (not isinstance(horizon_ms,int) or isinstance(horizon_ms,bool) or horizon_ms<=0

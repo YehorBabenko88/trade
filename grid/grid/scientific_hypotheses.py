@@ -8,6 +8,8 @@ from hashlib import sha256
 import json
 import math
 
+# A market entry and a market exit: taker fee 5.5 bp and 2 bp of slippage each way.
+ROUND_TRIP_COST_BPS=15.0
 STATES=("CANDIDATE","OBSERVED","REPLICATED","VALIDATED","REJECTED")
 
 @dataclass(frozen=True)

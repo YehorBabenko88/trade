@@ -38,7 +38,17 @@ class FullHistoryError(ValueError):
 def warmup_bars(doc):
     """Bars of history every causal series needs before its first value."""
     feats = [chain_lookback(f) if "chain" in f else int(f.get("window", 1)) for f in doc["features"]]
-    return max([doc["sizing"]["vol_lookback_bars"], 32, *feats]) * 4 + 8
+    warm = max([doc["sizing"]["vol_lookback_bars"], 32, *feats]) * 4 + 8
+    if "LevelSet" in _sources(doc):
+        from math_research_methods.levels_source import warmup_bars as level_warmup
+        warm = max(warm, level_warmup(ep.TIMEFRAME_MS[doc["data"]["timeframe"]]) + max(feats))
+    return warm
+
+
+def _sources(doc):
+    """Typed sources the chain features of a spec read."""
+    from .book_strategies import chain_input_types
+    return set().union(*(chain_input_types(f["chain"]) for f in doc["features"] if "chain" in f))
 
 
 class _Stream:
@@ -110,6 +120,9 @@ def evaluate_full_history(spec, frozen, store, symbol, start_ms=None, end_ms=Non
     doc = normalize_spec(spec).document()
     if doc["data"]["peer_symbol"] is not None or doc["entry"]["mode"] == "event_tokens":
         raise FullHistoryError("FULL_HISTORY_UNSUPPORTED", "peer series and event tokens need request data")
+    missing = sorted(_sources(doc) & {"BookFeatures", "FootprintSeries"})
+    if missing:                          # without them every signal is empty: not a result of zero trades
+        raise FullHistoryError("FULL_HISTORY_UNSUPPORTED", f"needs {', '.join(missing)}")
     if type(chunk_bars) is not int or chunk_bars < 16:
         raise FullHistoryError("BAD_CHUNK")
     cand = apply_params(doc, frozen["params"])

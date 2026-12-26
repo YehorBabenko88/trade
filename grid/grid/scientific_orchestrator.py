@@ -9,7 +9,7 @@ from dataclasses import asdict
 from .micro_agents import (MicrostructureConsensus,MicroSignal,OIAgent,DeltaAgent,
                            BookVelocityAgent,LargeOrderAgent,VolumeAgent)
 from .scientific_discovery import ScientificDiscoveryEngine
-from .scientific_hypotheses import HypothesisSpec,Evidence
+from .scientific_hypotheses import HypothesisSpec,Evidence,ROUND_TRIP_COST_BPS
 from .scientific_memory import register_hypothesis,record_evidence,negative_memory_active
 from .scientific_outcomes import schedule_outcomes,observe_price
 from .scientific_pattern_miner import strength_bucket
@@ -27,7 +27,7 @@ def hypothesis_parameters(agents,regime,geometry_bucket,strength):
 
 class ScientificResearchOrchestrator:
     def __init__(self,feature_version="scientific-v1",horizons_s=(1,2,5,10,30,60),
-                 min_agents=2,cost_bps=1.0,max_context_age_ms=120000):
+                 min_agents=2,cost_bps=ROUND_TRIP_COST_BPS,max_context_age_ms=120000):
         self.feature_version=str(feature_version)
         self.horizons_s=tuple(sorted({int(x) for x in horizons_s if int(x)>0}))
         self.consensus=MicrostructureConsensus(min_agents=min_agents)
