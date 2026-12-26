@@ -15,6 +15,13 @@ document (or a ``book_snapshots`` section) to what it sends; today Grid's
 history document carries candles, 1m trade aggregates and derivatives only.
 A bar's snapshot is the last one with ``open_time <= t < open_time + step``.
 
+``book_features`` (rows of :mod:`.book_features`: archive replay, live
+snapshots or Binance ``bookDepth``) becomes a ``BookFeatures`` source joined
+as of each bar close (:func:`.book_features.book_features_asof`). A
+``LevelSet`` source is always built from the bars (:mod:`.levels_source`), plus
+optional stored ``levels`` rows; ``footprint`` rows become a
+``FootprintSeries``.
+
 The ``derivatives`` section becomes a ``DerivativesSeries`` (see
 :func:`derivatives_asof`): per bar, the latest observation of each field
 strictly before the bar close and not older than its staleness bound.
@@ -125,7 +132,8 @@ def _candles(history, timeframe, as_of_ms):
     return store, [c for c in store.iter_candles(history["symbol"], timeframe) if c.open_time + step <= as_of_ms]
 
 
-def build_sources(history, timeframe="1m", as_of_ms=None, peer_history=None, book=None, max_bars=2048):
+def build_sources(history, timeframe="1m", as_of_ms=None, peer_history=None, book=None, max_bars=2048, *,
+                  book_features=None, levels=None, footprint=None):
     """Returns ``{"times": [open_ms], "step_ms", "symbol", "sources": {type: (unit, series)}}``.
     ``times`` covers the last ``max_bars`` grid bars that close by ``as_of_ms``."""
     if timeframe not in STEPS:
@@ -207,5 +215,19 @@ def build_sources(history, timeframe="1m", as_of_ms=None, peer_history=None, boo
             if b in index and s["t"] < min(b + step, as_of_ms):
                 series[index[b]] = {k: s[k] for k in ("bid", "ask", "bid_size", "ask_size")}
         sources[T.BOOK_SNAPSHOT_SERIES] = ("price", series)
+    from . import book_features as BF
+    from . import levels_source as LS
+    if book_features is not None:
+        rows = [r for r in BF.check_rows(book_features) if r["t"] < as_of_ms]
+        sources[T.BOOK_FEATURES] = ("dimensionless", BF.book_features_asof(times, step, rows, as_of_ms))
+    op = [None if x is None else x[0] for x in ohlc]
+    hi = [None if x is None else x[1] for x in ohlc]
+    lo = [None if x is None else x[2] for x in ohlc]
+    sources[T.LEVEL_SET] = ("price", LS.levels_asof(
+        times, step, op, hi, lo, close, volume,
+        stored=None if levels is None else [r for r in LS.check_level_rows(levels) if r["t"] < as_of_ms]))
+    if footprint is not None:
+        rows = [r for r in LS.check_footprint_rows(footprint) if r["t"] + 60_000 <= as_of_ms]
+        sources[T.FOOTPRINT_SERIES] = ("volume", LS.footprint_asof(times, step, rows))
     return {"symbol": history["symbol"], "timeframe": timeframe, "step_ms": step, "as_of_ms": as_of_ms,
             "times": times, "sources": sources}

@@ -59,6 +59,44 @@ def series(type_name, unit, n, seed=0, kind="normal"):
             out.append({"funding_rate": fr, "open_interest": oi, "long_short_ratio": ls,
                         "premium_index": 0.0 if flat else rng.gauss(0, 2e-4)})
         return out
+    if type_name == T.BOOK_FEATURES:
+        out = []
+        for i, c in enumerate(closes[1:]):
+            row = {f: None for f in T.BOOK_FEATURE_FIELDS}
+            row.update(mid=c, spread_bps=0.0 if flat else 0.5 + rng.random(), reach_bps=600.0, resolved=1.0)
+            for b in T.BOOK_BANDS_BPS:
+                row[f"bid_{b}"] = 1e5 * b if flat else 1e5 * b * (0.5 + rng.random())
+                row[f"ask_{b}"] = 1e5 * b if flat else 1e5 * b * (0.5 + rng.random())
+            for side in ("bid", "ask"):
+                if flat or rng.random() < 0.75:
+                    bps = 10.0 if flat else 1 + rng.random() * 40
+                    row.update({f"wall_{side}_bps": bps, f"wall_{side}_usd": 1e6 if flat else 1e6 * (1 + rng.random()),
+                                f"wall_{side}_age_s": 60.0 if flat else 60.0 * rng.randint(0, 30),
+                                f"wall_{side}_left": 1.0 if flat else 0.3 + 0.7 * rng.random()})
+                if flat or rng.random() < 0.8:
+                    d = (10.0 if flat else 1 + rng.random() * 40) / 1e4
+                    row[f"wall_{side}_prev_price"] = c * (1 - d if side == "bid" else 1 + d)
+                    row[f"wall_{side}_prev_left"] = 1.0 if flat else rng.random() * 1.2
+            out.append(row)
+        return out
+    if type_name == T.LEVEL_SET:
+        out = []
+        for c in closes[1:]:
+            base = 100.0 if flat else c
+            lv = tuple(sorted([(base * (1 + k * 0.0015 + (0 if flat else rng.gauss(0, 0.0004))), kind)
+                              for k, kind in ((-3, "swing_low"), (-1, "val"), (0, "poc"), (1, "vah"),
+                                              (2, "swing_high"), (4, "day_high"))]
+                       + [(base * 0.7, "day_low"), (base * 1.3, "stored:far")]))
+            out.append({"levels": lv, "poc": base, "vah": base * 1.0015, "val": base * 0.9985})
+        return out
+    if type_name == T.FOOTPRINT_SERIES:
+        out = []
+        for a, b in zip(closes, closes[1:]):
+            lo, hi = min(a, b) * 0.999, max(a, b) * 1.001
+            bins = 1 if flat else rng.randint(2, 8)
+            out.append(tuple((lo + (hi - lo) * k / max(1, bins - 1), 1.0 if flat else rng.random() * 3,
+                              1.0 if flat else rng.random() * 3) for k in range(bins)))
+        return out
     if type_name == T.REGIME_LABEL:
         labels = ("calm_down", "calm_up", "volatile_down", "volatile_up")
         return [labels[0] if flat else labels[(i // 7 + rng.randint(0, 1)) % 4] for i in range(n)]

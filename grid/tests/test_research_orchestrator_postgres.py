@@ -504,3 +504,24 @@ def test_every_specialization_node_produces_valid_specs_and_records_attempts(tmp
             assert await g.pool.fetchval("SELECT count(*) FROM research_attempts WHERE source='orchestrator'") == n
             assert await g.pool.fetchval("SELECT count(*) FROM research_orchestrator_proposals") == len(v["proposals"])
     _run(scenario())
+
+
+def test_orderbook_node_is_refused_without_stored_books_never_tested(tmp_path):
+    async def scenario():
+        from grid import research_orchestrator as ro
+        async with Grid(tmp_path) as g:
+            body = plan(nodes=["orderbook"], llm=False, chains_per_node=2)
+            oid, _ = await ro.create_orchestration(g.pool, body)
+            await advance(g, oid, None)
+            v = await ro.view(g.pool, oid)
+            assert v["proposals"], v
+            for p in v["proposals"]:
+                row = await g.pool.fetchrow("SELECT spec FROM research_orchestrator_proposals WHERE proposal_id=$1",
+                                            p["proposal_id"])
+                assert json.loads(row["spec"])["data"]["requires"]["book"] is True
+                # the synthetic market has no stored books (and no 1m trade aggregates)
+                assert p["status"] == "REJECTED" and p["refusal"] in ("NO_BOOK_HISTORY", "NO_TRADE_HISTORY"), p
+                assert any(r.startswith("BTCUSDT:NO_BOOK_HISTORY") for r in p["pre_review_reasons"]), p
+            n = await g.pool.fetchval("SELECT count(*) FROM research_campaigns")
+            assert n == 0
+    _run(scenario())

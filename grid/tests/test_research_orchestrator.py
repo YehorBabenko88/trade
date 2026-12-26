@@ -242,3 +242,57 @@ def test_llm_hypothesis_is_converted_through_the_strict_shape():
     assert refusal is None and node == "regimes" and chain == [{"method": "vol.ewma", "params": {"span": 20}}]
     assert raw["entry"]["mode"] == "threshold" and raw["exit"]["max_holding_bars"] == 3 and raw["search"] == []
     assert ro._llm_spec(C, {"spec": {"features": []}})[1] == "BAD_FEATURES"
+
+
+def test_requires_come_from_the_registry_input_types_of_every_kind():
+    plan = ro.normalize_plan({"symbols": ["BTCUSDT"], "peer_symbol": "ETHUSDT"})
+    seed = "0" * 64
+    cases = {"micro.trade_sign_imbalance": {"trades": True, "book": False},
+             "micro.book_imbalance": {"trades": False, "book": True},
+             "book.imbalance_zscore": {"trades": False, "book": True},
+             "book.sig_breakout_eaten": {"trades": True, "book": True},
+             "deriv.funding_zscore": {"trades": False, "book": False, "funding": True},
+             "lvl.touch_reaction": {"trades": False, "book": False},
+             "fp.extreme_delta": {"trades": False, "book": False, "footprint": True}}
+    for method, want in cases.items():
+        raw = ro.spec_template(seed, "orderbook", [{"method": method, "params": {}}], plan)
+        got = raw["data"]["requires"]
+        assert {k: got.get(k, False) for k in want} == want, (method, got)
+        assert not any(v for k, v in got.items() if k not in want), (method, got)
+    raw = ro.spec_template(seed, "time_series", [{"method": "cross.relative_strength", "params": {}}], plan)
+    assert raw["data"]["peer_symbol"] == "ETHUSDT"
+
+
+def test_every_new_node_has_sources_and_families_in_the_registry():
+    from math_research_methods import default_registry
+    reg = default_registry()
+    for node in ("orderbook", "levels", "derivatives"):
+        assert node in ro.NODES and node in ro.NODE_SOURCES
+        out = reg.enumerate_chains({t: reg_unit(t) for t in ro.NODE_SOURCES[node]}, 1, 100,
+                                   families=ro.NODE_FAMILIES[node])
+        assert out["count"] > 0, node
+
+
+def reg_unit(t):
+    from math_research_methods import typesys as T
+    return T.SOURCE_UNITS[t]
+
+
+def test_a_spec_without_its_data_is_refused_not_tested():
+    plan = ro.normalize_plan({"symbols": ["BTCUSDT"]})
+    doc = {"horizon_bars": 1, "exit": {"max_holding_bars": 1}, "data": {"requires": {"book": True}}}
+    none = {"trades": True, "funding": True, "book": False, "footprint": False}
+    missing = ro.data_refusals(doc["data"]["requires"], none)
+    assert missing == ["NO_BOOK_HISTORY: the window has no stored book data"]
+    ok, reasons, score, checks = ro.pre_review(plan, doc, None, 4, WINDOW, missing)
+    assert not ok and reasons[0].startswith("NO_BOOK_HISTORY") and score is None
+    # stored books exist, but campaign jobs would not get them: still refused, with its own reason
+    stored = dict(none, book=True)
+    assert ro.data_refusals({"book": True}, stored)[0].startswith("BOOK_NOT_SERVED_TO_CAMPAIGNS")
+    assert ro.data_refusals({"funding": True}, dict(none, funding=False))[0].startswith("NO_DERIVATIVES_HISTORY")
+    assert ro.data_refusals({"trades": True, "funding": True}, none) == []
+
+
+def test_unknown_methods_leave_the_refusal_to_math():
+    requires, peer = ro.chain_requires(["ts.magic_oracle"])
+    assert requires == {"trades": False, "book": False} and peer is False

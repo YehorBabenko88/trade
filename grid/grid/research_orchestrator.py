@@ -59,13 +59,27 @@ VERSION = "grid.research.orchestrator.v1"
 ENGINES = ("plain", "langgraph")
 ENGINE_ENV = "GRID_RESEARCH_ORCHESTRATOR"
 NODES = ("time_series", "volatility", "regimes", "spectral", "geometry", "cross_market", "microstructure",
-         "composition")
+         "composition", "orderbook", "levels", "derivatives")
 REVIEWERS = ("statistical_reviewer", "execution_reviewer")
 NODE_FAMILIES = {"time_series": ["time_series"], "volatility": ["volatility"], "regimes": ["regime"],
                  "spectral": ["spectral"], "geometry": ["geometry", "dynamics", "algebraic_geometry"],
-                 "cross_market": ["cross_market"], "microstructure": ["microstructure"], "composition": None}
+                 "cross_market": ["cross_market"], "microstructure": ["microstructure"], "composition": None,
+                 "orderbook": ["orderbook"], "levels": ["levels"], "derivatives": ["derivatives"]}
 BAR_SOURCES = ["PriceSeries", "ReturnSeries", "OHLCSeries", "VolumeSeries"]
-NODE_SOURCES = {"cross_market": BAR_SOURCES + ["MultiSeries"], "microstructure": BAR_SOURCES + ["TradeTape"]}
+# Sources a node's chains may read. ``LevelSet`` is built from the bars (Math
+# ``levels_source``); book, trade tape and derivatives make the spec require
+# that data, and review_pre refuses the spec when the window has none.
+NODE_SOURCES = {"cross_market": BAR_SOURCES + ["MultiSeries"],
+                "microstructure": BAR_SOURCES + ["TradeTape", "BookSnapshotSeries"],
+                "orderbook": BAR_SOURCES + ["LevelSet", "TradeTape", "BookFeatures", "BookSnapshotSeries"],
+                "levels": BAR_SOURCES + ["LevelSet"],
+                "derivatives": BAR_SOURCES + ["DerivativesSeries"]}
+# requires flag -> refusal when the window has no such stored data
+NO_DATA_CODES = {"trades": "NO_TRADE_HISTORY", "book": "NO_BOOK_HISTORY", "funding": "NO_DERIVATIVES_HISTORY",
+                 "footprint": "NO_FOOTPRINT_HISTORY"}
+# What a campaign fold job receives (the market-history document: candles,
+# 1m trade aggregates, derivatives). Order books and footprints are not in it.
+CAMPAIGN_DATA = frozenset(("trades", "funding"))
 STEPS = ("resolve_window", "propose", "llm_propose", "review_pre", "estimate", "await_submit", "submit",
          "await_campaigns", "review_post", "explain", "experiments", "await_experiments", "decisions")
 STATUSES = ("PLANNING", "AWAITING_SUBMIT", "RUNNING", "AWAITING_DECISIONS", "DONE", "FAILED", "CANCELLED")
@@ -365,27 +379,72 @@ class Ctx:
 
 # ------------------------------------------------------------------ hypothesis contracts
 
-def _tape_methods():
-    """Methods with a TradeTape input, from the Math registry (not a hand list:
-    a new tape method would otherwise get a spec without trades and be refused)."""
+def chain_requires(methods):
+    """``data.requires`` and the peer need of a chain, derived from the input
+    types of its methods in the Math registry (every source type, not a hand
+    list): TradeTape -> trades, BookFeatures/BookSnapshotSeries -> book,
+    DerivativesSeries -> funding, FootprintSeries -> footprint, MultiSeries -> peer."""
     from math_research_methods import default_registry
+    from math_backtest.research.strategy_spec import requires_for_types
     reg = default_registry()
-    return {n for n in reg.names() if any("TradeTape" in p.types for p in reg._specs[n].inputs)}
+    # An unknown method (e.g. an LLM proposal) adds nothing here: Math's spec
+    # normalization refuses it with UNKNOWN_METHOD.
+    types = {t for m in methods if m in reg._specs for p in reg._specs[m].inputs for t in p.types}
+    requires, peer = requires_for_types(types)
+    return {k: v for k, v in requires.items() if v or k in ("trades", "book")}, peer
+
+
+def data_refusals(requires, available):
+    """Refusal codes for a spec's required data: none stored in the window
+    (``NO_<KIND>_HISTORY``), or stored but never served to campaign jobs."""
+    out = []
+    for key, code in NO_DATA_CODES.items():
+        if not requires.get(key):
+            continue
+        if not available.get(key):
+            out.append(f"{code}: the window has no stored {key} data")
+        elif key not in CAMPAIGN_DATA:
+            out.append(f"{key.upper()}_NOT_SERVED_TO_CAMPAIGNS: campaign jobs carry no {key} data")
+    return out
+
+
+async def window_data(pool, symbol, start_ms, end_ms):
+    """Which kinds of stored data exist for ``symbol`` in the window."""
+    from .compute_history import dt_of
+    lo, hi = dt_of(start_ms), dt_of(end_ms + 60_000)
+    out = {}
+    async with pool.acquire() as con:
+        async def exists(table, sql):
+            if await con.fetchval("SELECT to_regclass($1)", table) is None:
+                return False
+            return bool(await con.fetchval(sql, symbol, lo, hi))
+        out["trades"] = await exists("candles_1m", """SELECT EXISTS(SELECT 1 FROM candles_1m WHERE symbol=$1
+            AND ts>=$2 AND ts<$3 AND buy_volume IS NOT NULL)""")
+        out["funding"] = await exists("derivatives_metrics", """SELECT EXISTS(SELECT 1 FROM derivatives_metrics
+            WHERE symbol=$1 AND ts>=$2 AND ts<$3)""")
+        out["book"] = (await exists("orderbook_snapshots", """SELECT EXISTS(SELECT 1 FROM orderbook_snapshots
+            WHERE symbol=$1 AND ts>=$2 AND ts<$3)""") or await exists("market_events", """SELECT EXISTS(SELECT 1
+            FROM market_events WHERE symbol=$1 AND event_type='orderbook_snapshot' AND event_ts>=$2 AND event_ts<$3)"""))
+        out["footprint"] = await exists("footprint_1m", """SELECT EXISTS(SELECT 1 FROM footprint_1m
+            WHERE symbol=$1 AND ts>=$2 AND ts<$3)""")
+    return out
 
 
 def spec_template(seed, node, chain, plan, timeframe=None, entry=None, extra_features=None, name=None,
                   max_holding_bars=1):
     """Registry chain -> StrategySpec document (validated later by Math)."""
     methods = [s["method"] for s in chain]
-    needs_peer = node == "cross_market" or any(m.startswith("cross.") for m in methods)
-    tape = any(m in _tape_methods() for m in methods)
     features = extra_features or [{"id": "f0", "chain": chain}]
+    for f in features:
+        methods += [s["method"] for s in f.get("chain") or [] if s["method"] not in methods]
+    requires, peer_input = chain_requires(methods)
+    needs_peer = node == "cross_market" or peer_input or any(m.startswith("cross.") for m in methods)
     raw = {"name": name or f"orc.{node}.{sha([seed, node, chain])[:10]}",
            "source": {"kind": "strategy-spec-v1",
                       "ref": f"orchestrator:{seed[:12]}:{node}:{'>'.join(methods)}"[:200]},
            "data": {"timeframe": timeframe or plan["timeframes"][0], "symbols": list(plan["symbols"]),
                     "peer_symbol": plan["peer_symbol"] if needs_peer else None,
-                    "requires": {"trades": tape, "book": False}},
+                    "requires": requires},
            "features": features,
            "entry": entry or {"mode": "linear_forecast", "side": "both",
                               "forecast": {"feature": features[0]["id"], "min_edge_bps": 0}},
@@ -722,9 +781,13 @@ async def screen_history(ctx, state, symbol):
     return ctx.cache[key]
 
 
-def pre_review(plan, spec_doc, screen, lookback, window):
-    """Statistical reviewer, before any campaign. Returns (passed, reasons, score, checks)."""
-    reasons = static_leakage(plan, spec_doc, lookback)
+def pre_review(plan, spec_doc, screen, lookback, window, missing_data=()):
+    """Statistical reviewer, before any campaign. Returns (passed, reasons, score, checks).
+
+    ``missing_data``: refusals from :func:`data_refusals` (no stored data of a
+    required kind in the window): such a spec is rejected, never tested without
+    its data."""
+    reasons = list(missing_data) + static_leakage(plan, spec_doc, lookback)
     if window["screen"]["end_ms"] >= window["screen"]["first_test_ms"]:
         reasons.append("LEAKAGE_SCREEN_WINDOW: the screen overlaps an out-of-sample fold")
     checks = {"lookback_bars": lookback, "screen_window": window["screen"]}
@@ -734,6 +797,9 @@ def pre_review(plan, spec_doc, screen, lookback, window):
         # a peer and books). Admitted unscreened, ranked after screened chains;
         # the campaign ablations decide its contribution.
         checks["screen"] = "SKIPPED_TRADE_TAPE_NOT_IN_SCREEN"
+        return not reasons, reasons, None, checks
+    if any(spec_doc["data"]["requires"].get(k) for k in ("book", "funding", "footprint")):
+        checks["screen"] = "SKIPPED_DATA_NOT_IN_SCREEN"
         return not reasons, reasons, None, checks
     if screen is None:
         reasons.append("SCREEN_UNAVAILABLE")
@@ -773,7 +839,15 @@ async def step_review_pre(ctx, state):
         chain = feats[0].get("chain")
         bounded, lookback = chain_lookbacks(ctx, chain) if chain else (True, 0)
         screen = None
-        if chain and not doc["data"]["requires"].get("trades"):
+        missing = []
+        for sym in doc["data"]["symbols"] or plan["symbols"]:
+            key = ("data", sym)
+            if key not in ctx.cache:
+                w = state["window"]
+                ctx.cache[key] = await window_data(ctx.pool, sym, w["start_ms"], w["end_ms"])
+            missing += [f"{sym}:{m}" for m in data_refusals(doc["data"]["requires"], ctx.cache[key])]
+        extra_data = any(doc["data"]["requires"].get(k) for k in ("trades", "book", "funding", "footprint"))
+        if chain and not extra_data and not missing:
             req = {"schema": "math.methods.contribution.v1", "history": await screen_history(ctx, state, symbol),
                    "chain": chain, "timeframe": doc["data"]["timeframe"], "folds": 4,
                    "max_bars": max(SCREEN_MIN_BARS, min(4096, int(plan["screen"].get("max_bars", SCREEN_MAX_BARS))))}
@@ -785,7 +859,7 @@ async def step_review_pre(ctx, state):
                 screen = await asyncio.to_thread(ctx.math.research_chain_contribution, req)
             except ValueError as exc:
                 screen = {"status": "REFUSED:" + str(exc)[:80]}
-        passed, reasons, score, checks = pre_review(plan, doc, screen, lookback, state["window"])
+        passed, reasons, score, checks = pre_review(plan, doc, screen, lookback, state["window"], missing)
         lean = None
         formal = _json(r["formal_property"])
         if formal and lean_used < plan["budget"]["max_lean_checks"]:
@@ -798,11 +872,14 @@ async def step_review_pre(ctx, state):
         review = {"reviewer": "statistical_reviewer", "stage": "pre", "passed": passed, "reasons": reasons,
                   "checks": checks, "score": score}
 
-        async def fn(con, r=r, review=review, lean=lean, passed=passed, score=score):
+        refusal = missing[0].split(":")[1] if missing else None   # e.g. NO_BOOK_HISTORY
+
+        async def fn(con, r=r, review=review, lean=lean, passed=passed, score=score, refusal=refusal):
             await con.execute("""UPDATE research_orchestrator_proposals SET status=$2,pre_review=$3::jsonb,
-                lean=COALESCE($4::jsonb,lean),score=$5,updated_at=now() WHERE proposal_id=$1 AND status='PROPOSED'""",
+                lean=COALESCE($4::jsonb,lean),score=$5,refusal=COALESCE($6,refusal),updated_at=now()
+                WHERE proposal_id=$1 AND status='PROPOSED'""",
                 r["proposal_id"], "ADMITTED" if passed else "REJECTED", _dumps(review),
-                _dumps(lean) if lean else None, score)
+                _dumps(lean) if lean else None, score, refusal)
         await ctx.write(fn)
     # Admission by score within the hypothesis budget (deterministic tie-break).
     admitted = await ctx.pool.fetch("""SELECT proposal_id,score FROM research_orchestrator_proposals

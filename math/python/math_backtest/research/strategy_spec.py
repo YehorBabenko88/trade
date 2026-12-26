@@ -160,21 +160,38 @@ def needs_peer(key):
 # the trade tape / book only when the spec declares it requires them; the
 # perpetual-swap state (funding, open interest, long/short ratio, premium)
 # when the spec requires ``funding`` (stored derivatives).
-CHAIN_BAR_SOURCES = {"PriceSeries": "price", "ReturnSeries": "bps", "OHLCSeries": "price", "VolumeSeries": "volume"}
+# ``LevelSet`` is built from the bars themselves (``math_research_methods.levels_source``),
+# so every spec has it; the per-minute order-book features (``BookFeatures``)
+# come with ``book``; the per-bar footprint with ``footprint``.
+CHAIN_BAR_SOURCES = {"PriceSeries": "price", "ReturnSeries": "bps", "OHLCSeries": "price", "VolumeSeries": "volume",
+                     "LevelSet": "price"}
 MAX_CHAIN_STEPS = 3
+# requires key -> source types it makes available (``data.requires``)
+REQUIRES_SOURCES = {"trades": {"TradeTape": "volume"},
+                    "book": {"BookSnapshotSeries": "price", "BookFeatures": "dimensionless"},
+                    "funding": {"DerivativesSeries": "dimensionless"},
+                    "footprint": {"FootprintSeries": "volume"}}
+# requires keys that appear in a normalized spec only when true (added after
+# specs were first hashed: omitting them keeps every older spec_sha256).
+OPTIONAL_REQUIRES = ("footprint",)
+# Exit fields that appear only when set (same reason).
+OPTIONAL_EXIT = ("take_profit_feature", "stop_loss_feature")
 
 
 def chain_sources(has_peer, requires):
     units = dict(CHAIN_BAR_SOURCES)
     if has_peer:
         units["MultiSeries"] = "price"
-    if requires.get("trades"):
-        units["TradeTape"] = "volume"
-    if requires.get("book"):
-        units["BookSnapshotSeries"] = "price"
-    if requires.get("funding"):
-        units["DerivativesSeries"] = "dimensionless"
+    for key, types in REQUIRES_SOURCES.items():
+        if requires.get(key):
+            units.update(types)
     return units
+
+
+def requires_for_types(types):
+    """``data.requires`` flags (and peer need) for chain input source types."""
+    out = {key: any(t in sources for t in types) for key, sources in REQUIRES_SOURCES.items()}
+    return out, "MultiSeries" in types
 
 
 def chain_feature(fid, chain, has_peer, requires):
@@ -276,7 +293,9 @@ def lineage_projection(doc):
                       "conditions": [[c["feature"], c["op"], c["threshold_kind"]]
                                      for c in entry.get("conditions") or []],
                       "forecast": (entry.get("forecast") or {}).get("feature"),
-                      "tokens": sorted(entry.get("tokens") or [])}}
+                      "tokens": sorted(entry.get("tokens") or [])},
+            **({"exit_features": [doc["exit"].get(k) for k in ("take_profit_feature", "stop_loss_feature")]}
+               if any(doc["exit"].get(k) for k in ("take_profit_feature", "stop_loss_feature")) else {})}
 
 
 def normalize_spec(raw):
@@ -306,12 +325,15 @@ def normalize_spec(raw):
     peer = data.get("peer_symbol")
     if peer is not None and (type(peer) is not str or not _SYMBOL.match(peer)):
         raise SpecError("BAD_PEER")
-    requires = _closed(data.get("requires", {}), ("candles", "book", "trades", "funding"), "requires")
+    requires = _closed(data.get("requires", {}), ("candles", "book", "trades", "funding") + OPTIONAL_REQUIRES,
+                       "requires")
     for k, v in requires.items():
         if type(v) is not bool:
             raise SpecError("BAD_REQUIRES", k)
+    raw_requires = requires
     requires = {"candles": True, "book": requires.get("book", False), "trades": requires.get("trades", False),
                 "funding": requires.get("funding", False)}
+    requires.update({k: True for k in OPTIONAL_REQUIRES if raw_requires.get(k)})
     features = raw.get("features", [])
     if type(features) is not list or len(features) > MAX_FEATURES:
         raise SpecError("BAD_FEATURES")
@@ -383,13 +405,24 @@ def normalize_spec(raw):
         out_entry["tokens"] = sorted(set(tokens))
     if mode != "event_tokens" and not feats:
         raise SpecError("BAD_FEATURES", "feature entries need at least one feature")
-    exit_ = _closed(raw.get("exit", {}), tuple(DEFAULT_EXIT), "exit")
+    exit_ = _closed(raw.get("exit", {}), tuple(DEFAULT_EXIT) + OPTIONAL_EXIT, "exit")
     out_exit = {"take_profit_bps": _num(exit_.get("take_profit_bps"), "BAD_TP", 0.1, 10_000, optional=True),
                 "stop_loss_bps": _num(exit_.get("stop_loss_bps"), "BAD_SL", 0.1, 10_000, optional=True),
                 "max_holding_bars": _num(exit_.get("max_holding_bars", 1), "BAD_HOLDING", 1, 512, integer=True),
                 "exit_on_signal_flip": exit_.get("exit_on_signal_flip", False)}
     if type(out_exit["exit_on_signal_flip"]) is not bool:
         raise SpecError("BAD_EXIT_FLIP")
+    # Exits at levels: the take-profit / stop distance (bps from the signal
+    # close) is a feature's value at the signal bar, e.g. the next level or a
+    # price just behind a density. The minimum-net rule is the protocol's
+    # (``exit_policy``): an entry whose level nets less is skipped.
+    for key, fixed in (("take_profit_feature", "take_profit_bps"), ("stop_loss_feature", "stop_loss_bps")):
+        if exit_.get(key) is not None:
+            if exit_[key] not in ids:
+                raise SpecError("UNKNOWN_FEATURE", str(exit_[key])[:20])
+            if out_exit[fixed] is not None:
+                raise SpecError("BAD_EXIT", f"{key} and {fixed} are exclusive")
+            out_exit[key] = exit_[key]
     sizing = _closed(raw.get("sizing", {}), tuple(DEFAULT_SIZING), "sizing")
     sizing = dict(DEFAULT_SIZING, **sizing)
     if sizing["mode"] not in SIZING_MODES:

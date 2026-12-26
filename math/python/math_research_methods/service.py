@@ -54,9 +54,14 @@ def _clean(v):
     return v if math.isfinite(v) else None
 
 
+def _extra_sources(request):
+    """Optional per-minute book features, stored levels and footprint rows."""
+    return {k: request.get(k) for k in ("book_features", "levels", "footprint")}
+
+
 def methods_evaluate(request):
     allowed = {"schema", "history", "peer_history", "book", "chain", "timeframe", "as_of_ms", "points",
-               "max_bars", "mapping"}
+               "max_bars", "mapping", "book_features", "levels", "footprint"}
     if type(request) is not dict or request.get("schema") != EVALUATE or not set(request) <= allowed:
         raise ValueError("EVALUATE_SCHEMA")
     history = request.get("history")
@@ -73,7 +78,7 @@ def methods_evaluate(request):
     if type(max_bars) is not int or not 16 <= max_bars <= 2048:
         raise ValueError("EVALUATE_MAX_BARS")
     built = build_sources(history, request.get("timeframe", "1m"), request.get("as_of_ms"), peer,
-                          request.get("book"), max_bars)
+                          request.get("book"), max_bars, **_extra_sources(request))
     registry = default_registry()
     plan, values = registry.evaluate(request.get("chain"), built["sources"], points)
     n = len(values)
@@ -137,7 +142,7 @@ def methods_contribution(request):
     """
     from .contribution import incremental_contribution, next_returns, walk_forward_folds
     allowed = {"schema", "history", "peer_history", "book", "chain", "timeframe", "as_of_ms", "max_bars",
-               "folds", "mapping", "cost_bps", "leakage_ic"}
+               "folds", "mapping", "cost_bps", "leakage_ic", "book_features", "levels", "footprint"}
     if type(request) is not dict or request.get("schema") != CONTRIBUTION or not set(request) <= allowed:
         raise ValueError("CONTRIBUTION_SCHEMA")
     history = request.get("history")
@@ -156,7 +161,7 @@ def methods_contribution(request):
     mapping = request.get("mapping", "linear")
     mappings.get(mapping)
     built = build_sources(history, request.get("timeframe", "1m"), request.get("as_of_ms"),
-                          request.get("peer_history"), request.get("book"), max_bars)
+                          request.get("peer_history"), request.get("book"), max_bars, **_extra_sources(request))
     registry = default_registry()
     sources = built["sources"]
     targets = next_returns(sources)

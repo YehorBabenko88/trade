@@ -141,6 +141,10 @@ class SymbolData:
         self.trend = []
         self.funding = []
         self.books = []
+        self.book_features = None   # per-minute BookFeatures rows (request or derived from ``books``)
+        self.footprint = None       # footprint rows when the spec requires it
+        self.stored_levels = None   # stored level rows (Grid historical_levels), optional
+        self._levels = None
         self.events = []
         self.event_times = []
         self.regime_input = []
@@ -256,7 +260,33 @@ def chain_sources(data, peer):
                 (bid, bq), (ask, aq) = b["bids"][0], b["asks"][0]
                 series[k] = {"bid": float(bid), "ask": float(ask), "bid_size": float(bq), "ask_size": float(aq)}
         sources["BookSnapshotSeries"] = ("price", series)
+    book_rows = book_feature_rows(data)
+    if book_rows:
+        from math_research_methods.book_features import book_features_asof
+        sources["BookFeatures"] = ("dimensionless", book_features_asof(data.t, data.step, book_rows))
+    sources["LevelSet"] = ("price", level_series(data))
+    if data.footprint is not None:
+        from math_research_methods.levels_source import footprint_asof
+        sources["FootprintSeries"] = ("volume", footprint_asof(data.t, data.step, data.footprint))
     return sources
+
+
+def book_feature_rows(data):
+    """Per-minute BookFeatures rows: the request's ``book_features`` if given,
+    else derived from the stored ``books`` snapshots (latest per bar)."""
+    if data.book_features is None and data.books:
+        from math_research_methods.book_features import rows_from_snapshots
+        data.book_features = rows_from_snapshots(data.books)
+    return data.book_features or []
+
+
+def level_series(data):
+    """LevelSet per bar, from the bars (and stored levels) up to each close."""
+    if data._levels is None:
+        from math_research_methods.levels_source import levels_asof
+        data._levels = levels_asof(data.t, data.step, data.o, data.h, data.l, data.c, data.v,
+                                   stored=data.stored_levels)
+    return data._levels
 
 
 def chain_values(data, peer, f):
@@ -298,7 +328,7 @@ def load_request(request):
     if type(request) is not dict:
         raise ProtocolError("BAD_REQUEST")
     allowed = {"schema", "spec", "histories", "symbols", "start_ms", "end_ms", "protocol", "books",
-               "regimes", "events", "prior_attempts", "reveal_holdout"}
+               "regimes", "events", "prior_attempts", "reveal_holdout", "book_features", "levels", "footprint"}
     if set(request) - allowed:
         raise ProtocolError("UNKNOWN_FIELD", ",".join(sorted(set(request) - allowed))[:120])
     if request.get("schema") != REQUEST_SCHEMA:
@@ -350,7 +380,9 @@ def load_request(request):
         peer = {c.open_time: c.close for c in stores[peer_symbol].iter_candles(peer_symbol, tf, start_ms=start_ms,
                                                                                end_ms=last)}
     books, regimes, events = (request.get(k) or {} for k in ("books", "regimes", "events"))
-    for name, value in (("books", books), ("regimes", regimes), ("events", events)):
+    book_features, stored_levels, footprint = (request.get(k) or {} for k in ("book_features", "levels", "footprint"))
+    for name, value in (("books", books), ("regimes", regimes), ("events", events),
+                        ("book_features", book_features), ("levels", stored_levels), ("footprint", footprint)):
         if type(value) is not dict or any(type(v) is not list for v in value.values()):
             raise ProtocolError("BAD_" + name.upper())
     out = []
@@ -367,6 +399,8 @@ def load_request(request):
         if doc["data"]["requires"]["funding"]:
             from math_research_methods.inputs import derivative_rows
             data.derivatives = derivative_rows(stores[symbol], symbol, start_ms - FUNDING_INTERVAL_MS, last + step)
+        _auxiliary(data, symbol, last + step, book_features, stored_levels, footprint, doc["data"]["requires"],
+                   doc["features"])
         data.features = compute_features(data, peer, doc["features"]) if doc["features"] else {}
         L = doc["sizing"]["vol_lookback_bars"]
         data.vol = _rolling_std(data.r, L)
@@ -391,6 +425,75 @@ def load_request(request):
         out.append(data)
     return spec, doc, protocol, out, {"start_ms": start_ms, "end_ms": end_ms, "holdout_start_ms": hold,
                                       "last_bar_ms": last, "step": step, "reveal": reveal, "prior_attempts": prior}
+
+
+# requires flag -> (refusal code, does the symbol have that data in the window)
+REQUIRED_DATA = {
+    "trades": ("NO_TRADE_HISTORY", lambda d: bool(d.tape)),
+    "funding": ("NO_DERIVATIVES_HISTORY", lambda d: bool(d.derivatives)),
+    "book": ("NO_BOOK_HISTORY", lambda d: bool(book_feature_rows(d)) or bool(d.books)),
+    "footprint": ("NO_FOOTPRINT_HISTORY", lambda d: bool(d.footprint)),
+}
+
+
+def _auxiliary(data, symbol, hi_ms, book_features, stored_levels, footprint, requires, feats=()):
+    """Per-symbol book features, stored levels and footprint (only rows known
+    before ``hi_ms``: the holdout stays out). A spec that requires a kind of
+    data the window does not have is refused (never run without it)."""
+    from math_research_methods import book_features as BF
+    from math_research_methods import levels_source as LS
+    try:
+        if symbol in book_features:
+            data.book_features = [r for r in BF.check_rows(book_features[symbol]) if r["t"] < hi_ms]
+        if symbol in stored_levels:
+            data.stored_levels = [r for r in LS.check_level_rows(stored_levels[symbol]) if r["t"] < hi_ms]
+        if requires.get("footprint") and symbol in footprint:
+            data.footprint = [r for r in LS.check_footprint_rows(footprint[symbol]) if r["t"] + 60_000 <= hi_ms]
+    except ValueError as exc:
+        raise ProtocolError("BAD_AUXILIARY_DATA", str(exc)[:60]) from None
+    consumed = _consumed_kinds(feats)
+    for key, (code, present) in REQUIRED_DATA.items():
+        if requires.get(key) and key in consumed and not present(data):
+            raise ProtocolError(code, f"{symbol}: a feature reads {key} data and the window has none")
+
+
+def _consumed_kinds(feats):
+    """``requires`` kinds that some chain feature actually reads (a spec may
+    also require ``funding`` only for funding costs, which fall back to a
+    flagged assumption; that is not a missing input)."""
+    from math_research_methods import default_registry
+    from .strategy_spec import requires_for_types
+    reg = default_registry()
+    types = set()
+    for f in feats:
+        for k, step in enumerate(f.get("chain") or []):
+            for j, port in enumerate(reg.get(step["method"]).inputs):
+                if not (k > 0 and j == 0):
+                    types.update(port.types)
+    flags, _ = requires_for_types(types)
+    return {k for k, v in flags.items() if v}
+
+
+def data_coverage(doc, datas):
+    """Share of bars with each required kind of data (reported, never imputed)."""
+    out = {}
+    for d in datas:
+        n = len(d) or 1
+        cov = {}
+        if doc["data"]["requires"].get("book"):
+            rows = book_feature_rows(d)
+            if rows:
+                from math_research_methods.book_features import book_features_asof, coverage
+                cov["book"] = round(coverage(book_features_asof(d.t, d.step, rows)), 6)
+            else:
+                cov["book"] = 0.0
+        if doc["data"]["requires"].get("trades"):
+            cov["trades"] = round(sum(1 for t in d.t if t in (d.tape or {})) / n, 6)
+        if doc["data"]["requires"].get("footprint"):
+            cov["footprint"] = round(len({r["t"] // d.step * d.step for r in d.footprint or []} & set(d.t)) / n, 6)
+        if cov:
+            out[d.symbol] = cov
+    return out
 
 
 def trade_tape(store, symbol, step, lo_ms, hi_ms):
@@ -657,6 +760,9 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
     rets, trades = {}, []
     flags = {"spread_assumed": 0, "slippage_assumed": 0, "funding_assumed": 0, "partial_fills": 0,
              "fills": 0, "funding_from_data": 0}
+    tp_feature, sl_feature = ex.get("take_profit_feature"), ex.get("stop_loss_feature")
+    if tp_feature or sl_feature:
+        flags.update(skipped_no_exit_level=0, cancelled_at_fill=0)
     prev_mark = equity
     if carry:
         equity, prev_mark, flags = carry["equity"], carry["prev_mark"], carry["flags"]
@@ -732,7 +838,12 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                 notional = min(pending["notional"], equity * sz["max_leverage"])
                 qty = notional / d.o[i]
                 f = fill(side, qty, d.o[i], t_open)
-                if f["qty"] > 0 and f["price"]:
+                check = _levels_at_fill(pending, f["price"], tp_costs, hold_ms) if f["qty"] > 0 and f["price"] else None
+                if check == "STOP_CROSSED":
+                    flags["cancelled_at_fill"] += 1      # the fill is already beyond the stop
+                elif check == TP_BELOW_MIN_NET:
+                    flags["skipped_" + TP_BELOW_MIN_NET] += 1   # the level no longer nets the minimum
+                elif f["qty"] > 0 and f["price"]:
                     qty = f["qty"]
                     fee = f["price"] * qty * cost["taker_fee_rate"]
                     equity -= fee
@@ -748,6 +859,12 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                     tp, sl = ex["take_profit_bps"], ex["stop_loss_bps"]
                     pos["tp"] = None if tp is None else f["price"] * (1 + pos["dir"] * tp / 1e4)
                     pos["sl"] = None if sl is None else f["price"] * (1 - pos["dir"] * sl / 1e4)
+                    # Level exits are prices fixed at the signal (the level itself);
+                    # they were checked against the minimum-net floor at the fill.
+                    if pending.get("tp_price") is not None:
+                        pos["tp"] = pending["tp_price"]
+                    if pending.get("sl_price") is not None:
+                        pos["sl"] = pending["sl_price"]
                     if pos["tp"] is not None:
                         # docs/EXIT-POLICY.md: a TP nets >= min_net_profit_pct of the
                         # entry notional after both fees (maker at the TP limit) and
@@ -759,6 +876,8 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                             pos["tp"] = floor
                             tr["tp_lifted_to_min_net"] = True
                             flags["tp_lifted_to_min_net"] += 1
+                    if pending.get("tp_price") is not None or pending.get("sl_price") is not None:
+                        tr["take_profit_price"], tr["stop_loss_price"] = pos["tp"], pos["sl"]
             pending = None
         # 2) TP / SL inside the bar (stop first when both are touched)
         if pos is not None:
@@ -815,6 +934,17 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                 lev = min(sz["fraction"], sz["max_leverage"])
             pending = {"kind": "entry", "at": i + L, "dir": sig, "notional": equity * lev, "signal_t": t_close,
                        "regime": regime}
+            if tp_feature or sl_feature:
+                levels = exit_levels(doc, d, i, sig, tp_feature, sl_feature,
+                                     d.c[i] * (1 + sig * entry_adverse), tp_costs, hold_ms)
+                if levels == "NO_LEVEL":
+                    flags["skipped_no_exit_level"] += 1
+                    pending = None
+                elif levels == TP_BELOW_MIN_NET:
+                    flags["skipped_" + TP_BELOW_MIN_NET] += 1
+                    pending = None
+                else:
+                    pending.update(levels)
         # 5) forced exit at the close of the last bar
         if i == hi and pos is not None:
             close_pos(i, d.c[i], "SEGMENT_END", "close")
@@ -829,6 +959,50 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                      pos=pos and dict(pos, entry_i=pos["entry_i"] + base),
                      pending=pending and dict(pending, at=pending["at"] + base))
     return rets, trades, flags
+
+
+def exit_levels(doc, d, i, direction, tp_feature, sl_feature, entry_estimate, tp_costs, hold_ms):
+    """Take-profit / stop prices fixed at the signal close of bar ``i``.
+
+    A feature's value is a distance in bps from the close (e.g. the next level
+    in the trade direction, a price behind a density). Returns
+    ``{"tp_price", "sl_price"}``; ``"NO_LEVEL"`` when a required distance is
+    missing (no level to exit at); or ``exit_policy.TP_BELOW_MIN_NET`` when the
+    level would net less than the policy minimum (one floor formula:
+    ``exit_policy.min_take_profit_price``). A level TP is never lifted off its
+    level: such an entry is skipped, unlike a fixed spec TP, which is lifted."""
+    c = d.c[i]
+    out = {"tp_price": None, "sl_price": None}
+    for key, feature in (("tp", tp_feature), ("sl", sl_feature)):
+        if not feature:
+            continue
+        x = feature_values(d, doc, feature)[i]
+        if x is None or not x > 0:
+            return "NO_LEVEL"
+        out[key + "_price"] = c * (1 + direction * x / 1e4) if key == "tp" else c * (1 - direction * x / 1e4)
+    if out["tp_price"] is not None:
+        side = "long" if direction > 0 else "short"
+        floor = min_take_profit_price(side, entry_estimate, tp_costs, DEFAULT_EXIT_POLICY, hold_ms,
+                                      stop=out["sl_price"])
+        if not beyond(side, out["tp_price"], floor):
+            return TP_BELOW_MIN_NET
+    return out
+
+
+def _levels_at_fill(pending, fill_price, tp_costs, hold_ms):
+    """At the fill: ``STOP_CROSSED`` when the fill is already beyond the stop,
+    ``TP_BELOW_MIN_NET`` when the level no longer nets the policy minimum
+    from the actual fill price, else None."""
+    direction = pending["dir"]
+    sl, tp = pending.get("sl_price"), pending.get("tp_price")
+    if sl is not None and not direction * (fill_price - sl) > 0:
+        return "STOP_CROSSED"
+    if tp is not None:
+        side = "long" if direction > 0 else "short"
+        floor = min_take_profit_price(side, fill_price, tp_costs, DEFAULT_EXIT_POLICY, hold_ms, stop=sl)
+        if not beyond(side, tp, floor):
+            return TP_BELOW_MIN_NET
+    return None
 
 
 def exposure_baseline(d, lo, hi, exposures, cost):
@@ -1030,7 +1204,7 @@ def ablation_variants(doc):
         for j, c in enumerate(entry["conditions"]):
             v = copy.deepcopy(doc)
             v["entry"]["conditions"].pop(j)
-            used = {x["feature"] for x in v["entry"]["conditions"]}
+            used = {x["feature"] for x in v["entry"]["conditions"]} | _exit_feature_ids(doc)
             v["features"] = [f for f in v["features"] if f["id"] in used]
             v["search"] = [s for s in v["search"] if not s["path"].startswith("entry.conditions.")]
             out.append((f"drop_condition_{j}:{c['feature']}", v))
@@ -1040,6 +1214,8 @@ def ablation_variants(doc):
             v["entry"]["tokens"] = [x for x in entry["tokens"] if x != tok]
             out.append((f"drop_token:{tok}", v))
     for f in doc["features"]:
+        if f["id"] in _exit_feature_ids(doc):
+            continue                    # exits at levels are not a math link of the entry
         if "chain" in f:
             out.extend(chain_ablations(doc, f))
             continue
@@ -1064,6 +1240,10 @@ def ablation_variants(doc):
             seen.add(name)
             uniq.append((name, v))
     return uniq[:MAX_ABLATIONS]
+
+
+def _exit_feature_ids(doc):
+    return {doc["exit"].get(k) for k in ("take_profit_feature", "stop_loss_feature")} - {None}
 
 
 def chain_ablations(doc, f):
@@ -1249,6 +1429,11 @@ def run_protocol(request):
                                               "last_bar_ms": d.t[-1] if d.t else None, "bars": len(d.t)}
                                    for d in datas}}
     result = {"schema": RESULT_SCHEMA, **identity, "spec": doc, **AUTHORITY}
+    coverage = data_coverage(doc, datas)
+    if coverage:
+        result["data_coverage"] = coverage
+        result["auxiliary_data_sha256"] = sha256_of([[d.symbol, [[r["t"], r.get("mid")] for r in book_feature_rows(d)],
+                                                      len(d.footprint or [])] for d in datas])
     fold_ids = [protocol["fold_index"]] if protocol["fold_index"] else list(range(1, protocol["folds"] + 1))
     folds = [run_fold(doc, protocol, datas, meta, k, ledger) for k in fold_ids]
     ablation_folds = []
