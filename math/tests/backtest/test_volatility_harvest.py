@@ -64,6 +64,22 @@ def test_grid_order_needs_a_price_beyond_it_and_no_profit_in_the_same_minute():
     assert t['net_pnl'] == pytest.approx(t['gross_pnl'] - t['fees'])
 
 
+def test_an_order_is_not_placed_again_beyond_the_market():
+    """After a take profit in a wide minute the order came back above a market that had fallen through it, and was
+    "filled" at a price the next minute never traded."""
+    g = grid()
+    g.minute((T0 + MIN, 1000, 1000, 995.9, 999), 1000, CONTEXT)
+    target = g.trades[-1]['take_profit']
+    g.minute((T0 + 2 * MIN, 999, target + .1, 993, 993), 999, CONTEXT)     # profit, then a fall through the order at 996
+    assert [t['exit_reason'] for t in g.closed if t['direction'] == 'LONG'] == ['TP']
+    g.minute((T0 + 3 * MIN, 993, 994, 992.5, 994), 993, CONTEXT)
+    assert -1 not in g.trades
+    g.minute((T0 + 4 * MIN, 994, 997, 994, 997), 994, CONTEXT)             # back above: the order can rest again
+    assert -1 not in g.trades
+    g.minute((T0 + 5 * MIN, 997, 997, 995, 995), 997, CONTEXT)
+    assert g.trades[-1]['entry_price'] == pytest.approx(996)
+
+
 def test_leaving_the_grid_closes_everything_at_a_loss_or_worse_price():
     g = grid()
     g.minute((T0 + MIN, 1000, 1000, 990, 990), 1000, CONTEXT)          # fills -1 and -2

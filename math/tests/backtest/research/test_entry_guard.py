@@ -92,6 +92,24 @@ def test_engine_targets_net_one_percent_by_the_guard():
     assert got == [eg.PASS] * 4
 
 
+def test_a_check_does_not_copy_the_whole_history_for_every_trade():
+    """Two million journal trades never finished: each one converted all minutes to float to find its level's period."""
+    import tracemalloc
+    n = 200_000
+    mk = eg.Market(flat_minutes(n))
+    e = entries(signal_ms=[T0 + 500 * MIN], entry_ms=[T0 + 500 * MIN], level=[100.01],
+                extra={"level_start": np.array([float(T0)]), "period_minutes": np.array([60.0]), "level_type": np.array(["HIGH"])})
+    swing = dict(kind="swing", tf=1, ref="level", min_history_bars=5)
+    status("level_present", mk, e, **swing)                 # the bars are built once
+    for p in (dict(kind="claimed_period", ref="level", within_pct=1e-9), swing):
+        tracemalloc.start()
+        got = status("level_present", mk, e, **p)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert peak < n, p                                   # a copy takes 8 n bytes
+        assert p is swing or got == eg.PASS
+
+
 def test_level_present_swing_period_and_claimed_period():
     tf = 15
     m = flat_minutes(tf * 40)
@@ -541,3 +559,35 @@ def test_level_entries_of_all_four_kinds_meet_their_contracts():
         kind = contract.strategy.split("/")[0]
         seen[kind] = seen.get(kind, 0) + len(e)
     assert set(seen) == {"LEVEL_BREAKOUT", "LEVEL_FALSE_BREAKOUT", "LEVEL_RETEST", "LEVEL_BOUNCE"} and min(seen.values()) >= 10, seen
+
+
+def test_levels_of_a_month_and_a_year_cover_their_calendar_period():
+    """Levels of a year had no length and were never checked; a leap year has 366 days."""
+    from strategy_audit import run_guards
+    start = np.array(["2024-01-01", "2025-01-01"], "datetime64[ms]").astype("i8")
+    assert run_guards._calendar_minutes(start, "Y").tolist() == [366 * 1440, 365 * 1440]
+    assert run_guards._calendar_minutes(start, "M").tolist() == [31 * 1440] * 2
+
+
+def test_poc_journal_is_checked_on_the_minutes_it_was_walked_over(tmp_path):
+    """63,777 entries were called wrong: the strategy fills at the first trade of the minute, the kline opens at the
+    close before it. Without the archive's minutes such a price is unknown, not a violation."""
+    from strategy_audit import run_guards
+    m = flat_minutes(200)
+    tape = {k: m[k].copy() for k in ("t", "o", "h", "l", "c", "buy", "sell", "poc")}
+    tape["o"][100] = 99.5
+    tape["poc"][10] = tape["h"][10] = 102.0
+    at, fill = T0 + 100 * MIN, 99.5 * 1.0002
+    f = tmp_path / "journal.csv"
+    f.write_text(",".join(run_guards.JOURNAL_COLUMNS) + f"\npoc_reversion,2.0,ALL,1,1m,POC,102,{T0 + 10 * MIN},LONG,{at},{fill},102,99,{at + 5 * MIN}\n",
+                 encoding="utf-8")
+
+    def check():
+        got, _ = run_guards.run(m, run_guards.journal(m, f, run_guards._tape(f)))
+        s = next(s for s in got if s["strategy"] == "poc_reversion 2.0")
+        return {r["condition"]: (r["pass"], r["fail"], r["unknown"]) for r in s["conditions"]}
+    alone = check()
+    assert alone["signal_known_before_fill"] == alone["poc_level_untouched"] == (0, 0, 1)
+    np.savez(tmp_path / "tape.npz", **tape)
+    both = check()
+    assert both["signal_known_before_fill"] == both["poc_level_untouched"] == (1, 0, 0)

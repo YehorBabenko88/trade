@@ -225,12 +225,12 @@ def journal_contracts():
             notes="Стоп стратегии — фиксированные 0,5 % от входа; место за структурой она не заявляет."),
         "volatility_harvest": Contract(
             "volatility_harvest 2.0", "SPIKE: лимит на k·σ от прошлого закрытия, цель — возврат половины/всего хода; GRID: сетка вокруг якоря.",
-            (C(limit.check, limit.params, f"{VH}:205-214", "лимит исполнен внутри минуты"),
-             C("limit_away", {"min_pct": .002}, f"{VH}:37,201-207", "SPIKE: лимит ≥ 2·MIN_STEP = 0,2 % от прошлого закрытия"),
+            (C(limit.check, limit.params, f"{VH}:207-216", "лимит исполнен внутри минуты"),
+             C("limit_away", {"min_pct": .002}, f"{VH}:37,203-209", "SPIKE: лимит ≥ 2·MIN_STEP = 0,2 % от прошлого закрытия"),
              C("tp_net_ge_1pct", {"taker": .0002, "maker": .0002, "slip_bps": 2.0, "funding_bps_per_8h": 1.0, "min_net": .01,
-                                  "hold_minutes": 60}, f"{VH}:87-90,110-122,212", "цель не ближе least_target (≥ 1 % чистыми)"),
-             C("no_overlap", {}, f"{VH}:206", "одна позиция на сторону (SPIKE) или на линию сетки (GRID)")),
-            sources=(f"{VH}:1-25", f"{VH}:93-215"), data="journal",
+                                  "hold_minutes": 60}, f"{VH}:87-90,110-122,214", "цель не ближе least_target (≥ 1 % чистыми)"),
+             C("no_overlap", {}, f"{VH}:208", "одна позиция на сторону (SPIKE) или на линию сетки (GRID)")),
+            sources=(f"{VH}:1-25", f"{VH}:93-217"), data="journal",
             notes="limit_away относится только к SPIKE_* (см. JOURNAL_PARTS)."),
         "poc_reversion": POC_REVERSION,
     }

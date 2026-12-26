@@ -152,7 +152,9 @@ class Grid(_Book):
         n, before = self.n, dict(self.trades)
         bottom, top = self.price(-n - 1), self.price(n + 1)
         for i in range(1, n + 1):
-            for j, hit in ((-i, low < self.price(-i)), (i, high > self.price(i))):
+            # An order placed again after its take profit cannot rest where the market is already beyond its price.
+            near = (o, o if previous is None else previous)
+            for j, hit in ((-i, low < self.price(-i) <= max(near)), (i, high > self.price(i) >= min(near))):
                 if hit and j in self.targets and j not in before:
                     self.trades[j] = self.open(f'L{i}', -j, ts, self.price(j), self.targets[j],
                                                bottom if j < 0 else top, self.start, context)

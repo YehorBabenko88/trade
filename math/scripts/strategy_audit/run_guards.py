@@ -24,6 +24,7 @@ import os
 import sys
 import time
 from array import array
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -240,8 +241,28 @@ TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "1h": 60, "4H": 
               "1W": 10080, "1w": 10080}
 
 
+TAPE_SQL = """SELECT (extract(epoch FROM ts)*1000)::float8,open::float8,high::float8,low::float8,close::float8,
+  buy_volume::float8,sell_volume::float8,coalesce(poc_price::float8,'NaN')
+  FROM candles_1m WHERE symbol='{symbol}' AND quality_status='ARCHIVE' AND buy_volume+sell_volume>0 ORDER BY ts"""
+
+
+def tape_export(directory, symbol="BTCUSDT"):
+    """``tape.npz``: the minutes of the trade archive, which ``poc_reversion`` is walked over. Their open is the first
+    trade; the exchange's kline (``minutes.npz``) opens at the close before it."""
+    import psycopg
+    if not symbol.isalnum():
+        raise ValueError("symbol")
+    with psycopg.connect(os.environ["POSTGRES_DSN"], options="-c default_transaction_read_only=on") as con, \
+            con.cursor().copy(f"COPY ({TAPE_SQL.format(symbol=symbol)}) TO STDOUT (FORMAT binary)") as copy:
+        x = data.parse_copy(b"".join(bytes(b) for b in copy), 8)
+    part = Path(directory) / "tape.part.npz"
+    np.savez(part, t=x[:, 0].astype("i8"), **dict(zip(("o", "h", "l", "c", "buy", "sell", "poc"), x[:, 1:].T)))
+    os.replace(part, Path(directory) / "tape.npz")
+
+
 def journal_export(target, symbol="BTCUSDT"):
-    """Closed journal trades of ``symbol`` to CSV, read only."""
+    """Closed journal trades of ``symbol`` to CSV and the minutes of the trade archive beside it, read only."""
+    tape_export(Path(target).parent, symbol)
     import psycopg
     with psycopg.connect(os.environ["POSTGRES_DSN"], options="-c default_transaction_read_only=on") as con, \
             open(target, "wb") as fh, psycopg.ClientCursor(con) as cur, cur.copy(JOURNAL_SQL, (symbol,)) as copy:
@@ -249,9 +270,10 @@ def journal_export(target, symbol="BTCUSDT"):
             fh.write(bytes(chunk))
 
 
-def _month_minutes(start):
-    d = np.asarray(start, "f8").astype("datetime64[ms]").astype("datetime64[M]")
-    return ((d + np.timedelta64(1, "M")).astype("datetime64[m]") - d.astype("datetime64[m]")).astype("f8")
+def _calendar_minutes(start, unit):
+    """Minutes of the month (``M``) or year (``Y``) that ``start`` lies in."""
+    d = np.asarray(start, "f8").astype("datetime64[ms]").astype(f"datetime64[{unit}]")
+    return ((d + np.timedelta64(1, unit)).astype("datetime64[m]") - d.astype("datetime64[m]")).astype("f8")
 
 
 def _journal_columns(path, only=None):
@@ -284,9 +306,18 @@ def _journal_columns(path, only=None):
     return out
 
 
-def journal(m, path):
+def _tape(path):
+    f = Path(path).parent / "tape.npz"
+    if not f.exists():
+        return None
+    with np.load(f) as z:
+        return {k: z[k] for k in z.files}
+
+
+def journal(m, path, tape=None):
     """Journal trades (``journal-export``) checked against the contracts of the CURRENT strategy versions, one
-    strategy after the other. Older versions are replaced: they are counted, not judged by rules they never had."""
+    strategy after the other. Older versions are replaced: they are counted, not judged by rules they never had.
+    ``tape``: the trade archive's minutes; without them the prices of ``poc_reversion`` can only be confirmed."""
     contracts = {tuple(c.strategy.split(" ")): c for c in ec.journal_contracts().values()}
     columns = _journal_columns(path, set(contracts))
     for (sid, version), x in sorted(columns.items()):
@@ -312,8 +343,9 @@ def journal(m, path):
                 group = (group * len(x["timeframe"][1]) + x["timeframe"][0][k]) * 2 + up
             entry, start = x["entry_ms"][k], x["level_start_ms"][k].copy()
             minutes = np.array([TF_MINUTES.get(t, np.nan) for t in x["timeframe"][1]] or [np.nan], "f8")[x["timeframe"][0][k]]
-            month = text["timeframe"] == "1M"
-            minutes[month] = _month_minutes(start[month])
+            for unit in "MY":
+                those = text["timeframe"] == f"1{unit}"
+                minutes[those] = _calendar_minutes(start[those], unit)
             if sid == "book_tape_scalp":                    # records when the level became known: the END of its period
                 start -= minutes * data.MIN
             minute = entry // data.MIN * data.MIN
@@ -322,16 +354,21 @@ def journal(m, path):
                            extra={"group": group, "level_start": start, "period_minutes": minutes, "level_type": text["level_type"],
                                   "entry_exact": entry})
             own = eg.Contract(f"{c.strategy}{'/' + part if part else ''}", c.description,
-                              tuple(q for q in c.conditions if q.check not in without), c.sources, c.data, c.notes)
-            yield own, e, {"trades": int(len(k)), "variants": int(len(np.unique(x["variant"][0][k])))}
+                              tuple(replace(q, params={**q.params, "approximate": True})
+                                    if sid == "poc_reversion" and tape is None and q.check in ("signal_known_before_fill", "poc_level_untouched")
+                                    else q for q in c.conditions if q.check not in without), c.sources, c.data, c.notes)
+            yield own, e, {**({"market": tape} if sid == "poc_reversion" and tape is not None else {}),
+                           "trades": int(len(k)), "variants": int(len(np.unique(x["variant"][0][k])))}
 
 
 def run(m, jobs, book=None, part=None):
-    """``jobs``: (contract, entries, info) of the report's ``part``."""
-    market = eg.Market(m, book)
+    """``jobs``: (contract, entries, info) of the report's ``part``; ``info["market"]``: minutes to use instead of ``m``."""
+    common = eg.Market(m, book)
     results, contracts = [], {}
     for contract, e, info in jobs:
         began = time.time()
+        other = info.pop("market", None)
+        market = common if other is None else eg.Market(other, book)
         v = eg.verify(e, market, contract, keep_rows=False)
         s = v["summary"]
         s["info"] = {**info, "seconds": round(time.time() - began, 1)}
@@ -407,7 +444,7 @@ def main(argv=None):
     parts = {"scalp": lambda: scalp(m), "levels": lambda: levels(m, Book(m, book) if book is not None else None),
              "micro": lambda: micro(m), "poc": lambda: poc(m, a.symbol), "rules": lambda: rules(m, own),
              "book": lambda: book_templates(m, a.directory),
-             "journal": lambda: journal(m, a.trades)}
+             "journal": lambda: journal(m, a.trades, _tape(a.trades))}
     iso = lambda ms: datetime.fromtimestamp(int(ms) / 1000, timezone.utc).strftime("%Y-%m-%d")  # noqa: E731
     meta = {"symbol": a.symbol, "first": iso(m["t"][0]), "through": iso(m["t"][-1]), "minutes": int(len(m["t"])),
             "book_rows": 0 if book is None else int(len(book["t"])), "run": a.what}

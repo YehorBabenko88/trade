@@ -105,6 +105,14 @@ ETH/SOL/XRP/DOGE/BNB 2026-04-08…2026-11-30 (237 дней). Агрегиров�
 8. **Два запуска затирали отчёт друг друга.** `all` и `journal` пишут в один `entry-guards.json`; теперь каждый
    запуск заменяет только свои части отчёта, если минуты те же.
 9. **Пять шаблонов стакана не проверялись вовсе**: контракты были, запуска не было. Добавлена часть `book`.
+10. **`legacy_grid`: уровень неполного периода.** История начинается посреди часа, дня и месяца, а их остаток
+    считался завершённым периодом. Такой период больше не даёт уровней. Старые записи журнала не переписаны.
+11. **`volatility_harvest`, сетка: цена, которой не было.** После тейка заявка ставилась заново и там, где рынок уже
+    ушёл за её цену, и «исполнялась» по ней. Теперь заявка ждёт, пока рынок вернётся. Старые записи не переписаны.
+12. **Ложные нарушения `poc_reversion` в журнале.** Стратегия входит по первой сделке минуты (архив сделок), а
+    проверка брала открытие биржевой свечи, то есть закрытие прошлой минуты. `journal-export` теперь сохраняет рядом и минуты
+    архива (`tape.npz`); без них такая цена — `UNKNOWN`.
+13. **Проверка журнала не заканчивалась** на миллионах сделок: для каждой копировались все минуты истории.
 
 <!-- ls5 -->
 <!-- /ls5 -->
@@ -342,10 +350,10 @@ SPIKE: лимит на k·σ от прошлого закрытия, цель �
 
 | Условие | Проверка | Что заявлено | Источник |
 |---|---|---|---|
-| `signal_known_before_fill` | `signal_known_before_fill` | лимит исполнен внутри минуты | `math/python/math_backtest/volatility_harvest.py:205-214` |
-| `limit_away` | `limit_away` | SPIKE: лимит ≥ 2·MIN_STEP = 0,2 % от прошлого закрытия | `math/python/math_backtest/volatility_harvest.py:37,201-207` |
-| `tp_net_ge_1pct` | `tp_net_ge_1pct` | цель не ближе least_target (≥ 1 % чистыми) | `math/python/math_backtest/volatility_harvest.py:87-90,110-122,212` |
-| `no_overlap` | `no_overlap` | одна позиция на сторону (SPIKE) или на линию сетки (GRID) | `math/python/math_backtest/volatility_harvest.py:206` |
+| `signal_known_before_fill` | `signal_known_before_fill` | лимит исполнен внутри минуты | `math/python/math_backtest/volatility_harvest.py:207-216` |
+| `limit_away` | `limit_away` | SPIKE: лимит ≥ 2·MIN_STEP = 0,2 % от прошлого закрытия | `math/python/math_backtest/volatility_harvest.py:37,203-209` |
+| `tp_net_ge_1pct` | `tp_net_ge_1pct` | цель не ближе least_target (≥ 1 % чистыми) | `math/python/math_backtest/volatility_harvest.py:87-90,110-122,214` |
+| `no_overlap` | `no_overlap` | одна позиция на сторону (SPIKE) или на линию сетки (GRID) | `math/python/math_backtest/volatility_harvest.py:208` |
 
 #### poc_reversion 2.0
 

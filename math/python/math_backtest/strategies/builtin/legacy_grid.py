@@ -248,8 +248,10 @@ class MultiTimeframeAggregator:
             if bar is None:
                 self._bars[tf]=_AggBar(key,candle.ts,candle.open,candle.high,candle.low,candle.close); continue
             if key!=bar.key:
-                created.append(LevelSeed(tf,'HIGH',bar.high,candle.ts,bar.start_ts))
-                created.append(LevelSeed(tf,'LOW',bar.low,candle.ts,bar.start_ts))
+                # The history may begin inside a period: the extremes of its rest are not the period's levels.
+                if self._key(tf,bar.start_ts-1)!=bar.key:
+                    created.append(LevelSeed(tf,'HIGH',bar.high,candle.ts,bar.start_ts))
+                    created.append(LevelSeed(tf,'LOW',bar.low,candle.ts,bar.start_ts))
                 self._bars[tf]=_AggBar(key,candle.ts,candle.open,candle.high,candle.low,candle.close)
             else:
                 bar.high=max(bar.high,candle.high); bar.low=min(bar.low,candle.low); bar.close=candle.close

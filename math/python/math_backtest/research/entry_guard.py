@@ -23,6 +23,7 @@ Nothing here trades or grants any trading authority. Only numpy is needed.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -114,6 +115,14 @@ class Entries:
     def get(self, name, k):
         v = self.extra.get(name)
         return None if v is None else v[k]
+
+
+def _search(times, ms, side="left"):
+    """``np.searchsorted`` for one time. A float looked up in integer times makes numpy copy the whole array to
+    float first: 3.5 million minutes for every trade checked."""
+    if times.dtype.kind == "i":
+        ms = math.ceil(ms) if side == "left" else math.floor(ms)
+    return int(np.searchsorted(times, ms, side=side))
 
 
 class Market:
@@ -434,7 +443,7 @@ def check_level_present(mk, e, k, p):
         minutes = e.get("period_minutes", k)
         if start is None or typ is None or minutes is None or not np.isfinite(float(start)) or not float(minutes) > 0:
             return UNKNOWN, {"level": _r(ref)}, "level start, type and period recorded"
-        a, z = np.searchsorted(mk.t, [float(start), float(start) + float(minutes) * MIN])
+        a, z = _search(mk.t, float(start)), _search(mk.t, float(start) + float(minutes) * MIN)
         if z - a != int(minutes):
             return UNKNOWN, {"level": _r(ref), "period_start": _iso(float(start))}, "the level's period stored complete"
         x = mk.m["h"][a:z].max() if str(typ).upper() == "HIGH" else mk.m["l"][a:z].min()
@@ -445,7 +454,7 @@ def check_level_present(mk, e, k, p):
         return (PASS if end <= s else FAIL), obs, "the period ended before the signal"
     if kind == "period":
         start, end, hi, lo = mk.period_extremes(tf)
-        z = int(np.searchsorted(end, s, side="right"))
+        z = _search(end, s, "right")
         a = max(0, z - p.get("max_age", 300))
         which = p.get("which", "any")
         cand = []
@@ -460,7 +469,7 @@ def check_level_present(mk, e, k, p):
             if p.get("which", "any") not in ("any", name):
                 continue
             price, known, _ = piv[kk]
-            z = int(np.searchsorted(known, s, side="right"))
+            z = _search(known, s, "right")
             a = max(0, z - p.get("max_age", 300))
             cand.append((price[a:z], known[a:z]))
     best, when = np.nan, np.nan
@@ -841,7 +850,7 @@ def check_derivative(mk, e, k, p):
     """``field`` ``op`` ``value`` at the signal: ``funding`` the last settled rate, ``oi_change`` the
     relative change of open interest over ``window`` minutes, ``basis`` the last premium."""
     s = e.signal_ms[k] if np.isfinite(e.signal_ms[k]) else e.entry_ms[k]
-    j = int(np.searchsorted(mk.t, s)) - 1
+    j = _search(mk.t, s) - 1
     name = p["field"]
     if j < 0:
         return UNKNOWN, {}, f"{name} at the signal"
@@ -963,7 +972,7 @@ def _rule_context(mk, i, p, e, k):
     ctx["delta_1m"] = float(d[i]) if np.isfinite(d[i]) else None
 
     def delta5(end_minute):              # 5-minute sum ending with the minute that closes at a 5m mark
-        z = int(np.searchsorted(mk.t, end_minute)) if end_minute >= 0 else -1
+        z = _search(mk.t, end_minute) if end_minute >= 0 else -1
         if z < 4 or z >= len(mk.t) or mk.t[z] != end_minute or mk.t[z] - mk.t[z - 4] != 4 * MIN:
             return None
         seg = d[z - 4:z + 1]
