@@ -36,9 +36,11 @@ Math and backtests: blocks first, then the live rows past the watermark.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import hashlib
 import json
 import logging
+import multiprocessing
 import os
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -396,10 +398,63 @@ EVENTS_SQL = """SELECT (extract(epoch FROM event_ts)*1000000)::bigint AS ts_us, 
   WHERE symbol=$1 AND event_ts>=$2 AND event_ts<$3"""
 
 
-async def _live_events(c, symbol, start, end):
+async def _live_rows(c, symbol, start, end):
     rows = await c.fetch(EVENTS_SQL, symbol, start, end, timeout=WINDOW_TIMEOUT)
-    return [{"ts_us": int(r["ts_us"]), "event_type": r["event_type"], "source": r["source"],
-             "payload": json.loads(r["payload"])} for r in rows]
+    return [(int(r["ts_us"]), r["event_type"], r["source"], r["payload"]) for r in rows]
+
+
+def _parse_rows(rows):
+    return [{"ts_us": t, "event_type": kind, "source": source, "payload": json.loads(payload)}
+            for t, kind, source, payload in rows]
+
+
+async def _live_events(c, symbol, start, end):
+    return _parse_rows(await _live_rows(c, symbol, start, end))
+
+
+# Encoding and checking one window takes seconds of CPU. In the coordinator's own
+# process that stopped heartbeats and assignments (a thread shares its interpreter
+# lock), so one low-priority process does it.
+_encoder = None
+
+
+def _low_priority():
+    import psutil
+    psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 10)
+
+
+async def _in_encoder(*args):
+    global _encoder
+    if _encoder is None:
+        _encoder = concurrent.futures.ProcessPoolExecutor(
+            1, mp_context=multiprocessing.get_context("spawn"), initializer=_low_priority)
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_encoder, _window_block, *args)
+    except concurrent.futures.BrokenExecutor:
+        _encoder = None                      # the window fails and is retried in a new process
+        raise
+
+
+def _window_block(start_us, stored, rows, bucket_ticks):
+    """The CPU part of ``pack_window``: ``"current"``, ``"empty"`` or the block and its aggregates."""
+    events = _parse_rows(rows)
+    if stored is not None:
+        old = decode_block(stored)
+        known = {_event_key(e) for e in old}
+        fresh = [e for e in events if _event_key(e) not in known]
+        if not fresh:
+            return "current"
+        events = old + fresh
+    if not events:
+        return "empty"
+    blob, ordered = encode_block(start_us, events)
+    books = [(e["ts_us"], e["payload"]) for e in ordered if e["event_type"] == BOOK_TYPE]
+    minutes = minute_aggregates(books, bucket_ticks=bucket_ticks, tick=infer_tick(p for _, p in books)) if books else []
+    return {"blob": blob, "sha256": hashlib.sha256(blob).hexdigest(), "events": len(ordered), "books": len(books),
+            "raw": sum(len(_canon(e["payload"]).encode("utf-8")) for e in ordered),
+            "first_us": ordered[0]["ts_us"], "last_us": ordered[-1]["ts_us"],
+            "minutes": [(r["ts_us"],) + tuple(r[k] for k in AGG_COLUMNS) + tuple(_canon(r[k]) for k in AGG_JSON)
+                        for r in minutes]}
 
 
 def _day(ts):
@@ -414,34 +469,26 @@ async def pack_window(c, symbol, start, seconds, *, bucket_ticks=10):
     end = start + timedelta(seconds=seconds)
     existing = await c.fetchrow("""SELECT payload,events,raw_bytes,packed_bytes FROM market_event_blocks
       WHERE symbol=$1 AND block_start=$2 FOR UPDATE""", symbol, start)
-    live = await _live_events(c, symbol, start, end)
-    events = list(live)
-    if existing is not None:
-        old = decode_block(bytes(existing["payload"]))
-        known = {_event_key(e) for e in old}
-        fresh = [e for e in live if _event_key(e) not in known]
-        if not fresh:
-            return "current"
-        events = old + fresh
-    if not events:
-        return "empty"
-    blob, ordered = encode_block(to_us(start), events)
-    raw = sum(len(_canon(e["payload"]).encode("utf-8")) for e in ordered)
-    books = [(e["ts_us"], e["payload"]) for e in ordered if e["event_type"] == BOOK_TYPE]
+    rows = await _live_rows(c, symbol, start, end)
+    if not rows:
+        return "empty" if existing is None else "current"
+    block = await _in_encoder(to_us(start), None if existing is None else bytes(existing["payload"]), rows, bucket_ticks)
+    if isinstance(block, str):
+        return block
+    blob, raw, events, sha = block["blob"], block["raw"], block["events"], block["sha256"]
+    first, last = from_us(block["first_us"]), from_us(block["last_us"])
     if existing is None:
         await c.execute("""INSERT INTO market_event_blocks(symbol,block_start,block_seconds,first_ts,last_ts,
           events,orderbook_snapshots,codec,raw_bytes,packed_bytes,sha256,payload)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
-                        symbol, start, seconds, from_us(ordered[0]["ts_us"]), from_us(ordered[-1]["ts_us"]),
-                        len(ordered), len(books), CODEC, raw, len(blob), hashlib.sha256(blob).hexdigest(), blob)
-        d_blocks, d_events, d_raw, d_packed = 1, len(ordered), raw, len(blob)
+                        symbol, start, seconds, first, last, events, block["books"], CODEC, raw, len(blob), sha, blob)
+        d_blocks, d_events, d_raw, d_packed = 1, events, raw, len(blob)
     else:
         await c.execute("""UPDATE market_event_blocks SET first_ts=$3,last_ts=$4,events=$5,
           orderbook_snapshots=$6,codec=$7,raw_bytes=$8,packed_bytes=$9,sha256=$10,payload=$11,
           packed_at=now(),merges=merges+1 WHERE symbol=$1 AND block_start=$2""",
-                        symbol, start, from_us(ordered[0]["ts_us"]), from_us(ordered[-1]["ts_us"]),
-                        len(ordered), len(books), CODEC, raw, len(blob), hashlib.sha256(blob).hexdigest(), blob)
-        d_blocks, d_events = 0, len(ordered) - int(existing["events"])
+                        symbol, start, first, last, events, block["books"], CODEC, raw, len(blob), sha, blob)
+        d_blocks, d_events = 0, events - int(existing["events"])
         d_raw, d_packed = raw - int(existing["raw_bytes"]), len(blob) - int(existing["packed_bytes"])
     await c.execute("""INSERT INTO market_event_block_days(day,symbol,blocks,events,raw_bytes,packed_bytes)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(day,symbol) DO UPDATE SET
@@ -449,21 +496,19 @@ async def pack_window(c, symbol, start, seconds, *, bucket_ticks=10):
       raw_bytes=market_event_block_days.raw_bytes+EXCLUDED.raw_bytes,
       packed_bytes=market_event_block_days.packed_bytes+EXCLUDED.packed_bytes""",
                     _day(start), symbol, d_blocks, d_events, d_raw, d_packed)
-    if books:
-        await _write_aggregates(c, symbol, books, bucket_ticks)
+    if block["minutes"]:
+        await _write_aggregates(c, symbol, block["minutes"])
     return "packed" if existing is None else "merged"
 
 
-async def _write_aggregates(c, symbol, books, bucket_ticks):
-    rows = minute_aggregates(books, bucket_ticks=bucket_ticks, tick=infer_tick(p for _, p in books))
+async def _write_aggregates(c, symbol, rows):
     cols = ("symbol", "ts") + AGG_COLUMNS + AGG_JSON
     placeholders = ",".join(f"${i + 1}" + ("::jsonb" if name in AGG_JSON else "") for i, name in enumerate(cols))
     updates = ",".join(f"{name}=EXCLUDED.{name}" for name in cols[2:])
     await c.executemany(
         f"INSERT INTO orderbook_minute_1m({','.join(cols)}) VALUES({placeholders}) "
         f"ON CONFLICT(symbol,ts) DO UPDATE SET {updates}",
-        [(symbol, from_us(r["ts_us"])) + tuple(r[k] for k in AGG_COLUMNS)
-         + tuple(_canon(r[k]) for k in AGG_JSON) for r in rows])
+        [(symbol, from_us(r[0])) + tuple(r[1:]) for r in rows])
 
 
 SYMBOLS_SQL = """WITH RECURSIVE s AS (

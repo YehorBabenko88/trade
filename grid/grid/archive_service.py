@@ -1,4 +1,5 @@
 import asyncio,os,logging
+import asyncpg
 import psutil
 from .service import prepare_database,bootstrap_logging
 from .config import settings
@@ -11,6 +12,7 @@ from .background_guard import background_work_allowed
 from .download_lanes import download_lanes
 from .maintenance import cleanup_orphan_archive_files,cleanup_owned_temp_files
 from .download_retry import recover_stale_backfills,wait_or_stop
+from .history_analysis import HistoryAnalysis
 from . import resources
 
 log=logging.getLogger("archive_service")
@@ -51,6 +53,13 @@ async def run_history(pool,archives,stop_event):
                          _history_loop(pool,archives,stop_event,derivatives),
                          _history_loop(pool,archives,stop_event,newest_derivatives,seconds=300))
 
+async def analyze_history(stop_event=None):
+    """The replay of all stored minutes: hours of CPU. In the coordinator every
+    stretch of it held up heartbeats and assignments, so it runs in this process.
+    Its own pool: a query over old minutes may take longer than the 30 s of db.pool."""
+    async with asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=3,command_timeout=900) as pool:
+        await HistoryAnalysis(pool).run(stop_event)
+
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
     db=await prepare_database()
@@ -64,12 +73,14 @@ async def service_loop(stop_event=None):
     # Its own task: replaying the order books takes hours and must not hold up the cycles below.
     books=asyncio.create_task(orderbook_archive.run(db.pool,settings.archive_root,book_symbols,stop_event))
     scalp=asyncio.create_task(book_tape_archive.run(db.pool,settings.archive_root,stop_event))
+    history=asyncio.create_task(analyze_history(stop_event))
     try:
         await _pipeline_loop(db,stop_event)
     finally:
         books.cancel()
         scalp.cancel()
-        await asyncio.gather(books,scalp,return_exceptions=True)
+        history.cancel()
+        await asyncio.gather(books,scalp,history,return_exceptions=True)
 
 async def _pipeline_loop(db,stop_event):
     while not stop_event.is_set():

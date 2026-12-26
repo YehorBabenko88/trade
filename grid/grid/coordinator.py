@@ -31,7 +31,6 @@ from .storage import Storage
 from .retention import retention_scheduler, ensure_retention_schema
 from .footprint_compaction import compaction_scheduler
 from .market_event_blocks import pack_scheduler
-from .history_analysis import HistoryAnalysis
 from .pattern_events import PatternJob
 from . import chart_layers, level_reactions, strategy_journal
 from .maintenance import maintenance_scheduler
@@ -1229,7 +1228,6 @@ async def startup():
             asyncio.create_task(retention_scheduler(heavy,settings)),
             asyncio.create_task(compaction_scheduler(heavy,settings)),
             asyncio.create_task(pack_scheduler(heavy,settings)),
-            asyncio.create_task(HistoryAnalysis(heavy).run()),
             asyncio.create_task(PatternJob(heavy).run()),
             asyncio.create_task(strategy_journal.StrategyJournal(heavy).run()),
             asyncio.create_task(maintenance_scheduler(heavy,settings)),

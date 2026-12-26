@@ -1,6 +1,7 @@
 """Live market events packed into compressed blocks (grid.market_event_blocks)."""
 import asyncio
 import json
+import time
 import os
 import random
 import uuid
@@ -246,6 +247,32 @@ def test_pack_then_read_gives_exactly_the_stored_events(pg):
     assert canon(part) == canon([e for e in before if meb.to_us(mid_s) <= e["ts_us"] < meb.to_us(mid_e)])
 
 
+def test_packing_does_not_hold_up_the_event_loop(pg):
+    rows = synthetic(300, OLD_MS)
+    run(pg, insert(pg, rows))
+    began = time.perf_counter()
+    meb.encode_block(OLD_MS * 1000, as_events(rows))
+    work = time.perf_counter() - began                   # what the loop would wait for
+
+    async def check():
+        await meb._in_encoder(0, None, [], 10)           # the process has started
+        lags, done = [], asyncio.Event()
+
+        async def heartbeat():
+            while not done.is_set():
+                t = time.perf_counter()
+                await asyncio.sleep(.005)
+                lags.append(time.perf_counter() - t - .005)
+        task = asyncio.create_task(heartbeat())
+        out = await meb.pack_once(pg, lag=timedelta(0))
+        done.set()
+        await task
+        assert out["packed"] == 1
+        return max(lags)
+    lag = run(pg, check())
+    assert lag < work / 2, (lag, work)
+
+
 def test_retention_deletes_live_rows_only_after_they_are_packed(pg):
     from grid.retention_v2 import cleanup_dataset_safe, register_consumer
     rows = synthetic(300, OLD_MS)
@@ -276,11 +303,11 @@ def test_interrupted_pass_loses_nothing_and_duplicates_nothing(pg, monkeypatch):
     real = meb._write_aggregates
     calls = []
 
-    async def failing(c, symbol, books, bucket_ticks):
+    async def failing(c, symbol, rows):
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError("simulated crash in the middle of a window")
-        await real(c, symbol, books, bucket_ticks)
+        await real(c, symbol, rows)
     monkeypatch.setattr(meb, "_write_aggregates", failing)
     out = run(pg, meb.pack_once(pg, lag=timedelta(0)))
     assert out["packed"] == 1 and out["failed"] == 1

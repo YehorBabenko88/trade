@@ -258,3 +258,58 @@ def test_verified_day_minutes_without_trades_become_quiet_candles(env):
     nxt = int(at(DAY1 + timedelta(days=1)).timestamp() * 1000)
     doc = run(build_market_history(pool, SYMBOL, nxt, nxt + 4 * 60_000))
     assert [c["open_time"] for c in doc["candles_1m"]] == [nxt + i * 60_000 for i in (0, 1, 3, 4)]
+
+
+def test_a_replay_notices_that_another_process_went_on(env):
+    """The state kept in memory is rebuilt when the stored cursor has moved."""
+    loop, pool = env
+    run = loop.run_until_complete
+
+    async def seed(day):
+        await seed_day(pool, day, minutes=600)
+    run(pool.execute("INSERT INTO trade_archive_discovery(symbol,status) VALUES($1,'done')", SYMBOL))
+    run(seed(DAY1))
+    first, second = analysis(pool), analysis(pool)
+    assert run(first.run_once(NOW))[SYMBOL][0] == 600
+    run(seed(DAY1 + timedelta(days=1)))
+    # 840 quiet minutes of the first day, then the second day.
+    assert run(second.run_once(NOW))[SYMBOL][0] == 1440
+    assert run(first.run_once(NOW))[SYMBOL][0] == 0
+    assert run(pool.fetchval("SELECT minutes FROM history_analysis_state WHERE symbol=$1", SYMBOL)) == 2040
+
+
+def test_the_replay_runs_in_the_archive_service_and_stops_with_it(monkeypatch):
+    """Not in the coordinator: hours of CPU there delay heartbeats and assignments."""
+    import asyncio
+    from grid import archive_service, coordinator
+    assert not hasattr(coordinator, "HistoryAnalysis")
+    seen = []
+
+    async def forever(*args, **kw):
+        seen.append("started")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            seen.append("stopped")
+
+    async def scenario():
+        async def database():
+            return type("DB", (), {"pool": object()})()
+
+        async def nothing(*args, **kw):
+            return None
+
+        async def pipeline(db, stop):
+            for _ in range(3):
+                await asyncio.sleep(0)
+        monkeypatch.setattr(archive_service, "prepare_database", database)
+        monkeypatch.setattr(archive_service.os, "makedirs", lambda *a, **k: None)
+        for name in ("cleanup_owned_temp_files", "cleanup_orphan_archive_files"):
+            monkeypatch.setattr(archive_service, name, lambda *a: 0)
+        monkeypatch.setattr(archive_service.orderbook_archive, "run", nothing)
+        monkeypatch.setattr(archive_service.book_tape_archive, "run", nothing)
+        monkeypatch.setattr(archive_service, "analyze_history", forever)
+        monkeypatch.setattr(archive_service, "_pipeline_loop", pipeline)
+        await archive_service.service_loop()
+    asyncio.run(scenario())
+    assert seen == ["started", "stopped"]

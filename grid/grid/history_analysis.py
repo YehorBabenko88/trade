@@ -287,6 +287,13 @@ class SymbolReplay:
             self.features.regime.update(self.symbol, base, eligible=bool(base["eligible"]))
             self.features.last_ts[self.symbol] = row["ts"]
 
+    async def current(self):
+        """The stored cursor is still the one this state in memory belongs to."""
+        stored = await self.pool.fetchval(
+            "SELECT analyzed_through FROM history_analysis_state WHERE symbol=$1 AND rules_version=$2",
+            self.symbol, RULES_VERSION)
+        return stored == self.cursor
+
     async def checkpoint(self, end, reason):
         # Buffered rows first, then the cursor, in one transaction: the cursor never
         # passes a minute whose results are not stored.
@@ -360,6 +367,8 @@ class HistoryAnalysis:
                         break
                     try:
                         replay = self.replays.get(symbol)
+                        if replay is not None and not await replay.current():
+                            replay = None  # another process went on from here meanwhile
                         if replay is None:
                             replay = self.replays[symbol] = SymbolReplay(self.pool, symbol)
                             await replay.restore()
