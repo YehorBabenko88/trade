@@ -25,6 +25,51 @@ def normalize_archive_trade(row):
     return {"ts":datetime.fromtimestamp(x,timezone.utc),"price":price,"size":size,
             "side":side,"trade_id":trade_id}
 
+def trade_normalizer(header):
+    """``normalize_archive_trade`` for rows given as lists under ``header``.
+
+    The column lookup of ``normalize_archive_trade`` (lower-cased names, the
+    last duplicate wins, the next name when a value is empty) is resolved once;
+    the result is the same dict, and the same errors, for every row as long as
+    the row has one value per column."""
+    column={}
+    for i,k in enumerate(header):column[k]=i      # the row dict of csv.DictReader: the last duplicate wins
+    index={str(k).lower():i for k,i in column.items()}
+
+    def first(*names):
+        # ``a or b or c`` of dict.get(): the first non-empty value, else the last one.
+        return tuple(index.get(n) for n in names)
+    ts_at,side_at,size_at,id_at=(first("timestamp","time","trade_time"),first("side","taker_side"),
+                                 first("size","qty","quantity"),first("trade_id","trdmatchid","execid","id"))
+    price_at=index.get("price")
+
+    def pick(row,at):
+        v=None
+        for i in at:
+            v=None if i is None else row[i]
+            if v:return v
+        return v
+
+    def normalize(row):
+        ts=pick(row,ts_at)
+        if ts is None:raise ValueError("archive trade missing timestamp")
+        x=float(ts)
+        if x>1e14:x/=1e6
+        elif x>1e11:x/=1e3
+        side=str(pick(row,side_at) or "").capitalize()
+        if side not in ("Buy","Sell"):raise ValueError("archive trade missing taker side")
+        price=float(None if price_at is None else row[price_at]);size=float(pick(row,size_at))
+        if size == 0 and math.isfinite(price) and price > 0:
+            raise ZeroVolumeTrade("archive trade without volume")
+        if not math.isfinite(price) or price <= 0 or not math.isfinite(size) or size <= 0:
+            raise ValueError("invalid archive trade price or volume")
+        trade_id=str(pick(row,id_at) or "").strip()
+        if not trade_id:
+            raise ValueError("archive trade missing source ID")
+        return {"ts":datetime.fromtimestamp(x,timezone.utc),"price":price,"size":size,
+                "side":side,"trade_id":trade_id}
+    return normalize
+
 def aggregate_minute(symbol,trades,tick_size):
     if not math.isfinite(float(tick_size)) or float(tick_size) <= 0:
         raise ValueError("invalid tick size")
