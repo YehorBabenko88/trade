@@ -77,7 +77,7 @@
 
 | Данные | Тип в Math | Откуда | Протокол | Оркестратор |
 |---|---|---|---|---|
-| Поминутные признаки стакана: дисбаланс на 5/20/100/500 б.п., спред, глубина, стена (расстояние, размер, возраст, остаток, судьба) | `BookFeatures` | `book_features.py`: реплей архива Bybit через общий читатель `density_bounce.DensityDay`; снимки `market_events` / запрос `books`; Binance `bookDepth` (только полосы) | запрос `book_features` или вывод из `books`; без данных — `NO_BOOK_HISTORY` | узел `orderbook`; `review_pre` отклоняет кандидата с `NO_BOOK_HISTORY` или `BOOK_NOT_SERVED_TO_CAMPAIGNS` |
+| Поминутные признаки стакана: дисбаланс на 5/20/100/500 б.п., спред, глубина, стена (расстояние, размер, возраст, остаток, судьба) | `BookFeatures` | `book_features.py`: реплей архива Bybit через общий читатель `density_bounce.DensityDay`; снимки `market_events` / запрос `books`; поминутная таблица Grid `orderbook_minute_1m` (`rows_from_orderbook_minute`: книга на конец минуты, 20 точных уровней на сторону; пропуск минуты обнуляет возраст стены); Binance `bookDepth` (только полосы) | запрос `book_features` или вывод из `books`; без данных — `NO_BOOK_HISTORY` | узел `orderbook`; `review_pre` отклоняет кандидата с `NO_BOOK_HISTORY` или `BOOK_NOT_SERVED_TO_CAMPAIGNS` |
 | Уровни: пивоты, high/low/close прошлого дня, скользящий профиль объёма POC/VAH/VAL, сохранённые уровни | `LevelSet` | `levels_source.py`, строится из баров (есть всегда); строки `levels` — по желанию | всегда | узел `levels` |
 | Footprint | `FootprintSeries` | строки `footprint_1m` или сделки (`footprint_rows_from_trades`) | запрос `footprint`; без данных — `NO_FOOTPRINT_HISTORY` | `fp.*` доступны через `requires.footprint` |
 | Деривативы | `DerivativesSeries` | без изменений | без данных — `NO_DERIVATIVES_HISTORY` | узел `derivatives` |
@@ -133,15 +133,23 @@
    открывает holdout → paper-forward.
 6. **Шаблоны стакана** (`book_strategies.py`) сразу отдаются протоколу.
    Сигнал 0/1 работает как порог; выход по уровням:
-   - TP — первый уровень, до которого не меньше
-     `net_floor_bps(cost, 1%)`, где
-     `scalp_costs.target_price(entry, side, taker+спред+проскальзывание, maker, 1%)`
-     (при издержках по умолчанию это 111,02 б.п.);
+   - TP — первый уровень не ближе `book_strategies.min_net_tp_bps`. Это
+     расстояние до минимального TP из `exit_policy.min_take_profit_price`:
+     спред и проскальзывание на входе, обе комиссии (maker на TP), ожидаемый
+     фандинг за удержание, ≥ 1 % чистыми от номинала;
    - SL — за плотностью или за уровнем.
-   Протокол повторно проверяет пол на цене исполнения
-   (`scalp_costs.meets_net_target`). Если уровня нет или он ближе пола, вход
-   пропускается. Выход в безубыток TP не считается
-   (`TP_BELOW_NET_FLOOR` для фиксированного TP).
+
+   Формула пола одна — `research/exit_policy.py` (docs/EXIT-POLICY.md);
+   `scalp_costs` тоже делегирует туда. Отличие двух случаев:
+   - **фиксированный TP спецификации** (`take_profit_bps`) протокол поднимает
+     до пола (`tp_lifted_to_min_net`) — это решение C;
+   - **TP на уровне** (`take_profit_feature`) с уровня не сдвигается: если
+     уровень ближе пола (на закрытии сигнала или на цене исполнения), вход
+     пропускается с тем же кодом `TP_BELOW_MIN_NET` (`exits.skipped`).
+     Если уровня нет — `skipped_no_exit_level`; если цена исполнения уже за
+     стопом — `cancelled_at_fill`.
+
+   Выход в безубыток TP не считается.
 
 ## 4. Стратегии на истории стакана
 
@@ -190,9 +198,12 @@
 - **Кампании не получают стакан и footprint.** В документе истории нет
   такой секции, поэтому оркестратор отклоняет такие спецификации с кодом
   `*_NOT_SERVED_TO_CAMPAIGNS`. Нужна секция `book_features_1m` в
-  `market-history` и в `market_store` Math. Источник для неё — поминутные
-  агрегаты агента A или реплей сохранённых ZIP-архивов
-  (`orderbook_archive_store.py`).
+  `market-history` и в `market_store` Math. Источник для неё есть:
+  `orderbook_minute_1m` → `book_features.rows_from_orderbook_minute`
+  (строки уже в формате `BookFeatures`); осталось выгрузить их в документ
+  истории. Наличие `orderbook_minute_1m` уже засчитывается в `window_data`
+  как история стакана. Для глубоких полос (1–5 %) 50 уровней мало;
+  для них подходит реплей сохранённых ZIP-архивов (`orderbook_archive_store.py`).
 - **Эксперименты Grid** (`research_experiments.load_inputs`) передают книги
   только за последние 3 дня окна (`BOOK_WINDOW_MS`). Покрытие видно в
   `data_coverage` результата, но на длинном окне его мало.
