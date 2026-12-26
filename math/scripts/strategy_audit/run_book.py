@@ -22,7 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / "python")]
 
-from strategy_audit import books, data, engine, evaluate, stats  # noqa: E402
+from strategy_audit import books, data, engine, evaluate, publish, stats  # noqa: E402
 
 TIMEFRAMES = {"5m": 5, "15m": 15, "1h": 60}
 HOLDING = {"5m": 144, "15m": 96, "1h": 72}
@@ -125,7 +125,7 @@ def assess(directory):
         template, liquidity, side = name.split("/")
         for tf, x in by_tf.items():
             merged.setdefault(template, {}).setdefault(f"{tf}/{liquidity}", []).append((1 if side == "long" else -1, x))
-    records = []
+    records, kept = [], {}
     for template, sets in merged.items():
         v, signals = {}, {}
         for key, both in sets.items():
@@ -146,13 +146,14 @@ def assess(directory):
         if not v:
             records.append({"strategy": template, "whole_history": {"trades": 0}, "signals": signals, "verdict": stats.VERDICTS[2]})
             continue
-        rec = evaluate.assess(m, template, v, "5m/wall" if "5m/wall" in v else next(iter(v)), evaluate.TRIALS, labels, runs=40)
+        rec = evaluate.assess(m, template, v, "5m/wall" if "5m/wall" in v else next(iter(v)), evaluate.TRIALS, labels, runs=40, keep=kept)
         rec.update(signals=signals, bars_with_book={k: n for k, n in bars.items() if isinstance(k, str)},
                    each_variant={k: evaluate.describe(m, t) for k, t in v.items()})
         records.append(rec)
         print(evaluate.line(rec), flush=True)
         for k, d in rec["each_variant"].items():
             print("   ", k, signals[k], d["trades"], d["gross_bps"], d["net_bps"], d["net_ci"], d["exits"])
+    publish.save(directory, kept)
     (Path(directory) / "audit-book.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

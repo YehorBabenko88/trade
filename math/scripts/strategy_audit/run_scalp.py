@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import data, engine, evaluate, signals, stats
+from . import data, engine, evaluate, publish, signals, stats
 
 TIMEFRAMES = {"5m": 5, "15m": 15, "1h": 60, "4h": 240}
 HOLDS = (24, 48, 96)             # bars
@@ -34,7 +34,7 @@ def main(directory, trials):
     m = data.load(directory)
     labels = stats.regimes(m)
     bars = {tf: data.resample(m, n) for tf, n in TIMEFRAMES.items()}
-    records = []
+    records, kept = [], {}
     for name in GENERATORS:
         v, counts = variants(m, bars, name)
         for tf in TIMEFRAMES:                    # as implemented, one record per timeframe
@@ -43,9 +43,10 @@ def main(directory, trials):
             rec["verdict"] = evaluate.judge(rec)
             records.append(rec)
             print(evaluate.line(rec), flush=True)
-        rec = evaluate.assess(m, name, v, "15m/48/0.25", trials, labels, runs=40)
+        rec = evaluate.assess(m, name, v, "15m/48/0.25", trials, labels, runs=40, keep=kept)
         records.append(rec)
         print(evaluate.line(rec), flush=True)
+    publish.save(directory, kept)
     out = Path(directory) / "audit-scalp.json"
     out.write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
 

@@ -15,6 +15,7 @@ from .strategy_journal import run_math
 
 log = logging.getLogger(__name__)
 LOCK = 0x52554C31
+SUBMIT_LOCK = 0x52554C32
 SCHEMA = ["""CREATE TABLE IF NOT EXISTS research_rule_runs(
   run_id uuid PRIMARY KEY,symbol text NOT NULL,instructions text NOT NULL,rule jsonb NOT NULL,
   fields text[] NOT NULL,status text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),
@@ -65,7 +66,7 @@ def build_router(get_pool, read_auth, operator_auth):
         operator_auth(x_grid_token)
         symbol,rule,fields = decode(payload)
         async with get_pool().acquire() as con, con.transaction():
-            await con.execute('SELECT pg_advisory_xact_lock($1)', LOCK+1)
+            await con.execute('SELECT pg_advisory_xact_lock($1)', SUBMIT_LOCK)
             if await con.fetchval("SELECT count(*) FROM research_rule_runs WHERE status IN ('queued','running')") >= 8:
                 raise HTTPException(409,'Очередь прогонов заполнена')
             row = await con.fetchrow("""INSERT INTO research_rule_runs(run_id,symbol,instructions,rule,fields,status,cutoff)

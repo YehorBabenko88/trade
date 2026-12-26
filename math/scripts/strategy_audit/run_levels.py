@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import books, data, engine, evaluate, levels as lv, stats
+from . import books, data, engine, evaluate, levels as lv, publish, stats
 from .evaluate import _bps
 
 HOLD_BARS, HOLD_MAX = 96, 30 * 1440
@@ -165,16 +165,17 @@ def main(directory, what="all"):
         for r in sorted(rows, key=lambda r: -r["net_bps"])[:12]:
             print({k: r[k] for k in ("level", "event", "with", "events", "net_bps", "net_ci", "gross_bps", "plus1_before_stop", "random_plus1", "q_net_above_0", "sealed")})
     if what in ("all", "strategies"):
-        records = []
+        records, kept = [], {}
         for name, (kind, choices) in STRATEGIES.items():
             v = strategy_variants(m, L, tape, book, kind, choices)
             v = {k: t for k, t in v.items() if len(t)}
-            rec = evaluate.assess(m, name, v, "swing_1h/none/0.25", evaluate.TRIALS, labels, runs=40)
+            rec = evaluate.assess(m, name, v, "swing_1h/none/0.25", evaluate.TRIALS, labels, runs=40, keep=kept)
             rec["each_timeframe"] = {k: evaluate.describe(m, t) for k, t in v.items() if k.endswith("/none/0.25")}
             records.append(rec)
             print(evaluate.line(rec), flush=True)
             for k, d in rec["each_timeframe"].items():
                 print("   ", k, d["trades"], d["gross_bps"], d["net_bps"], d["net_ci"], d["exits"])
+        publish.save(directory, kept)
         (Path(directory) / "audit-levels.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

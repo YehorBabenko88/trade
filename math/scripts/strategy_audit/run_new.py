@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import catalogue, data, engine, evaluate, levels as lv, stats
+from . import catalogue, data, engine, evaluate, levels as lv, publish, stats
 
 TIMEFRAMES = {"1h": 60, "4h": 240}
 DAYS = (1, 3, 7)
@@ -143,15 +143,17 @@ def delayed(m, minutes):
 def main(directory, lag=0):
     m = delayed(data.load(directory), int(lag))
     labels = stats.regimes(m)
-    records = []
+    records, kept = [], {}
     for name, v in build(m, lv.Levels(m), lv.Tape(m), None, labels).items():
-        rec = evaluate.assess(m, name, v, DEFAULTS[name], evaluate.TRIALS, labels, runs=40)
+        rec = evaluate.assess(m, name, v, DEFAULTS[name], evaluate.TRIALS, labels, runs=40, keep=kept)
         rec["each_variant"] = {k: {f: evaluate.describe(m, t).get(f) for f in ("trades", "gross_bps", "net_bps", "net_ci", "exits")} for k, t in v.items()}
         records.append(rec)
         print(evaluate.line(rec), flush=True)
         w, h = rec.get("walk_forward") or {}, rec.get("holdout") or {}
         print("   ", len(v), "variants;", [(f["variant"], f["trades"], f["net_bps"]) for f in w.get("folds", [])])
         print("    sealed:", h.get("variant"), h.get("trades"), h.get("gross_bps"), h.get("net_bps"), h.get("net_ci"), h.get("exits"))
+    if not int(lag):
+        publish.save(directory, kept)
     (Path(directory) / f"audit-new{f'-lag{lag}' if int(lag) else ''}.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

@@ -204,3 +204,17 @@ def test_default_enumeration_is_counted_and_every_chain_plans():
         assert plan.output_type == T.SCALAR_FEATURE and plan.output_unit != "label"
     families = reg.enumerate_chains(src, 2, budget=0, families=["volatility"])
     assert families["returned"] == 0 and families["count"] >= 4
+
+
+def test_a_busy_machine_does_not_disqualify_a_method(monkeypatch):
+    """The clock on the wall runs on while other programs compute; methods vanished at random then."""
+    from math_research_methods import qualification
+    clock = iter(range(0, 10**6, 100))
+    monkeypatch.setattr(qualification.time, "monotonic", lambda: float(next(clock)))
+    assert qualify(simple("t.starved", max_seconds=5.0)).digest
+
+    def costly(inputs, params):
+        sum(math.sin(k) for k in range(20_000))
+        return _mean_at(inputs, params)
+    with pytest.raises(QualificationError, match="runtime"):
+        qualify(simple("t.costly", at=costly, max_seconds=.05))

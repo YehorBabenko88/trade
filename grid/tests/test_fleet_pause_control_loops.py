@@ -23,6 +23,7 @@ GATED = {
     "compaction_scheduler(heavy,settings)",
     "pack_scheduler(heavy,settings)",  # market event blocks; gated per window
     "strategy_journal.StrategyJournal(heavy).run()",  # gated per symbol in run_once
+    "research_rules.worker(heavy)",  # user rule replays; gated per pass
     "PatternJob(heavy).run()",  # background_work_allowed per symbol in run_once
     "maintenance_scheduler(heavy,settings)",
     "ml_orchestrator.run()",
@@ -83,7 +84,7 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 def test_gated_task_modules_consult_runtime_gate():
     for path in ("retention.py", "footprint_compaction.py", "market_event_blocks.py", "maintenance.py",
                  "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
-                 "strategy_journal.py",
+                 "strategy_journal.py", "research_rules.py",
                  "paper_trading.py", "research_experiments.py", "strategy_forward.py",
                  "research_orchestrator.py"):
         assert "market_work_allowed" in Path("grid", path).read_text(encoding="utf-8"), path

@@ -168,6 +168,8 @@ compaction, упаковка `market_event_blocks`, maintenance, ML, science). `
 | `0x50415431` | session try | `pattern_events.LOCK_KEY` |
 | `0x534A4E31` | session try | `strategy_journal.LOCK_KEY` |
 | `0x53524331` | session try | `series_research.LOCK` |
+| `0x52554C31` | session try | `research_rules.LOCK` (очередь прогонов правил) |
+| `0x52554C32` | xact | `research_rules.SUBMIT_LOCK` (подача прогона) |
 | `0x46504331` | session try | `footprint_compaction.LOCK_KEY` |
 | `0x46504432` | xact | `retention_v2.FOOTPRINT_DELETE_LOCK` |
 | `0x4D45424B` | session try | `market_event_blocks.LOCK_KEY` (упаковка `market_events` в блоки, обрезка по бюджету) |

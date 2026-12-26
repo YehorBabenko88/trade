@@ -54,13 +54,18 @@ def chunk(directory, tf, first):
     while psutil.cpu_percent(1) > books.CPU_LIMIT:
         time.sleep(4)
     out = Path(directory) / "templates" / f"{tf}-{first:07d}.npz"
-    if out.exists():
+    got = {}
+    if out.exists():                      # an earlier run may lack a method that was refused then
+        with np.load(out) as z:
+            got = {k: z[k] for k in z.files}
+    todo = [(name, doc) for name, doc in specs(tf) if name not in got]
+    if not todo:
         return str(out.name)
     b = _bars(directory, tf)
     step = TIMEFRAMES[tf] * data.MIN
     last = min(first + CHUNK, len(b["t"]))
-    got, data_for = {}, {}
-    for name, doc in specs(tf):
+    data_for = {}
+    for name, doc in todo:
         warm = full_history.warmup_bars(doc)
         a = max(0, first - warm)
         if a not in data_for:
@@ -148,6 +153,8 @@ def assess(directory):
         parts = [np.load(f) for f in sorted((Path(directory) / "templates").glob(f"{tf}-*.npz"))]
         r = np.r_[np.log(b["c"][1:] / b["c"][:-1]) * 1e4, np.nan]
         r[:-1][np.diff(b["t"]) != n * data.MIN] = np.nan
+        if len({frozenset(p.files) for p in parts}) != 1:
+            raise SystemExit(f"{tf}: chunks with different methods; run features again")
         for name in parts[0].files:
             x = np.concatenate([p[name] for p in parts])
             for edge in EDGES:

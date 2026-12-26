@@ -53,7 +53,9 @@ POC = ("poc_reversion", "2.0")
 SCALP = ("book_tape_scalp", "2.0")
 BOOK_STRATEGIES = (DENSITY, SCALP)
 WALKED = (STRATEGY, HARVEST, POC)
-VERSIONS = dict((*WALKED, *BOOK_STRATEGIES))
+# Written once by math/scripts/strategy_audit/publish.py: nothing here walks it.
+AUDIT = ("strategy_audit", "1.0")
+VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute

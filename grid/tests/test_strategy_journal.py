@@ -179,3 +179,24 @@ def test_poc_walk_uses_only_trade_archive_and_stops_before_pending_day(env):
         assert len(rows) == 2 and all(r["level_type"] == "POC" and r["net_pnl"] / r["notional"] >= .01 for r in rows)
 
     loop.run_until_complete(go())
+
+
+def test_published_audit_trades_are_served(env):
+    """The strategy audit writes finished trades and one state row; nothing walks that strategy."""
+    loop, pool = env
+
+    async def go():
+        await pool.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,first_ts,through,minutes,status)
+          VALUES('strategy_audit','1.0','BTCUSDT',$1,$1,5,'CURRENT')""", datetime(2026, 1, 1, tzinfo=timezone.utc))
+        await pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,variant,level_id,timeframe,
+          level_type,level_price,level_start,direction,entry_ts,entry_price,notional,take_profit,stop_loss,exit_ts,exit_price,
+          exit_reason,gross_pnl,fees,net_pnl) VALUES('strategy_audit','1.0','BTCUSDT','CROWD_CONTRA_WF',7,'1m','AUDIT',100,$1,
+          'LONG',$1,100,100,101.2,99,$1,101.2,'TP',1.2,.1,1.1)""", datetime(2026, 1, 1, tzinfo=timezone.utc))
+        ends = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
+        s = await ends[""]("BTCUSDT", "strategy_audit", "")
+        assert (s["status"], s["variants"][0]["variant"], round(s["variants"][0]["net_bps"])) == ("CURRENT", "CROWD_CONTRA_WF", 110)
+        assert s["trading_authorized"] is False
+        t = await ends["/trades"]("BTCUSDT", "CROWD_CONTRA_WF", None, None, 10, "strategy_audit", "")
+        assert t["trades"][0]["exit_reason"] == "TP"
+        assert (await ends["/patterns"]("BTCUSDT", "strategy_audit", ""))["report"] is None
+    loop.run_until_complete(go())

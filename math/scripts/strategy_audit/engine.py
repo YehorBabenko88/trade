@@ -10,7 +10,9 @@ One rule set for every strategy, so their results can be compared:
 * the take-profit nets at least 1 % of the entry notional after the entry fee
   and slippage, the maker fee and the funding expected over the holding time
   (the formula of ``math_backtest.research.exit_policy``); a target that is
-  nearer is moved out to that price. Time exits are market orders;
+  nearer is moved out to that price. When the funding actually paid is higher,
+  the order is moved further at that settlement, so a filled target nets 1 %.
+  Time exits are market orders;
 * entry, stop and time exits pay the taker fee and ``slip_bps``; the take-profit
   pays the maker fee. Funding is the exchange's own rate at every settlement the
   position was open at;
@@ -58,7 +60,7 @@ def min_target(side, fill, stop, hold_min, costs=COSTS):
 
 
 @njit(cache=True)
-def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, taker, maker, slip, overlap):
+def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, taker, maker, slip, overlap, least):
     n, m = len(t), len(idx)
     out = np.full((m, 9), np.nan)
     free = -1
@@ -78,6 +80,11 @@ def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, taker, maker, slip, overl
                 break
             if j > i and fund[j] == fund[j]:
                 paid += s * fund[j] * o[j] / px
+                if least > 0 and goal == goal:
+                    k1 = least + taker + slip + paid
+                    need = px * (1 + k1) / (1 - maker) if s > 0 else px * (1 - k1) / (1 + maker)
+                    if (goal - need) * s < 0:
+                        goal = need
             if j > i and (o[j] - stop) * s <= 0:
                 reason, out_px = 2, o[j]
             elif ((l[j] if s > 0 else h[j]) - stop) * s <= 0:
@@ -150,7 +157,7 @@ def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False
             stop = np.where((least / raw - 1) * side > reach, np.nan, stop)
             goal = np.where((goal / raw - 1) * side > reach, least, goal)
     r = _run(m["t"], m["o"], m["h"], m["l"], m["c"], m["funding"], idx, side, stop, goal, hold,
-             costs.taker, costs.maker, costs.slip_bps / 1e4, overlap)
+             costs.taker, costs.maker, costs.slip_bps / 1e4, overlap, costs.min_net if floor else 0.0)
     ok = np.isfinite(r[:, 0])
     r = r[ok]
     px = raw[ok]

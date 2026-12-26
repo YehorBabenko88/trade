@@ -459,7 +459,8 @@ def level_reactions(symbol, horizon=60):
 
 
 VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
-JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp")
+JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp",
+                      "strategy_audit")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

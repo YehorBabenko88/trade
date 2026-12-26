@@ -122,8 +122,9 @@ def walk_forward(m, variants, end, embargo=EMBARGO_MS):
     return {"folds": folds, "oos": oos, "holdout_variant": k, "holdout": traded(k, sealed, end) if k else None}
 
 
-def assess(m, name, variants, default, trials, labels, end=None, runs=100):
-    """The whole record of one strategy. ``trials``: configurations tried in the audit, all strategies."""
+def assess(m, name, variants, default, trials, labels, end=None, runs=100, keep=None):
+    """The whole record of one strategy. ``trials``: configurations tried in the audit, all strategies.
+    ``keep``: a dict that receives the trades behind the record (``strategy_audit.publish``)."""
     end = end or int(m["t"][-1]) + 1
     tr = variants[default]
     rec = {"strategy": name, "default": default, "variants": len(variants), "whole_history": describe(m, tr, labels),
@@ -140,6 +141,9 @@ def assess(m, name, variants, default, trials, labels, end=None, runs=100):
         rec["spa_p"] = round(stats.spa(np.array([stats.daily(m["t"][v.exit], v.net, start, ms(HOLDOUT)) for v in many])), 4)
         if wf["holdout"] is not None:
             rec["holdout"] = dict(describe(m, wf["holdout"]), variant=wf["holdout_variant"], buy_and_hold=buy_and_hold(m, ms(HOLDOUT), end))
+    if keep is not None:
+        found = {"BASE": tr, "WF": wf and wf["oos"], "2026": wf and wf["holdout"]}
+        keep[name] = {k: x for k, x in found.items() if x is not None and len(x)}
     rec["verdict"] = judge(rec)
     return rec
 

@@ -52,6 +52,8 @@ JOURNAL_COSTS = {
     "poc_reversion": "100 $ в сделке; комиссии, фандинг и модель проскальзывания учтены; цель TP от 1 % чистыми при исполнении по TP",
     "book_tape_scalp": "100 $ в сделке; TP на следующем уровне с целью от 1 % чистыми; рыночное исполнение с задержкой "
                        "и проскальзыванием",
+    "strategy_audit": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
+                      "TP от 1 % чистыми; исполнение по открытию следующей минуты",
 }
 SOURCES = (
     {"id": "journal:legacy_grid", "kind": "journal", "label": "Журнал · Уровни (legacy_grid)", "mode": "SIMULATION"},
@@ -59,6 +61,7 @@ SOURCES = (
     {"id": "journal:density_bounce", "kind": "journal", "label": "Журнал · Отскок от плотностей", "mode": "SIMULATION"},
     {"id": "journal:poc_reversion", "kind": "journal", "label": "Журнал · Возврат к POC", "mode": "SIMULATION"},
     {"id": "journal:book_tape_scalp", "kind": "journal", "label": "Журнал · Стакан и лента", "mode": "SIMULATION"},
+    {"id": "journal:strategy_audit", "kind": "journal", "label": "Журнал · Аудит стратегий", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
     {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},

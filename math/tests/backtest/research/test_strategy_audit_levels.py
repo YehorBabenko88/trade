@@ -8,7 +8,7 @@ np = pytest.importorskip("numpy")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 from math_research_methods import book_minutes                                                        # noqa: E402
-from strategy_audit import books, catalogue, data, engine, levels as lv, run_book, run_journal, run_levels, run_new, run_templates  # noqa: E402
+from strategy_audit import books, catalogue, data, engine, levels as lv, publish, run_book, run_journal, run_levels, run_new, run_templates  # noqa: E402
 
 T0 = 1_700_006_400_000 // data.DAY * data.DAY
 
@@ -289,3 +289,21 @@ def test_a_lag_delays_only_what_the_exchange_publishes():
     got = run_new.delayed(m, 2)
     assert got["lsr"][2:].tolist() == [0, 1, 2] and np.isnan(got["oi"][:2]).all() and got["c"].tolist() == m["c"].tolist()
     assert run_new.delayed(m, 0)["basis"].tolist() == m["basis"].tolist()
+
+
+def test_published_trades_carry_the_prices_and_results_of_the_audit(tmp_path):
+    m = market(2)
+    idx = np.array([100, 900])
+    px = m["o"][idx]
+    side = np.array([1, -1])
+    tr = engine.simulate(m, idx, side, px * (1 - side * .004), np.full(2, np.nan), np.full(2, 300))
+    publish.save(tmp_path, {"crowd: contra": {"BASE": tr, "2026": tr.take(np.array([True, False]))}})
+    assert sorted(f.stem for f in (tmp_path / "audit-trades").iterdir()) == ["CROWD_CONTRA_2026", "CROWD_CONTRA_BASE"]
+    with np.load(tmp_path / "audit-trades" / "CROWD_CONTRA_BASE.npz") as z:
+        got = publish.rows(m, "CROWD_CONTRA_BASE", z["rows"], "BTCUSDT")
+    assert len(got) == 2 and all(len(r) == publish.SQL.count("%s") for r in got)
+    for r, s, n, g in zip(got, side, tr.net, tr.gross):
+        entry, target, stop, leave, fees, net = r[9], r[11], r[12], r[14], r[17], r[18]
+        assert (target - entry) * s > .01 * entry and (entry - stop) * s == pytest.approx(.004 * entry)
+        assert (leave / entry - 1) * s == pytest.approx(g) and net == pytest.approx(100 * n) and fees > 0
+    assert len(publish.label("a" * 80, "2026")) == 40

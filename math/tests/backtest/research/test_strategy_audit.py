@@ -136,6 +136,16 @@ def test_funding_is_paid_by_longs_and_received_by_shorts():
     assert one(m, -1, 105.0, hold=5).funding[0] == pytest.approx(-.001)
 
 
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_filled_target_nets_one_percent_whatever_funding_was_paid(side):
+    n = 3000
+    prices = 100 * (1 + side * np.linspace(0, .06, n))
+    funding = {k: side * .002 for k in range(100, 2900, 480)}
+    m = minutes([(p, p, p, p) for p in prices], funding)
+    tr = one(m, side, stop=100 * (1 - side * .05), hold=2900)
+    assert tr.reason[0] == engine.TP and tr.funding[0] > .003 and .01 <= tr.net[0] + 1e-9 < .0111
+
+
 def test_one_position_at_a_time():
     m = minutes([FLAT] * 40)
     kw = dict(side=[1] * 4, stop=[95.0] * 4, target=[np.nan] * 4, hold_min=[10] * 4)

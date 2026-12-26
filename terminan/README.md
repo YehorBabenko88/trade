@@ -96,7 +96,7 @@ over every trade (`/market/v1/strategy-journal/stats`); without a period the
 equity panel draws that curve.
 
 Sources: `journal:legacy_grid`, `journal:volatility_harvest`,
-`journal:density_bounce`, `journal:poc_reversion`, `journal:book_tape_scalp`
+`journal:density_bounce`, `journal:poc_reversion`, `journal:book_tape_scalp`, `journal:strategy_audit`
 (every entry and exit of the strategy journal over the whole history), `simulation` (scientific simulation runs: returns in bps,
 no prices, markers at the candle close), `paper` (closed round trips of the
 paper engine). Compute-job backtests, research experiments / campaigns and the

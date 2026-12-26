@@ -12,7 +12,7 @@ Checks (all on deterministic synthetic inputs):
                   only None or values of the declared type;
 * ``produces``    the method yields at least one value on normal inputs;
 * ``types``       every value honours the declared output type/unit/range;
-* ``runtime``     the whole qualification stays within ``max_seconds``.
+* ``runtime``     the whole qualification stays within ``max_seconds`` of CPU time.
 
 The digest binds the declaration, the check list and the (rounded) reference
 outputs, so a changed implementation gets a new digest.
@@ -101,7 +101,7 @@ def _check_types(spec, values, where):
 def qualify(spec, max_points=640):
     """Run every check; return a Qualification or raise QualificationError /
     NotAvailable (optional dependency missing)."""
-    started = time.monotonic()
+    started = time.thread_time()          # the cost of the method, not how busy the machine is
     if spec.optional_dependency and importlib.util.find_spec(spec.optional_dependency) is None:
         raise NotAvailable(spec.name, spec.optional_dependency)
     params = _static(spec)
@@ -174,8 +174,8 @@ def qualify(spec, max_points=640):
         _check_types(spec, run(short, list(range(m))), f"short{m}")
     checks.append("edge_cases")
 
-    seconds = time.monotonic() - started
-    if seconds > spec.max_seconds:
+    seconds = time.thread_time() - started
+    if seconds >= spec.max_seconds:
         raise QualificationError(spec.name, "runtime", f"{seconds:.2f}s>{spec.max_seconds}s")
     checks.append("runtime")
     body = {"method": {k: v for k, v in spec.describe().items() if k not in ("qualification_digest", "status")},
