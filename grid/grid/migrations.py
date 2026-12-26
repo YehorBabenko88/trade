@@ -11,6 +11,7 @@ from .paper_trading import SCHEMA as PAPER_TRADING_SQL
 from .research_experiments import SCHEMA as RESEARCH_EXPERIMENTS_SQL
 from .strategy_forward import SCHEMA as STRATEGY_FORWARD_SQL
 from .research_campaigns import SCHEMA as RESEARCH_CAMPAIGNS_SQL
+from .market_event_blocks import SCHEMA as MARKET_EVENT_BLOCKS_SQL
 from .research_orchestrator import SCHEMA_64 as RESEARCH_ORCHESTRATOR_SQL, SCHEMA_65 as RESEARCH_ORCHESTRATOR_LLM_SQL
 log=logging.getLogger("migrations")
 
@@ -564,6 +565,10 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 "CREATE INDEX IF NOT EXISTS scientific_outcomes_hypothesis_idx ON scientific_outcome_requests(hypothesis_fingerprint,status)"]),
 (69,"orderbook_archive_days",ORDERBOOK_ARCHIVE_SQL),
 (70,"orderbook_archive_files",ORDERBOOK_FILES_SQL),
+# 71-77 assigned to parallel sessions.
+# Live market events packed into compressed blocks before deletion, per-minute
+# order book aggregates, BRIN on market_events.ingest_ts (lz4 measured: larger, not used).
+(78,"market_event_blocks",MARKET_EVENT_BLOCKS_SQL),
 ]
 
 async def apply_migrations(pool):

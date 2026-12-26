@@ -1,5 +1,6 @@
 COUNTED_TABLES=("market_events","orderbook_snapshots","derivatives_metrics","footprint_1m",
-                "candles_1m","footprint_profile_1h","volume_profile_1d")
+                "candles_1m","footprint_profile_1h","volume_profile_1d",
+                "market_event_blocks","orderbook_minute_1m")
 
 async def database_stats(pool):
     async with pool.acquire() as c:

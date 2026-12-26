@@ -99,6 +99,18 @@ class Settings(BaseSettings):
     retention_market_events_days: int = 7
     retention_orderbook_snapshots_days: int = 14
     retention_footprint_days: int = 30
+    # Live market events (order book snapshots, walls, tape) packed into compressed
+    # 5-minute blocks before retention deletes them (grid.market_event_blocks).
+    # Blocks are kept while their total stays under the budget and the data disk is
+    # not at HARD/EMERGENCY; the oldest whole days go first.
+    market_event_pack_enabled: bool = True
+    market_event_block_seconds: int = 300
+    market_event_pack_lag_minutes: int = 10
+    market_event_block_budget_gb: float = 200.0
+    market_event_block_min_keep_days: int = 1
+    # Per-minute order book aggregates (orderbook_minute_1m): depth buckets of N ticks.
+    orderbook_aggregate_bucket_ticks: int = 10
+    orderbook_aggregate_retention_days: int = 3650
     retention_derivatives_days: int = 3650
     # D-2 / G-3 (docs/DB-AUDIT.md): derived tables as long as candles_1m; levels by count.
     retention_features_days: int = 3650

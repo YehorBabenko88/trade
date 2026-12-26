@@ -24,6 +24,16 @@ BOOK_COVERAGE = """(t.event_type<>'orderbook_snapshot' OR EXISTS (
     AND d.strategy_id='density_bounce' AND d.status='done' AND d.gaps=0
     AND t.event_ts>=d.first_ts AND t.event_ts<=d.last_ts))"""
 KEEP_SQL["market_events"] = BOOK_COVERAGE
+# market_event_blocks packs live events into compressed blocks; the packer is a
+# required consumer, so a row at or before its watermark is in a block. While it is
+# active, a packed order book snapshot may go even without an exchange archive. A
+# row that arrived after the packer's last late-row scan (worker WAL replay into an
+# already packed window) stays until the scan has merged it into its block.
+PACKER_ACTIVE = """EXISTS (SELECT 1 FROM retention_consumers pc WHERE pc.dataset='market_events'
+    AND pc.consumer='event_block_pack' AND pc.required AND pc.active)"""
+PACK_LATE = f"""(NOT {PACKER_ACTIVE}
+  OR t.ingest_ts<(SELECT ps.late_scan_from FROM market_event_pack_state ps WHERE ps.singleton))"""
+KEEP_SQL["market_events"] = f"{PACK_LATE} AND ({PACKER_ACTIVE} OR {BOOK_COVERAGE})"
 DERIVED_DATASETS=("market_features_1m","level_events","poc_lifecycle")
 DERIVED_CONSUMER="history_analysis"
 # historical_levels: one row per period and side, small. Active levels are kept;

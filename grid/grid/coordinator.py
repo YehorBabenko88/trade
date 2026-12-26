@@ -30,6 +30,7 @@ from .fleet_control import reconcile_fleet_operation
 from .storage import Storage
 from .retention import retention_scheduler, ensure_retention_schema
 from .footprint_compaction import compaction_scheduler
+from .market_event_blocks import pack_scheduler
 from .history_analysis import HistoryAnalysis
 from . import chart_layers, level_reactions, strategy_journal
 from .maintenance import maintenance_scheduler
@@ -1226,6 +1227,7 @@ async def startup():
             asyncio.create_task(telegram_loop(db,nodes)),
             asyncio.create_task(retention_scheduler(heavy,settings)),
             asyncio.create_task(compaction_scheduler(heavy,settings)),
+            asyncio.create_task(pack_scheduler(heavy,settings)),
             asyncio.create_task(HistoryAnalysis(heavy).run()),
             asyncio.create_task(strategy_journal.StrategyJournal(heavy).run()),
             asyncio.create_task(maintenance_scheduler(heavy,settings)),

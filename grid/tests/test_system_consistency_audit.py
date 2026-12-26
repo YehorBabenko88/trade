@@ -26,6 +26,7 @@ SINGLE_KEY_LOCKS = {
     "grid/grid/strategy_journal.py": [("LOCK_KEY", None)],
     "grid/grid/series_research.py": [("LOCK", None)],
     "grid/grid/footprint_compaction.py": [("LOCK_KEY", None)],
+    "grid/grid/market_event_blocks.py": [("LOCK_KEY", None)],
     "grid/grid/retention_v2.py": [("FOOTPRINT_DELETE_LOCK", None)],
     "grid/grid/telegram_idempotency.py": [("ADMISSION_LOCK_KEY", None)],
     "grid/grid/telegram_health_notifications.py": [("LOCK_KEY", None)],

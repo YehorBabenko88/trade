@@ -156,7 +156,7 @@ Grid не вызывает Math по HTTP. Он импортирует моду�
 
 Все фоновые циклы `start_services` проходят через ворота: это закреплено в
 `test_fleet_pause_control_loops.py` (`PaperMatcher`, `HistoryAnalysis`, retention,
-compaction, maintenance, ML, science). `SeriesResearch` теперь проверяется отдельно (C-4).
+compaction, упаковка `market_event_blocks`, maintenance, ML, science). `SeriesResearch` теперь проверяется отдельно (C-4).
 
 ### 4.4 Ключи advisory-блокировок
 
@@ -168,6 +168,7 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 | `0x53524331` | session try | `series_research.LOCK` |
 | `0x46504331` | session try | `footprint_compaction.LOCK_KEY` |
 | `0x46504432` | xact | `retention_v2.FOOTPRINT_DELETE_LOCK` |
+| `0x4D45424B` | session try | `market_event_blocks.LOCK_KEY` (упаковка `market_events` в блоки, обрезка по бюджету) |
 | `0x5447494E` | xact | `telegram_idempotency.ADMISSION_LOCK_KEY` |
 | `0x54474E48` | xact | `telegram_health_notifications.LOCK_KEY` |
 | `734106028` | xact | `ml_dispatcher.DISPATCH_LOCK_KEY` |
@@ -197,6 +198,10 @@ compaction, maintenance, ML, science). `SeriesResearch` теперь прове�
 дальше самого медленного обязательного потребителя. Противоречий не найдено.
 `history_analysis` — обязательный потребитель `market_features_1m`, `level_events`,
 `poc_lifecycle` (D-2): на каждой контрольной точке отметка = `analyzed_through`.
+`market_event_blocks` (`event_block_pack`) — обязательный потребитель
+`market_events`: отметка = конец последнего упакованного окна, двигается в той же
+транзакции, что пишет блок; запоздавшие строки держит `KEEP_SQL` до прохода
+по `ingest_ts` (docs/DATA-PIPELINE.md, «живой стакан в сжатых блоках»).
 
 ## 5. Синхронность математического аппарата
 

@@ -21,6 +21,7 @@ INFRA = {"loop()", "telegram_loop(db,nodes)"}
 GATED = {
     "retention_scheduler(heavy,settings)",
     "compaction_scheduler(heavy,settings)",
+    "pack_scheduler(heavy,settings)",  # market event blocks; gated per window
     "HistoryAnalysis(heavy).run()", "strategy_journal.StrategyJournal(heavy).run()",  # gated per symbol in run_once
     "maintenance_scheduler(heavy,settings)",
     "ml_orchestrator.run()",
@@ -79,7 +80,7 @@ def test_every_start_services_task_is_gated_or_infrastructure():
 
 
 def test_gated_task_modules_consult_runtime_gate():
-    for path in ("retention.py", "footprint_compaction.py", "maintenance.py",
+    for path in ("retention.py", "footprint_compaction.py", "market_event_blocks.py", "maintenance.py",
                  "ml_orchestrator_service.py", "scientific_service.py", "history_analysis.py",
                  "strategy_journal.py",
                  "paper_trading.py", "research_experiments.py", "strategy_forward.py",
@@ -193,6 +194,26 @@ def test_compaction_scheduler_does_no_db_work_while_paused(monkeypatch):
     pool = GatePool()
     asyncio.run(_run_for(footprint_compaction.compaction_scheduler(pool, _settings(), interval=.02)))
     assert calls == [] and pool.work == [] and pool.gate_reads > 1
+
+
+def test_pack_scheduler_does_no_db_work_while_paused(monkeypatch):
+    from grid import market_event_blocks
+    monkeypatch.setattr(market_event_blocks, "PAUSED_POLL_SECONDS", .02)
+    calls = _forbid(monkeypatch, market_event_blocks, "ensure_schema", "pack_once", "prune_blocks",
+                    "prune_aggregates")
+    pool = GatePool()
+    asyncio.run(_run_for(market_event_blocks.pack_scheduler(pool, _settings(), interval=.02)))
+    assert calls == [] and pool.work == [] and pool.gate_reads > 1
+
+
+def test_pack_once_closed_gate_packs_nothing():
+    from grid import market_event_blocks
+
+    async def closed(_):
+        return False
+    pool = GatePool()
+    out = asyncio.run(market_event_blocks.pack_once(pool, gate=closed))
+    assert out["paused"] and pool.work == []
 
 
 def test_maintenance_scheduler_does_no_work_while_paused(monkeypatch):
