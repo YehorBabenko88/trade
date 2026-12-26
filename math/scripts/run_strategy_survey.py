@@ -54,6 +54,7 @@ COST_MODEL = {"id": "survey-taker5bp", "maker_fee_rate": FEE_MAKER, "taker_fee_r
               "latency_bars": 1, "funding": "data", "assumed_funding_bps_per_8h": 1.0,
               "max_book_participation": None, "perpetual": True}
 HOLDOUT_FRACTION = 0.2
+EXIT_POLICY = "min-net"     # docs/EXIT-POLICY.md; "legacy" = the old 1.5R scalp exits (comparison only)
 DAY = 86_400_000
 
 
@@ -290,6 +291,15 @@ def _bar_flow(store, symbol, tf, step, lo, hi):
     return [{"t": k, "known_at": k + step, "delta": v} for k, v in sorted(acc.items())]
 
 
+def _exit_kw(exit_policy):
+    """Generator exit arguments: the min-net policy with the survey costs, or the old 1.5R rule."""
+    from math_backtest.research.exit_policy import ExitCosts
+    if exit_policy is None:
+        return {"exit_policy": None}
+    return {"exit_policy": exit_policy,
+            "costs": ExitCosts(FEE_TAKER, FEE_TAKER, HALF_SPREAD_BPS + SLIPPAGE_BPS, HALF_SPREAD_BPS + SLIPPAGE_BPS)}
+
+
 def _gen_entries(name, kw, bars, smc, vol, profiles, flow, step):
     from math_backtest.research import scalp_entries as se
     if name == "SCALP_SWEEP_RECLAIM":
@@ -341,21 +351,28 @@ def _poc_reclaim_fast(se, bars, profiles, flow, vol, step, kw):
     return tuple(out)
 
 
-def _random_control(entries, bars, step, vol, seed):
+def _random_control(entries, bars, step, vol, seed, exit_kw=None):
     """Random entries at matched frequency: same count, uniformly random bar
-    closes and sides, SL/TP built the same way (``scalp_entries._risk``)."""
+    closes and sides, SL/TP built the same way as the generators' (the exit
+    policy, or ``scalp_entries._risk`` for the old rule)."""
     from math_backtest.research import scalp_entries as se
     from math_backtest.research.execution import Signal
     rng = random.Random(seed)
     vmap = {v.event_time: v for v in vol}
     picks = sorted(rng.sample(range(len(bars) - 1), min(len(entries), len(bars) - 1)))
     out = []
+    ekw = exit_kw if exit_kw is not None else {"exit_policy": None}
     for i in picks:
         b = bars[i]
         side = rng.choice(("long", "short"))
         v = vmap.get(b["t"])
-        sl, tp = se._risk(side, b["close"], v.atr_pct if v else .002)
         dec = b["t"] + step
+        x = se._exit("RANDOM", side, b["close"], v.atr_pct if v else .002, rows=bars, i=i, bar_ms=step,
+                     exit_policy=ekw.get("exit_policy"), costs=ekw.get("costs", se.DEFAULT_SCALP_COSTS), skips=None,
+                     decision=dec, stop_level=b["low"] if side == "long" else b["high"])
+        if x is None:
+            continue
+        sl, tp, _ = x
         out.append(se.ScalpEntry("RANDOM", dec, side, b["close"], Signal(dec, side, "market", None, sl, tp), {}))
     return tuple(out)
 
@@ -378,19 +395,24 @@ def run_scalp(args):
     smc = _smc_events(bars, step)
     profiles = _daily_profiles(bars, step)
     flow = _bar_flow(store, symbol, tf, step, lo, hi)
-    policy = ExecutionPolicy(step, fee_rate=FEE_TAKER, slippage_bps=HALF_SPREAD_BPS + SLIPPAGE_BPS)
+    from math_backtest.research.exit_policy import DEFAULT_EXIT_POLICY
+    exit_policy = None if EXIT_POLICY == "legacy" else DEFAULT_EXIT_POLICY
+    ekw = _exit_kw(exit_policy)
+    policy = ExecutionPolicy(step, fee_rate=FEE_TAKER, slippage_bps=HALF_SPREAD_BPS + SLIPPAGE_BPS,
+                             exit_policy=exit_policy)
     dev_bars = [b for b in bars if b["t"] < hold]
     hold_bars = [b for b in bars if b["t"] >= hold]
     out = []
     for name, grid in SCALP_GRID.items():
         cands, rows = [], []
         for cname, kw in grid:
-            entries = _gen_entries(name, kw, bars, smc, vol, profiles, flow, step)
+            entries = _gen_entries(name, {**kw, **ekw}, bars, smc, vol, profiles, flow, step)
             dev_e = [e for e in entries if e.decision_time < hold]
             hold_e = [e for e in entries if e.decision_time >= hold]
             ev = evaluate_entry_signals(name, dev_e, dev_bars, policy=policy, folds=5, min_samples=30)
             trades = _trades(dev_e, dev_bars, policy, name)
-            ctrl = _trades(_random_control(dev_e, dev_bars, step, vol, seed=7), dev_bars, policy, "RANDOM")
+            ctrl = _trades(_random_control(dev_e, dev_bars, step, vol, seed=7, exit_kw=ekw), dev_bars, policy,
+                           "RANDOM")
             hold_tr = _trades(hold_e, hold_bars, policy, name)
             d_daily = daily_series([(t.exit_time, t.net_pnl) for t in trades], lo, hold)
             cands.append(d_daily)
@@ -446,6 +468,9 @@ def _tsum(trades, daily, lo, hi, step):
          "fees_usd": math.fsum(t.fees for t in trades), "exposure": held / max(1, hi - lo),
          "turnover_usd": 200.0 * len(trades),
          "exit_reasons": {k: sum(1 for t in trades if t.exit_reason == k) for k in {t.exit_reason for t in trades}}}
+    from math_backtest.research.exit_policy import exit_summary
+    ex = exit_summary(trades)
+    s.update(exit_shares=ex["shares"], tp_min_net_pct=ex["tp_min_net_pct"], tp_invariant_ok=ex["tp_invariant_ok"])
     if daily is not None:
         s.update(series_stats(daily, 100.0))
     return s
@@ -661,7 +686,11 @@ def main(argv=None):
     p.add_argument("--protocol-families", default="series,orchestrator,micro")
     p.add_argument("--procs", type=int, default=2)
     p.add_argument("--resume", default=None, help="result file of an interrupted run with the same windows")
+    p.add_argument("--exit-policy", default="min-net", choices=("min-net", "legacy"),
+                   help="scalp exits: TP >= 1%% net (default) or the old 1.5R rule, for comparison")
     a = p.parse_args(argv)
+    global EXIT_POLICY
+    EXIT_POLICY = a.exit_policy     # set before the worker pool forks
     symbols = a.symbols.split(",")
     windows_ = {}
     for src in a.sources.split(","):
