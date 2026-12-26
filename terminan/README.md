@@ -55,6 +55,57 @@ adapter. The service only binds to loopback.
 The monitor page (`/monitor`) shows the fleet, Grid health/lifecycle/update
 state, compute jobs with their result metrics, and the operator controls.
 
+## Strategies on the chart (`/strategies`)
+
+A separate window (link «Стратегии на графике ↗» in the terminal header and in
+the «Стратегии на истории» tab) that shows where a simulated strategy entered
+and left, on the instrument's candles over the whole stored history:
+
+- candles of 1m…1d, dragged back and forward in time; older and newer candles
+  load lazily (`/api/candles?end_ms=`); the wheel zooms;
+- entry markers (▲ long, ▼ short), exit markers (■ green profit, red loss,
+  label TP / SL / T for time), an arrow from entry to exit; the selected trade
+  shows its TP and SL lines and a tooltip / side panel with times, prices,
+  size, fee, net PnL in USDT and %, exit reason, the signal of the entry, the
+  holding time and the take-profit aim net of fees (flagged below 1 %);
+- layers from Grid: higher-timeframe levels (timeframe, number of tests),
+  level reactions, micro-agent signals, order-book walls, micro patterns;
+- statistics of the chosen source, variant / run and period: trades, win
+  rate, average / median / total net PnL, profit factor, max drawdown, Sharpe
+  (daily, annualized; and per trade), holding time, TP / SL / time exits, by
+  month, hour and regime, the equity and drawdown curve under the chart;
+- the trade table sorts and filters; a click moves the chart to the trade;
+- a "data honesty" line: simulation or paper, `trading_authorized=false`, the
+  cost model, the requested window and the window the trades cover, and
+  whether the selection was truncated.
+
+| Terminan route | Source |
+|---|---|
+| `/api/strategy-view/sources` | static list of sources, layers, and the sources that have no per-trade data |
+| `/api/strategy-view/runs?symbol&source` | journal variants (`/market/v1/strategy-journal`), simulation runs (`/paper/v1/strategy-history`), the paper account |
+| `/api/strategy-view/trades?symbol&source&run&start_ms&end_ms[&stats=0]` | trades in one shape plus statistics; journal pages of ≤ 1000 newest-first, back in time, ≤ 50 000 trades added up, ≤ 2000 sent (`next_end_ms` pages further) |
+| `/api/strategy-view/layers?symbol&start_ms&end_ms&layers` | `/market/v1/chart-layers` (≤ 92 days, walls ≤ 2 days, ≤ 1000 rows per layer, each layer with its own statement timeout) |
+
+The window is also a tab of the terminal («Стратегии на графике»). It gives one
+view of every source: a table of all sources for the instrument (click one to
+show it), the journal patterns (`/api/strategy-journal/patterns`), the research
+protocol, campaigns and orchestrator (`/api/research`, `/api/research/orchestrations`,
+`/api/research/campaign-report`), and the layers below. For a journal variant
+the answer also carries `whole_history`, Grid's own totals and bucketed equity
+over every trade (`/market/v1/strategy-journal/stats`); without a period the
+equity panel draws that curve.
+
+Sources: `journal:legacy_grid`, `journal:volatility_harvest`,
+`journal:density_bounce`, `journal:poc_reversion`, `journal:book_tape_scalp`
+(every entry and exit of the strategy journal over the whole history), `simulation` (scientific simulation runs: returns in bps,
+no prices, markers at the candle close), `paper` (closed round trips of the
+paper engine). Compute-job backtests, research experiments / campaigns and the
+orchestrator publish metrics only and are listed under «Источники» as not
+drawable. The statistics are bookkeeping over trades Grid already simulated
+(`terminan/strategy_view.py`); Terminan computes no prices, levels or signals.
+The browser test uses the test fixture `tests/fixtures/strategy_view_fixture.json`
+(three hand-built trades), which is outside the package and marked as test data.
+
 ## Operator control (MVP)
 
 Terminan's first write actions. They only forward allowlisted commands to

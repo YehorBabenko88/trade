@@ -15,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
-from . import access, control, data, lab, math_client, paper, research_reports, system, terminal
+from . import access, control, data, lab, math_client, paper, research_reports, strategy_view, system, terminal
 from .monitor import fleet_snapshot
 
 _JSON_HEADERS = (
@@ -269,8 +269,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path.startswith("/static/"):
             return self._static(url.path)
-        if url.path in ("/", "/monitor"):
-            body = files("terminan").joinpath("monitor.html" if url.path == "/monitor" else "index.html").read_bytes()
+        if url.path in ("/", "/monitor", "/strategies"):
+            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html"}[url.path]
+            body = files("terminan").joinpath(page).read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
         elif url.path.startswith("/api/"):
             if not (control._loopback_host(self.headers.get("Host", ""))
@@ -291,6 +292,13 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/strategy-journal/trades':
                     result=data.strategy_journal(symbol,'trades',strategy=journal_strategy(q),variant=q.get('variant',[''])[0],
                         start_ms=_int_param(q,'start_ms'),end_ms=_int_param(q,'end_ms'),limit=_int_param(q,'limit',200))
+                elif url.path == '/api/strategy-view/sources':result=strategy_view.sources()
+                elif url.path == '/api/strategy-view/runs':result=strategy_view.runs(symbol,q.get('source',[''])[0])
+                elif url.path == '/api/strategy-view/trades':
+                    result=strategy_view.trades(symbol,q.get('source',[''])[0],q.get('run',[''])[0],_int_param(q,'start_ms'),
+                        _int_param(q,'end_ms'),with_stats=q.get('stats',['1'])[0]!='0')
+                elif url.path == '/api/strategy-view/layers':
+                    result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
                 elif url.path == '/api/strategy-journal/stats':
                     result=data.strategy_journal(symbol,'stats',strategy=journal_strategy(q),variant=q.get('variant',[''])[0])
@@ -354,6 +362,8 @@ STATIC_FILES = {
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
+    "/static/strategy_view.js": ("static/strategy_view.js", _JS, "no-cache"),
+    "/static/strategy_view.css": ("static/strategy_view.css", "text/css; charset=utf-8", "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/OrbitControls.js": ("static/vendor/three/OrbitControls.js", _JS, _VENDOR_CACHE),

@@ -40,6 +40,7 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal/patterns": "grid.strategy-journal.v1",
     "strategy-journal/stats": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
+    "chart-layers": "grid.chart-layers.v1",
 }
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 TIMEOUT_SECONDS = 5

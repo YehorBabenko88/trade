@@ -30,7 +30,7 @@ packages = ["terminan", "terminan.companion"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-terminan = ["*.html", "*.md", "static/*.js", "static/vendor/*.md", "static/vendor/three/*.js", "static/vendor/three/LICENSE"]
+terminan = ["*.html", "*.md", "static/*.js", "static/*.css", "static/vendor/*.md", "static/vendor/three/*.js", "static/vendor/three/LICENSE"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "strict"

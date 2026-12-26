@@ -1,0 +1,44 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminan · Стратегии на графике · СИМУЛЯЦИЯ</title>
+<link rel="stylesheet" href="/static/strategy_view.css">
+<header class="sv-bar"><a class="sv-brand" href="/">TERMINAN</a><span class="sv-sim" title="Все сделки здесь — симуляция или paper на сохранённых данных Grid. Реальных ордеров нет.">СИМУЛЯЦИЯ</span>
+<h1>Стратегии на графике</h1><span id="sv-fixture" class="sv-fixture" hidden>ТЕСТОВЫЕ ДАННЫЕ (fixture) — не продукт</span><span class="sv-spacer"></span>
+<nav><a href="/">Терминал</a><a href="/monitor">Мониторинг</a><strong class="sv-noorders">NO ORDERS · trading_authorized=false</strong></nav></header>
+<section class="sv-controls" aria-label="Выбор">
+<label>Инструмент <input id="sv-symbol" list="sv-symbols" value="BTCUSDT" size="11" autocomplete="off"><datalist id="sv-symbols"></datalist></label>
+<label>Источник <select id="sv-source"></select></label>
+<label>Вариант / прогон <select id="sv-run"></select></label>
+<label>С <input id="sv-from" type="date"></label><label>по <input id="sv-to" type="date"></label>
+<span class="sv-presets" role="group" aria-label="Период"><button type="button" data-days="0">Вся история</button><button type="button" data-days="365">Год</button><button type="button" data-days="90">90 д</button><button type="button" data-days="30">30 д</button></span>
+<button id="sv-load" type="button" class="sv-primary">Показать</button>
+</section>
+<p id="sv-honesty" class="sv-honesty" role="status">Выберите источник и вариант.</p>
+<main class="sv-main">
+<section class="sv-chartpane" aria-label="График">
+<div class="sv-toolbar"><select id="sv-tf" aria-label="Таймфрейм"><option>1m</option><option>5m</option><option>15m</option><option selected>1h</option><option>4h</option><option>1d</option></select>
+<span class="sv-layers" role="group" aria-label="Слои"><label><input type="checkbox" data-layer="levels" checked> Уровни</label><label><input type="checkbox" data-layer="reactions"> Реакции у уровней</label><label><input type="checkbox" data-layer="signals"> Сигналы микро-агентов</label><label><input type="checkbox" data-layer="walls"> Плотности</label><label><input type="checkbox" data-layer="patterns"> Паттерны</label></span>
+<button id="sv-prev" type="button" title="Предыдущая сделка">◀ сделка</button><button id="sv-next" type="button" title="Следующая сделка">сделка ▶</button><button id="sv-latest" type="button" title="К последней свече">⇥</button></div>
+<div id="sv-chartwrap"><canvas id="sv-chart" aria-label="Свечи, входы и выходы стратегии, слои"></canvas><div id="sv-tip" role="tooltip" hidden></div><p id="sv-chartmsg" class="sv-muted"></p></div>
+<div class="sv-legend sv-muted">▲▼ вход (лонг / шорт) · ■ выход: зелёный — прибыль, красный — убыток · стрелка — от входа к выходу · у выбранной сделки — линии TP и SL · колесо — масштаб, перетаскивание — история (догружается)</div>
+<canvas id="sv-equity" aria-label="Кривая результата и просадка"></canvas><p id="sv-layermsg" class="sv-muted"></p>
+</section>
+<aside class="sv-side" aria-label="Сделка и статистика">
+<h2>СДЕЛКА</h2><div id="sv-trade" class="sv-muted">Нажмите на маркер или строку таблицы.</div>
+<h2>СТАТИСТИКА ВЫБОРКИ</h2><div id="sv-cards" class="sv-cards"></div><p id="sv-statnote" class="sv-muted"></p>
+</aside>
+</main>
+<section class="sv-bottom">
+<h2>ВСЕ ИСТОЧНИКИ ПО ИНСТРУМЕНТУ</h2><div id="sv-overview" class="sv-muted">Загрузка…</div>
+<div class="sv-cols"><div><h2>ВЫХОДЫ</h2><div id="sv-exits"></div></div><div><h2>ПО МЕСЯЦАМ (вход, UTC)</h2><div id="sv-months" class="sv-scroll"></div></div><div><h2>ПО ЧАСАМ (вход, UTC)</h2><div id="sv-hours" class="sv-scroll"></div></div><div><h2>ПО РЕЖИМАМ</h2><div id="sv-regimes"></div></div></div>
+<h2>СДЕЛКИ</h2>
+<div class="sv-filters" role="group" aria-label="Фильтр сделок"><label>Сторона <select id="sv-f-side"><option value="">все</option><option>LONG</option><option>SHORT</option></select></label>
+<label>Выход <select id="sv-f-reason"><option value="">все</option><option>TP</option><option>SL</option><option>TIMEOUT</option><option>OTHER</option><option>OPEN</option></select></label>
+<label>Итог <select id="sv-f-result"><option value="">все</option><option value="win">прибыльные</option><option value="loss">убыточные</option></select></label>
+<label>Поиск <input id="sv-f-text" placeholder="сигнал, дата"></label><span id="sv-f-count" class="sv-muted"></span><button id="sv-more" type="button" hidden>Загрузить более старые</button></div>
+<div class="sv-tablewrap"><table id="sv-table" class="sv-grid"></table></div>
+<div class="sv-cols sv-cols2"><div><h2>ЗАКОНОМЕРНОСТИ СТРАТЕГИИ (журнал, старая часть → новая часть)</h2><div id="sv-patterns" class="sv-muted">—</div></div>
+<div><h2>ИССЛЕДОВАНИЯ: ПРОТОКОЛ, КАМПАНИИ, ОРКЕСТРАТОР</h2><div id="sv-research" class="sv-muted">Загрузка…</div><div id="sv-report"></div></div></div>
+<details class="sv-audit"><summary>Источники сделок и сигналов (что можно и что нельзя показать)</summary><div id="sv-audit"></div></details>
+</section>
+<script src="/static/strategy_view.js" defer></script>
+</html>

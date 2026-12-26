@@ -1,0 +1,190 @@
+// Run: node --test tests/browser/test_strategy_view.cjs (needs playwright-core and CHROME_PATH).
+// «Стратегии на графике» (/strategies): the entries and exits of a strategy on
+// the candles, a click on a trade moves the chart to it, the statistics are
+// those Terminan computed. The data is the TEST FIXTURE
+// tests/fixtures/strategy_view_fixture.json (three hand-built trades), which the
+// page marks as test data. Set STRATEGY_VIEW_SCREENSHOT=<file.png> to save a
+// 1440x900 screenshot.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {test} = require('node:test');
+const {chromium} = require('playwright-core');
+const {ROOT, serveStatic} = require('./terminal_helpers.js');
+
+const DOC = JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/strategy_view_fixture.json'), 'utf8'));
+const TF = {'1m': 6e4, '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5};
+
+function candles(tf, endMs) {
+  // The fixture has hourly candles; coarser timeframes are added up here like Grid does.
+  const step = TF[tf], out = new Map();
+  for (const c of DOC.candles_1h) {
+    if (step < TF['1h']) continue;
+    const t = Math.floor(c.t / step) * step, o = out.get(t);
+    if (!o) out.set(t, {...c, t});
+    else Object.assign(o, {h: String(Math.max(+o.h, +c.h)), l: String(Math.min(+o.l, +c.l)), c: c.c});
+  }
+  const rows = [...out.values()].filter(c => endMs == null || c.t <= endMs);
+  return rows.slice(-300);
+}
+
+async function openPage(browser, errors, requests) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('http://127.0.0.1:8765/**', async route => {
+    const req = route.request(), url = new URL(req.url()), q = url.searchParams;
+    requests.push(url.pathname + url.search);
+    if (req.method() !== 'GET') return route.fulfill({status: 405, json: {error: 'read only'}});
+    if (url.pathname === '/strategies') return route.fulfill({contentType: 'text/html', body: fs.readFileSync(path.join(ROOT, 'strategy_view.html'), 'utf8')});
+    if (url.pathname === '/static/strategy_view.css') return route.fulfill({contentType: 'text/css', body: fs.readFileSync(path.join(ROOT, 'static/strategy_view.css'))});
+    if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
+    if (url.pathname === '/api/instruments') return route.fulfill({json: ['BTCUSDT']});
+    if (url.pathname === '/api/strategy-view/sources') return route.fulfill({json: {sources: [{id: 'journal:legacy_grid', kind: 'journal', label: 'Журнал · Уровни (legacy_grid)', mode: 'SIMULATION'},
+      {id: 'paper', kind: 'paper', label: 'Paper-счёт (симулятивные ордера)', mode: 'PAPER'}],
+      not_drawable: [{source: 'compute jobs', route: '/api/compute/jobs/{id}/result', reason: 'только метрики'}], trading_authorized: false}});
+    if (url.pathname === '/api/strategy-view/runs') return route.fulfill({json: {configured: true, runs: [{id: 'FIXTURE_V1', label: 'FIXTURE_V1', trades: 3, net_pnl: 1.17}]}});
+    if (url.pathname === '/api/strategy-view/trades') {
+      assert.equal(q.get('run'), 'FIXTURE_V1');
+      return route.fulfill({json: DOC.response});
+    }
+    if (url.pathname === '/api/strategy-journal/patterns') return route.fulfill({json: {report: {tested: 12, discovered: 2, confirmed: 1, patterns: [
+      {variant: 'FIXTURE_V1', conditions: {hour_utc: 'mid'}, discovery: {net_bps: 12.5, trades: 40}, validation: {net_bps: 8.25, trades: 20}, discovered: true, confirmed: true}]}}});
+    if (url.pathname === '/api/research/orchestrations') return route.fulfill({json: {configured: true, trading_authorized: false, orchestrations: [
+      {name: 'fixture orchestration', status: 'DONE', hypotheses: [{chain: 'ts.ar_forecast', verdict: 'CANDIDATE_FOR_HOLDOUT', campaign_id: '00000000-0000-0000-0000-000000000007'}]}]}});
+    if (url.pathname === '/api/research/campaign-report') return route.fulfill({json: {status: 'DONE', verdict: 'CANDIDATE_FOR_HOLDOUT',
+      contribution: {full: {net_pnl: 812.5, trades: 300, sharpe_annual_mean: 3.1}}, statistics: {dsr_median: 0.991, spa_p_median: 0.002}, holdout: 'SEALED'}});
+    if (url.pathname === '/api/research') return route.fulfill({json: [{run_id: 'run-fixture-1', strategy: 'poc', version: '1', metrics: {sharpe: 1.25}}]});
+    if (url.pathname === '/api/strategy-view/layers') return route.fulfill({json: DOC.layers});
+    if (url.pathname === '/api/candles') return route.fulfill({json: candles(q.get('timeframe'), q.has('end_ms') ? Number(q.get('end_ms')) : null),
+      headers: {'X-Terminan-Data-Status': 'grid.market.v1'}});
+    return route.fulfill({status: 404, json: {error: 'not found'}});
+  });
+  await page.goto('http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:legacy_grid&run=FIXTURE_V1');
+  await page.locator('#sv-table tbody tr').first().waitFor({timeout: 10000});
+  await page.waitForFunction(() => window.StrategyView.state.rows.length > 0 && !window.StrategyView.state.loading);
+  return page;
+}
+
+const state = page => page.evaluate(() => {
+  const S = window.StrategyView.state, r = window.StrategyView.viewRange();
+  return {selected: S.selected, tf: S.tf, drawn: {...S.drawn}, start: r && r.start, end: r && r.end, rows: S.rows.length};
+});
+
+test('strategy trades are drawn on the candles, a row moves the chart, the statistics match', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  const errors = [], requests = [];
+  try {
+    const page = await openPage(browser, errors, requests);
+    const trades = DOC.response.trades, st = DOC.response.stats;
+
+    // honesty and the fixture mark
+    assert.equal(await page.locator('#sv-fixture').isVisible(), true);
+    const honesty = await page.locator('#sv-honesty').innerText();
+    assert.match(honesty, /СИМУЛЯЦИЯ/);
+    assert.match(honesty, /trading_authorized false/);
+    assert.match(honesty, /0,055 %/);
+    assert.match(honesty, /2025-01-06 10:00 – 2025-02-03 18:00 UTC/);
+
+    // the newest trade is selected and on screen with its TP and SL lines
+    let s = await state(page);
+    assert.equal(s.selected, trades[0].id);
+    assert.ok(s.start <= trades[0].entry_ms && trades[0].exit_ms <= s.end, JSON.stringify(s));
+    assert.equal(s.drawn.tpsl, 2);
+    await page.waitForFunction(() => window.StrategyView.state.drawn.levels >= 1);  // layers load after the chart settles
+
+    // all three trades on a daily chart: three entries, three exits, three arrows
+    await page.selectOption('#sv-tf', '1d');
+    await page.waitForFunction(() => window.StrategyView.state.rowsTf === '1d' && !window.StrategyView.state.loading);
+    s = await state(page);
+    assert.deepEqual([s.drawn.entries, s.drawn.exits, s.drawn.arrows], [3, 3, 3]);
+
+    // a click on the stop-loss trade moves the chart to it
+    await page.selectOption('#sv-tf', '1h');
+    await page.waitForFunction(() => window.StrategyView.state.rowsTf === '1h' && !window.StrategyView.state.loading);
+    const sl = trades.find(t => t.exit_reason === 'SL');
+    await page.locator(`#sv-table tbody tr[data-id="${sl.id}"]`).click();
+    await page.waitForFunction(id => window.StrategyView.state.selected === id && !window.StrategyView.state.loading, sl.id);
+    s = await state(page);
+    assert.ok(s.start <= sl.entry_ms && sl.exit_ms <= s.end, JSON.stringify(s));
+    assert.equal(await page.locator(`#sv-table tbody tr[data-id="${sl.id}"]`).getAttribute('aria-selected'), 'true');
+    const detail = await page.locator('#sv-trade').innerText();
+    assert.match(detail, /SHORT · выход: стоп-лосс/);
+    assert.match(detail, /-1\.1100 USDT · -1\.110 %/);
+    assert.match(detail, /МЕНЬШЕ 1 %/);
+
+    // the statistics cards are the Python numbers
+    const cards = Object.fromEntries(await page.locator('#sv-cards .sv-card').evaluateAll(
+      ns => ns.map(n => [n.querySelector('span').textContent, n.querySelector('b').textContent])));
+    assert.equal(cards['Итог, USDT'], '+' + st.total.toFixed(2));
+    assert.equal(cards['Profit factor'], st.profit_factor.toFixed(2));
+    assert.equal(cards['Макс. просадка, USDT'], st.max_drawdown.toFixed(2));
+    assert.equal(cards['Win rate'], (100 * st.win_rate).toFixed(1) + ' %');
+    assert.equal(cards['Sharpe (дн., год.)'], st.sharpe_daily_annualized.toFixed(2));
+    assert.equal(cards['Средняя, USDT'], '+' + st.avg.toFixed(3));
+    assert.equal(cards['Медиана, USDT'], '+' + st.median.toFixed(3));
+    assert.equal(cards['Выход SL'], '33.3 % (1)');
+    assert.equal(cards['TP < 1 % чистыми'], '2 из 3');
+    assert.deepEqual([st.total, st.max_drawdown].map(v => v.toFixed(2)), ['1.17', '1.11']);  // by hand: +1.89 -1.11 +0.39
+    assert.match(await page.locator('#sv-months').innerText(), /2025-01\s+2\s+50\.0 %\s+\+0\.78/);
+
+    // sorting and filtering of the table
+    await page.locator('#sv-table th', {hasText: 'PnL, USDT'}).click();
+    assert.equal(await page.locator('#sv-table tbody tr').first().getAttribute('data-id'), trades.find(t => t.exit_reason === 'TP').id);
+    await page.locator('#sv-table th', {hasText: 'PnL, USDT'}).click();
+    assert.equal(await page.locator('#sv-table tbody tr').first().getAttribute('data-id'), sl.id);
+    await page.selectOption('#sv-f-reason', 'SL');
+    assert.equal(await page.locator('#sv-table tbody tr').count(), 1);
+    await page.selectOption('#sv-f-reason', '');
+    assert.equal(await page.locator('#sv-table tbody tr').count(), 3);
+
+    // every source in one table, the journal patterns and the research protocol
+    await page.locator('#sv-overview tbody tr').nth(1).waitFor();
+    const overview = await page.locator('#sv-overview').innerText();
+    assert.match(overview, /Журнал · Уровни \(legacy_grid\)[\s\S]*FIXTURE_V1 \+1\.17 \$/);
+    assert.match(overview, /Paper-счёт/);
+    assert.match(await page.locator('#sv-patterns').innerText(), /подтвердились на новой 1[\s\S]*hour_utc: mid[\s\S]*подтверждено/);
+    await page.locator('#sv-research tbody tr', {hasText: 'ts.ar_forecast'}).click();
+    await page.locator('#sv-report', {hasText: 'DSR 0.991'}).waitFor();
+    assert.match(await page.locator('#sv-research').innerText(), /run-fixture-1[\s\S]*sharpe 1\.250/);
+    assert.match(await page.locator('#sv-statnote').innerText(), /Вся история варианта по данным Grid: 3 сделок/);
+
+    if (process.env.STRATEGY_VIEW_SCREENSHOT) {
+      await page.locator(`#sv-table tbody tr[data-id="${trades[0].id}"]`).click();
+      await page.waitForFunction(() => !window.StrategyView.state.loading);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(400);
+      await page.screenshot({path: process.env.STRATEGY_VIEW_SCREENSHOT});
+    }
+    assert.ok(requests.every(r => !r.startsWith('/api/paper/orders') && !r.startsWith('/api/control')));
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the terminal has a tab that opens the window for the selected instrument', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  const errors = [];
+  try {
+    const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route('http://127.0.0.1:8765/**', async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/') return route.fulfill({contentType: 'text/html', body: fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')});
+      if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
+      if (url.pathname === '/api/status') return route.fulfill({json: {}});
+      if (url.pathname === '/api/logs') return route.fulfill({json: {state: 'SOURCE_ADAPTER_NOT_CONNECTED'}});
+      return route.fulfill({json: []});
+    });
+    await page.goto('http://127.0.0.1:8765/');
+    await page.getByRole('tab', {name: 'Стратегии на графике', exact: true}).click();
+    const link = page.locator('#chart-strategies-link');
+    assert.equal(await link.isVisible(), true);
+    assert.equal(await link.getAttribute('href'), '/strategies?symbol=BTCUSDT');
+    assert.equal(await page.locator('header a[href="/strategies"]').count(), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
