@@ -325,6 +325,9 @@ class Handler(BaseHTTPRequestHandler):
                     data.validate(symbol)
                     result={"symbol":symbol,"events":[],"state":"SOURCE_ADAPTER_NOT_CONNECTED"}
                 elif url.path == "/api/grid/footprint": result = data.footprint(symbol)
+                elif url.path == "/api/footprint-candles":
+                    result = data.footprint_candles(symbol,timeframe,limit=_int_param(q,'limit',60),
+                                                    step=q.get('step',[None])[0],end_ms=_int_param(q,'end_ms'))
                 elif url.path == "/api/grid/source": result = data.grid_source_status()
                 elif url.path == "/api/status":
                     ctl = control.status()
@@ -363,6 +366,8 @@ STATIC_FILES = {
     "/static/geometry3d.js": ("static/geometry3d.js", _JS, "no-cache"),
     "/static/terminal.js": ("static/terminal.js", _JS, "no-cache"),
     "/static/dom_ladder.js": ("static/dom_ladder.js", _JS, "no-cache"),
+    "/static/cluster_curtain.js": ("static/cluster_curtain.js", _JS, "no-cache"),
+    "/static/cluster_view.js": ("static/cluster_view.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),

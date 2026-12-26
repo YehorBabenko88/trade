@@ -795,3 +795,77 @@ def grid_source_status():
     except GridUnavailable:
         return {**status, "connection": "UNAVAILABLE", "instruments": 0}
     return {**status, "connection": "CONNECTED", "instruments": count}
+
+
+FOOTPRINT_CANDLES_SCHEMA = "grid.footprint-candles.v1"
+FOOTPRINT_TIMEFRAMES = ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h")
+MAX_FOOTPRINT_CANDLES = 200
+MAX_FOOTPRINT_LEVELS = 400
+FOOTPRINT_STEP = re.compile(r"^[0-9]{1,15}(\.[0-9]{1,12})?$")
+
+
+def footprint_candles(symbol, timeframe="1m", limit=60, step=None, end_ms=None):
+    """Footprint cells of ``limit`` candles at price ``step`` for the cluster
+    curtain (Grid ``/market/v1/footprint-candles``), read-only.
+
+    Bad parameters raise ValueError (HTTP 400) before Grid is asked. A refusal
+    by Grid (for example too many levels for this step) answers
+    ``state: GRID_REFUSED`` with Grid's status, so the page can try a coarser
+    step. Malformed cells are dropped and counted."""
+    validate(symbol)
+    if timeframe not in FOOTPRINT_TIMEFRAMES:
+        raise ValueError("invalid timeframe")
+    if type(limit) is not int or not 1 <= limit <= MAX_FOOTPRINT_CANDLES:
+        raise ValueError("invalid limit")
+    if not isinstance(step, str) or not FOOTPRINT_STEP.fullmatch(step) or not Decimal(step) > 0:
+        raise ValueError("invalid step")
+    if end_ms is not None and (type(end_ms) is not int or not 0 < end_ms <= 253402300799999):
+        raise ValueError("invalid end_ms")
+    base = {"schema": "terminan.footprint-candles.v1", "symbol": symbol, "timeframe": timeframe, "step": step,
+            "candles": [], "covered_through_ms": None, "dropped_cells": 0, "trading_authorized": False}
+    if grid_endpoint() is None:
+        return {**base, "state": "NOT_CONFIGURED"}
+    params = {"symbol": symbol, "timeframe": timeframe, "limit": limit, "step": step}
+    if end_ms is not None:
+        params["end_ms"] = end_ms
+    try:
+        body = grid_call("GET", "/market/v1/footprint-candles", **params)
+    except GridRefused as exc:
+        return {**base, "state": "GRID_REFUSED", "grid_status": exc.status}
+    if (body.get("schema") != FOOTPRINT_CANDLES_SCHEMA or body.get("symbol") != symbol
+            or body.get("timeframe") != timeframe or body.get("trading_authorized") is not False):
+        raise GridUnavailable("invalid footprint-candles contract")
+    rows = body.get("candles")
+    if type(rows) is not list or len(rows) > MAX_FOOTPRINT_CANDLES:
+        raise GridUnavailable("invalid footprint candles")
+
+    def number(value, positive):
+        if type(value) is not str or len(value) > 40:
+            raise ValueError
+        n = Decimal(value)
+        if not n.is_finite() or n < 0 or (positive and n == 0):
+            raise ValueError
+        return value
+
+    candles, dropped = [], 0
+    for row in rows:
+        if type(row) is not dict or type(row.get("t")) is not int or row["t"] < 0:
+            raise GridUnavailable("invalid footprint candle")
+        levels = row.get("levels")
+        if type(levels) is not list or len(levels) > MAX_FOOTPRINT_LEVELS:
+            raise GridUnavailable("invalid footprint levels")
+        cells = []
+        for cell in levels:
+            try:
+                if type(cell) is not list or len(cell) != 3:
+                    raise ValueError
+                cells.append([number(cell[0], True), number(cell[1], False), number(cell[2], False)])
+            except (ValueError, InvalidOperation):
+                dropped += 1
+        candles.append({"t": row["t"], "levels": cells})
+    covered = body.get("covered_through_ms")
+    if covered is not None and (type(covered) is not int or covered < 0):
+        raise GridUnavailable("invalid footprint coverage")
+    return {**base, "state": "OK", "step": body.get("step") if isinstance(body.get("step"), str) else step,
+            "start_ms": body.get("start_ms"), "end_ms": body.get("end_ms"),
+            "candles": candles, "covered_through_ms": covered, "dropped_cells": dropped}

@@ -5,6 +5,10 @@
 // SIMULATION ONLY: nothing here places or routes orders.
 
 export const AGGS = Object.freeze([1, 2, 4, 8, 10]);
+// Steps the ladder can take when it is tied to the chart's price scale (the
+// chart's price zoom sets it): still whole multiples of the tick.
+export const WIDE_AGGS = Object.freeze([1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 250, 400, 500, 1000, 2000, 2500,
+  5000, 10000]);
 export const STALE_MS = 15000;          // a book older than this is shown as stale
 export const TAPE_CAPACITY = 5000;      // trades kept in the tape ring buffer
 export const TAPE_KEEP_MS = 600000;     // and no older than this
@@ -66,7 +70,7 @@ export function sanitizeSettings(value) {
   const lots = Array.isArray(v.lots) ? parseLots(v.lots.join(' ')) : [];
   const list = lots.length ? lots : [...DEFAULTS.lots];
   return {
-    agg: AGGS.includes(v.agg) ? v.agg : DEFAULTS.agg,
+    agg: WIDE_AGGS.includes(v.agg) ? v.agg : DEFAULTS.agg,
     lots: list,
     lot: typeof v.lot === 'string' && list.includes(v.lot) ? v.lot : null,
     densityMult: n(v.densityMult, 0, 1000, DEFAULTS.densityMult),
@@ -77,10 +81,11 @@ export function sanitizeSettings(value) {
   };
 }
 
-/** Next/previous aggregation step (dir = +1 / -1). */
-export function stepAgg(agg, dir) {
-  const i = Math.max(0, AGGS.indexOf(agg));
-  return AGGS[Math.max(0, Math.min(AGGS.length - 1, i + dir))];
+/** Next/previous aggregation step (dir = +1 / -1) in `list`; a step outside the list starts from the nearest one below. */
+export function stepAgg(agg, dir, list = AGGS) {
+  let i = list.indexOf(agg);
+  if (i < 0) { i = 0; list.forEach((a, k) => { if (a <= agg) i = k; }); if (list[i] < agg && dir < 0) i++; }
+  return list[Math.max(0, Math.min(list.length - 1, i + dir))];
 }
 
 /**

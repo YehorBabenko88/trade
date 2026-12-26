@@ -1,0 +1,623 @@
+// The cluster curtain of the terminal: drag the line between the chart and
+// the ladder to the left and a footprint (cluster) chart opens over the
+// candles, one column per candle at the candle's own x. The ladder can be tied
+// to the chart's price scale, so a price sits on the same row in the clusters,
+// the tape and the ladder. The current candle fills live from the tape.
+// Pure logic: static/cluster_curtain.js. Wiring: static/terminal.js.
+// DISPLAY ONLY: no orders are placed from here.
+import * as C from './cluster_curtain.js';
+
+const KEY = 'terminan.curtain.v1.';
+const FOOT_ROW = 13, FOOT_ROWS = 3, EDGE = 22, OPEN_MS = 220, FLASH_MS = 750, TWEEN_MS = 280, APPEAR_MS = 340;
+const REFRESH_MS = 5000, CHART_KICK_MS = 4000, MIN_OPEN_PX = 24, MAX_BUMPS = 4;
+const FONT = '"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace';
+const POC = '#f2d14b', LINE = 'rgba(79,209,181,.85)';
+// Cell colours are blended over the background here and quantised to a small
+// palette of ready strings: opaque fills, no parsing per cell.
+const BG = [8, 13, 20], VA_BG = [15, 24, 33], PALETTE = new Map();
+const solid = (c, inVA) => {
+  const a = Math.round(Math.max(0, Math.min(1, c[3])) * 40), key = ((c[0] * 256 + c[1]) * 256 + c[2]) * 82 + a * 2 + (inVA ? 1 : 0);
+  let s = PALETTE.get(key);
+  if (!s) {
+    const base = inVA ? VA_BG : BG, k = a / 40;
+    s = `rgb(${Math.round(base[0] + (c[0] - base[0]) * k)},${Math.round(base[1] + (c[1] - base[1]) * k)},${Math.round(base[2] + (c[2] - base[2]) * k)})`;
+    PALETTE.set(key, s);
+  }
+  return s;
+};
+const hhmm = ms => new Date(ms).toISOString().slice(11, 16);
+const decimalsOf = text => { const s = String(text); const i = s.indexOf('.'); return i < 0 ? 0 : Math.min(12, s.length - i - 1); };
+
+function load(symbol) {
+  try { return C.sanitizeCurtain(JSON.parse(localStorage.getItem(KEY + symbol) || 'null')); }
+  catch (e) { return C.sanitizeCurtain(null); }
+}
+
+/**
+ * host: {chart: canvas, wrap: element, tools: element|null, state(), redrawChart(),
+ *        loadChart(), ladderFrame(), ladderAgg(), setLadderAgg(n)}
+ * state() -> {symbol, tf, tfMs, rows, box, tick, tickText, tape, serverNow, historical, walls}
+ */
+export function createCurtain(host) {
+  const cv = document.createElement('canvas');
+  cv.id = 'curtain'; cv.setAttribute('aria-hidden', 'true');
+  const split = document.createElement('div');
+  split.id = 'curtain-split'; split.className = 'curtain-split'; split.tabIndex = 0;
+  split.setAttribute('role', 'separator'); split.setAttribute('aria-orientation', 'vertical');
+  split.setAttribute('aria-label', 'Шторка кластеров: перетащите влево, двойной клик — открыть или закрыть');
+  split.title = 'Шторка кластеров: тяните влево · двойной клик — открыть/закрыть';
+  split.innerHTML = '<i></i>';
+  host.wrap.append(cv, split);
+  const ctx = cv.getContext('2d');
+  const stat = document.createElement('canvas'), sctx = stat.getContext('2d');
+
+  const V = {
+    symbol: null, settings: C.sanitizeCurtain(null), width: 0, anim: null, drag: null, raf: 0, pw: 0,
+    staticKey: '', data: null, live: null, appear: new Map(), knownLast: null, chartKick: 0, tapeFrom: null,
+    frame: null, layout: {w: 0, h: 0, dpr: 1, left: 0, top: 0},
+    stats: {frames: 0, total: 0, max: 0, times: [], steady: [], rebuild: [], staticRenders: 0, staticTotal: 0, staticMax: 0, fetches: 0},
+  };
+
+  // ------------------------------------------------------------ settings
+  function save() { try { localStorage.setItem(KEY + V.symbol, JSON.stringify(V.settings)); } catch (e) { /* storage off */ } }
+  function symbolChanged(symbol) {
+    if (symbol === V.symbol) return;
+    V.symbol = symbol; V.settings = load(symbol); V.data = null; V.live = null; V.appear.clear(); V.knownLast = null;
+    V.tapeFrom = null; V.staticKey = ''; V.anim = null; V.width = -1;   // the width is set on the next layout
+    toolsUI(); schedule();
+  }
+  function setOpen(open, animate = true) {
+    V.settings.open = open; save(); toolsUI();
+    const to = open ? targetWidth() : 0;
+    if (animate) V.anim = {from: Math.max(0, V.width), to, t0: performance.now(), dur: OPEN_MS};
+    else { V.anim = null; V.width = to; }
+    schedule();
+  }
+  const targetWidth = () => Math.round(Math.max(MIN_OPEN_PX, V.settings.frac * V.pw));
+
+  // ------------------------------------------------------------ toolbar
+  function toolsUI() {
+    const t = host.tools; if (!t) return;
+    if (!t.dataset.built) {
+      t.dataset.built = '1';
+      t.innerHTML = '<span class="curtain-label">Кластеры</span>'
+        + '<button type="button" id="curtain-toggle" aria-pressed="false" title="Открыть или закрыть шторку (двойной клик по линии)">▏Шторка</button>'
+        + '<span role="group" aria-label="Что показывать в кластерах" id="curtain-modes">'
+        + '<button type="button" data-mode="volume">Объём</button><button type="button" data-mode="delta">Дельта</button>'
+        + '<button type="button" data-mode="bidask">Bid×Ask</button><button type="button" data-mode="imbalance">Имбаланс</button></span>'
+        + '<label title="Самый мелкий шаг кластеров в тиках; при отдалении шаг растёт сам">шаг ≥ <select id="curtain-step" aria-label="Шаг кластеров в тиках">'
+        + [1, 2, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000].map(n => `<option value="${n}">×${n}</option>`).join('') + '</select></label>'
+        + '<button type="button" id="curtain-tie" aria-pressed="false" title="Стакан движется вместе с ценовой шкалой графика: одна цена — одна строка">⛓ Стакан к графику</button>'
+        + '<label title="Плотности стакана линиями поперёк шторки"><input type="checkbox" id="curtain-walls"> Стены</label>'
+        + '<span id="curtain-info" class="muted" role="status"></span>';
+      t.querySelector('#curtain-toggle').addEventListener('click', () => setOpen(!V.settings.open));
+      t.querySelector('#curtain-modes').addEventListener('click', e => {
+        const b = e.target.closest('button[data-mode]'); if (!b) return;
+        V.settings.mode = b.dataset.mode; save(); toolsUI(); V.staticKey = ''; schedule();
+      });
+      t.querySelector('#curtain-step').addEventListener('change', e => {
+        const n = Number(e.target.value); if (C.NICE.includes(n)) { V.settings.minMult = n; save(); V.staticKey = ''; schedule(); }
+      });
+      t.querySelector('#curtain-tie').addEventListener('click', () => setTie(!V.settings.tie));
+      t.querySelector('#curtain-walls').addEventListener('change', e => { V.settings.walls = e.target.checked; save(); schedule(); });
+    }
+    const s = V.settings;
+    t.querySelector('#curtain-toggle').setAttribute('aria-pressed', String(s.open));
+    for (const b of t.querySelectorAll('#curtain-modes button')) b.setAttribute('aria-pressed', String(b.dataset.mode === s.mode));
+    t.querySelector('#curtain-step').value = String(s.minMult);
+    t.querySelector('#curtain-tie').setAttribute('aria-pressed', String(s.tie));
+    t.querySelector('#curtain-walls').checked = s.walls;
+  }
+  function setTie(on) { V.settings.tie = on; save(); toolsUI(); V.staticKey = ''; host.redrawChart(); schedule(); }
+
+  // ------------------------------------------------------------ splitter
+  const localX = e => e.clientX - cv.getBoundingClientRect().left;
+  split.addEventListener('pointerdown', e => {
+    e.preventDefault(); split.setPointerCapture?.(e.pointerId);
+    V.drag = {x0: e.clientX, w0: Math.max(0, V.width), moved: false}; V.anim = null;
+    split.classList.add('dragging');
+  });
+  split.addEventListener('pointermove', e => {
+    if (!V.drag || !V.pw) return;
+    const x = Math.min(V.pw, Math.max(0, localX(e)));
+    if (Math.abs(e.clientX - V.drag.x0) > 2) V.drag.moved = true;
+    if (!V.drag.moved) return;
+    V.width = Math.max(0, V.pw - x); schedule();
+  });
+  const endDrag = () => {
+    if (!V.drag) return;
+    const moved = V.drag.moved; V.drag = null; split.classList.remove('dragging');
+    if (!moved) return;
+    if (V.width < MIN_OPEN_PX) { V.settings.open = false; V.anim = {from: V.width, to: 0, t0: performance.now(), dur: OPEN_MS}; }
+    else { V.settings.open = true; V.settings.frac = Math.min(1, Math.max(0.05, V.width / V.pw)); }
+    save(); toolsUI(); schedule();
+  };
+  split.addEventListener('pointerup', endDrag); split.addEventListener('pointercancel', endDrag);
+  split.addEventListener('dblclick', e => { e.preventDefault(); setOpen(!V.settings.open); });
+  split.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!V.settings.open); return; }
+    const d = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0; if (!d || !V.pw) return;
+    e.preventDefault(); V.anim = null;
+    V.width = Math.max(0, Math.min(V.pw, Math.max(0, V.width) + d));
+    V.settings.open = V.width >= MIN_OPEN_PX; if (V.settings.open) V.settings.frac = V.width / V.pw;
+    save(); toolsUI(); schedule();
+  });
+
+  // ------------------------------------------------------------ data
+  function tickOf(st) {
+    if (st.tick > 0) return {tick: st.tick, text: st.tickText || String(st.tick)};
+    // Without the instrument tick: the finest decimal of the candles.
+    let dp = 0;
+    for (const r of st.rows.slice(-50)) for (const k of ['o', 'h', 'l', 'c']) dp = Math.max(dp, decimalsOf(r[k]));
+    return {tick: 10 ** -dp, text: dp ? (10 ** -dp).toFixed(dp) : '1'};
+  }
+  function dataFor(st) {
+    const {tick, text} = tickOf(st);
+    const base = st.symbol + '|' + st.tf + '|' + text;
+    if (!V.data || V.data.base !== base) {
+      const fm = C.fetchMult(st.rows.slice(-200), tick);
+      V.data = {base, tick, tickText: text, dp: decimalsOf(text), fm, bumps: 0, cols: new Map(), fetched: new Set(), covered: null,
+        version: 0, busy: false, refreshAt: 0, failures: 0, error: null};
+      V.live = null; V.staticKey = '';
+    }
+    return V.data;
+  }
+  async function fetchWindow(st, d, endT, limit) {
+    d.busy = true; V.stats.fetches++;
+    const q = new URLSearchParams({symbol: st.symbol, timeframe: st.tf, limit: String(limit),
+      step: (d.tick * d.fm).toFixed(d.dp)});
+    if (endT != null) q.set('end_ms', String(endT));
+    const base = d.base;
+    try {
+      const r = await fetch('/api/footprint-candles?' + q, {cache: 'no-store', signal: AbortSignal.timeout(15000)});
+      const v = await r.json();
+      if (V.data !== d || d.base !== base) return;
+      if (!r.ok) throw Error(v && v.error || 'HTTP ' + r.status);
+      if (v.state === 'GRID_REFUSED') {
+        // Too many levels for this step: a coarser one (bounded number of tries).
+        if (d.bumps < MAX_BUMPS) { d.bumps++; d.fm = C.niceAtLeast(d.fm * 4); d.cols.clear(); d.fetched.clear(); d.version++; }
+        d.error = 'Grid отказал (шаг ×' + d.fm + ')'; return;
+      }
+      if (v.state !== 'OK') { d.error = v.state === 'NOT_CONFIGURED' ? 'Grid не настроен' : v.state; d.failures++; return; }
+      if (v.trading_authorized !== false) throw Error('contract');
+      const tfMs = st.tfMs;
+      if (Number.isFinite(v.start_ms) && Number.isFinite(v.end_ms)) for (let t = v.start_ms; t < v.end_ms; t += tfMs) d.fetched.add(t);
+      if (endT != null) for (let t = endT - limit * tfMs; t < endT; t += tfMs) d.fetched.add(t);
+      let changed = false;
+      for (const c of v.candles) {
+        const levels = C.levelsFromCells(c.levels, d.tick);
+        const sig = [...levels].map(([u, x]) => u + ':' + x.buy + ':' + x.sell).join(',');
+        const prev = d.cols.get(c.t);
+        if (!prev || prev.sig !== sig) { d.cols.set(c.t, {levels, sig}); changed = true; }
+      }
+      if (endT == null && Number.isFinite(v.covered_through_ms) && v.covered_through_ms !== d.covered) { d.covered = v.covered_through_ms; changed = true; }
+      if (changed) d.version++;
+      d.error = null; d.failures = 0;
+    } catch (e) {
+      if (V.data === d) { d.failures++; d.error = 'кластеры недоступны: ' + e.message; }
+    } finally {
+      d.busy = false;
+      if (V.data === d) schedule();
+    }
+  }
+  // Ask for what the visible columns lack, and refresh the newest two candles.
+  function ensureData(st, d, geo) {
+    if (d.busy || !st.symbol || !st.rows.length || d.failures > 3 && performance.now() < d.refreshAt) return;
+    const now = performance.now();
+    if (!st.historical && now >= d.refreshAt) {
+      d.refreshAt = now + REFRESH_MS * (d.failures ? 2 ** Math.min(d.failures, 4) : 1);
+      return void fetchWindow(st, d, null, 2);
+    }
+    const missing = [];
+    for (let i = geo.box.start; i < geo.box.end; i++) {
+      const r = st.rows[i]; if (!r || d.fetched.has(r.t)) continue;
+      if (geo.box.xAt(i) + geo.box.dx / 2 < geo.reachX) continue;
+      missing.push(r.t);
+    }
+    if (!missing.length) return;
+    const hi = Math.max(...missing), lo = Math.max(Math.min(...missing), hi - 199 * st.tfMs);
+    fetchWindow(st, d, hi + st.tfMs, Math.round((hi - lo) / st.tfMs) + 1);
+  }
+
+  // ------------------------------------------------------------ live candle
+  function updateLive(st, d, geo, now) {
+    if (st.historical || !st.rows.length) { V.live = null; return; }
+    const tfMs = st.tfMs, t = Math.floor(st.serverNow / tfMs) * tfMs;
+    const last = st.rows[st.rows.length - 1];
+    // A trade of a candle the chart does not have yet: reload the chart (throttled).
+    if (last.t < t && st.tape.some(x => x.t >= t) && now - V.chartKick > CHART_KICK_MS) { V.chartKick = now; host.loadChart(); }
+    const idx = last.t === t ? st.rows.length - 1 : -1;
+    if (idx < 0) { V.live = null; return; }
+    const stored = d.cols.get(t)?.levels || new Map();
+    const covered = d.covered;
+    const sig = t + '|' + d.version + '|' + geo.mult + '|' + st.tape.length + '|' + (st.tape[st.tape.length - 1]?.t ?? 0);
+    const L = V.live && V.live.t === t ? V.live : null;
+    if (L && L.sig === sig) { L.idx = idx; return; }
+    const merged = C.mergeLive(stored, {coveredThrough: covered, start: t, end: t + tfMs, trades: st.tape, tick: d.tick});
+    const display = C.aggregateLevels(merged.levels, geo.mult);
+    const stats = C.columnStats(display, geo.mult);
+    const next = {t, idx, sig, mult: geo.mult, display, stats, added: merged.added,
+      tweens: L && L.mult === geo.mult ? L.tweens : new Map(), flashes: L && L.mult === geo.mult ? L.flashes : new Map(),
+      poc: L ? L.poc : null,
+      partial: V.tapeFrom != null && V.tapeFrom > Math.max(t, covered ?? -Infinity) + 1000};
+    if (L && L.mult === geo.mult) {
+      for (const ch of C.diffLevels(L.display, display)) {
+        if (ch.to <= ch.from) continue;
+        const cur = C.tweenAt(L.tweens.get(ch.u), now) ?? ch.from;
+        next.tweens.set(ch.u, {from: cur, to: ch.to, t0: now, dur: TWEEN_MS});
+        next.flashes.set(ch.u, now);
+      }
+    } else if (!L) {
+      if (V.knownLast != null && t > V.knownLast) V.appear.set(t, now);   // a new candle: its column slides in
+    }
+    if (stats.poc != null) {
+      const old = next.poc;
+      if (!old) next.poc = {from: stats.poc, to: stats.poc, t0: now, dur: TWEEN_MS};
+      else if (old.to !== stats.poc) next.poc = {from: C.tweenAt(old, now), to: stats.poc, t0: now, dur: TWEEN_MS};
+    }
+    V.knownLast = Math.max(V.knownLast ?? t, t);
+    V.live = next;
+  }
+
+  // ------------------------------------------------------------ geometry
+  function geometry(st, d) {
+    const box = st.box;
+    if (!box) return null;
+    const pxPerPrice = (box.ph - 12) / (box.hi - box.lo);
+    const frame = V.settings.tie ? host.ladderFrame() : null;
+    const ladderAgg = frame ? frame.agg : 1;
+    const base = C.lcm(d.fm, ladderAgg);
+    // At most about a third of a typical candle per level, so a column keeps a few levels.
+    const spans = st.rows.slice(box.start, box.end).map(r => (Number(r.h) - Number(r.l)) / d.tick).filter(Number.isFinite).sort((a, b) => a - b);
+    const typical = spans.length ? spans[spans.length >> 1] : 0;
+    const dm = C.displayMult({base, minMult: V.settings.minMult, tick: d.tick, pxPerPrice, maxMult: Math.max(base, typical / 3)});
+    const footTop = box.ph - FOOT_ROWS * FOOT_ROW;
+    const xL = box.pw - Math.max(0, Math.min(box.pw, V.width));
+    const reach = box.pw - Math.max(V.width, V.anim ? V.anim.to : 0, V.settings.open ? targetWidth() : 0);
+    return {box, pxPerPrice, mult: dm.mult, text: dm.text && box.dx >= 24, levelPx: dm.px, rowTicks: frame ? ladderAgg : 1,
+      footTop, xL, reachX: reach, tie: !!frame, frame};
+  }
+
+  // ------------------------------------------------------------ drawing
+  function drawColumn(g, i, st, geo, row, opt) {
+    const {box, footTop} = geo;
+    const rect = C.columnRect(i, box);
+    if (rect.left > box.pw || rect.left + rect.width < 0 || !st.levels.length) return null;
+    let left = rect.left, width = rect.width;
+    if (opt.appear != null) { const k = C.easeOutCubic(opt.appear); left += width * (1 - k); width *= k; g.globalAlpha = 0.35 + 0.65 * k; }
+    const band = u => C.levelBand(u, geo.mult, geo.d.tick, box.y, geo.rowTicks);
+    // Value area: a subtle band and a thin bar on the left edge.
+    let colTop = Infinity, colBottom = -Infinity;
+    if (st.vaLo != null && !opt.onlyText) {
+      const a = band(st.vaHi), b = band(st.vaLo);
+      g.fillStyle = 'rgba(143,211,255,.055)'; g.fillRect(left, a.top, width, b.bottom - a.top);
+      g.fillStyle = 'rgba(143,211,255,.5)'; g.fillRect(left, a.top, 1.5, b.bottom - a.top);
+    }
+    const text = opt.text !== false && geo.text && width >= 24, fontPx = geo.levelPx >= 16 ? 10 : 9, charPx = fontPx * 0.6;
+    if (text) g.font = fontPx + 'px ' + FONT;
+    const cells = opt.cells;
+    for (const l of st.levels) {
+      const b = band(l.u);
+      colTop = Math.min(colTop, b.top); colBottom = Math.max(colBottom, b.bottom);
+      if (!opt.all && (b.bottom < 0 || b.top > footTop)) continue;
+      const vol = opt.vol ? opt.vol(l) : l.vol;
+      const shown = vol === l.vol ? l : {...l, vol, delta: l.delta * (l.vol ? vol / l.vol : 1), buy: l.buy * (l.vol ? vol / l.vol : 1), sell: l.sell * (l.vol ? vol / l.vol : 1)};
+      const h = Math.max(1, b.bottom - b.top - (geo.levelPx >= 4 ? 1 : 0));
+      if (opt.onlyText) {
+        if (text && h >= C.MIN_TEXT_PX - 1) {
+          const s = C.fits(C.cellText(shown, geo.settings.mode), width, charPx);
+          if (s) { const color = st.maxVol > 0 && l.vol / st.maxVol > 0.45 ? '#f4fbff' : '#b8c7d6'; if (g.fillStyle !== color) g.fillStyle = color; g.fillText(s, left + width / 2, b.top + h / 2 + 0.5); }
+        }
+        continue;
+      }
+      const inVA = st.vaLo != null && l.u >= st.vaLo && l.u <= st.vaHi;
+      if (geo.settings.mode === 'bidask') {
+        const kb = st.maxSide > 0 ? shown.buy / st.maxSide : 0, ks = st.maxSide > 0 ? shown.sell / st.maxSide : 0;
+        g.fillStyle = solid([...C.RED, 0.06 + 0.6 * ks], inVA); g.fillRect(left, b.top, width / 2, h);
+        g.fillStyle = solid([...C.GREEN, 0.06 + 0.6 * kb], inVA); g.fillRect(left + width / 2, b.top, width - width / 2, h);
+      } else {
+        const c = C.cellColor(shown, st, geo.settings.mode);
+        g.fillStyle = solid(c, inVA); g.fillRect(left, b.top, width, h);
+      }
+      if (opt.flash) {
+        const f = opt.flash(l.u);
+        if (f > 0) { g.fillStyle = `rgba(255,255,255,${(0.42 * f).toFixed(3)})`; g.fillRect(left, b.top, width, h); }
+      }
+      if (text && h >= C.MIN_TEXT_PX - 1) {
+        const s = C.fits(C.cellText(shown, geo.settings.mode), width, charPx);
+        if (s) {
+          const strong = st.maxVol > 0 && l.vol / st.maxVol > 0.45;
+          const color = strong ? '#f4fbff' : '#b8c7d6';
+          if (g.fillStyle !== color) g.fillStyle = color;
+          g.fillText(s, left + width / 2, b.top + h / 2 + 0.5);
+        }
+      }
+      if (cells) cells.push({u: l.u, top: b.top, bottom: b.bottom, mid: b.mid, vol});
+    }
+    if (opt.onlyText) return null;
+    // Stacked imbalances: bright bars, buys on the right edge, sells on the left.
+    for (const run of st.imbalance.runs) {
+      const a = band(run.to), b = band(run.from);
+      g.fillStyle = run.side === 'buy' ? 'rgba(80,240,170,.95)' : 'rgba(255,105,130,.95)';
+      g.fillRect(run.side === 'buy' ? left + width - 3 : left, a.top, 3, b.bottom - a.top);
+    }
+    // POC: a framed level (animated on the live column).
+    let pocY = null;
+    if (st.poc != null) {
+      const u = opt.pocU != null ? opt.pocU : st.poc;
+      const b = C.levelBand(u, geo.mult, geo.d.tick, box.y, geo.rowTicks);
+      pocY = b.mid;
+      g.strokeStyle = POC; g.lineWidth = 1.5;
+      g.strokeRect(left + 0.75, b.top + 0.75, Math.max(1, width - 1.5), Math.max(1, b.bottom - b.top - 1.5));
+    }
+    // A thin frame in the colour of the candle's direction.
+    if (row && Number.isFinite(colTop)) {
+      const up = Number(row.c) >= Number(row.o);
+      g.strokeStyle = up ? 'rgba(38,185,143,.7)' : 'rgba(239,95,111,.7)'; g.lineWidth = 1;
+      g.strokeRect(Math.round(left) + 0.5, Math.max(-1, colTop) + 0.5, Math.max(1, Math.round(width) - 1), Math.min(footTop, colBottom) - Math.max(-1, colTop) - 1);
+    }
+    g.globalAlpha = 1;
+    return {x: rect.center, y: pocY};
+  }
+  function drawFooter(g, i, st, geo, row, partial) {
+    const {box, footTop} = geo, rect = C.columnRect(i, box);
+    if (rect.left > box.pw || rect.left + rect.width < 0) return;
+    const w = rect.width, cx = rect.center, small = w < 30, charPx = 5.4;
+    const d = st.delta;
+    g.fillStyle = d > 0 ? 'rgba(47,196,136,.32)' : d < 0 ? 'rgba(224,82,106,.32)' : 'rgba(120,140,160,.15)';
+    g.fillRect(rect.left, footTop + FOOT_ROW + 1, w, FOOT_ROW - 2);
+    if (small) return;
+    g.font = '9px ' + FONT;
+    const v = C.fits(C.formatVolume(st.vol) + (partial ? '≈' : ''), w, charPx);
+    g.fillStyle = '#aebccb'; if (v) g.fillText(v, cx, footTop + FOOT_ROW / 2 + 0.5);
+    const dt = C.fits((d > 0 ? '+' : '') + C.formatVolume(d), w, charPx);
+    g.fillStyle = d > 0 ? '#8ff0c8' : d < 0 ? '#ff9fac' : '#aebccb'; if (dt) g.fillText(dt, cx, footTop + FOOT_ROW * 1.5 + 0.5);
+    const tt = C.fits(hhmm(row.t), w, charPx);
+    g.fillStyle = '#6f8396'; if (tt) g.fillText(tt, cx, footTop + FOOT_ROW * 2.5 + 0.5);
+  }
+  function footerBase(g, geo) {
+    const {box, footTop} = geo;
+    g.fillStyle = '#0a1119'; g.fillRect(0, footTop, box.pw, box.ph - footTop);
+    g.fillStyle = '#1d2a38'; g.fillRect(0, footTop, box.pw, 1);
+  }
+  const statsCache = new Map();
+  function statsFor(d, t, mult) {
+    const key = t + '|' + mult + '|' + d.version;
+    let s = statsCache.get(key);
+    if (!s) {
+      const col = d.cols.get(t); if (!col) return null;
+      if (statsCache.size > 600) statsCache.clear();
+      s = C.columnStats(C.aggregateLevels(col.levels, mult), mult);
+      statsCache.set(key, s);
+    }
+    return s;
+  }
+  // Closed columns, the POC trail between them and their footer: drawn once
+  // per view into an offscreen canvas and copied on every frame.
+  function renderStatic(st, geo, liveIdx) {
+    const t0 = performance.now();
+    const {w, h, dpr} = V.layout, {box} = geo;
+    if (stat.width !== cv.width || stat.height !== cv.height) { stat.width = cv.width; stat.height = cv.height; }
+    const g = sctx;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#080d14'; g.fillRect(0, 0, box.pw, box.ph);   // opaque: no clear needed
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save(); g.beginPath(); g.rect(0, 0, box.pw, geo.footTop); g.clip();
+    const trail = [];
+    for (let i = box.start; i < box.end; i++) {
+      if (i === liveIdx) { trail.push(null); continue; }
+      const row = st.rows[i], s = statsFor(geo.d, row.t, geo.mult);
+      if (!s || !s.levels.length) { trail.push(null); continue; }
+      trail.push(drawColumn(g, i, s, geo, row, {text: false}));
+    }
+    drawTrail(g, trail);
+    g.restore();
+    footerBase(g, geo);
+    for (let i = box.start; i < box.end; i++) {
+      if (i === liveIdx) continue;
+      const row = st.rows[i], s = statsFor(geo.d, row.t, geo.mult);
+      if (s) drawFooter(g, i, s, geo, row, false);
+    }
+    // Cell texts follow over the next frames, newest columns first, within a
+    // time budget per frame: no frame stalls on thousands of labels.
+    V.textQueue = [];
+    if (geo.text) for (let i = box.end - 1; i >= box.start; i--) if (i !== liveIdx) V.textQueue.push(i);
+    V.trailTail = trail.length ? trail[trail.length - (liveIdx >= box.start && liveIdx < box.end ? 2 : 1)] : null;
+    const ms = performance.now() - t0, S = V.stats;
+    S.staticRenders++; S.staticTotal += ms; S.staticMax = Math.max(S.staticMax, ms); S.staticLast = ms;
+  }
+  function drainText(st, geo, budgetMs) {
+    const t0 = performance.now(), {dpr} = V.layout, g = sctx, {box} = geo;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save(); g.beginPath(); g.rect(0, 0, box.pw, geo.footTop); g.clip();
+    let n = 0;
+    while (V.textQueue.length && (n === 0 || performance.now() - t0 < budgetMs)) {
+      const i = V.textQueue.shift(), row = st.rows[i], s = row && statsFor(geo.d, row.t, geo.mult);
+      if (s && s.levels.length) drawColumn(g, i, s, geo, row, {onlyText: true});
+      n++;
+    }
+    g.restore();
+    const ms = performance.now() - t0; V.stats.textMs = (V.stats.textMs || 0) + ms;
+  }
+  function drawTrail(g, pts) {
+    g.strokeStyle = 'rgba(242,209,75,.85)'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath(); let down = false;
+    for (const p of pts) {
+      if (!p || p.y == null) { down = false; continue; }
+      if (down) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y);
+      down = true;
+    }
+    g.stroke();
+  }
+  function drawWalls(g, st, geo) {
+    if (!V.settings.walls || !st.walls) return;
+    g.font = '9px ' + FONT; g.textAlign = 'right';
+    for (const wl of st.walls) {
+      const y = geo.box.y(wl.price); if (!(y >= 0 && y <= geo.footTop)) continue;
+      g.strokeStyle = wl.side === 'asks' ? 'rgba(255,159,172,.75)' : 'rgba(143,240,200,.75)';
+      g.setLineDash([6, 3]); g.lineWidth = 1.5; g.beginPath(); g.moveTo(geo.xL, Math.round(y) + 0.5); g.lineTo(geo.box.pw, Math.round(y) + 0.5); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = '#ffd24a'; g.fillText('▮ ' + C.formatVolume(wl.qty) + (wl.ratio ? ' ×' + Math.round(wl.ratio) : ''), geo.box.pw - 4, y - 6);
+    }
+    g.textAlign = 'center';
+  }
+
+  function layout() {
+    const chart = host.chart;
+    const w = chart.clientWidth, h = chart.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+    const L = V.layout;
+    if (L.w !== w || L.h !== h || L.dpr !== dpr) {
+      L.w = w; L.h = h; L.dpr = dpr;
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      cv.style.left = chart.offsetLeft + chart.clientLeft + 'px'; cv.style.top = chart.offsetTop + chart.clientTop + 'px';
+      cv.style.width = w + 'px'; cv.style.height = h + 'px';
+      V.staticKey = '';
+    }
+  }
+
+  function frame() {
+    V.raf = 0;
+    const t0 = performance.now();
+    layout();
+    const st = host.state(), box = st.box, {w, h, dpr} = V.layout;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    if (st.symbol !== V.symbol) symbolChanged(st.symbol);
+    V.pw = box ? box.pw : 0;
+    if (V.width < 0) V.width = V.settings.open && V.pw ? targetWidth() : 0;
+    if (V.anim) {
+      const k = (t0 - V.anim.t0) / V.anim.dur;
+      V.width = V.anim.from + (V.anim.to - V.anim.from) * C.easeOutCubic(k);
+      if (k >= 1) { V.width = V.anim.to; V.anim = null; }
+    }
+    // Open and at rest: the width follows the chart's width (stored as a fraction).
+    if (V.settings.open && !V.drag && !V.anim && V.pw) V.width = targetWidth();
+    else if (!V.settings.open && !V.drag && !V.anim) V.width = 0;
+    placeSplit(box);
+    V.frame = null;
+    if (!box || !st.rows.length) return finish(t0, false);
+    const d = dataFor(st);
+    const geo = geometry(st, d); geo.d = d; geo.settings = V.settings;
+    if (V.width > 0.5 || V.settings.open) ensureData(st, d, geo);
+    updateLive(st, d, geo, t0);
+    if (V.width <= 0.5) { info(st, d, geo); return finish(t0, !!V.anim); }
+    const L = V.live, liveIdx = L ? L.idx : -1;
+    const key = [box.start, box.end, box.dx.toFixed(3), box.hi, box.lo, box.pw, box.ph, geo.mult, geo.rowTicks, geo.text,
+      V.settings.mode, d.version, d.base, d.fm, liveIdx, w, h, dpr].join('|');
+    if (key !== V.staticKey) { renderStatic(st, geo, liveIdx); V.staticKey = key; V.rebuilt = true; }
+    else if (V.textQueue && V.textQueue.length) drainText(st, geo, 3);
+    let busy = !!V.anim || !!V.drag || !!(V.textQueue && V.textQueue.length);
+    ctx.save(); ctx.beginPath(); ctx.rect(geo.xL, 0, box.pw - geo.xL, box.ph); ctx.clip();
+    // Only the part under the curtain is copied.
+    const sx = Math.max(0, Math.floor(geo.xL * dpr)), sw = Math.max(1, Math.ceil(box.pw * dpr) - sx), sh = Math.ceil(box.ph * dpr);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(stat, sx, 0, sw, sh, sx, 0, sw, sh); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const cells = [];
+    let livePoint = null;
+    if (L && liveIdx >= box.start && liveIdx < box.end) {
+      const ap = V.appear.get(L.t), appear = ap != null ? (t0 - ap) / APPEAR_MS : null;
+      if (appear != null && appear >= 1) V.appear.delete(L.t);
+      const vol = l => { const tw = L.tweens.get(l.u); if (!tw) return l.vol; const v = C.tweenAt(tw, t0); if (t0 - tw.t0 >= tw.dur) L.tweens.delete(l.u); else busy = true; return v; };
+      const flash = u => { const f = L.flashes.get(u); if (f == null) return 0; const k = 1 - (t0 - f) / FLASH_MS; if (k <= 0) { L.flashes.delete(u); return 0; } busy = true; return k; };
+      let pocU = null;
+      if (L.poc) { const k = (t0 - L.poc.t0) / L.poc.dur; if (k < 1) { busy = true; pocU = C.tweenAt(L.poc, t0); } }
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, box.pw, geo.footTop); ctx.clip();
+      const r = C.columnRect(liveIdx, box);
+      ctx.fillStyle = '#080d14'; ctx.fillRect(r.left - 1, 0, r.width + 2, geo.footTop);
+      livePoint = drawColumn(ctx, liveIdx, L.stats, geo, st.rows[liveIdx], {vol, flash, pocU, cells,
+        appear: appear != null && appear < 1 ? Math.max(0, appear) : null});
+      if (appear != null && appear < 1) busy = true;
+      // Live glow: the current candle is still filling.
+      ctx.strokeStyle = 'rgba(143,211,255,.35)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.strokeRect(r.left - 0.5, 0.5, r.width + 1, geo.footTop - 1); ctx.setLineDash([]);
+      if (V.trailTail && livePoint && livePoint.y != null) drawTrail(ctx, [V.trailTail, livePoint]);
+      ctx.restore();
+      ctx.fillStyle = '#0a1119'; ctx.fillRect(r.left - 1, geo.footTop + 1, r.width + 2, box.ph - geo.footTop - 1);
+      drawFooter(ctx, liveIdx, L.stats, geo, st.rows[liveIdx], L.partial);
+    } else if (!L) {
+      // No live column: the last visible stored column gives the alignment cells.
+      const i = box.end - 1, s = st.rows[i] && statsFor(d, st.rows[i].t, geo.mult);
+      if (s) for (const l of s.levels) { const b = C.levelBand(l.u, geo.mult, d.tick, box.y, geo.rowTicks); cells.push({u: l.u, top: b.top, bottom: b.bottom, mid: b.mid, vol: l.vol}); }
+    }
+    drawWalls(ctx, st, geo);
+    ctx.restore();
+    // The edge of the curtain: a soft shadow over the candles and a bright line.
+    if (geo.xL > 0) {
+      const gr = ctx.createLinearGradient(geo.xL - EDGE, 0, geo.xL, 0);
+      gr.addColorStop(0, 'rgba(4,7,11,0)'); gr.addColorStop(1, 'rgba(4,7,11,.72)');
+      ctx.fillStyle = gr; ctx.fillRect(geo.xL - EDGE, 0, EDGE, box.ph);
+    }
+    ctx.fillStyle = LINE; ctx.fillRect(Math.round(geo.xL), 0, 1, box.ph);
+    const chartRect = host.chart.getBoundingClientRect(), oy = chartRect.top + host.chart.clientTop;
+    V.frame = {geo, liveIdx, cells: cells.map(c => ({price: (c.u * d.tick).toFixed(d.dp), y: oy + c.mid, top: oy + c.top, bottom: oy + c.bottom, vol: c.vol})),
+      livePoc: L && L.stats.poc != null ? (L.stats.poc * d.tick).toFixed(d.dp) : null};
+    info(st, d, geo);
+    finish(t0, busy);
+  }
+  // Frame times: a frame that redrew the closed columns (view change) and a
+  // steady frame (live column, animations, copied closed columns) are kept apart.
+  function finish(t0, busy) {
+    const ms = performance.now() - t0, S = V.stats;
+    S.frames++; S.total += ms; S.max = Math.max(S.max, ms); S.times.push(ms); if (S.times.length > 600) S.times.shift();
+    (V.rebuilt ? S.rebuild : S.steady).push(ms);
+    if (S.rebuild.length > 600) S.rebuild.shift();
+    if (S.steady.length > 600) S.steady.shift();
+    V.rebuilt = false;
+    if (busy) schedule();
+  }
+  function info(st, d, geo) {
+    const el = host.tools && host.tools.querySelector('#curtain-info'); if (!el) return;
+    const text = d.error ? d.error : !V.settings.open && V.width <= 0.5 ? 'потяните линию у стакана влево'
+      : 'шаг ' + (geo.mult * d.tick).toFixed(d.dp) + (geo.text ? '' : ' · только цвет') + (geo.tie ? ' · стакан привязан' : '')
+        + (d.covered ? ' · футпринт до ' + hhmm(d.covered) + ' UTC + лента' : '');
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function placeSplit(box) {
+    const L = V.layout;
+    const x = box && V.width > 0.5 ? box.pw - Math.min(V.width, box.pw) : L.w;   // closed: at the chart's right edge, next to the ladder
+    const left = Math.round(parseFloat(cv.style.left || '0') + x - 6) + 'px';
+    if (split.style.left !== left) split.style.left = left;
+    split.style.top = cv.style.top; split.style.height = L.h + 'px';
+    split.classList.toggle('open', V.width > 0.5);
+  }
+  function schedule() { if (!V.raf) V.raf = requestAnimationFrame(frame); }
+
+  function summary(list) {
+    const v = [...list].sort((a, b) => a - b);
+    return {n: v.length, mean: v.length ? v.reduce((a, x) => a + x, 0) / v.length : 0, p95: v.length ? v[Math.floor(v.length * 0.95)] : 0, max: v.length ? v[v.length - 1] : 0};
+  }
+
+  // ------------------------------------------------------------ public
+  return {
+    // The chart's price range that puts prices on the ladder's rows, or null (not tied / no ladder).
+    priceFrame(ph) {
+      if (!V.settings.tie) return null;
+      const f = host.ladderFrame(); if (!f) return null;
+      const r = host.chart.getBoundingClientRect();
+      const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.top - (r.top + host.chart.clientTop)});
+      return C.chartRangeFor(scale, ph);
+    },
+    tied: () => V.settings.tie,
+    setTie,
+    afterChart() { schedule(); },
+    onTape(serverNow) { if (V.tapeFrom == null && Number.isFinite(serverNow)) V.tapeFrom = serverNow - 60000; schedule(); },
+    onLadder() { if (V.settings.walls) schedule(); },
+    symbolChanged,
+    setOpen,
+    debug() {
+      const F = V.frame, S = V.stats, times = [...S.times].sort((a, b) => a - b);
+      const d = V.data, L = V.live;
+      return {open: V.settings.open, width: V.width, settings: {...V.settings}, xL: F ? F.geo.xL : null,
+        mult: F ? F.geo.mult : null, text: F ? F.geo.text : null, tie: F ? F.geo.tie : false, fetchMult: d ? d.fm : null,
+        covered: d ? d.covered : null, columns: d ? d.cols.size : 0, cells: F ? F.cells : [], livePoc: F ? F.livePoc : null,
+        live: L ? {t: L.t, vol: L.stats.vol, delta: L.stats.delta, levels: L.stats.levels.length, added: L.added, partial: L.partial} : null,
+        liveX: F && F.liveIdx >= 0 ? F.geo.box.xAt(F.liveIdx) : null,
+        columnXs: F ? Array.from({length: F.geo.box.end - F.geo.box.start}, (_, k) => ({t: host.state().rows[F.geo.box.start + k]?.t, x: F.geo.box.xAt(F.geo.box.start + k)})) : [],
+        frames: S.frames, frameMsMean: S.frames ? S.total / S.frames : 0, frameMsMax: S.max,
+        frameMsP95: times.length ? times[Math.floor(times.length * 0.95)] : 0,
+        steady: summary(S.steady), rebuild: summary(S.rebuild),
+        staticRenders: S.staticRenders, staticMsMean: S.staticRenders ? S.staticTotal / S.staticRenders : 0, staticMsMax: S.staticMax,
+        fetches: S.fetches, error: d ? d.error : null};
+    },
+    resetStats() { Object.assign(V.stats, {frames: 0, total: 0, max: 0, times: [], steady: [], rebuild: [], staticRenders: 0, staticTotal: 0, staticMax: 0}); },
+  };
+}

@@ -4,6 +4,7 @@
 // fills them on STORED market data. There is no exchange path anywhere here.
 // Everything is polled REST with backoff; there is no streaming socket.
 import * as D from './dom_ladder.js';
+import {createCurtain} from './cluster_view.js';
 const P = window.TerminanPage;
 const $ = id => document.getElementById(id);
 const GRID = 'grid.market.v1';
@@ -321,6 +322,7 @@ function renderLadderNow() {
   L.body.classList.toggle('stale', !!(v && v.stale));
   renderTape(v);
   renderLadderFoot();
+  curtainLadderChanged();
   const ms = performance.now() - t0, st = S.dom.stats;
   st.renders++; st.total += ms; st.max = Math.max(st.max, ms); st.last = ms;
 }
@@ -469,8 +471,8 @@ function ladderEvents() {
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (e.code === 'Space') { e.preventDefault(); setAuto(true); renderLadder(); }
-    else if (e.key === '+' || e.key === '=') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, 1)); }
-    else if (e.key === '-' || e.key === '_') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, -1)); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, 1, curtainAggs())); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); setAgg(D.stepAgg(S.dom.settings.agg, -1, curtainAggs())); }
   });
   domSettingsUI();
   if (S.dom.settings.lot) { const q = $('qty'); if (q) q.value = S.dom.settings.lot; markLot(); }
@@ -542,6 +544,8 @@ function drawChart() {
     .filter(v => Number.isFinite(v) && v > lo - span0 * 0.5 && v < hi + span0 * 0.5);
   for (const v of extra) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
   const pad = Math.max(hi - lo, span0) * 0.06; hi += pad; lo -= pad;
+  // Ladder tied to the chart (cluster curtain): the ladder's rows set the price scale.
+  const tied = CURTAIN && CURTAIN.priceFrame(ph); if (tied) { hi = tied.hi; lo = tied.lo; }
   const y = p => 6 + (hi - p) / (hi - lo) * (ph - 12), py = Y => hi - (Y - 6) / (ph - 12) * (hi - lo);
   const xAt = i => (i - start + 0.5) * dx;
   S.chartBox = {pw, ph, start, end, dx, y, py, xAt, hi, lo};
@@ -580,6 +584,7 @@ function drawChart() {
   }
   // candles + POC
   const body = Math.max(1, dx * .62);
+  x.save(); x.beginPath(); x.rect(0, 0, pw, ph); x.clip();
   view.forEach((r, k) => {
     const i = start + k, X = xAt(i), up = num(r.c) >= num(r.o); S.drawn.candles++;
     x.strokeStyle = x.fillStyle = up ? '#26b98f' : '#ef5f6f';
@@ -588,6 +593,7 @@ function drawChart() {
     x.fillRect(X - body / 2, top, body, Math.max(1, Math.abs(y(num(r.o)) - y(num(r.c)))));
     if ($('showpoc')?.checked && r.poc != null && Number.isFinite(num(r.poc))) { x.fillStyle = '#f2d14b'; x.fillRect(X - Math.max(1, dx * .45), y(num(r.poc)) - 1, Math.max(2, dx * .9), 2); }
   });
+  x.restore();
   const sma = $('show-sma')?.checked && chartSma();
   if(sma){x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();drawAverages(x,S.chartBox,rows,sma);x.restore();}
   // backtest trades (research simulation, toggle)
@@ -677,6 +683,7 @@ function redraw() {
     drawQueued = false;
     try {
       drawChart();
+      CURTAIN?.afterChart();
       const range = window.TerminanTerminal?.range();
       const key = range ? `${S.symbol}:${range.start}:${range.end}` : null;
       if (previousViewport !== key) {
@@ -706,7 +713,10 @@ function chartEvents() {
   const c = $('chart'); if (!c) return;
   new ResizeObserver(() => redraw()).observe(c);
   c.addEventListener('wheel', e => {
-    e.preventDefault(); S.count = Math.max(15, Math.min(2000, S.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15)));
+    e.preventDefault();
+    // Tied ladder: the wheel over the price axis zooms prices, i.e. the ladder step.
+    if (CURTAIN?.tied() && S.chartBox && e.clientX - c.getBoundingClientRect().left >= S.chartBox.pw) { tieZoom(e.deltaY > 0 ? 1 : -1); return; }
+    S.count = Math.max(15, Math.min(2000, S.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15)));
     if (visible().start === 0) loadOlder(); redraw();
   }, {passive: false});
   const local = e => { const r = c.getBoundingClientRect(); return {X: e.clientX - r.left, Y: e.clientY - r.top}; };
@@ -961,6 +971,53 @@ function renderStrategies() {
   ], v.runs, 'Нет сохранённых исследовательских симуляций по ' + S.symbol));
 }
 
+// ------------------------------------------------------------ cluster curtain
+// The footprint curtain between the chart and the ladder lives in
+// static/cluster_view.js; these are its views of the terminal's state.
+let CURTAIN = null;
+function curtainState() {
+  const v = S.dom.model;
+  return {symbol: S.symbol, tf: S.tf, tfMs: timeframeMs(S.tf), rows: S.rows, box: S.chartBox,
+    tick: num(S.dom.tick) > 0 ? num(S.dom.tick) : 0, tickText: S.dom.tick, tape: S.dom.tape.toArray(),
+    serverNow: Date.now() + S.dom.serverOffset, historical: S.historical,
+    walls: v ? [...v.dens].map(([u, x]) => {
+      const side = v.agg.asks.has(u) ? 'asks' : 'bids';
+      return {price: v.grid.anchor + u * v.grid.tick, side, qty: v.agg[side].get(u)?.qty || 0, ratio: x.ratio};
+    }) : []};
+}
+// The ladder's rows on the page: the reference of the shared price scale when tied.
+function ladderRowsFrame() {
+  const v = S.dom.model, box = $('bookrows');
+  if (!v || !v.units.length || !box || !v.grid.known) return null;
+  const r = box.getBoundingClientRect();
+  return {topPrice: v.grid.anchor + v.units[0] * v.grid.tick, rowStep: v.grid.agg * v.grid.tick, rowH: ROW_H,
+    top: r.top + box.clientTop, agg: v.grid.agg};
+}
+const curtainAggs = () => (CURTAIN?.tied() ? D.WIDE_AGGS : D.AGGS);
+// Price zoom of the tied chart: the ladder step, keeping the middle row's price.
+function tieZoom(dir) {
+  const v = S.dom.model, next = D.stepAgg(S.dom.settings.agg, dir, D.WIDE_AGGS);
+  if (!v || next === S.dom.settings.agg) return;
+  if (!S.dom.auto && v.units.length) {
+    const half = Math.floor((v.units.length - 1) / 2), mid = v.grid.anchor + v.units[half] * v.grid.tick;
+    S.dom.topPrice = mid + half * next * v.grid.tick;
+  }
+  setAgg(next);
+}
+function curtainLadderChanged() {
+  if (!CURTAIN) return;
+  CURTAIN.onLadder();
+  if (!CURTAIN.tied()) return;
+  const f = ladderRowsFrame(), sig = f ? [f.topPrice, f.rowStep, Math.round(f.top)].join('|') : '';
+  if (sig !== S.tieSig) { S.tieSig = sig; redraw(); }
+}
+function initCurtain() {
+  const chart = $('chart'), wrap = $('chartwrap');
+  if (!chart || !wrap) return;
+  CURTAIN = createCurtain({chart, wrap, tools: $('curtain-tools'), state: curtainState, ladderFrame: ladderRowsFrame,
+    redrawChart: () => { S.tieSig = null; redraw(); renderLadder(); }, loadChart: () => P?.loadChart?.(true)});
+}
+
 // ------------------------------------------------------------ public hooks for the page script
 window.TerminanTerminal = {
   candles(rows, tf) {
@@ -988,6 +1045,7 @@ window.TerminanTerminal = {
     else if (book && Number.isInteger(d?.book_age_ms)) S.dom.serverOffset = book.t + d.book_age_ms - Date.now();
     S.dom.tape.add(trades.filter(x => x && Number.isFinite(x.t) && Number.isFinite(num(x.p)) && num(x.v) > 0));
     S.dom.tape.prune(Date.now() + S.dom.serverOffset - D.TAPE_KEEP_MS);
+    if (d) CURTAIN?.onTape(Date.now() + S.dom.serverOffset);
     if (trades.length) S.last = trades[trades.length - 1].p;
     trackDensities(book);
     const lp = $('last-price'); if (lp) lp.textContent = S.last != null ? S.last + (age != null ? ' · стакан ' + (age / 1000).toFixed(1) + ' с' : '') : '';
@@ -1034,6 +1092,9 @@ window.TerminanTerminal = {
       studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]},
       lines: S.lines.map(l => ({id: l.order.id, field: l.field, x: r.left + 20, y: r.top + l.Y})), mode: S.mode};
   },
+  // Read-only snapshot of the cluster curtain for tests and diagnostics.
+  curtain() { return CURTAIN ? CURTAIN.debug() : null; },
+  curtainResetStats() { CURTAIN?.resetStats(); },
   // Read-only snapshot of the DOM ladder for tests and diagnostics.
   ladder() {
     const v = S.dom.model, st = S.dom.stats, price = u => D.priceOf(u, v.grid);
@@ -1065,7 +1126,7 @@ document.addEventListener('terminan:tab', e => {
 });
 new ResizeObserver(() => drawEquity()).observe($('equity'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollOverview(true); });
-ladderEvents(); chartEvents();
+initCurtain(); ladderEvents(); chartEvents();
 if (P) { S.tf = P.tf || S.tf; if (P.rows?.length) window.TerminanTerminal.candles(P.rows, P.tf); }
 message('Клик по BID — покупка, по ASK — продажа · все ордера — СИМУЛЯЦИЯ');
 pollOverview(true);

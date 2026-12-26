@@ -180,3 +180,14 @@ test('settings from storage are validated', () => {
   assert.equal(D.stepAgg(1, -1), 1);
   assert.equal(D.stepAgg(8, 1), 10);
 });
+
+test('a ladder tied to the chart takes wider steps, still whole ticks', () => {
+  assert.equal(D.sanitizeSettings({agg: 100}).agg, 100);
+  assert.equal(D.sanitizeSettings({agg: 3}).agg, 1);
+  assert.equal(D.stepAgg(10, 1, D.WIDE_AGGS), 20);
+  assert.equal(D.stepAgg(20, -1, D.WIDE_AGGS), 10);
+  // Back on the plain steps after untying: from x100 the next step down is x10.
+  assert.equal(D.stepAgg(100, -1), 10);
+  assert.equal(D.stepAgg(100, 1), 10);
+  assert.ok(D.WIDE_AGGS.every(a => Number.isInteger(a) && a > 0));
+});
