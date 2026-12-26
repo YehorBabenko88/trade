@@ -424,7 +424,9 @@ async def window_data(pool, symbol, start_ms, end_ms):
             WHERE symbol=$1 AND ts>=$2 AND ts<$3)""")
         out["book"] = (await exists("orderbook_snapshots", """SELECT EXISTS(SELECT 1 FROM orderbook_snapshots
             WHERE symbol=$1 AND ts>=$2 AND ts<$3)""") or await exists("market_events", """SELECT EXISTS(SELECT 1
-            FROM market_events WHERE symbol=$1 AND event_type='orderbook_snapshot' AND event_ts>=$2 AND event_ts<$3)"""))
+            FROM market_events WHERE symbol=$1 AND event_type='orderbook_snapshot' AND event_ts>=$2 AND event_ts<$3)""")
+                       or await exists("orderbook_minute_1m", """SELECT EXISTS(SELECT 1 FROM orderbook_minute_1m
+            WHERE symbol=$1 AND ts>=$2 AND ts<$3)"""))
         out["footprint"] = await exists("footprint_1m", """SELECT EXISTS(SELECT 1 FROM footprint_1m
             WHERE symbol=$1 AND ts>=$2 AND ts<$3)""")
     return out
