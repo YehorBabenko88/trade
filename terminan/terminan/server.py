@@ -269,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path.startswith("/static/"):
             return self._static(url.path)
+        if url.path == "/favicon.ico":        # browsers always ask; there is none
+            self.send_response(204); return self.end_headers()
         if url.path in ("/", "/monitor", "/strategies"):
             page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html"}[url.path]
             body = files("terminan").joinpath(page).read_bytes()

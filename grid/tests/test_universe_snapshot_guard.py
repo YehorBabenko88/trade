@@ -43,3 +43,15 @@ def test_ratio_boundaries(active,snapshot,ok):
     if ok:check_universe_snapshot(active,snapshot)
     else:
         with pytest.raises(UniverseSnapshotError):check_universe_snapshot(active,snapshot)
+
+
+def test_tick_size_is_stored_as_written_not_as_the_nearest_float():
+    """Bybit's 0.1 reached the numeric column as a float and became 0.1000000000000000055511151231257827..."""
+    from decimal import Decimal
+
+    class Ticks(KnownPool):
+        async def execute(self,query,*args):self.writes.append(args[2])
+    pool=Ticks({})
+    asyncio.run(reconcile_instruments(pool,[{"symbol":"AUSDT","tick_size":.1},{"symbol":"BUSDT","tick_size":1e-7},
+                                            {"symbol":"CUSDT"}]))
+    assert pool.writes==[Decimal("0.1"),Decimal("0.0000001"),None]

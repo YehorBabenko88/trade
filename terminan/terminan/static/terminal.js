@@ -784,7 +784,7 @@ function chartEvents() {
     if (box && !S.drag) {
       const i = box.start + Math.floor(X / box.dx), r = S.rows[i];
       c.style.cursor = X < box.pw && S.lines.some(l => Math.abs(l.Y - Y) <= 5) ? 'ns-resize' : 'crosshair';
-      $('chart-tip').textContent = r ? utc(r.t).slice(0, 16) + '  O ' + r.o + '  H ' + r.h + '  L ' + r.l + '  C ' + r.c + (r.v != null ? '  V ' + r.v : '') + (r.poc != null ? '  POC ' + r.poc : '') : '';
+      $('chart-tip').textContent = r ? utc(r.t).slice(0, 16) + '  O ' + r.o + '  H ' + r.h + '  L ' + r.l + '  C ' + r.c + (r.v != null ? '  V ' + D.plain(r.v) : '') + (r.poc != null ? '  POC ' + r.poc : '') : '';
     }
     if (S.drag?.kind === 'pan' && box) {
       S.offset = Math.max(0, Math.min(Math.max(0, S.rows.length - 10), S.drag.offset0 + (X - S.drag.x0) / box.dx));

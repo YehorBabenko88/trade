@@ -28,6 +28,12 @@ export function decimals(text) {
   return i < 0 ? 0 : Math.min(12, s.length - i - 1);
 }
 
+/** A number of the data without its float noise: 21.431999999999942 -> "21.432". */
+export function plain(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
+}
+
 function trimFixed(x, d) {
   let s = x.toFixed(d);
   if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, '');

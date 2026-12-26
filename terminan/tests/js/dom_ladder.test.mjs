@@ -20,6 +20,13 @@ test('decimals read plain and exponent notation', () => {
   assert.equal(D.decimals('1.5e-3'), 4);
 });
 
+test('numbers of the data are shown without float noise', () => {
+  assert.equal(D.plain('21.431999999999942'), '21.432');
+  assert.equal(D.plain('0'), '0');
+  assert.equal(D.plain('49317.4'), '49317.4');
+  assert.equal(D.plain('x'), '—');
+});
+
 test('asks are above bids whatever the input order', () => {
   const nb = book([['99', '1'], ['99.5', '2'], ['98', '3']], [['101', '1'], ['100.5', '2'], ['102', '1']]);
   assert.deepEqual(nb.bids.map(r => r[1]), [99.5, 99, 98]);

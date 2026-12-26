@@ -1,4 +1,5 @@
 import asyncio, logging
+from decimal import Decimal
 from .db import add_missing_columns
 log=logging.getLogger("instrument_lifecycle")
 
@@ -64,6 +65,9 @@ async def reconcile_instruments(pool,current,*,retire_confirmations=3,minimum_sn
                                 minimum_snapshot_ratio=minimum_snapshot_ratio)
         added=[]
         for sym,x in current_map.items():
+            # A float bound to a numeric column is stored digit for digit: 0.1 became 0.1000000000000000055511151231...
+            tick=x.get("tick_size")
+            if isinstance(tick,float): tick=Decimal(str(tick))
             if sym not in known: added.append(sym)
             await c.execute("""INSERT INTO instruments(symbol,contract_type,status,tick_size,metadata)
               VALUES($1,$2,'Trading',$3,$4::jsonb)
@@ -71,7 +75,7 @@ async def reconcile_instruments(pool,current,*,retire_confirmations=3,minimum_sn
                 contract_type=EXCLUDED.contract_type,status='Trading',tick_size=EXCLUDED.tick_size,
                 last_seen=now(),retired_at=NULL,missing_since=NULL,missing_confirmations=0,
                 metadata=EXCLUDED.metadata""",
-                sym,x.get("contract_type"),x.get("tick_size"),__import__("json").dumps(x))
+                sym,x.get("contract_type"),tick,__import__("json").dumps(x))
         missing=[sym for sym,status in known.items() if status=="Trading" and sym not in current_map]
         retired=[]
         for sym in missing:
