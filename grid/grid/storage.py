@@ -273,6 +273,13 @@ class Storage:
                 raise RuntimeError("canonical candle disappeared before feature replay")
             row={**row, **dict(canonical)}
         feature_row=dict(row); feature_row["ts"]=ts
+        consumed=getattr(self.feature_builder,"consumed",None)
+        if consumed is not None and consumed(row["symbol"],ts):
+            # Features, levels and POCs of this minute were already derived (or a
+            # newer minute was): the stateful consumers must not see it twice.
+            log.info("re-delivered minute: canonical candle kept, consumers skipped",
+                     extra={"event":"minute_redelivered","symbol":row["symbol"],"minute":ts.isoformat()})
+            return
         built=await self.feature_builder.build(self.pool,feature_row)
         await self.feature_builder.persist(self.pool,built)
         if self.scientific is not None:

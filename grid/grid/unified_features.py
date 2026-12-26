@@ -42,6 +42,15 @@ class UnifiedFeatureBuilder:
             self.last_ts[row["symbol"]]=row["ts"]
         self.started=True
 
+    def consumed(self,symbol,ts):
+        """True when ``ts`` is not after the newest minute already fed for ``symbol``.
+
+        Such a minute is a re-delivery (a WAL retry after a lost response, a replay
+        after a restart, two collectors during a handoff), not a gap: feeding it
+        again would reset the rolling state and overwrite its stored features."""
+        previous=self.last_ts.get(symbol)
+        return previous is not None and ts<=previous
+
     async def build(self,pool,row):
         ts=row["ts"]; symbol=row["symbol"]
         source=dict(row)
