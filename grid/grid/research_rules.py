@@ -134,7 +134,7 @@ async def process(con, row):
         await con.copy_from_query(export_sql(row['fields']),row['symbol'],row['cutoff'],output=str(data),format='csv')
         result = await run_math('journal-rule-replay',root)
         result['data_sha256'] = await asyncio.to_thread(file_digest,data)
-        result['model'] = 'minute-rules-v1'
+        result['model'] = 'smc-mtf-v1' if result.get('smc') is not None else 'minute-rules-v1'
         async with con.transaction():
             await con.copy_records_to_table('research_rule_trades',records=trade_rows(root/'rule_trades.jsonl',row['run_id']),
                                             columns=('run_id','entry_ms','exit_ms','details'))

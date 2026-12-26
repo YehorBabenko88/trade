@@ -526,7 +526,7 @@ def runs(symbol, source):
         return {**base,'configured':True,'runs':[
             {'id':r['run_id'],'label':r['created_at'][:16].replace('T',' ')+' UTC · '+r['run_id'][:8],
              'trades':r['result']['trades'],'net_pnl':r['result']['net_pnl']}
-            for r in rows if r['status']=='done' and r['rule']['kind']=='strategy']}
+            for r in rows if r['status']=='done' and r['rule']['kind'] in ('strategy','smc')]}
     return {**base, "configured": True, "runs": [{"id": "default", "label": "paper-счёт default"}]}
 
 

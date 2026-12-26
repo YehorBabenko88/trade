@@ -282,5 +282,12 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     await page.locator('#show-wide-days').check();
     await page.waitForFunction(()=>window.TerminanTerminal.debug().drawn.wideDays===1);
     assert.equal(await page.locator('#tf').inputValue(),'1d');
+    await page.locator('#rule-smc').click();
+    await page.locator('#smc-entry').selectOption('15m');
+    await page.locator('#smc-delta').check();
+    await page.locator('#rule-apply-selection').click();
+    rule=JSON.parse(await page.locator('#rule-instructions').inputValue());
+    assert.equal(rule.kind,'smc');
+    assert.deepEqual(rule.smc,{entry:'15m',confirm:'1h',context:'4h',setup:'sweep_fvg',risk:'liquidity',delta:true,min_rr:1.3});
   } finally {await browser.close();}
 });

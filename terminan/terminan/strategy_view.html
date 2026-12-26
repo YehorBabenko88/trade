@@ -15,7 +15,7 @@
 <p id="sv-honesty" class="sv-honesty" role="status">Выберите источник и вариант.</p>
 <main class="sv-main">
 <section class="sv-chartpane" aria-label="График">
-<div class="sv-toolbar"><select id="sv-tf" aria-label="Таймфрейм"><option>1m</option><option>5m</option><option>15m</option><option selected>1h</option><option>4h</option><option>1d</option></select>
+<div class="sv-toolbar"><select id="sv-tf" aria-label="Таймфрейм"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option selected>1h</option><option>2h</option><option>4h</option><option>6h</option><option>12h</option><option>1d</option></select>
 <span class="sv-layers" role="group" aria-label="Слои"><label><input type="checkbox" data-layer="levels" checked> Уровни</label><label><input type="checkbox" data-layer="reactions"> Реакции у уровней</label><label><input type="checkbox" data-layer="signals"> Сигналы микро-агентов</label><label><input type="checkbox" data-layer="walls"> Плотности</label><label><input type="checkbox" data-layer="patterns"> Паттерны</label></span>
 <button id="sv-prev" type="button" title="Предыдущая сделка">◀ сделка</button><button id="sv-next" type="button" title="Следующая сделка">сделка ▶</button><button id="sv-latest" type="button" title="К последней свече">⇥</button></div>
 <div id="sv-chartwrap"><canvas id="sv-chart" aria-label="Свечи, входы и выходы стратегии, слои"></canvas><div id="sv-tip" role="tooltip" hidden></div><aside id="sv-popup" class="sv-popup" aria-label="Данные выбранной сделки" hidden><button type="button" id="sv-popup-close" aria-label="Закрыть сведения">×</button><pre id="sv-popup-text"></pre></aside><p id="sv-chartmsg" class="sv-muted"></p></div>

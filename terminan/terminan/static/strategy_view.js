@@ -9,7 +9,8 @@
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
-  const TF_MS = {'1m': 6e4, '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5};
+  const TF_MS = {'1m': 6e4, '3m': 18e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5,
+    '2h': 72e5, '4h': 144e5, '6h': 216e5, '12h': 432e5, '1d': 864e5};
   const DAY = 864e5, PAGE = 300, LAYER_WINDOW = 92 * DAY;
   const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', OTHER: 'другое', OPEN: 'открыта'};
   const EVENT = {REJECTION: 'R', FALSE_BREAK: 'F', ACCEPTED_BREAK: 'B', RETEST_HOLD: 'H', APPROACH: 'a', FIRST_CROSS: 'x'};
@@ -106,7 +107,7 @@
     let hi = -Infinity, lo = Infinity;
     for (const r of view) { hi = Math.max(hi, N(r.h)); lo = Math.min(lo, N(r.l)); }
     const t = S.selected && S.markers.get(S.selected);
-    if (t) for (const p of [t.take_profit, t.stop_loss, t.entry_price, t.exit_price]) if (fin(p)) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
+    if (t) for (const p of [t.take_profit, t.stop_loss, t.entry_price, t.exit_price, t.smc_zone?.low, t.smc_zone?.high]) if (fin(p)) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
     if (!Number.isFinite(hi)) { hi = 1; lo = 0; }
     const span = Math.max(hi - lo, Math.abs(hi) * 1e-6, 1e-9); hi += span * 0.06; lo -= span * 0.06;
     const ph = g.h - g.pad.t - g.pad.b, y = p => g.pad.t + (hi - p) / (hi - lo) * ph;
@@ -174,6 +175,14 @@
       const color = win == null ? '#8ab4f8' : win ? '#4fd1b5' : '#ef5f6f', sel = t.id === S.selected;
       if (sel) {
         const xe = xb == null ? right : xb;
+        const zone=t.smc_zone;
+        if(zone && fin(zone.low) && fin(zone.high) && fin(zone.known_ms)){
+          const xz=Math.max(g.pad.l,g.xTime(zone.known_ms)), end=Math.min(right,xe);
+          if(end>xz){
+            x.fillStyle='#ab8fff26';x.fillRect(xz,y(zone.high),end-xz,Math.max(1,y(zone.low)-y(zone.high)));
+            x.fillStyle='#d5c6ff';x.fillText(zone.kind,xz+4,y(zone.high)+10);
+          }
+        }
         x.lineWidth = 1.5;
         if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; x.fillText('TP ' + t.take_profit, xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
         if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; x.fillText('SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
@@ -491,6 +500,7 @@
       `Итог   ${signed(t.net_pnl, 4)} USDT · ${signed(t.net_pct, 3)} %`,
       `TP ${num(t.take_profit, 6)}${fin(t.tp_net_pct) ? ' (цель после комиссий ' + num(t.tp_net_pct, 2) + ' %' + (t.tp_net_pct < 1 ? ' — МЕНЬШЕ 1 %' : '') + ')' : ''} · SL ${num(t.stop_loss, 6)}`,
       `Сигнал ${t.signal || '—'}`,
+      t.smc_zone ? `Зона ${t.smc_zone.kind} ${num(t.smc_zone.low,4)}–${num(t.smc_zone.high,4)} · подтверждена ${utc(t.smc_zone.known_ms)} UTC` : null,
       t.regime ? `Режим  ${t.regime}` : null,
     ].filter(Boolean).join('\n');
   }

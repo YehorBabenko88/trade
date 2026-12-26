@@ -105,16 +105,23 @@ textarea{width:100%;max-width:100%}
 <section id="panel-rule-runs"><h2>Прогон пользовательских правил <span class="muted" id="rule-symbol"></span></h2>
 <p class="muted">Правило читает закрытые минуты в хронологическом порядке. Вход — на открытии следующей минуты, одновременно держится одна позиция.</p>
 <section id="strategy-builder" hidden><h3 id="rule-builder-title"></h3>
-<div class="toolbar"><label>Сигнал <select id="rule-entry"></select></label>
+<div id="smc-parameters" class="toolbar" hidden>
+<label>Вход <select id="smc-entry"></select></label><label>Подтверждение <select id="smc-confirm"></select></label><label>Контекст <select id="smc-context"></select></label>
+<label>Зона <select id="smc-setup"><option value="ob_retest">Ордер-блок и ретест</option><option value="sweep_fvg" selected>Снятие ликвидности → структура → FVG</option><option value="full">Пересечение FVG и старшего ордер-блока</option></select></label>
+<label>Выход <select id="smc-risk"><option value="liquidity">Стоп за зоной и тейк на ликвидности</option><option value="fixed">Фиксированные TP/SL</option></select></label>
+<label>Мин. R:R <input id="smc-rr" type="number" min="0.5" max="8" step="any" value="1.3"></label><label><input id="smc-delta" type="checkbox"> Подтверждение дельтой</label>
+</div>
+<p id="smc-risk-note" class="muted" hidden>Для структурного выхода SL % ограничивает максимальное расстояние до стопа. Цель должна быть на подтверждённом старшем экстремуме и давать от 1% чистыми.</p>
+<div class="toolbar"><label id="rule-entry-box">Сигнал <select id="rule-entry"></select></label>
 <label id="rule-distance-box">Расстояние, % <input id="rule-distance" type="number" min="0.01" max="99" step="0.01" value="1"></label>
-<label>TP, % <input id="rule-tp" type="number" min="0.0001" max="99" step="any" value="1.3"></label>
+<label id="rule-tp-box">TP, % <input id="rule-tp" type="number" min="0.0001" max="99" step="any" value="1.3"></label>
 <label>SL, % <input id="rule-sl" type="number" min="0.0001" max="99" step="any" value="3"></label>
 <label>Удержание, мин <input id="rule-hold" type="number" min="1" max="10080" step="1" value="1440"></label>
 <label>Номинал, USDT <input id="rule-notional" type="number" min="1" max="10000000" step="any" value="100"></label>
-<label>Волатильность <select id="rule-regime"><option value="all">Все дни</option><option value="wide">Предыдущий день ≥ 8%</option><option value="other">Предыдущий день &lt; 8%</option></select></label>
+<label id="rule-regime-box">Волатильность <select id="rule-regime"><option value="all">Все дни</option><option value="wide">Предыдущий день ≥ 8%</option><option value="other">Предыдущий день &lt; 8%</option></select></label>
 <button id="rule-apply-selection" type="button">Подставить правила</button></div></section>
 <label for="rule-instructions">Инструкции или JSON</label><textarea id="rule-instructions" rows="7" maxlength="16000" spellcheck="false"></textarea>
-<div class="toolbar"><button type="button" id="rule-example">Пример недельного уровня</button><button type="button" id="rule-series">Пример исследования ряда</button><button type="button" id="rule-preview">Проверить правила</button><button type="button" id="rule-submit" disabled>Запустить по всей истории</button></div>
+<div class="toolbar"><button type="button" id="rule-smc">Настроить Smart Money</button><button type="button" id="rule-example">Пример недельного уровня</button><button type="button" id="rule-series">Пример исследования ряда</button><button type="button" id="rule-preview">Проверить правила</button><button type="button" id="rule-submit" disabled>Запустить по всей истории</button></div>
 <details><summary>Формат JSON и доступные ряды</summary><p><code>kind: strategy</code>, <code>side: long | short | toward | away | sma_cross</code>, <code>take_profit_pct</code>, <code>stop_loss_pct</code>, <code>max_holding_minutes</code>, <code>notional</code> и <code>when</code>. Условие — <code>[ряд, сравнение, число или ряд]</code> либо группы <code>all</code> / <code>any</code>. Сравнения: &gt;, &gt;=, &lt;, &lt;=, ==, !=.</p><p><code>open, high, low, close, volume, delta_1m, delta_5m, delta_5m_prev, trade_count, poc, weekly_distance_pct, weekly_approach, book_imbalance, book_spread, day_range_pct</code>. Для выбранного уровня доступны <code>level_distance_pct, level_approach, level_cross_up, level_cross_down</code>. Настройка <code>technical</code> даёт <code>sma_fast, sma_slow, sma_cross_up, sma_cross_down</code>. Дельта, POC и число сделок берутся с подтверждённых дней. Стакан доступен как минутные агрегаты. Для статистического прогона используйте <code>kind: series</code>, <code>field</code>, <code>operation: summary | change | log_return</code>.</p></details>
 <p id="rule-status" role="status" class="muted"></p><pre id="rule-check" hidden></pre><h2>Сохранённые прогоны</h2><div id="rule-results" class="muted"></div>
 <script src="/static/rule_runs.js" defer></script></section>

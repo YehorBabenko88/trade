@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from .research.exit_policy import DEFAULT_EXIT_POLICY, ExitCosts, min_take_profit_price, funding_fraction
+from .research import smc_replay
 from .volatility_harvest import MAKER_FEE, TAKER_FEE
 
 MINUTE, WEEK, MONDAY = 60_000, 604_800_000, 345_600_000
@@ -100,7 +101,20 @@ def normalize(text):
         raise ValueError('Ожидается объект JSON')
     fields = set()
     kind = rule.get('kind')
-    if kind == 'strategy':
+    if kind == 'smc':
+        execution = ('take_profit_pct','stop_loss_pct','notional','max_holding_minutes')
+        if set(rule)-{'kind','smc',*execution} or 'smc' not in rule:
+            raise ValueError('Smart Money: укажите smc и параметры сделки')
+        rule = {**{k:DEFAULT[k] for k in execution},**rule,'smc':smc_replay.normalize(rule['smc'])}
+        number(rule['take_profit_pct'],.0001,99,'TP %')
+        number(rule['stop_loss_pct'],.0001,99,'SL %')
+        number(rule['notional'],1,1e7,'Номинал USDT')
+        if type(rule['max_holding_minutes']) is not int:
+            raise ValueError('Лимит удержания задаётся целыми минутами')
+        number(rule['max_holding_minutes'],1,10080,'Минут удержания')
+        if rule['smc']['delta']:
+            fields.add('delta_1m')
+    elif kind == 'strategy':
         if set(rule) - (set(DEFAULT) | {'technical','level'}) or 'when' not in rule:
             raise ValueError('Неизвестное поле стратегии или отсутствует when')
         rule = {**DEFAULT, **rule}
@@ -140,7 +154,7 @@ def normalize(text):
             raise ValueError('operation: summary, change или log_return')
         fields.add(rule['field'])
     else:
-        raise ValueError('kind: strategy или series')
+        raise ValueError('kind: strategy, smc или series')
     return rule, sorted(fields)
 
 
@@ -242,7 +256,8 @@ class DailyRange:
 
 
 def run(rows, rule, fields, record):
-    features = Context() if any(f.startswith(('weekly','delta')) or f in ('trade_count','poc','book_imbalance','book_spread') for f in fields) else None
+    smc = smc_replay.Replay(rule['smc']) if rule['kind']=='smc' else None
+    features = Context() if not smc and any(f.startswith(('weekly','delta')) or f in ('trade_count','poc','book_imbalance','book_spread') for f in fields) else None
     averages = MovingAverages(rule['technical']) if 'technical' in rule else None
     fixed = rule.get('level')
     ranges = DailyRange()
@@ -255,10 +270,11 @@ def run(rows, rule, fields, record):
     pnl = fees = funding = peak = max_drawdown = wins = count = 0
     n = mean = m2 = 0
     minimum = maximum = old = None
+    chart_tf = rule.get('technical',{}).get('timeframe','1m') if smc is None else smc.p['entry']
 
     def finish(ts, raw, reason):
         nonlocal trade, count, pnl, fees, funding, wins, peak, max_drawdown
-        side, entry, start, tp, sl, signal, regime = trade
+        side, entry, start, tp, sl, signal, regime, plan = trade
         maker = reason == 'TP'
         price = raw if maker else raw * (1-side*SLIPPAGE)
         qty = rule['notional']/entry
@@ -269,10 +285,15 @@ def run(rows, rule, fields, record):
         peak = max(peak,pnl); max_drawdown = max(max_drawdown,peak-pnl); exits[reason] += 1
         stats = by_range[regime]
         stats['trades'] += 1; stats['wins'] += net>0; stats['net_pnl'] += net
-        record(dict(entry_ms=start,exit_ms=ts,entry_price=entry,exit_price=price, take_profit=tp,stop_loss=sl,
+        order = dict(entry_ms=start,exit_ms=ts,entry_price=entry,exit_price=price, take_profit=tp,stop_loss=sl,
                     net_pnl=net,net_pct=100*net/rule['notional'],fee=fee,funding=carry,qty=qty,notional=rule['notional'],
                     side='LONG' if side>0 else 'SHORT', exit_reason=reason,signal=signal,
-                    chart_timeframe=rule.get('technical',{}).get('timeframe','1m'),regime=regime))
+                    chart_timeframe=chart_tf,regime=regime)
+        if plan is not None and plan.zone is not None:
+            zone = plan.zone
+            order['smc_zone'] = dict(low=zone.low,high=zone.high,known_ms=zone.known,
+                                     kind='OB' if smc.p['setup']=='ob_retest' else 'FVG ∩ OB' if smc.p['setup']=='full' else 'FVG')
+        record(order)
         trade = None
 
     for ts, data in rows:
@@ -288,16 +309,26 @@ def run(rows, rule, fields, record):
             if trade:
                 finish(ts,o,'GAP')
         if pending and not trade:
-            side, signal, signal_regime = pending
+            side, signal, signal_regime, plan = pending
             entry=o*(1+side*SLIPPAGE); tp=entry*(1+side*rule['take_profit_pct']/100); sl=entry*(1-side*rule['stop_loss_pct']/100)
             floor=min_take_profit_price('long' if side>0 else 'short',entry,COSTS,DEFAULT_EXIT_POLICY,rule['max_holding_minutes']*MINUTE)
-            if side*(tp-floor) >= 0:
-                trade = (side,entry,ts,tp,sl,signal,signal_regime)
-            else:
+            valid_risk = True
+            if plan is not None and smc.p['risk']=='liquidity':
+                sl = plan.stop
+                risk = side*(entry-sl)
+                valid_risk = 0<risk<=entry*rule['stop_loss_pct']/100
+                if valid_risk:
+                    tp = next((p for p in plan.targets if side*(p-floor)>=0 and side*(p-entry)>=smc.p['min_rr']*risk),None)
+                    if tp is None: skips['NO_ELIGIBLE_LIQUIDITY_TARGET'] += 1
+                else:
+                    skips['STRUCTURAL_STOP_OUT_OF_RANGE'] += 1
+            if valid_risk and tp is not None and side*(tp-floor) >= 0:
+                trade = (side,entry,ts,tp,sl,signal,signal_regime,plan)
+            elif valid_risk and tp is not None:
                 skips['TP_BELOW_MIN_NET'] += 1
         pending = None
         if trade:
-            side, _, start, tp, sl, _, _ = trade
+            side, _, start, tp, sl, _, _, _ = trade
             if side*(o-sl) <= 0:
                 finish(ts,o,'SL')
             elif side*(o-tp) >= 0:
@@ -308,6 +339,14 @@ def run(rows, rule, fields, record):
                 finish(ts+MINUTE,tp,'TP')
             elif ts+MINUTE-start >= rule['max_holding_minutes']*MINUTE:
                 finish(ts+MINUTE,c,'TIMEOUT')
+        if smc:
+            signal = smc.push(ts,data,gap)
+            if signal and not trade:
+                pending = signal.side,signal.reason,regime,signal
+            elif signal:
+                skips['POSITION_ALREADY_OPEN'] += 1
+            prev,prev_close = ts,c
+            continue
         level, ctx = features.update(ts,data,prev) if features else (
             None,dict(open=o,high=h,low=l,close=c,volume=data[4]))
         if averages:
@@ -351,15 +390,19 @@ def run(rows, rule, fields, record):
             if side:
                 parts = [f'{f}={ctx[f]:.6g}' for f in fields if ctx.get(f) is not None]
                 label = 'Выбранный уровень' if fixed else 'Недельный уровень'
-                pending = side, ' · '.join(([f'{label} {level:.6g}'] if level is not None else [])+parts), regime
+                pending = side, ' · '.join(([f'{label} {level:.6g}'] if level is not None else [])+parts), regime,None
     if trade:
         finish(last+MINUTE,prev_close,'END_OF_DATA')
-    return dict(first_ms=first,through_ms=last,bars=bars,missing_minutes=missing,source_ready_minutes=eligible,
+    result = dict(first_ms=first,through_ms=last,bars=bars,missing_minutes=missing,source_ready_minutes=eligible,
                 trades=count,wins=wins,net_pnl=pnl,fees=fees,funding=funding,max_drawdown=max_drawdown,
                 by_range=by_range,high_range_pct=HIGH_RANGE_PCT,
                 exit_reasons=dict(exits),skipped=dict(skips),trading_authorized=False,
-                series=None if rule['kind']=='strategy' else dict(samples=n,mean=mean if n else None,
+                series=None if rule['kind']!='series' else dict(samples=n,mean=mean if n else None,
                     std=math.sqrt(max(0,m2/(n-1))) if n>1 else None,min=minimum,max=maximum))
+    if smc:
+        result['smc'] = smc.diagnostics()
+        result['source_ready_minutes'] = None
+    return result
 
 
 def run_files(directory):

@@ -21,8 +21,19 @@
   instructions.addEventListener('input',invalidate);
   $('rule-example').onclick = () => setExample(example);
   $('rule-series').onclick = () => setExample(series);
-  document.addEventListener('terminan:study', event => {
-    selection=event.detail;
+  const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w'];
+  for(const [id,initial] of [['smc-entry','5m'],['smc-confirm','1h'],['smc-context','4h']]){
+    $(id).replaceChildren(...frames.map(tf=>new Option(tf,tf,tf===initial,tf===initial)));
+  }
+  function riskFields(){
+    const structural=selection?.smc && $('smc-risk').value==='liquidity';
+    $('rule-tp-box').hidden=!!structural;
+    $('smc-rr').closest('label').hidden=!structural;
+    $('smc-risk-note').hidden=!structural;
+  }
+  $('smc-risk').onchange=riskFields;
+  function selectStudy(detail) {
+    selection=detail;
     const level=selection.level, ma=selection.technical;
     const box=$('strategy-builder'), entries=$('rule-entry');
     const choices=level ? [['toward','Вход к уровню при приближении'],['away','Вход от уровня при приближении'],
@@ -30,12 +41,18 @@
       [['sma_cross','Оба пересечения'],['long','Пересечение вверх · лонг'],['short','Пересечение вниз · шорт'],
        ['above','Быстрая выше медленной · лонг'],['below','Быстрая ниже медленной · шорт']];
     entries.replaceChildren(...choices.map(([value,label])=>new Option(label,value)));
-    $('rule-builder-title').textContent=level?`Уровень ${level.price} · ${level.timeframe} · известен с ${date(level.confirmed_ms)} UTC`:
-      `SMA ${ma.fast}/${ma.slow} · ${ma.timeframe}`;
+    $('rule-builder-title').textContent=selection.smc?'Smart Money · подтверждение на двух старших таймфреймах':
+      level?`Уровень ${level.price} · ${level.timeframe} · известен с ${date(level.confirmed_ms)} UTC`:`SMA ${ma.fast}/${ma.slow} · ${ma.timeframe}`;
+    $('smc-parameters').hidden=!selection.smc;
+    $('rule-entry-box').hidden=!!selection.smc;
+    $('rule-regime-box').hidden=!!selection.smc;
     $('rule-distance-box').hidden=!level;
+    riskFields();
     box.hidden=false;
     $('tab-strategies').click(); box.scrollIntoView({block:'nearest'});
-  });
+  }
+  document.addEventListener('terminan:study', event => selectStudy(event.detail));
+  $('rule-smc').onclick=()=>selectStudy({symbol:symbol(),smc:true});
   $('rule-entry').addEventListener('change',()=>{
     $('rule-distance-box').hidden=!selection?.level || $('rule-entry').value.startsWith('break-');
   });
@@ -45,6 +62,14 @@
     if(checks.some(n=>n.value===''||!n.checkValidity())){status('Проверьте числовые параметры сделки');return;}
     const rule={kind:'strategy', side:chosen, take_profit_pct:+$('rule-tp').value, stop_loss_pct:+$('rule-sl').value,
       max_holding_minutes:+$('rule-hold').value,notional:+$('rule-notional').value};
+    if(selection.smc){
+      const {take_profit_pct,stop_loss_pct,max_holding_minutes,notional}=rule;
+      const risk=$('smc-risk').value;
+      setExample(JSON.stringify({kind:'smc',take_profit_pct:risk==='fixed'?take_profit_pct:1.3,stop_loss_pct,max_holding_minutes,notional,
+        smc:{entry:$('smc-entry').value,confirm:$('smc-confirm').value,context:$('smc-context').value,setup:$('smc-setup').value,
+          risk,delta:$('smc-delta').checked,min_rr:risk==='liquidity'?+$('smc-rr').value:1.3}},null,2));
+      $('rule-preview').focus(); return;
+    }
     const clauses=[];
     if(selection.level){
       rule.level={price:Number(selection.level.price),available_ms:selection.level.confirmed_ms};
@@ -103,7 +128,9 @@
         const when=run.created_at.slice(0,16).replace('T',' ');
         let details=run.error||'';
         if(r){
-          details=`${date(r.first_ms)} — ${date(r.through_ms)} UTC · минут ${number(r.bars)} · данные для правила ${number(r.source_ready_minutes)} · пропуски ${number(r.missing_minutes)}`;
+          details=`${date(r.first_ms)} — ${date(r.through_ms)} UTC · минут ${number(r.bars)} · пропуски ${number(r.missing_minutes)}`;
+          if(r.smc)details+=` · баров входа ${number(r.smc.entry_bars)} · согласованный контекст ${number(r.smc.aligned_bars)} · сигналов ${number(r.smc.signals||0)} · без подходящей цели ${number(r.skipped?.NO_ELIGIBLE_LIQUIDITY_TARGET||0)}`;
+          else details+=` · данные для правила ${number(r.source_ready_minutes)}`;
           if(r.series) details+=` · наблюдений ${number(r.series.samples)} · среднее ${number(r.series.mean)} · σ ${number(r.series.std)} · min ${number(r.series.min)} · max ${number(r.series.max)}`;
           else {
             details+=` · сделок ${number(r.trades)} · чистый PnL ${number(r.net_pnl)} USDT · комиссий ${number(r.fees)} · фандинг ${number(r.funding)} · просадка ${number(r.max_drawdown)} · отклонено по TP ${number(r.skipped?.TP_BELOW_MIN_NET||0)}`;
@@ -111,7 +138,8 @@
           }
         }
         const study=run.rule.technical, level=run.rule.level;
-        const title=study?`SMA ${study.fast}/${study.slow} ${study.timeframe} · `:level?`Уровень ${level.price} · `:'';
+        const smc=run.rule.smc;
+        const title=smc?`SMC ${smc.entry} / ${smc.confirm} / ${smc.context} · ${smc.setup} · `:study?`SMA ${study.fast}/${study.slow} ${study.timeframe} · `:level?`Уровень ${level.price} · `:'';
         node.textContent=`${title}${when} UTC · ${run.run_id.slice(0,8)} · ${ {queued:'В очереди',running:'Считается',done:'Готово',failed:'Ошибка'}[run.status] } · ${details}`;
         if (r?.trades){
           const link=document.createElement('a'); link.href='/strategies?'+new URLSearchParams({source:'rules',symbol:selected,run:run.run_id});
