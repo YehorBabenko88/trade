@@ -184,6 +184,10 @@ def assign_regimes(trades):
     vols = sorted(t["vol_24h"] for t in trades if t.get("vol_24h") is not None)
     cut = (vols[len(vols) // 3], vols[(2 * len(vols)) // 3]) if len(vols) >= 3 else None
     for t in trades:
+        declared = t.get('regime')
+        if declared in ('wide','other','unknown'):
+            t['regime'] = {'wide':'Широкий предыдущий день','other':'Обычный предыдущий день','unknown':'Нет полного предыдущего дня'}[declared]
+            continue
         parts = []
         if cut and t.get("vol_24h") is not None:
             parts.append("vol:" + ("low" if t["vol_24h"] < cut[0] else "high" if t["vol_24h"] >= cut[1] else "mid"))

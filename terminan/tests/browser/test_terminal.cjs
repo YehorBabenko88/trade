@@ -54,6 +54,8 @@ async function setup(page, g) {
     if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
     if (url.pathname === '/') return route.fulfill({contentType: 'text/html', body: fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')});
     if (url.pathname === '/api/instruments') return route.fulfill({headers: GRID, json: ['BTCUSDT', 'ETHUSDT']});
+    if (url.pathname === '/api/levels') return route.fulfill({json:[{timeframe:'1h',side:'high',price:sym==='BTCUSDT'?100:200,confirmed_ms:NOW-70*MIN}]});
+    if (url.pathname === '/api/lab/rule-runs') return route.fulfill({json:{runs:[]}});
     if (url.pathname === '/api/candles') {
       g.candleRequests.push(Object.fromEntries(url.searchParams));
       const end = url.searchParams.get('end_ms');
@@ -245,4 +247,32 @@ test('read-only Terminan: an order refused for the missing operator token is exp
   } finally {
     await browser.close();
   }
+});
+
+test('chart level and SMA launch the same configurable replay panel', async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
+  try {
+    const page=await browser.newPage({viewport:{width:1440,height:1000}});
+    await setup(page,mockGrid());
+    await page.goto('http://127.0.0.1:8765/');
+    await page.waitForFunction(()=>window.TerminanTerminal?.debug().studies.levels.length);
+    const level=await page.evaluate(()=>window.TerminanTerminal.debug().studies.levels[0]);
+    await page.locator('#chart-level-mode').click();
+    await page.locator('#chart').click({position:{x:level.at+25,y:level.Y}});
+    await page.locator('#rule-builder-title').filter({hasText:'Уровень 100'}).waitFor();
+    await page.locator('#rule-entry').selectOption('break-up');
+    await page.locator('#rule-tp').fill('2.25');
+    await page.locator('#rule-apply-selection').click();
+    let rule=JSON.parse(await page.locator('#rule-instructions').inputValue());
+    assert.equal(rule.level.available_ms,NOW-70*MIN);
+    assert.equal(rule.take_profit_pct,2.25);
+    assert.deepEqual(rule.when,['level_cross_up','==',1]);
+    await page.locator('#chart-ma-test').click();
+    await page.waitForFunction(()=>window.TerminanTerminal.debug().studies.sma>0);
+    await page.locator('#rule-builder-title').filter({hasText:'SMA 20/50'}).waitFor();
+    await page.locator('#rule-apply-selection').click();
+    rule=JSON.parse(await page.locator('#rule-instructions').inputValue());
+    assert.deepEqual(rule.technical,{timeframe:'1m',fast:20,slow:50});
+    assert.equal(await page.getByRole('tab').count(),5);
+  } finally {await browser.close();}
 });

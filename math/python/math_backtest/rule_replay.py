@@ -12,11 +12,17 @@ from .research.exit_policy import DEFAULT_EXIT_POLICY, ExitCosts, min_take_profi
 from .volatility_harvest import MAKER_FEE, TAKER_FEE
 
 MINUTE, WEEK, MONDAY = 60_000, 604_800_000, 345_600_000
+DAY = 86_400_000
+TF_MS = dict(zip(('1m','3m','5m','15m','30m','1h','4h','1d'),
+                 (MINUTE*n for n in (1,3,5,15,30,60,240,1440))))
+HIGH_RANGE_PCT = 8.0
+MA_FIELDS = frozenset(('sma_fast','sma_slow','sma_cross_up','sma_cross_down'))
+LEVEL_FIELDS = frozenset(('level_distance_pct','level_approach','level_cross_up','level_cross_down'))
 SLIPPAGE = 0.0003
 FUNDING_BPS = 1.0
 COSTS = ExitCosts(TAKER_FEE, MAKER_FEE, funding_bps_per_8h=FUNDING_BPS)
 FIELDS = frozenset(('open','high','low','close','volume','delta_1m','delta_5m','delta_5m_prev','trade_count',
-                    'poc','book_imbalance','book_spread','weekly_distance_pct','weekly_approach'))
+                    'poc','book_imbalance','book_spread','weekly_distance_pct','weekly_approach','day_range_pct')) | MA_FIELDS | LEVEL_FIELDS
 OPS = {'>': operator.gt, '>=': operator.ge, '<': operator.lt, '<=': operator.le, '==': operator.eq, '!=': operator.ne}
 DEFAULT = dict(kind='strategy', side='toward', take_profit_pct=1.3, stop_loss_pct=3,
                max_holding_minutes=1440, notional=100,
@@ -95,11 +101,11 @@ def normalize(text):
     fields = set()
     kind = rule.get('kind')
     if kind == 'strategy':
-        if set(rule) - set(DEFAULT) or 'when' not in rule:
+        if set(rule) - (set(DEFAULT) | {'technical','level'}) or 'when' not in rule:
             raise ValueError('Неизвестное поле стратегии или отсутствует when')
         rule = {**DEFAULT, **rule}
-        if rule['side'] not in ('long','short','toward','away'):
-            raise ValueError('side: long, short, toward или away')
+        if rule['side'] not in ('long','short','toward','away','sma_cross'):
+            raise ValueError('side: long, short, toward, away или sma_cross')
         number(rule['take_profit_pct'], .0001, 99, 'TP %')
         number(rule['stop_loss_pct'], .0001, 99, 'SL %')
         number(rule['notional'], 1, 1e7, 'Номинал USDT')
@@ -108,9 +114,27 @@ def normalize(text):
         number(rule['max_holding_minutes'], 1, 10080, 'Минут удержания')
         validate_rule(rule['when'], fields)
         if rule['side'] in ('toward','away'):
-            fields.add('weekly_distance_pct')
+            fields.add('level_distance_pct' if 'level' in rule else 'weekly_distance_pct')
+        if rule['side']=='sma_cross':
+            fields.update(('sma_cross_up','sma_cross_down'))
+        if 'level' in rule:
+            level = rule['level']
+            if type(level) is not dict or set(level) != {'price','available_ms'} or type(level['available_ms']) is not int:
+                raise ValueError('Уровень требует price и available_ms')
+            number(level['price'],1e-12,1e15,'Цена уровня')
+            number(level['available_ms'],0,253402300799999,'Время подтверждения уровня')
+            fields.add('level_distance_pct')
+        if fields & LEVEL_FIELDS and 'level' not in rule:
+            raise ValueError('Укажите цену и время подтверждения выбранного уровня')
+        if 'technical' in rule:
+            tech = rule['technical']
+            if (type(tech) is not dict or set(tech) != {'timeframe','fast','slow'} or tech['timeframe'] not in TF_MS
+                or type(tech['fast']) is not int or type(tech['slow']) is not int or not 2 <= tech['fast'] < tech['slow'] <= 500):
+                raise ValueError('SMA требует timeframe и периоды 2 ≤ fast < slow ≤ 500')
+        if fields & MA_FIELDS and 'technical' not in rule:
+            raise ValueError('Укажите таймфрейм и периоды SMA')
     elif kind == 'series':
-        if set(rule) != {'kind','field','operation'} or type(rule['field']) is not str or rule['field'] not in FIELDS:
+        if set(rule) != {'kind','field','operation'} or type(rule['field']) is not str or rule['field'] not in FIELDS - MA_FIELDS - LEVEL_FIELDS:
             raise ValueError('Исследование требует kind, field и operation')
         if rule['operation'] not in ('summary','change','log_return'):
             raise ValueError('operation: summary, change или log_return')
@@ -167,8 +191,62 @@ class Context:
         return level, ctx
 
 
+class MovingAverages:
+    def __init__(self, spec):
+        self.width = TF_MS[spec['timeframe']]
+        self.periods = spec['fast'], spec['slow']
+        self.windows = [deque(),deque()]
+        self.sums = [0.0,0.0]
+        self.bucket = self.sign = None
+        self.count = 0
+
+    def update(self, ts, close, gap):
+        bucket = ts // self.width
+        if gap:
+            for window in self.windows:
+                window.clear()
+            self.sums[:] = 0.0,0.0
+            self.sign = self.bucket = None
+        if bucket != self.bucket:
+            self.bucket, self.count = bucket,0
+        self.count += 1
+        if (ts+MINUTE)%self.width or self.count != self.width//MINUTE:
+            return None
+        for i,(window,period) in enumerate(zip(self.windows,self.periods)):
+            window.append(close); self.sums[i] += close
+            if len(window)>period:
+                self.sums[i] -= window.popleft()
+        if len(self.windows[1]) < self.periods[1]:
+            return None
+        fast,slow = (total/period for total,period in zip(self.sums,self.periods))
+        diff = fast-slow
+        sign = 0 if math.isclose(fast,slow,rel_tol=1e-12) else (1 if diff>0 else -1)
+        previous,self.sign = self.sign,sign
+        return dict(sma_fast=fast,sma_slow=slow,sma_cross_up=int(previous in (-1,0) and sign==1),
+                    sma_cross_down=int(previous in (0,1) and sign==-1))
+
+
+class DailyRange:
+    def __init__(self):
+        self.day = self.pct = None
+        self.count = 0
+
+    def update(self, ts, o, h, l):
+        day = ts//DAY
+        if day != self.day:
+            self.pct = 100*(self.high-self.low)/self.open if self.count==1440 and day==self.day+1 else None
+            self.day,self.open,self.high,self.low,self.count = day,o,h,l,0
+        self.count += 1
+        self.high,self.low = max(h,self.high),min(l,self.low)
+        return self.pct
+
+
 def run(rows, rule, fields, record):
-    features = Context()
+    features = Context() if any(f.startswith(('weekly','delta')) or f in ('trade_count','poc','book_imbalance','book_spread') for f in fields) else None
+    averages = MovingAverages(rule['technical']) if 'technical' in rule else None
+    fixed = rule.get('level')
+    ranges = DailyRange()
+    by_range = {k:dict(trades=0,wins=0,net_pnl=0.0) for k in ('wide','other','unknown')}
     first = last = prev = prev_close = None
     bars = missing = eligible = 0
     skips = Counter()
@@ -180,7 +258,7 @@ def run(rows, rule, fields, record):
 
     def finish(ts, raw, reason):
         nonlocal trade, count, pnl, fees, funding, wins, peak, max_drawdown
-        side, entry, start, tp, sl, signal = trade
+        side, entry, start, tp, sl, signal, regime = trade
         maker = reason == 'TP'
         price = raw if maker else raw * (1-side*SLIPPAGE)
         qty = rule['notional']/entry
@@ -189,15 +267,20 @@ def run(rows, rule, fields, record):
         net = side*(price-entry)*qty-fee-carry
         count += 1; pnl += net; fees += fee; funding += carry; wins += net > 0
         peak = max(peak,pnl); max_drawdown = max(max_drawdown,peak-pnl); exits[reason] += 1
+        stats = by_range[regime]
+        stats['trades'] += 1; stats['wins'] += net>0; stats['net_pnl'] += net
         record(dict(entry_ms=start,exit_ms=ts,entry_price=entry,exit_price=price, take_profit=tp,stop_loss=sl,
                     net_pnl=net,net_pct=100*net/rule['notional'],fee=fee,funding=carry,qty=qty,notional=rule['notional'],
-                    side='LONG' if side>0 else 'SHORT', exit_reason=reason,signal=signal,chart_timeframe='1m'))
+                    side='LONG' if side>0 else 'SHORT', exit_reason=reason,signal=signal,
+                    chart_timeframe=rule.get('technical',{}).get('timeframe','1m'),regime=regime))
         trade = None
 
     for ts, data in rows:
         first = ts if first is None else first
         last = ts; bars += 1
         o,h,l,c = data[:4]
+        day_range = ranges.update(ts,o,h,l)
+        regime = 'unknown' if day_range is None else 'wide' if day_range>=HIGH_RANGE_PCT else 'other'
         gap = prev is not None and ts != prev + MINUTE
         if gap:
             missing += max(0,(ts-prev)//MINUTE-1)
@@ -205,16 +288,16 @@ def run(rows, rule, fields, record):
             if trade:
                 finish(ts,o,'GAP')
         if pending and not trade:
-            side, signal = pending
+            side, signal, signal_regime = pending
             entry=o*(1+side*SLIPPAGE); tp=entry*(1+side*rule['take_profit_pct']/100); sl=entry*(1-side*rule['stop_loss_pct']/100)
             floor=min_take_profit_price('long' if side>0 else 'short',entry,COSTS,DEFAULT_EXIT_POLICY,rule['max_holding_minutes']*MINUTE)
             if side*(tp-floor) >= 0:
-                trade = (side,entry,ts,tp,sl,signal)
+                trade = (side,entry,ts,tp,sl,signal,signal_regime)
             else:
                 skips['TP_BELOW_MIN_NET'] += 1
         pending = None
         if trade:
-            side, _, start, tp, sl, _ = trade
+            side, _, start, tp, sl, _, _ = trade
             if side*(o-sl) <= 0:
                 finish(ts,o,'SL')
             elif side*(o-tp) >= 0:
@@ -225,8 +308,25 @@ def run(rows, rule, fields, record):
                 finish(ts+MINUTE,tp,'TP')
             elif ts+MINUTE-start >= rule['max_holding_minutes']*MINUTE:
                 finish(ts+MINUTE,c,'TIMEOUT')
-        level, ctx = features.update(ts,data,prev)
+        level, ctx = features.update(ts,data,prev) if features else (
+            None,dict(open=o,high=h,low=l,close=c,volume=data[4]))
+        if averages:
+            ma = averages.update(ts,c,gap)
+            if ma is None:
+                prev,prev_close = ts,c
+                continue
+            ctx.update(ma)
+        if fixed and ts+MINUTE < fixed['available_ms']:
+            prev,prev_close = ts,c
+            continue
+        ctx['day_range_pct'] = day_range
         ctx['weekly_approach'] = None if level is None or prev_close is None or gap else int(abs(c-level)<abs(prev_close-level))
+        if fixed and ts+MINUTE >= fixed['available_ms']:
+            level = fixed['price']
+            ctx['level_distance_pct'] = 100*abs(c-level)/level
+            if prev_close is not None and not gap and ts>=fixed['available_ms']:
+                ctx.update(level_approach=int(abs(c-level)<abs(prev_close-level)),
+                           level_cross_up=int(prev_close<=level<c),level_cross_down=int(prev_close>=level>c))
         prev, prev_close = ts,c
         if rule['kind'] == 'series':
             value = ctx[rule['field']]
@@ -244,15 +344,19 @@ def run(rows, rule, fields, record):
         if not trade and matches(rule['when'],ctx):
             name = rule['side']
             side = 1 if name == 'long' else -1 if name == 'short' else 0
-            if not side and level is not None and level != c:
+            if name=='sma_cross':
+                side = ctx['sma_cross_up'] - ctx['sma_cross_down']
+            if name in ('toward','away') and level is not None and level != c:
                 side = (1 if level > c else -1) * (1 if name=='toward' else -1)
             if side:
                 parts = [f'{f}={ctx[f]:.6g}' for f in fields if ctx.get(f) is not None]
-                pending = side, ' · '.join(([f'Недельный уровень {level:.6g}'] if level is not None else [])+parts)
+                label = 'Выбранный уровень' if fixed else 'Недельный уровень'
+                pending = side, ' · '.join(([f'{label} {level:.6g}'] if level is not None else [])+parts), regime
     if trade:
         finish(last+MINUTE,prev_close,'END_OF_DATA')
     return dict(first_ms=first,through_ms=last,bars=bars,missing_minutes=missing,source_ready_minutes=eligible,
                 trades=count,wins=wins,net_pnl=pnl,fees=fees,funding=funding,max_drawdown=max_drawdown,
+                by_range=by_range,high_range_pct=HIGH_RANGE_PCT,
                 exit_reasons=dict(exits),skipped=dict(skips),trading_authorized=False,
                 series=None if rule['kind']=='strategy' else dict(samples=n,mean=mean if n else None,
                     std=math.sqrt(max(0,m2/(n-1))) if n>1 else None,min=minimum,max=maximum))

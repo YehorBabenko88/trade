@@ -245,6 +245,35 @@ function candleIndex(t) {
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rows[mid].t <= t) lo = mid; else hi = mid - 1; }
   return t < rows[lo].t + timeframeMs(S.tf) ? lo : -1;
 }
+function chartSma() {
+  const fast=Number($('sma-fast')?.value), slow=Number($('sma-slow')?.value);
+  return Number.isInteger(fast) && Number.isInteger(slow) && 2<=fast && fast<slow && slow<=500 ? {timeframe:S.tf,fast,slow} : null;
+}
+
+function drawAverages(ctx, box, rows, settings) {
+  const step = timeframeMs(S.tf);
+  for (const [period,color] of [[settings.fast,'#55d9c0'],[settings.slow,'#e6b16b']]) {
+    let total=0, count=0, previous=null, down=false;
+    ctx.beginPath(); ctx.strokeStyle=color; ctx.lineWidth=1.5;
+    for(let i=Math.max(0,box.start-period+1);i<box.end;i++) {
+      const current=rows[i], close=num(current.c);
+      if ((previous!==null && current.t!==previous+step) || current.complete===false || !Number.isFinite(close)) {
+        total=0; count=0; down=false;
+      }
+      previous=current.t;
+      if(current.complete===false || !Number.isFinite(close))continue;
+      total+=close; count++;
+      if(count>period)total-=num(rows[i-period].c);
+      if(count<period || i<box.start)continue;
+      const x=box.xAt(i),y=box.y(total/period);
+      if(down)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+      down=true;
+      if(y>=0&&y<box.ph)S.smaHits.push({x,y,settings});
+    }
+    ctx.stroke(); ctx.lineWidth=1;
+  }
+}
+
 function drawChart() {
   const c = $('chart'); if (!c) return;
   const dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight;
@@ -252,7 +281,8 @@ function drawChart() {
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   x.font = '11px "JetBrains Mono",Consolas,monospace'; x.textBaseline = 'middle';
-  S.lines = []; S.tradeHits = []; S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
+  S.lines = []; S.tradeHits = []; S.levelHits=[]; S.smaHits=[];
+  S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0};
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
   const axisW = 70, timeH = 18, pw = w - axisW, ph = h - timeH;
   const {start, end} = visible(), view = rows.slice(start, end), dx = pw / Math.max(1, view.length);
@@ -283,8 +313,14 @@ function drawChart() {
   // levels
   if ($('showlevels')?.checked) for (const l of (P?.levels || [])) {
     const p = num(l.price); if (!(p >= lo && p <= hi)) continue;
-    x.strokeStyle = l.side === 'high' ? '#f0b66e' : '#75a9f5'; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(0, y(p)); x.lineTo(pw, y(p)); x.stroke(); x.setLineDash([]);
-    S.drawn.levels++; x.fillStyle = x.strokeStyle; x.fillText(l.timeframe + ' ' + l.side + ' ' + l.price, 5, Math.max(10, y(p) - 7));
+    const first = Number.isFinite(l.confirmed_ms) ? view.findIndex(r=>r.t+timeframeMs(S.tf)>l.confirmed_ms) : 0;
+    if(first<0)continue;
+    const at = first*dx, Y=y(p);
+    const picked=S.studyLevel?.confirmed_ms===l.confirmed_ms&&S.studyLevel?.price===l.price;
+    x.strokeStyle = picked ? '#55d9c0' : l.side === 'high' ? '#f0b66e' : '#75a9f5';
+    x.setLineDash(picked ? [] : [5,4]); x.beginPath(); x.moveTo(at,Y); x.lineTo(pw,Y); x.stroke(); x.setLineDash([]);
+    S.drawn.levels++; x.fillStyle = x.strokeStyle; x.fillText(l.timeframe + ' ' + l.side + ' ' + l.price, at+5, Math.max(10,Y-7));
+    if(Number.isFinite(l.confirmed_ms))S.levelHits.push({Y,at,level:l});
   }
   // candles + POC
   const body = Math.max(1, dx * .62);
@@ -296,6 +332,8 @@ function drawChart() {
     x.fillRect(X - body / 2, top, body, Math.max(1, Math.abs(y(num(r.o)) - y(num(r.c)))));
     if ($('showpoc')?.checked && r.poc != null && Number.isFinite(num(r.poc))) { x.fillStyle = '#f2d14b'; x.fillRect(X - Math.max(1, dx * .45), y(num(r.poc)) - 1, Math.max(2, dx * .9), 2); }
   });
+  const sma = $('show-sma')?.checked && chartSma();
+  if(sma){x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();drawAverages(x,S.chartBox,rows,sma);x.restore();}
   // backtest trades (research simulation, toggle)
   if ($('showbacktest')?.checked && S.strategies?.runs?.length) {
     for (const run of S.strategies.runs.filter(r => r._show !== false).slice(0, 3)) for (const t of run.trades || []) {
@@ -416,8 +454,39 @@ function chartEvents() {
     if (visible().start === 0) loadOlder(); redraw();
   }, {passive: false});
   const local = e => { const r = c.getBoundingClientRect(); return {X: e.clientX - r.left, Y: e.clientY - r.top}; };
+  const selectButton=$('chart-level-mode'), studyMessage=$('chart-study-message');
+  function chooseMode(active) {
+    S.pickingStudy=active;
+    selectButton?.setAttribute('aria-pressed',String(active));
+    if(studyMessage)studyMessage.textContent=active?'Нажмите на линию уровня или SMA':'';
+  }
+  function openBuilder(detail) {
+    chooseMode(false);
+    document.dispatchEvent(new CustomEvent('terminan:study',{detail:{symbol:S.symbol,...detail}}));
+  }
+  selectButton?.addEventListener('click',()=>chooseMode(!S.pickingStudy));
+  $('chart-ma-test')?.addEventListener('click',()=>{
+    const settings=chartSma();
+    if(!settings){studyMessage.textContent='Укажите 2 ≤ быстрая < медленная ≤ 500';return;}
+    $('show-sma').checked=true; redraw(); openBuilder({technical:settings});
+  });
+  for(const id of ['show-sma','sma-fast','sma-slow'])$(id)?.addEventListener('change',()=>{
+    const settings=chartSma();
+    if(studyMessage)studyMessage.textContent=settings?'':'Укажите 2 ≤ быстрая < медленная ≤ 500';
+    redraw();
+    if($('show-sma')?.checked && settings && !S.historical && settings.slow+120>S.rows.length)P?.loadChart?.(true);
+  });
   c.addEventListener('pointerdown', e => {
     const {X, Y} = local(e), box = S.chartBox; if (!box) return;
+    if(S.pickingStudy){
+      if(X<box.pw && Y<box.ph){
+        const levels=S.levelHits.filter(h=>X>=h.at&&Math.abs(Y-h.Y)<8).sort((a,b)=>Math.abs(a.Y-Y)-Math.abs(b.Y-Y));
+        const moving=S.smaHits.find(h=>Math.hypot(X-h.x,Y-h.y)<8);
+        if(levels[0]){S.studyLevel=levels[0].level;openBuilder({level:S.studyLevel});redraw();return;}
+        if(moving){openBuilder({technical:moving.settings});return;}
+      }
+      studyMessage.textContent='Линия не выбрана. Нажмите ближе к уровню или SMA';return;
+    }
     const hit = (S.tradeHits || []).map(h => ({...h,distance:Math.hypot(X-h.x,Y-h.y)})).filter(h=>h.distance<10)
       .sort((a,b)=>a.distance-b.distance)[0];
     if (hit && $('chart-trade-popup')) {
@@ -659,6 +728,7 @@ window.TerminanTerminal = {
     S.symbol = symbol; S.rows = []; S.liveRows = []; S.historical = false; S.book = null; S.tape = [];
     S.last = null; S.overview = null; S.strategies = null; S.offset = 0; S.olderDone = false;
     S.selectedTrade=null; if ($('chart-trade-popup')) $('chart-trade-popup').hidden=true;
+    S.studyLevel=null;
     renderLadder(); renderPosition(); redraw(); pollOverview(true);
     if (!$('panel-strategies').hidden || $('showbacktest').checked) loadStrategies();
     if (!$('panel-stats').hidden) loadStats();
@@ -690,6 +760,7 @@ window.TerminanTerminal = {
   debug() {
     const r = $('chart').getBoundingClientRect();
     return {symbol: S.symbol, rows: S.rows.length, first: S.rows[0]?.t ?? null, drawn: {...S.drawn}, offset: S.offset,
+      studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]},
       lines: S.lines.map(l => ({id: l.order.id, field: l.field, x: r.left + 20, y: r.top + l.Y})), mode: S.mode};
   },
 };

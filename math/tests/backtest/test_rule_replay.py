@@ -48,3 +48,34 @@ def test_russian_template_and_series_ignores_returns_across_gaps():
     result = rr.run([bar(0,11,11,11,11),bar(rr.MINUTE,12,12,12,12),bar(3*rr.MINUTE,200,200,200,200)],
                     rule,fields,lambda _: None)
     assert result['series']['samples'] == 1 and result['series']['mean'] == 1
+
+
+def test_sma_signals_use_completed_buckets_and_reset_after_gaps():
+    sma=rr.MovingAverages(dict(timeframe='3m',fast=2,slow=3))
+    closes=[3,2,1,7]
+    for i,close in enumerate(closes):
+        assert sma.update(i*3*rr.MINUTE,999,False) is None
+        assert sma.update((i*3+1)*rr.MINUTE,999,False) is None
+        current=sma.update((i*3+2)*rr.MINUTE,close,False)
+    assert current == dict(sma_fast=4,sma_slow=10/3,sma_cross_up=1,sma_cross_down=0)
+    assert sma.update(13*rr.MINUTE,999,True) is None
+    assert sma.update(14*rr.MINUTE,999,False) is None
+
+
+def test_selected_level_is_never_used_before_confirmation():
+    rule, fields = rr.normalize(json.dumps({'kind':'strategy','side':'long', 'level':{'price':100,'available_ms':3*rr.MINUTE},
+                                            'when':['level_cross_up','==',1]}))
+    closes=[99,101,99,101,102]
+    rows=[bar(t*rr.MINUTE,c,c+0.2,c-0.2,c) for t,c in enumerate(closes)]
+    trades=[]
+    rr.run(rows,rule,fields,trades.append)
+    assert [t['entry_ms'] for t in trades] == [4*rr.MINUTE]
+
+
+def test_wide_regime_uses_only_previous_complete_utc_day():
+    d=rr.DailyRange()
+    for i in range(1440):
+        assert d.update(i*rr.MINUTE,100,107,99) is None
+    assert d.update(rr.DAY,100,200,40) == 8
+    assert d.update(rr.DAY+rr.MINUTE,100,250,10) == 8
+    assert d.update(2*rr.DAY,100,101,99) is None

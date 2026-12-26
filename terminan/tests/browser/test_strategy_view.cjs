@@ -185,7 +185,7 @@ test('the terminal has a tab that opens the window for the selected instrument',
       return route.fulfill({json: []});
     });
     await page.goto('http://127.0.0.1:8765/');
-    await page.getByRole('tab', {name: 'Стратегии на графике', exact: true}).click();
+    await page.getByRole('tab', {name: 'Стратегии на истории', exact: true}).click();
     const link = page.locator('#chart-strategies-link');
     assert.equal(await link.isVisible(), true);
     assert.equal(await link.getAttribute('href'), '/strategies?symbol=BTCUSDT');
