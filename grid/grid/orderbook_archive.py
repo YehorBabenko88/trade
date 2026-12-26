@@ -17,6 +17,8 @@ signals or permissions.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -32,6 +34,8 @@ from .background_guard import background_work_allowed
 from .config import settings
 from .download_retry import provider_unavailable, retry_delay, wait_or_stop
 from . import orderbook_archive_store as store
+from . import resources
+from .orderbook_lanes import LaneBudget
 from .runtime_gate import market_work_allowed
 from .strategy_journal import DENSITY, run_math, store_trades
 
@@ -115,6 +119,31 @@ async def _settle(pool, job, status, error, *, retry_after=None, refund=False, s
                        int(refund))
 
 
+_LANE = contextvars.ContextVar("orderbook_lane", default=None)
+
+
+class _Lane:
+    """One Math replay at a time; ``fetched`` tells the lane that the next download may start."""
+
+    def __init__(self):
+        self.turn, self.fetched = asyncio.Lock(), asyncio.Event()
+
+
+@contextlib.asynccontextmanager
+async def replay_turn(pool, job, strategy=DENSITY):
+    """Wait for the lane's replay turn (the downloaded day of a pipelined lane waits
+    for the previous replay); the claim is touched so a waiting day is not taken as stale."""
+    lane = _LANE.get()
+    if lane is None:
+        yield
+        return
+    lane.fetched.set()
+    async with lane.turn:
+        await pool.execute("UPDATE orderbook_archive_days SET updated_at=now()" + _OWNED, *strategy,
+                           job["symbol"], job["day"], job["claim_generation"])
+        yield
+
+
 async def download(symbol, day, directory):
     last = None
     for url in urls(symbol, day):
@@ -150,7 +179,8 @@ async def process(pool, job, root, math=run_math, fetch=download):
         async with pool.acquire() as con:
             await con.copy_from_query(HOURLY_SQL, symbol, start - timedelta(hours=169), start + timedelta(days=1),
                                       output=str(work / "hourly.csv"), format="csv")
-        r = await math("journal-density-day", work)
+        async with replay_turn(pool, job):
+            r = await math("journal-density-day", work)
         if (r["strategy_id"], r["strategy_version"]) != DENSITY or (r["symbol"], r["day_ms"]) != (symbol, day_ms):
             raise RuntimeError("density day answered for another strategy or day")
         async with pool.acquire() as con:
@@ -176,21 +206,20 @@ async def process(pool, job, root, math=run_math, fetch=download):
         await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
 
-async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENSITY):
-    """Work through the queue until it is empty or work is not allowed. Returns the days done."""
+async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENSITY, prefetch=False, admit=None):
+    """Work through the queue until it is empty or work is not allowed. Returns the days done.
+
+    With ``prefetch`` the next day is claimed and downloaded while the previous one
+    replays (``replay_turn``): at most two days per lane, one replay at a time. A
+    lane that ``admit`` (or the resource guard) refuses claims nothing new; days
+    already claimed are finished."""
     done = refused = 0
     recover_after = time.monotonic() + 60
-    while not stop_event.is_set() and await market_work_allowed(pool):
-        if time.monotonic() >= recover_after:
-            await recover_stale(pool, strategy)
-            recover_after = time.monotonic() + 60
-        allowed, _ = await background_work_allowed(pool)
-        if not allowed or not archive_allowed(root, MAX_BOOK_BYTES)[0]:
-            await wait_or_stop(stop_event, 15)
-            continue
-        job = await pool.fetchrow(CLAIM_SQL, *strategy)
-        if job is None:
-            break
+    lane = _Lane() if prefetch else None
+    running = set()
+
+    async def one(job):
+        nonlocal done, refused
         name, began = f"{job['symbol']} {job['day']}", time.monotonic()
         try:
             r = await process_day(pool, job, root)
@@ -208,8 +237,7 @@ async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENS
                 await _settle(pool, job, "pending", exc or type(exc).__name__, refund=True, strategy=strategy)
                 log.warning("order book archive unavailable", extra={
                     "event": "orderbook_provider_unavailable", "component": f"{name} {str(exc)[:200]}"})
-                await wait_or_stop(stop_event, retry_delay(refused))
-                continue
+                return True
             last = job["attempts"] >= MAX_ATTEMPTS
             await _settle(pool, job, "failed" if last else "pending", exc or type(exc).__name__,
                           retry_after=None if last else 600.0, strategy=strategy)
@@ -219,6 +247,59 @@ async def run_lane(pool, root, stop_event, process_day=process, *, strategy=DENS
             log.info("order book day done", extra={
                     "event": "orderbook_day_done", "component": f"{strategy[0]} {name} signals={r['densities']} reached={r['reached']} "
                 f"trades={r['trades']} seconds={time.monotonic() - began:.0f}"})
+        return False
+
+    async def reap(wait):
+        """Collect finished days; True when the provider refused one (back off before the next claim)."""
+        if wait and running:
+            await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+        backoff = False
+        for task in [t for t in running if t.done()]:
+            running.discard(task)
+            backoff = task.result() or backoff
+        return backoff
+
+    try:
+        while not stop_event.is_set() and await market_work_allowed(pool):
+            if await reap(len(running) >= 2):
+                await wait_or_stop(stop_event, retry_delay(refused))
+                continue
+            if len(running) >= 2:
+                continue
+            if time.monotonic() >= recover_after:
+                await recover_stale(pool, strategy)
+                recover_after = time.monotonic() + 60
+            allowed, _ = await background_work_allowed(pool)
+            if not allowed or not archive_allowed(root, MAX_BOOK_BYTES)[0] or (admit is not None and not await admit()):
+                await wait_or_stop(stop_event, 15)
+                continue
+            job = await pool.fetchrow(CLAIM_SQL, *strategy)
+            if job is None:
+                break
+            if lane is None:
+                if await one(job):
+                    await wait_or_stop(stop_event, retry_delay(refused))
+                continue
+            lane.fetched.clear()
+            token = _LANE.set(lane)
+            try:
+                task = asyncio.create_task(one(job))
+            finally:
+                _LANE.reset(token)
+            running.add(task)
+            # The next download starts once this day is on disk and waits for its replay turn.
+            fetched = asyncio.create_task(lane.fetched.wait())
+            try:
+                await asyncio.wait({task, fetched}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                fetched.cancel()
+        while running:                                   # finish the days already claimed
+            if await reap(True):
+                await wait_or_stop(stop_event, retry_delay(refused))
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
     return done
 
 
@@ -244,8 +325,13 @@ async def run(pool, root, symbols, stop_event, idle_seconds=600):
                 sweep(root)
                 await recover_stale(pool)
                 await seed(pool, await symbols())
-                await asyncio.gather(*(run_lane(pool, root, stop_event)
-                                       for _ in range(settings.orderbook_archive_lanes)))
+                budget = LaneBudget(resources.snapshot, max_lanes=settings.orderbook_archive_lanes,
+                                    cpu_limit=settings.resource_cpu_limit, ram_limit=settings.resource_ram_limit,
+                                    min_disk_gb=settings.resource_disk_free_gb,
+                                    reserve_cores=settings.resource_reserve_cores)
+                await asyncio.gather(*(run_lane(pool, root, stop_event, prefetch=settings.orderbook_archive_prefetch,
+                                                admit=budget.admit(i))
+                                       for i in range(settings.orderbook_archive_lanes)))
         except asyncio.CancelledError:
             raise
         except Exception:

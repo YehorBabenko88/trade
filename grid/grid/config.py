@@ -52,9 +52,12 @@ class Settings(BaseSettings):
     bybit_archive_base_url: str = "https://public.bybit.com/trading"
     archive_root: str = "C:/ProgramData/BybitClusterGrid/archive-cache"
     archive_probe_days: int = 30
-    # Order book days replayed at once on the archive PC (one CPU core and about
-    # 300 MB of temporary disk each); 0 turns the order book archive off.
+    # Most order book days replayed at once on the archive PC (one CPU core and up
+    # to two day files on disk each); fewer run while the PC has less headroom
+    # (grid.orderbook_lanes). 0 turns the order book archive off.
     orderbook_archive_lanes: int = 2
+    # Download the next day while the previous one replays (network and CPU overlap).
+    orderbook_archive_prefetch: bool = True
     orderbook_scalp_enabled: bool = True
     bybit_orderbook_base_url: str = "https://quote-saver.bycsi.com/orderbook/linear"
     # Parallel archive downloads on one PC scale with its measured capacity
