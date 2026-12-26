@@ -122,6 +122,8 @@ class Settings(BaseSettings):
     retention_levels_max_per_series: int = 100_000
     retention_paper_orders_days: int = 730
     strategy_cache_dir: str = "runtime_strategies"
+    # Directory of run_guards.py reports (<dir>/<SYMBOL>/entry-guards.json); empty: not served.
+    entry_guard_report_dir: str = ""
     ml_artifact_root: str = "C:/ProgramData/BybitClusterGrid/ml-artifacts"
     ml_job_timeout_seconds: int = 21600
     ml_job_ram_limit_mb: int = 8192
