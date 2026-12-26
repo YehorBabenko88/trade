@@ -26,7 +26,7 @@ main.term>section{background:var(--panel);padding:8px 10px;overflow:auto;min-wid
 #chartpane{display:flex;flex-direction:column;padding:6px 8px}
 .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar label{color:var(--muted);font-size:11px;display:flex;gap:3px;align-items:center}
 #chartwrap{position:relative;flex:1;min-height:280px;margin-top:6px}#chart{position:absolute;inset:0;width:100%;height:100%;display:block;background:#080d14;border:1px solid var(--line);border-radius:3px;cursor:crosshair;touch-action:none}
-#strategy-builder{padding:8px;margin:6px 0;background:var(--panel2);border:1px solid var(--line);border-radius:5px}#strategy-builder [hidden]{display:none}.chart-studies input[type=number],#strategy-builder input{width:7ch}.chart-studies button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.sma-fast{color:#55d9c0!important}.sma-slow{color:#e6b16b!important}
+#strategy-builder{padding:8px;margin:6px 0;background:var(--panel2);border:1px solid var(--line);border-radius:5px}#strategy-builder [hidden]{display:none}.chart-studies input[type=number],#strategy-builder input{width:7ch}.chart-studies button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}#chart-study-message{flex-basis:100%;min-height:1.2em}.sma-fast{color:#55d9c0!important}.sma-slow{color:#e6b16b!important}
 #chart-tip{position:absolute;left:8px;top:6px;font:11px var(--mono);color:var(--muted);pointer-events:none;white-space:nowrap}
 #chart-trade-popup{position:absolute;top:26px;right:10px;z-index:3;max-width:min(315px,88%);padding:10px;background:#102131f5;border:1px solid var(--line);border-radius:8px}#chart-trade-popup pre{white-space:pre-wrap;margin:0 20px 6px 0}#chart-trade-close{float:right}
 #chartfoot{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}#chartfoot p{margin:4px 0}#error{color:var(--sell)}
@@ -246,6 +246,8 @@ async function refresh() {
   const current=()=>generation===refreshGeneration;
   refreshBusy=true;
   el('selected').textContent=symbol;window.TerminanTerminal?.symbolChanged(symbol);
+  el('chart-strategies-link').href='/strategies?'+selected;
+  document.dispatchEvent(new CustomEvent('terminan:symbol',{detail:symbol}));
   el('compositionstatus').textContent='Загрузка...';el('compositionruns').replaceChildren();el('compositiongraph').textContent='';refreshComposition();if(geo.open&&geo.view?.symbol!==symbol){geo.view=null;geoLoad()}
   el('bookstatus').textContent='Загрузка снимка';
   el('tapestatus').textContent='';el('bookrows').textContent='';el('taperows').textContent='';refreshObservations();
@@ -397,7 +399,6 @@ setInterval(()=>{if(!document.hidden&&instrumentsLoaded)refreshLight()},LIGHT_RE
 // Bottom tabs: plain ARIA tabs, arrow keys move between them.
 const TABS=[...document.querySelectorAll('[role=tab]')];
 function selectTab(tab){for(const t of TABS){const on=t===tab;t.setAttribute('aria-selected',String(on));t.tabIndex=on?0:-1;el(t.getAttribute('aria-controls')).hidden=!on}document.dispatchEvent(new CustomEvent('terminan:tab',{detail:tab.id}))}
-document.addEventListener('terminan:tab',e=>{if(e.detail==='tab-strategies')el('chart-strategies-link').href='/strategies?symbol='+encodeURIComponent(symbol)});
 TABS.forEach((t,i)=>{t.onclick=()=>selectTab(t);t.onkeydown=e=>{const k={ArrowRight:1,ArrowLeft:-1}[e.key];if(k){const n=TABS[(i+k+TABS.length)%TABS.length];selectTab(n);n.focus()}}});selectTab(TABS[0]);
 (async()=>{loadStatus();await loadInstruments();await refresh()})();
 </script>
