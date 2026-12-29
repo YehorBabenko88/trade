@@ -105,7 +105,22 @@ def export(directory, symbol="BTCUSDT"):
 
 def load(directory):
     with np.load(Path(directory) / "minutes.npz") as z:
-        return {k: z[k] for k in z.files}
+        m = {k: z[k] for k in z.files}
+    gap = tape_missing(m)
+    if gap:
+        print(f"WARNING {directory}: {gap} days before the last ones have no tape in this export, although the archive may have it by now: export again", file=sys.stderr, flush=True)
+    return m
+
+
+def tape_missing(m):
+    """Days without taker volumes between the first day that has them and the last three days."""
+    day = m["t"] // DAY - m["t"][0] // DAY
+    if not len(day) or "buy" not in m:
+        return 0
+    there = np.bincount(day, np.isfinite(m["buy"])) > 0
+    stored = np.bincount(day) > 0
+    first = int(np.argmax(there)) if there.any() else len(there)
+    return int((stored & ~there)[first:-3].sum())
 
 
 def resample(m, tf_min):

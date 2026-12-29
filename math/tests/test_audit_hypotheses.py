@@ -189,3 +189,12 @@ def test_the_control_moves_every_week_and_nothing_after_the_search():
 
 def test_the_chance_of_a_false_discovery_is_bounded_for_ever():
     assert sum(rh.confirmed_below(n) * rh.FINAL for n in range(1, 100_000)) < rh.LEVEL
+
+
+def test_an_export_made_before_the_archive_was_complete_is_noticed():
+    t = np.arange(10 * 1440) * data.MIN + 20_000 * data.DAY
+    buy = np.ones(len(t))
+    assert data.tape_missing({"t": t, "buy": buy}) == 0
+    buy[:1440] = buy[4 * 1440:] = np.nan                          # before the archive begins; the last six days
+    assert data.tape_missing({"t": t, "buy": buy}) == 3
+    assert data.tape_missing({"t": t, "buy": buy * np.nan}) == 0
