@@ -852,7 +852,8 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
                           "qty": qty, "notional": qty * d.o[i], "entry_fee": fee, "fees": fee, "funding": 0.0,
                           "spread_cost": qty * d.o[i] * f["half_spread_bps"] / 1e4,
                           "slippage_cost": qty * d.o[i] * f["impact_bps"] / 1e4,
-                          "regime": pending["regime"], "basis": f["basis"]}
+                          "regime": pending["regime"], "basis": f["basis"],
+                          "entry_features":pending.get('entry_features',{})}
                     pos = {"dir": pending["dir"], "qty": qty, "price": f["price"], "ref": d.o[i], "entry_i": i,
                            "trade": tr}
                     tr["entry_notional"] = qty * f["price"]
@@ -933,7 +934,10 @@ def simulate(doc, model, d, lo, hi, capital, thresholds, collect=True, *, carry=
             else:
                 lev = min(sz["fraction"], sz["max_leverage"])
             pending = {"kind": "entry", "at": i + L, "dir": sig, "notional": equity * lev, "signal_t": t_close,
-                       "regime": regime}
+                       "regime": regime,
+                       "entry_features":{f['id']:float(value) for f in doc['features']
+                                         if isinstance((value:=feature_values(d,doc,f['id'])[i]),(int,float))
+                                         and math.isfinite(value)}}
             if tp_feature or sl_feature:
                 levels = exit_levels(doc, d, i, sig, tp_feature, sl_feature,
                                      d.c[i] * (1 + sig * entry_adverse), tp_costs, hold_ms)
@@ -1401,7 +1405,8 @@ def summarize(doc, protocol, meta, folds, ablation_folds, ledger_rows, step):
             "execution_assumptions": flags,
             "attempts": {"this_run": len(ledger_rows), "search_attempts": search_attempts,
                          "configurations": configs, "prior": meta["prior_attempts"], "trials_for_dsr": trials},
-            "trades_sample": [_trade_view(t) for t in trades[:200]]}
+            "trades_sample": [_trade_view(t) for t in trades[:200]],
+            "learning_samples": [_trade_view(t) for t in trades]}
 
 
 def _trade_view(t):

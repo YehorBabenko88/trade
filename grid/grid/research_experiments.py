@@ -326,7 +326,7 @@ async def claim(pool, eid):
 async def publish(pool, eid, attempt_id, result):
     """Fenced, atomic publication of a result and its attempt ledger."""
     ledger = result.get("attempt_ledger", [])
-    stored = {k: v for k, v in result.items() if k not in ("attempt_ledger", "holdout")}
+    stored = {k: v for k, v in result.items() if k not in ("attempt_ledger", "holdout", "learning_samples")}
     stored["holdout"] = {k: v for k, v in (result.get("holdout") or {}).items() if k in ("state", "start_ms")}
     compute = result.get("compute") or {}
     async with pool.acquire() as con:
@@ -335,6 +335,8 @@ async def publish(pool, eid, attempt_id, result):
                 WHERE experiment_id=$1 AND status='RUNNING' AND attempt_id=$2 FOR UPDATE""", eid, attempt_id)
             if owner is None:
                 return False
+            from .simulation_learning import enqueue_research
+            await enqueue_research(con,eid,result)
             if type(ledger) is not list or len(ledger) > MAX_ATTEMPTS_PER_RUN:
                 raise ExperimentRefused("BAD_ATTEMPT_LEDGER", "invalid list or attempt limit exceeded")
             numbers = set()
@@ -584,6 +586,8 @@ class ResearchExperimentService:
         self.pool, self.interval, self.store_factory = pool, float(interval), store_factory
         self._stop = asyncio.Event()
         self.state = {"state": "NOT_RUN"}
+        from .simulation_learning import SimulationLearning
+        self.learning = SimulationLearning(pool)
 
     def stop(self):
         self._stop.set()
@@ -599,8 +603,10 @@ class ResearchExperimentService:
         collected = []
         if self.store_factory is not None:
             collected = await research_campaigns.collect(self.pool, self.store_factory())
+        if time.monotonic()-self.learning.last_run>=60:
+            await self.learning.run_once()
         return {"state": "OK", "experiments": len(ran), "campaign_jobs_submitted": submitted,
-                "campaign_groups": len(collected)}
+                "campaign_groups": len(collected),"simulation_learning":self.learning.state}
 
     async def run(self):
         from .runtime_gate import market_work_allowed

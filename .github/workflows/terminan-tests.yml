@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: YehorBabenko88/bybit-cluster-grid
+          repository: YehorBabenko88/r41-custody-archive
           # Legacy cohort contract: this check imports the `grid` package, which
           # only the November unified-grid-market-data build shipped (Grid main
           # ships `market_data`, Python 3.13). Kept as-is; the mains are checked
@@ -99,6 +99,11 @@ jobs:
           ref: 67969e4aa99f2a07b8273379ea9b3a0bfa3d1311
           path: terminan/upstream/grid-sdk
           persist-credentials: false
+      - name: Verify the exact archived Grid cohort
+        shell: bash
+        run: |
+          test "$(git -C upstream/grid-sdk rev-parse HEAD)" = 67969e4aa99f2a07b8273379ea9b3a0bfa3d1311
+          test "$(git -C upstream/grid-sdk rev-parse HEAD^{tree})" = 8eccfdec4f1047e9ba6b5ad2586d4a3867fcc6e6
       - uses: actions/setup-python@v5
         id: math-python
         with:
@@ -200,7 +205,8 @@ jobs:
             echo "Chromium/Chrome unavailable; browser qualification cannot pass"
             exit 1
           fi
-          node --test tests/browser/*.cjs
+          # Frame budgets are measured without competing Chrome workers.
+          node --test --test-concurrency=1 tests/browser/*.cjs
 
   canonical-wheel:
     # Canonical initial build cohort (MASTER r87): Ubuntu 24.04 x86_64 CPython 3.13.

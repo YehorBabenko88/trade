@@ -2,12 +2,13 @@ import asyncio,json,os,sys
 from .config import settings
 from .ml_process_supervisor import run_supervised_process
 from .ml_artifact_store import LocalArtifactStore
-from .compute_jobs import COMPUTE_JOB_TYPES,execute_local_math_job
+from .compute_jobs import COMPUTE_JOB_TYPES,execute_local_math_job,payload_dict
 from .ml_worker_protocol import GENERIC_WORKER_JOB_TYPES,accept_assigned_job,complete_running_job,fail_running_job,run_with_lease
 
 
 def _job_json(job):
     d=dict(job)
+    d['payload']=payload_dict(d.get('payload'))
     for k,v in list(d.items()):
         if hasattr(v,"isoformat"):d[k]=v.isoformat()
         elif not isinstance(v,(str,int,float,bool,type(None),dict,list)):
@@ -18,7 +19,7 @@ def _job_json(job):
 async def execute_assigned_job(pool,job,node_id):
     if job["job_type"] in COMPUTE_JOB_TYPES:
         return await execute_local_math_job(pool,job,node_id,LocalArtifactStore(settings.ml_artifact_root))
-    payload=dict(job["payload"] or {})
+    payload=payload_dict(job["payload"])
     if job["job_type"]!="train":
         raise ValueError("unsupported ML compute job type")
     timeout=max(60,min(int(payload.get("timeout_seconds",settings.ml_job_timeout_seconds)),

@@ -23,6 +23,12 @@ _JSON_HEADERS = (
     ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"))
 
 class Handler(BaseHTTPRequestHandler):
+    def _write_body(self, body):
+        """Keep send windows bounded, preserving the declared byte length."""
+        view = memoryview(body)
+        for at in range(0, len(view), 16_384):
+            self.wfile.write(view[at:at + 16_384])
+
     def finish(self):
         # GET responses have no pending POST body to drain. Let the server close
         # them normally; a half-close followed by recv/settimeout can stall a
@@ -56,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_body(body)
 
     def _remote_refused(self):
         """True (and answered) when a request from another PC lacks the token.
@@ -77,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self._write_body(body)
 
     def _login(self):
         import hmac
@@ -259,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_body(body)
 
     def do_GET(self):
         url = urlsplit(self.path)
@@ -368,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return self.send_error(404)
         self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Security-Policy","default-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'")
-        self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.send_header("Content-Length",str(len(body))); self.end_headers(); self._write_body(body)
 
 LEVEL_TIMEFRAMES = ("1h", "4h", "1d")
 

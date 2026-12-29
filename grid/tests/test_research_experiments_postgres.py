@@ -439,6 +439,12 @@ def test_campaign_is_distributed_as_compute_jobs_and_aggregated(tmp_path, monkey
             assert summary["trading_authorized"] is False
             groups = await g.pool.fetch("SELECT * FROM research_campaign_groups WHERE campaign_id=$1", cid)
             assert len(groups) == 2 and all(r["verdict"] for r in groups)
+            for group in groups:
+                result=json.loads(group['summary'])
+                assert 'learning_samples' not in result
+                if result['oos']['trades']:
+                    assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox WHERE source_key=$1",
+                        f"campaign:{cid}:{group['symbol']}:{group['timeframe']}:0") == 1
     _run(scenario())
 
 

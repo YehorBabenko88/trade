@@ -75,10 +75,12 @@ async def promote_production(pool,model_id):
                     raise ValueError(stage+" evaluation has not passed")
                 if ev["dataset_id"]!=model["dataset_id"]:
                     raise ValueError(stage+" evaluation dataset mismatch")
-            ds=await c.fetchrow("""SELECT feature_version,status FROM dataset_snapshots
+            ds=await c.fetchrow("""SELECT feature_version,status,purpose FROM dataset_snapshots
               WHERE id=$1""",model["dataset_id"])
             if not ds or ds["status"]!="READY":
                 raise ValueError("model dataset is not READY")
+            if ds.get("purpose")=="SIMULATION_RESEARCH":
+                raise ValueError("simulation research requires independent live qualification")
             if ds["feature_version"]!=model["feature_version"]:
                 raise ValueError("model feature version mismatch")
             await c.execute("UPDATE model_registry SET status='PRODUCTION' WHERE id=$1",model_id)

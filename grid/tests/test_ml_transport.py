@@ -2,6 +2,14 @@ import hashlib,json
 from pathlib import Path
 
 
+def test_native_jsonb_job_payload_is_an_object_on_both_worker_transports():
+    from grid.ml_transport import _public_job
+    from grid.ml_compute_worker import _job_json
+    row={'id':'job','job_type':'train','payload':json.dumps({'dataset_id':'data','backend':'lightgbm'})}
+    assert _public_job(row)['payload']=={'dataset_id':'data','backend':'lightgbm'}
+    assert json.loads(_job_json(row))['payload']=={'dataset_id':'data','backend':'lightgbm'}
+
+
 def test_ml_transport_never_exposes_database_credentials():
     c=Path("grid/coordinator.py").read_text(encoding="utf-8")
     assert '"/ml/claim"' in c and '"/ml/jobs/{job_id}/dataset"' in c

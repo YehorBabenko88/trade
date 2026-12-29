@@ -1,0 +1,30 @@
+from datetime import datetime, timedelta, timezone
+
+from grid.simulation_learning import journal_sample, research_sample
+
+
+def test_closed_losses_and_wins_use_only_entry_features():
+    t = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    row = dict(symbol='BTCUSDT', direction='long', entry_ts=t, exit_ts=t+timedelta(hours=1),
+               entry_price=100, notional=100, net_pnl=-2, exit_reason='TIME', level_price=99,
+               exit_price=98, vol_24h=.01)
+    sample = journal_sample(row, cutoff)
+    assert sample['target']['simulated_net_return_bps'] == -200
+    assert 'exit_price' not in sample['features'] and 'net_pnl' not in sample['features']
+    assert sample['feature_ts'] <= sample['event_ts'] <= sample['label_end_ts']
+    row['net_pnl'] = 2
+    assert journal_sample(row, cutoff)['target']['simulated_net_return_bps'] == 200
+    for changed in ({'exit_ts':None}, {'net_pnl':float('nan')}, {'notional':0},
+                    {'exit_ts':cutoff}, {'exit_reason':'END'}):
+        assert journal_sample(dict(row, **changed), cutoff) is None
+
+
+def test_research_rejects_features_from_after_entry_and_sealed_outcomes():
+    cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t = int(datetime(2025,1,1,tzinfo=timezone.utc).timestamp()*1000)
+    trade = dict(symbol='BTCUSDT',side='short',signal_t=t,entry_t=t,exit_t=t+60_000,
+                 entry_price=100,entry_notional=100,net_pnl=-1)
+    assert research_sample(trade, cutoff)
+    assert research_sample(dict(trade, signal_t=t+1), cutoff) is None
+    assert research_sample(dict(trade, exit_t=int(cutoff.timestamp()*1000)), cutoff) is None

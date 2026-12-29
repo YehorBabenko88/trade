@@ -21,12 +21,12 @@ def audit():
     return module
 
 
-def _run(tmp_path, body):
+def _run(tmp_path, body, extra=()):
     (tmp_path / "test_sample.py").write_text(textwrap.dedent(body), encoding="utf-8")
     xml, log = tmp_path / "r.xml", tmp_path / "r.log"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-ra", "-o", "verbosity_subtests=1", "-p", "no:cacheprovider",
-         "--junitxml", str(xml), "test_sample.py"],
+         "--junitxml", str(xml), "test_sample.py", *extra],
         cwd=tmp_path, capture_output=True, text=True, timeout=120)
     log.write_text(result.stdout, encoding="utf-8")
     return xml, log
@@ -93,5 +93,14 @@ def test_no_subtests_does_not_require_summary(audit, tmp_path):
     xml, log = _run(tmp_path, "def test_one(): pass")
     report = audit.audit_report(xml, log)
     assert report["errors"] == []
+
+
+def test_module_level_skip_is_not_a_collected_test_item(audit, tmp_path):
+    (tmp_path/'test_optional.py').write_text(
+        "import pytest\npytest.skip('optional dependency missing', allow_module_level=True)\n",encoding='utf-8')
+    xml, log = _run(tmp_path, "def test_one():\n    assert True\n", ['test_optional.py'])
+    report = audit.audit_report(xml, log)
+    assert report['errors'] == []
+    assert report['actual_cases'] == 2
     assert report["header_delta"] == 0
     assert report["subtest_summary_present"] is False

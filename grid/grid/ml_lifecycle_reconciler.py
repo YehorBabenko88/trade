@@ -4,10 +4,16 @@ async def reconcile_lifecycle(pool):
     """Create only missing next-stage jobs. Unique logical keys make reconciliation restart-safe."""
     created=[]
     # READY datasets without a model get a training job.
-    rows=await pool.fetch("""SELECT d.id FROM dataset_snapshots d
+    rows=await pool.fetch("""SELECT d.id,d.purpose,d.criteria FROM dataset_snapshots d
       WHERE d.status='READY' AND NOT EXISTS(SELECT 1 FROM model_registry m WHERE m.dataset_id=d.id)""")
     for r in rows:
-        if await _enqueue_once(pool,"train",{"dataset_id":str(r["id"])},f"train:{r['id']}"):
+        payload={"dataset_id":str(r["id"])}
+        if r.get('purpose')=='SIMULATION_RESEARCH':
+            criteria=r.get('criteria') or {}
+            if isinstance(criteria,str):criteria=json.loads(criteria)
+            payload.update(backend=criteria['backend'],threads=1,ram_limit_mb=512,timeout_seconds=900,research_only=True,
+                           hyperparameters={'target_key':criteria['target_key'],'n_estimators':50,'max_depth':4})
+        if await _enqueue_once(pool,"train",payload,f"train:{r['id']}"):
             created.append(("train",str(r["id"])))
     # Candidate stages advance only after explicit passed evaluation.
     stages=[("CANDIDATE","OOS","evaluate_oos"),("OOS_PASSED","ROBUSTNESS","robustness"),

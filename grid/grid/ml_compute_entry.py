@@ -5,11 +5,13 @@ from .ml_artifact_store import LocalArtifactStore
 from .ml_boost_backend import TabularBoostBackend
 from .ml_training_worker import TrainingWorker
 from .ml_splits import walk_forward
+from .ml_dataset_builder import normalize_training_row
+from .compute_jobs import payload_dict
 from pathlib import Path
 
 
 async def train_job(job):
-    payload=dict(job["payload"] or {})
+    payload=payload_dict(job["payload"])
     backend_name=str(payload.get("backend","xgboost")).lower()
     if backend_name not in ("xgboost","lightgbm"):
         raise ValueError("unsupported ML backend")
@@ -41,7 +43,7 @@ async def train_bundle(bundle_path,artifact_path,result_path):
     backend_name=str(payload.get("backend","xgboost")).lower()
     if backend_name not in ("xgboost","lightgbm"):raise ValueError("unsupported ML backend")
     hp=dict(payload.get("hyperparameters") or {})
-    rows=list(dataset.get("samples") or [])
+    rows=[normalize_training_row(r) for r in dataset.get("samples") or []]
     if not rows:raise ValueError("dataset has no samples")
     threads=max(1,min(int(payload.get("threads",1)),int(os.cpu_count() or 1)))
     backend=TabularBoostBackend(backend_name,threads=threads,seed=int(payload.get("seed",1729)))

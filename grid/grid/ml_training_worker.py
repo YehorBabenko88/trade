@@ -1,6 +1,7 @@
 import json,uuid,hashlib
 from datetime import datetime,timezone,timedelta
 from .ml_splits import walk_forward
+from .ml_dataset_builder import normalize_training_row
 
 
 class StaleTrainingLease(RuntimeError):
@@ -70,10 +71,11 @@ class TrainingWorker:
         if len(frozen)!=ds["sample_count"]: raise ValueError("immutable dataset payload count mismatch")
         hashes=[]; rows=[]
         for r in frozen:
-            raw=json.dumps(r["payload"],sort_keys=True,default=str,separators=(",",":"))
+            document=json.loads(r["payload"]) if isinstance(r["payload"],str) else r["payload"]
+            raw=json.dumps(document,sort_keys=True,default=str,separators=(",",":"))
             h=hashlib.sha256(raw.encode()).hexdigest()
             if h!=r["payload_hash"]: raise ValueError("immutable dataset payload hash mismatch")
-            hashes.append(h); rows.append(dict(r["payload"]))
+            hashes.append(h); rows.append(normalize_training_row(document))
         aggregate=hashlib.sha256("\n".join(hashes).encode()).hexdigest()
         if aggregate!=ds["dataset_hash"]: raise ValueError("dataset aggregate hash mismatch")
         folds=walk_forward(rows)

@@ -1,9 +1,9 @@
 name: Research risk and learning regressions
 on:
   push:
-    paths: ['math/**', 'grid/grid/ml_*.py', 'grid/grid/paper_engine.py', 'grid/tests/test_ml_*.py', 'grid/tests/test_paper_engine.py', '.github/workflows/research-risk-learning.yml']
+    paths: ['math/**', 'grid/grid/ml_*.py', 'grid/grid/simulation_learning.py', 'grid/grid/paper_engine.py', 'grid/tests/test_ml_*.py', 'grid/tests/test_simulation_learning.py', 'grid/tests/test_paper_engine.py', '.github/workflows/research-risk-learning.yml']
   pull_request:
-    paths: ['math/**', 'grid/grid/ml_*.py', 'grid/grid/paper_engine.py', 'grid/tests/test_ml_*.py', 'grid/tests/test_paper_engine.py', '.github/workflows/research-risk-learning.yml']
+    paths: ['math/**', 'grid/grid/ml_*.py', 'grid/grid/simulation_learning.py', 'grid/grid/paper_engine.py', 'grid/tests/test_ml_*.py', 'grid/tests/test_simulation_learning.py', 'grid/tests/test_paper_engine.py', '.github/workflows/research-risk-learning.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,6 +32,7 @@ jobs:
           python -I -m pytest -q tests/test_audit_neural.py tests/test_audit_hypotheses.py
           tests/test_audit_import_boundary.py tests/backtest/research/test_exit_policy.py
           tests/backtest/research/test_same_bar_execution.py tests/backtest/research/test_scale_execution.py
+          tests/test_http_body_completion.py
       - name: Stops, live inference and walk-forward splits
         working-directory: grid
-        run: python -m pytest -q tests/test_paper_engine.py tests/test_ml_boost_backend.py tests/test_ml_dataset_training.py tests/test_ml_split_purge.py
+        run: python -m pytest -q tests/test_paper_engine.py tests/test_ml_boost_backend.py tests/test_ml_dataset_training.py tests/test_ml_split_purge.py tests/test_simulation_learning.py tests/test_ml_transport.py

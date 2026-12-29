@@ -531,7 +531,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        # Bound each send window. A single large sendall can lose its tail on
+        # Windows loopback transports even though headers were already read.
+        view = memoryview(data)
+        for at in range(0, len(view), 16_384):
+            self.wfile.write(view[at:at + 16_384])
 
     def _authorized(self):
         values = self.headers.get_all("x-math-token", [])

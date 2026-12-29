@@ -315,9 +315,18 @@ async def finish_groups(pool, campaign_id):
                 verdict = summary.get("verdict")
             except ValueError as exc:
                 summary, verdict = {"error": str(exc)[:300]}, None
-        await pool.execute("""INSERT INTO research_campaign_groups(campaign_id,symbol,timeframe,spec_sha256,verdict,
-            summary) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING""", campaign_id, g["symbol"],
-                           g["timeframe"], g["spec_sha256"], verdict, _dumps(summary))
+        stored_summary={k:v for k,v in summary.items() if k!='learning_samples'}
+        async with pool.acquire() as con:
+            async with con.transaction():
+                inserted=await con.fetchval("""INSERT INTO research_campaign_groups(campaign_id,symbol,timeframe,spec_sha256,verdict,
+                    summary) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING RETURNING 1""",
+                    campaign_id,g['symbol'],g['timeframe'],g['spec_sha256'],verdict,_dumps(stored_summary))
+                if inserted and summary.get('learning_samples'):
+                    from .simulation_learning import enqueue_research
+                    version={'start_ms':camp['start_ms'],
+                        'holdout_start_ms':min(summary['window']['holdout_start_ms'],camp['end_ms'])}
+                    await enqueue_research(con,f"campaign:{campaign_id}:{g['symbol']}:{g['timeframe']}",summary,
+                                           version=version,spec_sha=g['spec_sha256'])
         # Bounded storage: per-bar fold series are only needed to build the
         # group summary. The exact fold results stay in the compute job's
         # result artifact (ml_artifacts, sha256-verified) under its retention.

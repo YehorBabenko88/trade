@@ -2,12 +2,14 @@ import hashlib,json,uuid
 from .ml_worker_protocol import GENERIC_WORKER_JOB_TYPES,accept_assigned_job,renew_running_job,complete_running_job,fail_running_job
 from .ml_artifact_store import LocalArtifactStore
 from .ml_training_worker import TrainingWorker
+from .compute_jobs import payload_dict
 
 
 def _public_job(row):
     d=dict(row)
     allowed=("id","job_type","payload","lease_owner","lease_generation","lease_until","attempts")
     out={k:d.get(k) for k in allowed}
+    out['payload']=payload_dict(out.get('payload'))
     for k,v in list(out.items()):
         if hasattr(v,"isoformat"):out[k]=v.isoformat()
         elif isinstance(v,uuid.UUID):out[k]=str(v)
@@ -35,7 +37,7 @@ async def dataset_page(pool,job_id,node_id,generation,offset=0,limit=500):
       AND lease_generation=$3 AND status='running' AND job_type='train' AND lease_until>=now()""",
       job_id,node_id,int(generation))
     if not job:return None
-    payload=dict(job["payload"] or {})
+    payload=payload_dict(job["payload"])
     did=payload.get("dataset_id")
     if not did:raise ValueError("train job requires dataset_id")
     ds=await pool.fetchrow("""SELECT id,dataset_hash,feature_version,sample_count FROM dataset_snapshots

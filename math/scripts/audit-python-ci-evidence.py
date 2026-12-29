@@ -43,7 +43,13 @@ def audit_report(xml_path, log_path):
     for key in ("errors", "failures", "skipped"):
         if headers[key] != counts[key]:
             errors.append("JUNIT_" + key.upper() + "_MISMATCH")
-    if collected != [str(len(cases))]:
+    # A module-level importorskip is emitted as a JUnit skipped testcase but
+    # was never a collected test item. Reconcile only these explicit records.
+    collection_skipped=sum(c.find('skipped') is not None and not c.get('classname') for c in cases)
+    declared_skips=re.findall(r"collected\s+\d+\s+items?\s*/\s*(\d+)\s+skipped",log)
+    if collection_skipped and declared_skips != [str(collection_skipped)]:
+        errors.append("COLLECTION_SKIP_COUNT_MISMATCH")
+    if collected != [str(len(cases)-collection_skipped)]:
         errors.append("COLLECTED_CASE_COUNT_MISMATCH")
     expected = {"passed": counts["passed"], "skipped": counts["skipped"],
                 "failed": counts["failures"], "error": counts["errors"]}

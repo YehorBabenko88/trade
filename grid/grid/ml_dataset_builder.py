@@ -1,4 +1,21 @@
 import hashlib,json,uuid
+from datetime import datetime
+
+def normalize_training_row(row):
+    """Decode database JSON and timestamp encodings after hash verification."""
+    out=dict(row)
+    for key in ('features','instrument_features','target','provenance'):
+        value=out.get(key) or {}
+        if isinstance(value,str):value=json.loads(value)
+        if type(value) is not dict:raise ValueError(key+' must be an object')
+        out[key]=value
+    for key in ('event_ts','feature_ts','label_end_ts'):
+        value=out.get(key)
+        if isinstance(value,str):value=datetime.fromisoformat(value.replace('Z','+00:00'))
+        if value is not None and (not isinstance(value,datetime) or value.tzinfo is None):
+            raise ValueError(key+' must be timezone aware')
+        out[key]=value
+    return out
 
 class DatasetBuilder:
     """Build immutable manifests without materializing the full dataset in RAM."""
@@ -7,6 +24,11 @@ class DatasetBuilder:
 
     async def build(self,purpose,owner,cutoff_ts,criteria=None):
         criteria=criteria or {}; did=uuid.uuid4()
+        sources=criteria.get("sources") or ["LIVE_GRID"]
+        if type(sources) is not list or not sources or set(sources)-{"LIVE_GRID","STRATEGY_JOURNAL","RESEARCH_EXPERIMENT"}:
+            raise ValueError("unsupported dataset sources")
+        if any(s!="LIVE_GRID" for s in sources) and purpose!="SIMULATION_RESEARCH":
+            raise ValueError("simulated outcomes require a research-only dataset")
         await self.pool.execute("""INSERT INTO dataset_snapshots
           (id,purpose,cutoff_ts,created_by,criteria,status,feature_version)
           VALUES($1,$2,$3,$4,$5::jsonb,'BUILDING',$6)""",
@@ -16,11 +38,15 @@ class DatasetBuilder:
             async with self.pool.acquire() as c:
                 async with c.transaction():
                     cursor=c.cursor("""SELECT sample_id,symbol,event_ts,feature_ts,features,
-                      instrument_features,target,quality_status,split_group,label_end_ts
+                      instrument_features,target,quality_status,split_group,label_end_ts,
+                      source,source_key,source_revision,provenance
                       FROM ml_event_samples
                       WHERE target_ready=true AND quality_status='GOOD' AND event_ts<=$1
                         AND COALESCE(label_end_ts,event_ts)<=$1
-                        AND feature_ts<event_ts ORDER BY event_ts,sample_id""",cutoff_ts,
+                        AND source=ANY($2::text[]) AND ($3::bigint IS NULL OR sample_id<=$3)
+                        AND ($4::bigint IS NULL OR sample_id>=$4)
+                        AND (feature_ts<event_ts OR (source<>'LIVE_GRID' AND feature_ts=event_ts))
+                        ORDER BY event_ts,sample_id""",cutoff_ts,sources,criteria.get('sample_id_max'),criteria.get('sample_id_min'),
                       prefetch=self.batch_size)
                     members=[];payloads=[]
                     async for r in cursor:
@@ -60,6 +86,9 @@ def _canonical(r):
     d={k:_get(r,k) for k in ("sample_id","symbol","event_ts","feature_ts","features",
                          "instrument_features","target","quality_status","split_group","label_end_ts")}
     d["sample_id"]=_get(r,"sample_id"); d["symbol"]=_get(r,"symbol"); d["event_ts"]=_get(r,"event_ts"); d["feature_ts"]=_get(r,"feature_ts")
+    d.update({k:_get(r,k) for k in ("source_key","source_revision","provenance")})
+    d["source"]=_get(r,"source","LIVE_GRID")
+    d=normalize_training_row(d)
     return json.dumps(d,sort_keys=True,default=str,separators=(",",":"))
 
 def _matches(r,c):

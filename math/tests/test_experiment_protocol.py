@@ -136,6 +136,12 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(r["attempts"]["configurations"], 2)
         self.assertGreaterEqual(r["attempts"]["search_attempts"], 8)  # 2 configs x 4 folds (+ final fit)
 
+    def test_learning_export_covers_development_trades_without_holdout(self):
+        rows=self.result['learning_samples']
+        assert len(rows)==self.result['oos']['trades']
+        assert all(t['signal_t']<=t['entry_t']<=t['exit_t']<self.result['window']['holdout_start_ms'] for t in rows)
+        assert rows and all('f0' in t['entry_features'] for t in rows)
+
     def test_random_walk_is_not_a_candidate(self):
         r = ep.run_protocol(request(history(phi=0.0, seed=11)))
         self.assertIn(r["verdict"], ("REJECTED", "INSUFFICIENT_DATA"))
