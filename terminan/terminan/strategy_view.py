@@ -56,6 +56,9 @@ JOURNAL_COSTS = {
                       "TP от 1 % чистыми; исполнение по открытию следующей минуты",
     "untouched_levels": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
                         "TP от 1 % чистыми; исполнение по открытию следующей минуты; каждый вход проверен отдельно",
+    "second_scalper": "до 100 $ в сделке; посекундная история стакана и ленты, вход по реальным ценам bid/ask через 0,2 с после сигнала; "
+                      "комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,005 %, фандинг биржи; лимитная заявка исполняется, "
+                      "только когда цена прошла сквозь неё; цели по правилам стратегии, без порога 1 %; каждая сделка проверена отдельно",
 }
 SOURCES = (
     {"id": "journal:legacy_grid", "kind": "journal", "label": "Журнал · Уровни (legacy_grid)", "mode": "SIMULATION"},
@@ -65,6 +68,7 @@ SOURCES = (
     {"id": "journal:book_tape_scalp", "kind": "journal", "label": "Журнал · Стакан и лента", "mode": "SIMULATION"},
     {"id": "journal:strategy_audit", "kind": "journal", "label": "Журнал · Аудит стратегий", "mode": "SIMULATION"},
     {"id": "journal:untouched_levels", "kind": "journal", "label": "Журнал · Неперебитые POC и уровни", "mode": "SIMULATION"},
+    {"id": "journal:second_scalper", "kind": "journal", "label": "Журнал · Скальпинг: пробой и возврат", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
     {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},
@@ -79,7 +83,7 @@ NOT_DRAWABLE = (
     {"source": "strategy runner / executor / comparison", "route": "Grid /strategy/plugins (admin), /strategy/jobs",
      "reason": "результаты не публикуются read-токеном"},
 )
-REASONS = {"TP": "TP", "SL": "SL", "TIME": "TIMEOUT", "DAY_END": "TIMEOUT", "TIMEOUT": "TIMEOUT"}
+REASONS = {"MOMENTUM": "MOMENTUM", "FADE": "FADE", "TP": "TP", "SL": "SL", "TIME": "TIMEOUT", "DAY_END": "TIMEOUT", "TIMEOUT": "TIMEOUT"}
 
 
 class Refused(ValueError):
@@ -551,7 +555,7 @@ def detail(symbol, source, level_id):
     return {**base, "configured": True, "detail": found if type(found) is dict else None}
 
 
-FAMILY = re.compile(r"^(UT_(?:POC|LVL)_[0-9A-Z]+|UR_(?:POC|LVL)_[0-9A-Z]+_(?:BOUNCE|BREAK))_")
+FAMILY = re.compile(r"^(UT_(?:POC|LVL)_[0-9A-Z]+|UR_(?:POC|LVL)_[0-9A-Z]+_(?:BOUNCE|BREAK)|BO_(?:BREAK|EATEN)|RV_(?:TURN|GRID))_")
 
 
 def entry_stats(symbol, source, run):

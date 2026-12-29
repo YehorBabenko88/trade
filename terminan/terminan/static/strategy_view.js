@@ -13,7 +13,7 @@
   const TF_MS = {'1m': 6e4, '3m': 18e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5,
     '2h': 72e5, '4h': 144e5, '6h': 216e5, '12h': 432e5, '1d': 864e5};
   const DAY = 864e5, PAGE = 300, LAYER_WINDOW = 92 * DAY;
-  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', OTHER: 'другое', OPEN: 'открыта'};
+  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', MOMENTUM: 'импульс не пошёл', FADE: 'импульс погас', OTHER: 'другое', OPEN: 'открыта'};
   const EVENT = {REJECTION: 'R', FALSE_BREAK: 'F', ACCEPTED_BREAK: 'B', RETEST_HOLD: 'H', APPROACH: 'a', FIRST_CROSS: 'x'};
   const TF_COLOR = {'1D': '#f2a84b', '1d': '#f2a84b', '4H': '#c38bff', '4h': '#c38bff', '1H': '#75a9f5', '1h': '#75a9f5'};
   const AGENT_COLOR = {oi: '#f2d14b', delta: '#4fd1b5', book_velocity: '#8fd3ff', large_order: '#ff9bd2', volume: '#c0c0c0'};
@@ -248,7 +248,7 @@
     if (fin(t.level_price) && fin(t.level_start_ms) && t.level_start_ms < t.entry_ms) {
       const from = Math.max(g.pad.l, g.xTime(t.level_start_ms)), p = R?.parse(S.run), Y = y(t.level_price);
       x.strokeStyle = x.fillStyle = '#b98cff'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(from, Y); x.lineTo(Math.max(xa, from), Y); x.stroke(); x.lineWidth = 1;
-      label(x, (p ? 'неперебитый ' + R.levelName(p) : 'уровень') + ' ' + t.level_price, Math.max(g.pad.l + 4, Math.min(from + 4, xa - 210)), Y - 5);
+      label(x, (p ? R.levelName(p) : 'уровень') + ' ' + t.level_price, Math.max(g.pad.l + 4, Math.min(from + 4, xa - 210)), Y - 5);
       S.drawn.path++;
     }
     const e = excursion(t);
@@ -519,7 +519,7 @@
       ['Макс. просадка, ' + u, num(st.max_drawdown)], ['Sharpe (дн., год.)', num(st.sharpe_daily_annualized)],
       ['Sharpe на сделку', num(st.sharpe_per_trade, 3)], ['Средняя, % на сделку', signed(st.avg_pct, 3), cls(st.avg_pct)],
       ['Ср. удержание', dur(st.avg_holding_ms)], ['Медиана удержания', dur(st.median_holding_ms)],
-      ['Выход TP', share('TP')], ['Выход SL', share('SL')], ['По времени', share('TIMEOUT')], ['Другое', share('OTHER')],
+      ['Выход TP', share('TP')], ['Выход SL', share('SL')], ['По времени', share('TIMEOUT')], ['Нет импульса', share('MOMENTUM')], ['Импульс погас', share('FADE')], ['Другое', share('OTHER')],
       ['Комиссии, ' + u, st.fees == null ? '—' : num(st.fees)],
       ['TP < ' + (tp.target_pct || 1) + ' % чистыми', tp.known ? tp.below_target + ' из ' + tp.known : 'нет TP', tp.below_target ? 'warn' : 'pos'],
     ];
@@ -634,7 +634,7 @@
     for (const c of r.conditions) list.append(el('li', (c.ok ? '✓ ' : '✗ ') + c.text, c.ok ? 'pos' : 'neg'));
     if (r.conditions.length) box.append(list);
     if (!r.met) box.append(el('p', 'Сохранённые значения не подтверждают условие.', 'neg'));
-    const checks = el('p', `Вход проверен по минутам: ${r.checks} из ${r.checks} проверок пройдены`, 'sv-muted'); checks.title = r.checkNames.join('\n');
+    const checks = el('p', `Вход проверен по ${r.bySeconds ? 'секундам' : 'минутам'}: ${r.checks} из ${r.checks} проверок пройдены`, 'sv-muted'); checks.title = r.checkNames.join('\n');
     box.append(checks);
     if (!full) return;
     const more = el('details'); more.append(el('summary', 'Остальные показатели на момент входа'), table(['Показатель', 'Значение'], r.others, {num: [false, true]}));

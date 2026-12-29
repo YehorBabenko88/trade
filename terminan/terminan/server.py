@@ -381,6 +381,7 @@ STATIC_FILES = {
     "/static/cluster_view.js": ("static/cluster_view.js", _JS, "no-cache"),
     "/static/candle_patterns.js": ("static/candle_patterns.js", _JS, "no-cache"),
     "/static/strategy_reason.js": ("static/strategy_reason.js", _JS, "no-cache"),
+    "/static/scalper_reason.js": ("static/scalper_reason.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),

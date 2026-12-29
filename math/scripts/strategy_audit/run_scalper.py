@@ -2,6 +2,7 @@
 
     python -m strategy_audit.run_scalper trades <directory> [processes]    (seconds/, minutes.npz -> scalper/<day>.npz)
     python -m strategy_audit.run_scalper assess <directory>                (audit-scalper.json, scalper-trades.npz)
+    python -m strategy_audit.run_scalper publish <directory>               (POSTGRES_DSN; journal, reasons, entry statistics)
 
 Rules, settings, filters and controls below were written before any return was looked at. 2026 is sealed: it is
 reported once and chooses nothing. A row of seconds is known at its end; the order meets the best price
@@ -537,10 +538,10 @@ def run_days(directory, processes=5):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] not in ("trades", "assess"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("trades", "assess", "publish"):
         raise SystemExit(__doc__)
     if sys.argv[1] == "trades":
         run_days(sys.argv[2], *(int(x) for x in sys.argv[3:4]))
     else:
-        from .scalper_report import assess
-        assess(sys.argv[2])
+        from . import scalper_report
+        getattr(scalper_report, sys.argv[1])(sys.argv[2])

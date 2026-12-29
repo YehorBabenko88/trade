@@ -58,7 +58,9 @@ WALKED = (STRATEGY, HARVEST, POC)
 AUDIT = ("strategy_audit", "1.0")
 # The same for math/scripts/strategy_audit/run_untouched.py, with a detail row per trade.
 UNTOUCHED = ("untouched_levels", "1.0")
-VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED))
+# And for math/scripts/strategy_audit/run_scalper.py: seconds of the archived book and tape.
+SCALPER = ("second_scalper", "1.0")
+VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute

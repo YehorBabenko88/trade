@@ -279,8 +279,9 @@ def verify(directory, ev, fe, t, rows, m):
                 start = x["bid_in"][s + 1] if up else x["ask_in"][s + 1]
                 fall = abs(level - (x["bid"][s] if up else x["ask"][s]))
                 offers = [start - side * z * fall for z in (0, .15, .30)]
-                traded = x["hi"][s + 2:b + 1] > 0
-                deep = (x["lo"][s + 2:b + 1][traded].min() if up else x["hi"][s + 2:b + 1][traded].max()) if traded.any() else start
+                live = slice(s + 2, min(b, s + 120) + 1)                         # the bids are cancelled after two minutes
+                traded = x["hi"][live] > 0
+                deep = (x["lo"][live][traded].min() if up else x["hi"][live][traded].max()) if traded.any() else start
                 done = [p for p in offers if (deep < p if up else deep > p)]
                 means = [np.mean(offers[:n]) for n in range(1, len(done) + 1)]
                 good.append(any(abs(px / v - 1) < 1e-9 for v in means))
@@ -289,7 +290,7 @@ def verify(directory, ev, fe, t, rows, m):
             if kind < 2:                                                         # nothing traded beyond the level since it was made
                 i = first + (s - R.PAD) // 60
                 since = {0: first, 1: first, 2: i - 240, 3: i - 240}[int(kind_of)]
-                h = m["h"][since:i].max() <= level + 1e-9 if up else m["l"][since:i].min() >= level - 1e-9
+                h = since == i or (m["h"][since:i].max() <= level + 1e-9 if up else m["l"][since:i].min() >= level - 1e-9)
                 own = {0: lambda: (m["h"][first:i].max() if up else m["l"][first:i].min()), 1: lambda: (m["h"][first - 1440:first].max() if up else m["l"][first - 1440:first].min()),
                        2: lambda: (m["h"][i - 240:i].max() if up else m["l"][i - 240:i].min()), 3: lambda: round(level / 1000) * 1000}[int(kind_of)]()
                 here = x["bid"][s] if up else x["ask"][s]
@@ -300,13 +301,13 @@ def verify(directory, ev, fe, t, rows, m):
                 part = slice(s - width - 10, s + 1)
                 traded = x["hi"][part] > 0
                 top, bottom = (x["hi"][part][traded].max(), x["lo"][part][traded].min())
-                start, end = (top, low) if up else (bottom, low)
-                good.append(bool(abs((start if up else start) - level) < 1e-6 and side * (level - low) >= k * level * (1 - 1e-9) and bottom - 1e-6 <= end <= top + 1e-6))
+                origin = top if up else bottom
+                good.append(bool(abs(origin - level) < 1e-6 and side * (level - low) >= k * level * (1 - 1e-9) and bottom - 1e-6 <= low <= top + 1e-6))
             good.append(side * (px - stop) > 0)
             path = worst[a:b]
             hit = path <= stop + 1e-9 if up else path >= stop - 1e-9
             good.append(not hit[:-1].any() if reason in (R.TIME, R.MOMENTUM, R.FADE) and b > a else not hit.any())
-            taker, maker, gross = q[T["taker"]], q[T["maker"]], q[T["gross"]]
+            taker, maker = q[T["taker"]], q[T["maker"]]
             if reason == R.TP:
                 fine = (x["hi"][b] > goal - 1e-6) if up else (0 < x["lo"][b] < goal + 1e-6)
             elif reason == R.SL:
@@ -314,14 +315,25 @@ def verify(directory, ev, fe, t, rows, m):
             else:
                 fine = True
             good.append(bool(fine))
+            last = b if reason in (R.GAP, R.SL) else b - 1
+            closing = (x["bid"] if up else x["ask"])[last]                       # the last price known when the next second has none
             if reason == R.GAP:
-                same = True
-            elif reason == R.TP and taker <= 1:                                  # all by limit orders
-                same = abs(gross - (maker - (0 if not grid else 1) * maker / 2 if grid else 1) * side * (goal - px) / px) < 1e-7 if grid else gross > 0
+                out = closing
+            elif reason == R.SL:
+                after = quote_out[b + 1] if x["ok"][b + 1] else closing
+                out = min(stop, after) if up else max(stop, after)
             else:
-                left = taker / (1 if grid else 1) - (0 if grid else 1)           # the part closed at market
-                out = quote_out[b] if reason != R.SL else (min(stop, quote_out[b + 1]) if up else max(stop, quote_out[b + 1]))
-                same = abs(gross - left * side * (out - px) / px) < 1e-7 or left < 1 and gross > left * side * (out - px) / px
+                out = quote_out[b] if x["ok"][b] else closing
+            if grid:
+                share = maker / 2 if reason == R.TP else taker
+                want = share * side * ((goal if reason == R.TP else out) - px) / start
+                same = share > 0 and abs(share * 3 - round(share * 3)) < 1e-9 and round(share * 3) in (len(done), max(1, len(done) - 1))
+            else:
+                left = taker - 1
+                near_goal, far_goal = R.BO_TARGETS[R.BO_CFG[int(q[1])][2]][:2] if kind < 2 else [side * (goal - px) / px] * 2
+                want = {1.0: 0.0, .5: .5 * near_goal, 0.0: .5 * (near_goal + far_goal)}.get(left, math.nan) + left * side * (out - px) / px
+                same = abs(taker + maker - 2) < 1e-9
+            same = same and abs(q[T["gross"]] - want) < 1e-9
             good.append(bool(same))
             ok[r] = good
     return ok
@@ -375,3 +387,65 @@ def assess(directory):
         w, o, h, c = r["whole_history"], r.get("walk_forward") or {}, r["holdout"], r["controls"]
         print(f"{r['strategy']:<18}{w['trades']:>7} g{w['gross_bps']} n{w['net_bps']} {w['net_ci']} win{w['win_rate']:.2f} rnd{(c.get('random') or {}).get('gross_bps')}"
               f" | wf {o.get('trades')} g{o.get('gross_bps')} n{o.get('net_bps')} {o.get('net_ci')} dsr{o.get('dsr')} spa{r.get('spa_p')} | 26 {h.get('trades')} g{h.get('gross_bps')} n{h.get('net_bps')} | {r['verdict']}")
+
+
+# ------------------------------------------------------------------ journal
+
+STRATEGY = ("second_scalper", "1.0")
+NOTIONAL = 100.0
+
+
+def publish(directory, symbol="BTCUSDT"):
+    """Verified trades, one reason per signal used and the statistics by indicator. Stored trades are never changed: other rules need another version."""
+    import os
+    from datetime import datetime, timezone
+
+    import psycopg
+    at = lambda s: datetime.fromtimestamp(float(s), timezone.utc)                # noqa: E731
+    number = lambda v: float(f"{v:.6g}") if math.isfinite(v) else None           # noqa: E731
+    found = json.loads((Path(directory) / "audit-scalper.json").read_text(encoding="utf-8"))
+    with np.load(Path(directory) / "scalper-trades.npz") as z:
+        ev, fe, t, net = z["events"], z["features"], z["trades"], z["net"]
+        variants = {k[2:]: z[k] for k in z.files if k.startswith("v_")}
+    one = lambda e: int(e[0]) * 1000 + int(e[1]) * 100 + int(e[5]) * 2 + (e[2] > 0)                                         # noqa: E731
+    columns = ("strategy_id,strategy_version,symbol,variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,"
+               "notional,take_profit,stop_loss,exit_ts,exit_price,exit_reason,gross_pnl,fees,net_pnl")
+    details = "strategy_id,strategy_version,symbol,signal_id,detail"
+    used, count = set(), 0
+    with psycopg.connect(os.environ["POSTGRES_DSN"]) as con, con.cursor() as cur:
+        cur.execute(f"CREATE TEMP TABLE j ON COMMIT DROP AS SELECT {columns} FROM strategy_journal_trades LIMIT 0")
+        cur.execute(f"CREATE TEMP TABLE d ON COMMIT DROP AS SELECT {details} FROM strategy_signal_details LIMIT 0")
+        with cur.copy(f"COPY j({columns}) FROM STDIN") as copy:
+            for name, rows in variants.items():
+                if len(name) > 40:
+                    raise ValueError(name)
+                for r in rows:
+                    q, e = t[r], ev[int(t[r, 0])]
+                    kind, side = int(e[1]), int(q[T["side"]])
+                    start = (e[0] // 86_400 * 86_400 - (86_400 if e[5] == 1 else 0) if e[5] < 2 else e[0] - 14_400) if kind < 2 else e[0] - R.SPIKES[int(e[5])][1]
+                    size = (q[T["taker"]] + q[T["maker"]]) / 2                   # a grid may be filled in part
+                    used.add(int(q[0]))
+                    count += 1
+                    copy.write_row((*STRATEGY, symbol, name, one(e), "1s", R.LEVELS[int(e[5])] if kind < 2 else "SPIKE", float(e[3]), at(start),
+                                    "LONG" if side > 0 else "SHORT", at(q[T["entry_s"]]), float(q[T["px"]]), NOTIONAL * size, float(q[T["target"]]), float(q[T["stop"]]),
+                                    at(q[T["exit_s"]]), float(q[T["px"]] * (1 + side * q[T["gross"]] / size)), R.REASONS[int(q[T["reason"]])],
+                                    float(NOTIONAL * q[T["gross"]]), float(NOTIONAL * (q[T["gross"]] - net[r])), float(NOTIONAL * net[r])))
+        with cur.copy(f"COPY d({details}) FROM STDIN") as copy:
+            for k in sorted(used):
+                e = ev[k]
+                spike = e[1] >= 2
+                copy.write_row((*STRATEGY, symbol, one(e), json.dumps({
+                    "kind": R.KINDS[int(e[1])], "side": int(e[2]), "signal_ms": int(e[0]) * 1000, "level": number(e[3]) if not spike else float(e[3]),
+                    "extreme": float(e[4]) if spike else None, "spike_window_s": R.SPIKES[int(e[5])][1] if spike else None,
+                    "values": {f: number(float(v)) for f, v in zip(R.FEATURES, fe[k])}, "checks": list(CHECKS)})))
+        cur.execute(f"INSERT INTO strategy_journal_trades({columns}) SELECT * FROM j ON CONFLICT DO NOTHING")
+        cur.execute(f"INSERT INTO strategy_signal_details({details}) SELECT * FROM d ON CONFLICT DO NOTHING")
+        names = ("family", "feature", "bucket", "lo", "hi", "trades", "win_rate", "net_bps", "ci_low_bps", "ci_high_bps", "rest_bps", "q", "sealed_trades",
+                 "sealed_win_rate", "sealed_net_bps")
+        cur.execute("DELETE FROM strategy_entry_stats WHERE strategy_id=%s AND strategy_version=%s AND symbol=%s", (*STRATEGY, symbol))
+        cur.executemany(f"INSERT INTO strategy_entry_stats(strategy_id,strategy_version,symbol,{','.join(names)}) VALUES({','.join(['%s'] * 18)})",
+                        [(*STRATEGY, symbol, *(x[n] for n in names)) for x in found["entry_statistics"]])
+        cur.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,first_ts,through,minutes,status)
+          VALUES(%s,%s,%s,%s,%s,%s,'CURRENT') ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET
+          through=EXCLUDED.through,minutes=EXCLUDED.minutes,updated_at=now()""", (*STRATEGY, symbol, at(ev[0, 0]), at(ev[-1, 0]), found["days"] * 1440))
+    print(count, "trades,", len(used), "signals,", len(found["entry_statistics"]), "entry statistics stored")
