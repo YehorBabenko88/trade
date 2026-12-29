@@ -32,10 +32,11 @@
 <div class="sv-cols"><div><h2>ВЫХОДЫ</h2><div id="sv-exits"></div></div><div><h2>ПО МЕСЯЦАМ (вход, UTC)</h2><div id="sv-months" class="sv-scroll"></div></div><div><h2>ПО ЧАСАМ (вход, UTC)</h2><div id="sv-hours" class="sv-scroll"></div></div><div><h2>ПО РЕЖИМАМ</h2><div id="sv-regimes"></div></div></div>
 <h2>СДЕЛКИ</h2>
 <div class="sv-filters" role="group" aria-label="Фильтр сделок"><label>Сторона <select id="sv-f-side"><option value="">все</option><option>LONG</option><option>SHORT</option></select></label>
-<label>Выход <select id="sv-f-reason"><option value="">все</option><option>TP</option><option>SL</option><option>TIMEOUT</option><option>OTHER</option><option>OPEN</option></select></label>
+<label>Выход <select id="sv-f-reason"><option value="">все</option><option>TP</option><option>SL</option><option>TIMEOUT</option><option>OTHER</option><option>OPEN</option><option>END</option></select></label>
 <label>Итог <select id="sv-f-result"><option value="">все</option><option value="win">прибыльные</option><option value="loss">убыточные</option></select></label>
 <label>Поиск <input id="sv-f-text" placeholder="сигнал, дата"></label><span id="sv-f-count" class="sv-muted"></span><button id="sv-more" type="button" hidden>Загрузить более старые</button></div>
 <div class="sv-tablewrap"><table id="sv-table" class="sv-grid"></table></div>
+<section id="sv-configs" hidden><h2>ИТОГ И ВСЕ ПРОВЕРЕННЫЕ ПАРАМЕТРЫ</h2><div id="sv-config-rows" class="sv-muted sv-entry-stats"></div></section>
 <section id="sv-entry" hidden><h2>ПРИ КАКИХ ПОКАЗАТЕЛЯХ ВХОДЫ ПРИБЫЛЬНЫ И УБЫТОЧНЫ</h2><div id="sv-entry-stats" class="sv-muted sv-entry-stats">Загрузка…</div></section>
 <div class="sv-cols sv-cols2"><div><h2>ЗАКОНОМЕРНОСТИ СТРАТЕГИИ (журнал, старая часть → новая часть)</h2><div id="sv-patterns" class="sv-muted">—</div></div>
 <div><h2>ИССЛЕДОВАНИЯ: ПРОТОКОЛ, КАМПАНИИ, ОРКЕСТРАТОР</h2><div id="sv-research" class="sv-muted">Загрузка…</div><div id="sv-report"></div></div></div>

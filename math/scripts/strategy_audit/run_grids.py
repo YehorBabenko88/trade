@@ -202,7 +202,7 @@ def _basket(o, h, l, c, fund, day, side, step, n, growth, spread, goal, end, rec
                     for k in range(m):
                         if count == len(trades):
                             trades = np.concatenate((trades, np.empty_like(trades)))
-                        trades[count] = np.array([at[k], j, price[k], out, size[k], k + 1, P, why], np.float64)
+                        trades[count] = np.array([at[k], j, price[k], out, s * size[k], k + 1, P, why], np.float64)
                         count += 1
                 m, q, basis = 0, 0.0, 0.0
         x = day[j]
@@ -213,7 +213,7 @@ def _basket(o, h, l, c, fund, day, side, step, n, growth, spread, goal, end, rec
         for k in range(m):
             if count == len(trades):
                 trades = np.concatenate((trades, np.empty_like(trades)))
-            trades[count] = np.array([at[k], len(c) - 1, price[k], c[-1], size[k], k + 1, P, 4], np.float64)
+            trades[count] = np.array([at[k], len(c) - 1, price[k], c[-1], s * size[k], k + 1, P, 4], np.float64)
             count += 1
     return value, worst, held, trades[:count]
 
@@ -273,7 +273,8 @@ class Market:
         trades = []
         for p, s in zip(parts, (1, -1) if side == "N" else (1,)):
             t = p[3]
-            way = np.full(len(t), {"L": 1, "S": -1}.get(side, s), "f8") if side in "LSN" else np.zeros(len(t))
+            way = np.sign(t[:, 4]) if kind == "DCA" else np.full(len(t), {"L": 1, "S": -1}.get(side, s), "f8")
+            t[:, 4] = np.abs(t[:, 4])
             trades.append(np.column_stack([t, way]))
         return value, worst, held, np.concatenate(trades)
 

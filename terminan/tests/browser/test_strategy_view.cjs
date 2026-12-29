@@ -247,3 +247,33 @@ test('a click on a trade shows why it was entered, its path and result; clusters
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('a researched strategy shows its verdict and every setting tried; a trade without a stop is explained', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  const errors = [], requests = [], RUN = 'LS_LVL_1D_SWEEP_F_BASE';
+  const trades = DOC.response.trades.map((t, i) => ({...t, level_id: 100 + i, stop_loss: null, exit_reason: i ? t.exit_reason : 'END'}));
+  try {
+    const page = await openPage(browser, errors, requests);
+    const json = (path, f) => page.route(u => u.pathname === path, r => r.fulfill({json: f(new URL(r.request().url()).searchParams)}));
+    await json('/api/strategy-view/sources', () => ({sources: [{id: 'journal:level_situations', kind: 'journal', label: 'Уровни', mode: 'SIMULATION'}], not_drawable: [], trading_authorized: false}));
+    await json('/api/strategy-view/runs', () => ({configured: true, runs: [{id: RUN, label: RUN, trades: 3, net_pnl: 1.17}]}));
+    await json('/api/strategy-view/trades', () => ({...DOC.response, trades}));
+    await json('/api/strategy-view/detail', () => ({trading_authorized: false, detail: {level: 101, born_ms: trades[0].entry_ms - 864e5, signal_ms: trades[0].entry_ms, signal_price: 99, side: 1,
+      values: {delta_15m: .14}, checks: ['fill_price', 'result_adds_up']}}));
+    let asked = null;
+    await json('/api/strategy-view/configs', q => { asked = q.get('name'); return {record: {verdict: 'преимущество не доказано', default: {win_rate: .975, net_bps: 104, worst_pct: -1824, most_open: 77, still_open: 60, edge_bps: 5, edge_ci: [-9, 20]}},
+      rows: [{config: 'tp1.15/nosl/open', trades: 900, net_bps: 104, win_rate: .975, worst_pct: -1824, sealed_bps: -30}, {config: 'tp1.15/sl1/1d', trades: 900, net_bps: -13, win_rate: .46, worst_pct: -1, sealed_bps: -14}]}; });
+    await page.goto(`http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:level_situations&run=${RUN}`);
+    await page.locator('#sv-config-rows tbody tr').first().waitFor();
+    assert.equal(asked, 'LS_LVL_1D_SWEEP_F');
+    const text = await page.locator('#sv-config-rows').innerText();
+    assert.match(text, /преимущество не доказано[\s\S]*97,5 %[\s\S]*-1824 %[\s\S]*цель 1,15 %, без стопа, без срока/);
+    assert.equal(await page.isVisible('#sv-entry'), false);
+    assert.match(await page.locator('#sv-run option:checked').innerText(), /экстремум 1д: прокол и возврат, вход по возврату · без стопа, цель 1 %/);
+    await page.locator(`#sv-table tbody tr[data-id="${trades[0].id}"]`).click();
+    await page.waitForFunction(() => /2 из 2 проверок/.test(document.querySelector('#sv-reason').innerText));
+    assert.match(await page.locator('#sv-reason').innerText(), /проколола уровень[\s\S]*отдельная сделка/);
+    assert.match(await page.locator('#sv-trade').innerText(), /не закрыта: оценка по последней цене/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

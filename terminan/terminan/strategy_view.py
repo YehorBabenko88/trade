@@ -59,6 +59,12 @@ JOURNAL_COSTS = {
     "second_scalper": "до 100 $ в сделке; посекундная история стакана и ленты, вход по реальным ценам bid/ask через 0,2 с после сигнала; "
                       "комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,005 %, фандинг биржи; лимитная заявка исполняется, "
                       "только когда цена прошла сквозь неё; цели по правилам стратегии, без порога 1 %; каждая сделка проверена отдельно",
+    "level_situations": "100 $ в сделке, каждый сигнал — своя сделка, позиций может быть много сразу; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
+                        "позиция, не закрытая к концу данных, оценена по последней цене; доля прибыльных без стопа ничего не доказывает: смотрите худший минус",
+    "grid_baskets": "все заявки вместе — 100 $; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; лимитная заявка исполняется, только когда цена прошла сквозь неё; "
+                    "открытые позиции в конце данных оценены по последней цене",
+    "neural_walk": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; каждые полгода сеть учится только на прошлом; "
+                   "исполнение по открытию следующей минуты",
 }
 SOURCES = (
     {"id": "journal:legacy_grid", "kind": "journal", "label": "Журнал · Уровни (legacy_grid)", "mode": "SIMULATION"},
@@ -69,6 +75,9 @@ SOURCES = (
     {"id": "journal:strategy_audit", "kind": "journal", "label": "Журнал · Аудит стратегий", "mode": "SIMULATION"},
     {"id": "journal:untouched_levels", "kind": "journal", "label": "Журнал · Неперебитые POC и уровни", "mode": "SIMULATION"},
     {"id": "journal:second_scalper", "kind": "journal", "label": "Журнал · Скальпинг: пробой и возврат", "mode": "SIMULATION"},
+    {"id": "journal:level_situations", "kind": "journal", "label": "Журнал · Уровни: все ситуации, без стопов", "mode": "SIMULATION"},
+    {"id": "journal:grid_baskets", "kind": "journal", "label": "Журнал · Сетки и усреднение", "mode": "SIMULATION"},
+    {"id": "journal:neural_walk", "kind": "journal", "label": "Журнал · Нейросети", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
     {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},
@@ -83,7 +92,7 @@ NOT_DRAWABLE = (
     {"source": "strategy runner / executor / comparison", "route": "Grid /strategy/plugins (admin), /strategy/jobs",
      "reason": "результаты не публикуются read-токеном"},
 )
-REASONS = {"MOMENTUM": "MOMENTUM", "FADE": "FADE", "TP": "TP", "SL": "SL", "TIME": "TIMEOUT", "DAY_END": "TIMEOUT", "TIMEOUT": "TIMEOUT"}
+REASONS = {"END": "END", "MOMENTUM": "MOMENTUM", "FADE": "FADE", "TP": "TP", "SL": "SL", "TIME": "TIMEOUT", "DAY_END": "TIMEOUT", "TIMEOUT": "TIMEOUT"}
 
 
 class Refused(ValueError):
@@ -569,6 +578,20 @@ def entry_stats(symbol, source, run):
         return base
     rows = data.strategy_journal(symbol, "entry-stats", strategy=source.split(":", 1)[1], family=family[1]).get("rows")
     return {**base, "rows": [r for r in rows or [] if type(r) is dict and isinstance(r.get("feature"), str)]}
+
+
+def configs(symbol, source, name):
+    """The record of one researched strategy and every setting of it that was tried."""
+    data.validate(symbol)
+    if _source(source)["kind"] != "journal" or not re.fullmatch(r"[A-Z0-9_]{1,40}", name or ""):
+        raise Refused("invalid strategy")
+    base = {"schema": SCHEMA, "symbol": symbol, "source": source, "name": name, "record": None, "rows": [], "trading_authorized": False}
+    if data.grid_endpoint() is None:
+        return base
+    found = data.strategy_journal(symbol, "configs", strategy=source.split(":", 1)[1], name=name)
+    record = found.get("record")
+    return {**base, "record": record if type(record) is dict else None,
+            "rows": [r for r in found.get("rows") or [] if type(r) is dict and isinstance(r.get("config"), str)]}
 
 
 LAYER_NAMES = ("levels", "reactions", "signals", "walls", "patterns")

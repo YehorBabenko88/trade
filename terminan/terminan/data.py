@@ -41,6 +41,7 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal/stats": "grid.strategy-journal.v1",
     "strategy-journal/detail": "grid.strategy-journal.v1",
     "strategy-journal/entry-stats": "grid.strategy-journal.v1",
+    "strategy-journal/configs": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
     "chart-layers": "grid.chart-layers.v1",
 }
@@ -462,7 +463,7 @@ def level_reactions(symbol, horizon=60):
 
 VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
 JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp",
-                      "strategy_audit", "untouched_levels", "second_scalper")
+                      "strategy_audit", "untouched_levels", "second_scalper", "level_situations", "grid_baskets", "neural_walk")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

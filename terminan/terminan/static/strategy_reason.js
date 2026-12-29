@@ -2,8 +2,9 @@
 // Grid stored with the signal -> short lines. Pure (no DOM, no network);
 // static/strategy_view.js shows it; tests/js/strategy_reason.test.mjs checks it.
 // The rules are those of math/scripts/strategy_audit/run_untouched.py (version 1.0, frozen);
-// the scalping strategies are in scalper_reason.js.
+// the scalping strategies are in scalper_reason.js, situations, grids and networks in research_reason.js.
 import * as Scalper from './scalper_reason.js';
+import * as Research from './research_reason.js';
 
 const pct = (v, d = 1) => (v > 0 ? '+' : '') + (v * 100).toFixed(d).replace('.', ',') + ' %';
 const x = v => '×' + v.toFixed(2).replace('.', ',');
@@ -67,13 +68,13 @@ const NAME = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)_(?:(BOUNCE|BREAK)_)?([A-Z0
 
 /** Parts of a variant's name, or null when it is not one of these strategies. */
 export function parse(run) {
-  const scalp = Scalper.parse(run);
-  if (scalp) return scalp;
+  const other = Scalper.parse(run) || Research.parse(run);
+  if (other) return other;
   const m = NAME.exec(run || '');
   if (!m || !Object.hasOwn(RULES, m[5]) || (m[1] === 'UR') !== !!m[4]) return null;
   return {mode: m[1] === 'UT' ? 'TOWARD' : m[4], kind: m[2], tf: m[3], rule: m[5], role: m[6]};
 }
-export const levelName = p => p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
+export const levelName = p => p.research ? Research.levelName(p) : p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
 const targetName = p => (p.kind === 'POC' ? 'POC ' : 'экстремум ') + TF[p.tf];
 
 /** The variant in words, for the list of runs. */
@@ -81,6 +82,7 @@ export function title(run) {
   const p = parse(run);
   if (!p) return null;
   if (p.scalp) return Scalper.title(p);
+  if (p.research) return Research.title(p);
   const what = p.mode === 'TOWARD' ? 'к неперебитому ' + targetName(p) : p.mode === 'BOUNCE' ? 'отскок от ' + targetName(p) : 'пробой ' + targetName(p);
   return `${what} · ${RULES[p.rule][0]} · ${p.role === 'BASE' ? 'заданные параметры' : 'параметры по прошлому'}`;
 }
@@ -94,6 +96,7 @@ export function reason(run, d) {
   const p = parse(run);
   if (!p || !d || !d.values) return null;
   if (p.scalp) return Scalper.reason(p, d);
+  if (p.research) return {...Research.reason(p, d), others: Object.keys(FEATURES).filter(f => d.values[f] != null).map(f => [FEATURES[f][0], FEATURES[f][1](d.values[f])])};
   const [text, tests, need] = RULES[p.rule], v = d.values, away = Math.abs(d.signal_price / d.target - 1) * 100;
   const born = `${targetName(p)} ${price(d.target)} (свеча ${when(d.target_born_ms)})`;
   const setup = p.mode === 'TOWARD'
@@ -120,4 +123,4 @@ export function statRows(rows) {
     kept: Number.isFinite(r.sealed_net_bps) && Number.isFinite(r.rest_bps) ? Math.sign(r.sealed_net_bps) === Math.sign(r.net_bps) : null}))
     .sort((a, b) => a.q - b.q || b.net_bps - a.net_bps);
 }
-globalThis.TerminanStrategyReason = {parse, title, reason, statRows, levelName};
+globalThis.TerminanStrategyReason = {parse, title, reason, statRows, levelName, summary: Research.summary, settingRows: Research.settingRows};

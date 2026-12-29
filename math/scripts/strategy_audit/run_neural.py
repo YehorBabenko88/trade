@@ -40,13 +40,14 @@ import numpy as np
 
 from . import books, data, engine, evaluate, levels as lv, run_clusters as rc, run_situations as rs, run_untouched as ut, stats
 from .run_new import past_ranks
+from .seconds import pace
 
 STRATEGY = ("neural_walk", "1.0")
 EVERY, HORIZONS = 30, (60, 240, 1440)
 LENGTH, SCALES = 96, (5, 60)
 CHANNELS = ("move", "range", "volume", "delta", "trade_size", "imbalance", "depth", "eaten", "oi", "has_book")
 FIRST = "2021-07-01"
-SEEDS, THREADS = 3, 3
+SEEDS, THREADS = 3, 2
 EDGES = (0.0, .0005, .001, .002, .004)
 PRICE_MODELS = ("LINEAR", "MLP", "CNN", "MIX", "SELF", "POLICY", "SHUFFLED")
 META_MODELS = ("META", "METASELF")
@@ -211,6 +212,7 @@ class Learner:
         self.net(*self.batch(np.arange(4)))                      # sizes the lazy layer
 
     def batch(self, k):
+        pace()                                                   # the live collector on this machine comes first
         t = self.torch
         parts = [t.from_numpy(self.z[k])]
         if "seq" in self.use:
@@ -509,6 +511,14 @@ def default(variants):
     return next((v for v in ("e5", "p0.25") if v in variants), min(variants))
 
 
+def settings_row(m, name, t, sealed):
+    when = m["t"][t.entry]
+    old, new = t.net[when < sealed], t.net[when >= sealed]
+    bp = lambda x: round(float(x.mean()) * 1e4, 2) if len(x) else None                                  # noqa: E731
+    return {"config": name, "trades": len(old), "net_bps": bp(old), "win_rate": round(float((old > 0).mean()), 4) if len(old) else None,
+            "worst_pct": round(float(t.mae.min()) * 100, 2), "sealed_trades": len(new), "sealed_bps": bp(new)}
+
+
 def assess(directory):
     sys.stdout.reconfigure(encoding="utf-8")
     m = data.load(directory)
@@ -523,7 +533,9 @@ def assess(directory):
     fields = ut.TRADE_FIELDS
     np.savez_compressed(Path(directory) / "neural-trades.npz", **{f"{name}|{role}": np.column_stack([getattr(t, f).astype("f8") for f in fields])
                                                                  for name, roles in kept.items() for role, t in roles.items()})
-    (Path(directory) / "audit-neural.json").write_text(json.dumps({"records": records, "learning": went}, ensure_ascii=False, indent=1), encoding="utf-8")
+    sealed = evaluate.ms(evaluate.HOLDOUT)
+    configs = {name: [settings_row(m, v, t, sealed) for v, t in variants.items()] for name, variants in found.items()}
+    (Path(directory) / "audit-neural.json").write_text(json.dumps({"records": records, "configs": configs, "learning": went}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

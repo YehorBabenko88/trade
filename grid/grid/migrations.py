@@ -7,7 +7,7 @@ from .orderbook_archive import FILES_SCHEMA as ORDERBOOK_FILES_SQL
 from .pattern_events import SCHEMA as PATTERN_EVENTS_SQL
 from .cluster_history import SCHEMA as CLUSTER_HISTORY_SQL
 from .untouched import SCHEMA as UNTOUCHED_SQL
-from .strategy_journal import DETAIL_SCHEMA as TRADE_DETAILS_SQL
+from .strategy_journal import DETAIL_SCHEMA as TRADE_DETAILS_SQL, CONFIG_SCHEMA as CONFIG_STATS_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -587,6 +587,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Totals of one strategy without reading the millions of trades of the others.
 (84,"strategy_journal_by_strategy",["""CREATE INDEX IF NOT EXISTS strategy_journal_trades_by_strategy
   ON strategy_journal_trades(strategy_id,strategy_version,symbol,variant,entry_ts)"""]),
+# Simulated trades without a stop; results of every setting tried.
+(85,"strategy_config_stats",CONFIG_STATS_SQL),
 ]
 
 async def apply_migrations(pool):

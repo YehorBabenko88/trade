@@ -60,7 +60,9 @@ AUDIT = ("strategy_audit", "1.0")
 UNTOUCHED = ("untouched_levels", "1.0")
 # And for math/scripts/strategy_audit/run_scalper.py: seconds of the archived book and tape.
 SCALPER = ("second_scalper", "1.0")
-VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER))
+# math/scripts/strategy_audit/publish_research.py: level situations without stops, grids and baskets, neural networks.
+RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk", "1.0"))
+VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER, *RESEARCH))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute
@@ -113,6 +115,15 @@ DETAIL_SCHEMA = [
     sealed_trades integer NOT NULL DEFAULT 0, sealed_win_rate double precision, sealed_net_bps double precision,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(symbol,strategy_id,strategy_version,family,feature,bucket))""",
+]
+
+# Trades without a stop or a target; every setting of a strategy that was tried, '*' = the record of the strategy.
+CONFIG_SCHEMA = [
+    "ALTER TABLE strategy_journal_trades ALTER COLUMN stop_loss DROP NOT NULL, ALTER COLUMN take_profit DROP NOT NULL",
+    """CREATE TABLE IF NOT EXISTS strategy_config_stats(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL, name text NOT NULL,
+    config text NOT NULL, metrics jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(symbol,strategy_id,strategy_version,name,config))""",
 ]
 
 # Length of the unbroken run of minutes after $2: with one minute missing, every
@@ -581,6 +592,16 @@ def build_router(get_pool, read_auth):
           AND strategy_id=$2 AND strategy_version=$3 AND ($4='' OR family=$4) ORDER BY family,feature,bucket LIMIT 5000""",
                                       symbol, *key, family)
         return {**base, "rows": [dict(r) for r in rows]}
+
+    @router.get("/configs")
+    async def configs(symbol: str, name: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
+        """Every setting tried of one strategy, and its record (``*``)."""
+        read_auth(x_grid_token)
+        key, base = identity(strategy, symbol)
+        rows = await get_pool().fetch("""SELECT config,metrics FROM strategy_config_stats WHERE symbol=$1 AND strategy_id=$2
+          AND strategy_version=$3 AND name=$4 ORDER BY config LIMIT 1000""", symbol, *key, name)
+        read = {r["config"]: json.loads(r["metrics"]) if isinstance(r["metrics"], str) else r["metrics"] for r in rows}
+        return {**base, "name": name, "record": read.pop("*", None), "rows": [{"config": k, **v} for k, v in read.items()]}
 
     @router.get("/patterns")
     async def patterns(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):

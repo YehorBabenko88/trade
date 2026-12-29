@@ -13,7 +13,7 @@
   const TF_MS = {'1m': 6e4, '3m': 18e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5,
     '2h': 72e5, '4h': 144e5, '6h': 216e5, '12h': 432e5, '1d': 864e5};
   const DAY = 864e5, PAGE = 300, LAYER_WINDOW = 92 * DAY;
-  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', MOMENTUM: 'импульс не пошёл', FADE: 'импульс погас', OTHER: 'другое', OPEN: 'открыта'};
+  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', MOMENTUM: 'импульс не пошёл', FADE: 'импульс погас', OTHER: 'другое', OPEN: 'открыта', END: 'не закрыта: оценка по последней цене'};
   const EVENT = {REJECTION: 'R', FALSE_BREAK: 'F', ACCEPTED_BREAK: 'B', RETEST_HOLD: 'H', APPROACH: 'a', FIRST_CROSS: 'x'};
   const TF_COLOR = {'1D': '#f2a84b', '1d': '#f2a84b', '4H': '#c38bff', '4h': '#c38bff', '1H': '#75a9f5', '1h': '#75a9f5'};
   const AGENT_COLOR = {oi: '#f2d14b', delta: '#4fd1b5', book_velocity: '#8fd3ff', large_order: '#ff9bd2', volume: '#c0c0c0'};
@@ -759,7 +759,9 @@
   }
   async function entryStats() {
     const box = $('sv-entry-stats'), run = S.run;
-    $('sv-entry').hidden = !R?.parse(run);
+    const known = R?.parse(run);
+    $('sv-configs').hidden = !known?.research; $('sv-entry').hidden = !known || !!known.research;
+    if (known?.research) return allSettings(known, run);
     if ($('sv-entry').hidden) return;
     try {
       const d = await getJSON('/api/strategy-view/entry-stats?' + qs({symbol: S.symbol, source: S.source, run}));
@@ -773,6 +775,17 @@
       box.replaceChildren(el('p', rows.length ? `Все входы этого семейства (${d.family}) без отбора, до 2026 года, после издержек. Диапазонов ${rows.length}, надёжно отличаются ${sure.length}, ` +
         `из них сохранили знак в 2026 году ${kept.length}.` : 'Статистики для этого семейства нет.', 'sv-muted'), ...(rows.length ? [t] : []));
     } catch (e) { box.textContent = 'Статистика входов недоступна: ' + e.message; }
+  }
+  /** The verdict of a researched strategy and the result of every setting that was tried. */
+  async function allSettings(p, run) {
+    const box = $('sv-config-rows');
+    try {
+      const d = await getJSON('/api/strategy-view/configs?' + qs({symbol: S.symbol, source: S.source, name: p.name}));
+      if (S.run !== run) return;
+      const [head, rows] = R.settingRows(p, d.rows);
+      box.replaceChildren(...(d.record ? R.summary(p, d.record).map((s, i) => el('p', s, i ? 'sv-muted' : null)) : []),
+        ...(rows.length ? [el('p', `Проверено наборов параметров: ${rows.length}. Лучший по прошлому не обязан быть лучшим дальше.`, 'sv-muted'), table(head, rows, {num: head.map((_, i) => i > 0)})] : []));
+    } catch (e) { box.textContent = 'Параметры недоступны: ' + e.message; }
   }
   async function loadSelection() {
     selectedPeriod();

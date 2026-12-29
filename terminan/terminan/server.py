@@ -303,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
                     result=strategy_view.detail(symbol,q.get('source',[''])[0],_int_param(q,'level_id'))
                 elif url.path == '/api/strategy-view/entry-stats':
                     result=strategy_view.entry_stats(symbol,q.get('source',[''])[0],q.get('run',[''])[0])
+                elif url.path == '/api/strategy-view/configs':
+                    result=strategy_view.configs(symbol,q.get('source',[''])[0],q.get('name',[''])[0])
                 elif url.path == '/api/strategy-view/layers':
                     result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
@@ -382,6 +384,7 @@ STATIC_FILES = {
     "/static/candle_patterns.js": ("static/candle_patterns.js", _JS, "no-cache"),
     "/static/strategy_reason.js": ("static/strategy_reason.js", _JS, "no-cache"),
     "/static/scalper_reason.js": ("static/scalper_reason.js", _JS, "no-cache"),
+    "/static/research_reason.js": ("static/research_reason.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
