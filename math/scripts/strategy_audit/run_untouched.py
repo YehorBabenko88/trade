@@ -510,8 +510,10 @@ def number(v):
     return float(f"{v:.6g}") if math.isfinite(v) else None
 
 
-def publish(directory, symbol="BTCUSDT"):
-    """Journal rows, one reason per signal used, statistics by indicator. Stored trades are never changed: other rules need another version."""
+def publish(directory, symbol="BTCUSDT", replace=False):
+    """Journal rows, one reason per signal used, statistics by indicator. Stored trades are never changed: other rules need another version.
+
+    ``replace`` is for the same rules on corrected data: the rows of this version are exchanged in one transaction."""
     import psycopg
     m, sig, _ = prepare(directory)
     row_of = {}
@@ -549,6 +551,10 @@ def publish(directory, symbol="BTCUSDT"):
                           "needed_away_pct": AWAY[step] * 100 if mode == "TOWARD" else None, "needed_age_days": None if mode == "TOWARD" else AGES[step],
                           "values": {n: number(v[k]) for n, v in q["x"].items()}, "checks": list(CHECKS)}
                 copy.write_row((*STRATEGY, symbol, one, json.dumps(detail)))
+        if replace:
+            for table in ("strategy_journal_trades", "strategy_signal_details"):
+                cur.execute(f"DELETE FROM {table} WHERE strategy_id=%s AND strategy_version=%s AND symbol=%s", (*STRATEGY, symbol))
+                print(cur.rowcount, "rows of", table, "replaced")
         cur.execute(f"INSERT INTO strategy_journal_trades({trade_columns}) SELECT * FROM j ON CONFLICT DO NOTHING")
         cur.execute(f"INSERT INTO strategy_signal_details({detail_columns}) SELECT * FROM d ON CONFLICT DO NOTHING")
         found = json.loads((Path(directory) / "audit-untouched.json").read_text(encoding="utf-8"))["entry_statistics"]
@@ -564,6 +570,6 @@ def publish(directory, symbol="BTCUSDT"):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("assess", "publish"):
+    if len(sys.argv) != 3 or sys.argv[1] not in ("assess", "publish", "replace"):
         raise SystemExit(__doc__)
-    {"assess": assess, "publish": publish}[sys.argv[1]](sys.argv[2])
+    {"assess": assess, "publish": publish, "replace": lambda d: publish(d, replace=True)}[sys.argv[1]](sys.argv[2])
