@@ -1,7 +1,7 @@
 """Everything a price does at a level, each signal its own trade, WITHOUT a stop (and, on the same signals, with one).
 
     python -m strategy_audit.run_situations assess <directory>     (audit-situations.json, situations-*.npz)
-    python -m strategy_audit.run_situations publish <directory>    (POSTGRES_DSN)
+    python -m strategy_audit.run_situations check <directory>      (a second reading of the stored trades)
 
 Levels (``SOURCES``): highs and lows of completed 1h, 4h, 1d, 1w candles, their volume POCs, confirmed swing extremes,
 round numbers, the borders of a quiet day (range of 24 h within ``BOX`` ATR) and yesterday's value area. A level has an
@@ -596,10 +596,13 @@ def verify(m, q, trades, sample=250, seed=0):
         k, j, (goal, d, hold) = int(k), int(j), CONFIGS[int(v)]
         i, s, px = int(q["fill"][k]), int(q["side"][k]), float(q["px"][k])
         good = [q["start"][k] <= i and m["t"][i] - m["t"][i - 1] == 60_000 and q["born"][k] < m["t"][i]]
-        good.append(m["l"][i] < px < m["h"][i] or m["l"][i] <= px <= m["h"][i] if q["rests"] else px == m["o"][i])
+        # a price that jumped over the order fills it at the order's own price here: never better than the market gave
+        good.append((m["l"][i] <= px if s > 0 else m["h"][i] >= px) if q["rests"] else px == m["o"][i])
         good.append(px == q["level"][k] or not q["rests"] or abs(abs(px / q["level"][k] - 1) - DEEP) < 1e-9)
         tp = (q["goal"][k] if np.isfinite(q["goal"][k]) else px * (1 + s * .04)) if goal == "NEXT" else px * (1 + s * goal)
-        sl = round(px * (1 - s * d), 1) if d else None
+        sl = px * (1 - s * d) if d else None
+        if d:                                                        # on the price grid of 0.1; a tie may go either way
+            sl = min((math.floor(sl * 10) / 10, math.ceil(sl * 10) / 10), key=lambda x: (abs(x - sl) > .0501, abs(x - price)))
         hi, lo = m["h"][i:j + 1], m["l"][i:j + 1]
         won = (hi > tp) if s > 0 else (lo < tp)
         lost = np.zeros(len(won), bool) if sl is None else (lo <= sl) if s > 0 else (hi >= sl)
@@ -675,7 +678,31 @@ def assess(directory, workers=3):
     (Path(directory) / "audit-situations.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def check(directory, sample=400):
+    """Reads stored trades again with ``verify`` and writes the counts into the record."""
+    m, file = data.load(directory), Path(directory) / "audit-situations.json"
+    sig = signals(m, sources(m, rc.load(directory)[1]))
+    out, total, bad = json.loads(file.read_text(encoding="utf-8")), 0, {}
+    by_name = {title(*k): q for k, q in sig.items()}
+    with np.load(Path(directory) / "situations-trades.npz") as z:
+        for rec in out["records"]:
+            rec["checked"], rec["failed_checks"] = 0, {}
+            for role in ("BASE", "WF", "2026"):
+                if f"{rec['strategy']}|{role}" not in z.files:
+                    continue
+                ok = verify(m, by_name[rec["strategy"]], z[f"{rec['strategy']}|{role}"], sample, seed=7)[1]
+                rec["checked"] += len(ok)
+                for c, count in zip(CHECKS, (~ok).sum(0)):
+                    if count:
+                        rec["failed_checks"][f"{role}:{c}"] = int(count)
+                        bad[c] = bad.get(c, 0) + int(count)
+            total += rec["checked"]
+    out["checked"], out["failed_checks"] = total, bad
+    file.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(total, "trades read again; failed:", bad or "none")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4) or sys.argv[1] != "assess":
+    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("assess", "check"):
         raise SystemExit(__doc__)
-    assess(sys.argv[2], *map(int, sys.argv[3:]))
+    {"assess": assess, "check": check}[sys.argv[1]](sys.argv[2], *map(int, sys.argv[3:]))
