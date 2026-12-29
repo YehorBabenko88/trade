@@ -1,0 +1,530 @@
+"""A mathematical engine that invents hypotheses about the price and tests them as simulated strategies.
+
+    python -m strategy_audit.run_hypotheses translate <directory>       (hypotheses/atoms.npz: the adapter)
+    python -m strategy_audit.run_hypotheses rounds <directory> [count]  (hypotheses/round-NNNN.json)
+    python -m strategy_audit.run_hypotheses publish <directory>         (all rounds -> strategy journal, POSTGRES_DSN)
+    python -m strategy_audit.run_hypotheses work <directory>            (all of it, for ever; the service of the stand)
+
+THE HYPOTHESIS. A sentence of ``hypothesis_language`` (fields of mathematics joined by connectors), read every half
+hour, says "unusually high" or "unusually low"; then the price goes UP (or DOWN) for 1, 4 or 24 hours. The bounds are
+the 2 %, 5 % or 10 % tails of 2020-2023. One position at a time, market orders at the next open, all costs, funding.
+
+THE SEARCH sees results up to the end of 2023 only. Each round tries ``BUDGET`` sentences: new ones, and changes and
+crossings of the best known ones, kept in an archive with ONE place per set of fields and horizon, so that unlikely
+meetings of fields survive next to the strongest pair. The measure is the t-value of the weekly results after costs less
+``.1`` per word or connector; a sentence that lost in either half of the period cannot win.
+
+THE TEST. The ``FINAL`` best of a round that were never tested and trade differently from each other and from all earlier
+ones are looked at ONCE in 2024-2025. A hypothesis is confirmed when its one-sided p there is below
+.05 / (round (round + 1)) / FINAL: however long the engine runs, the chance of ever confirming a single false one stays
+below 5 %. 2026 is only reported; "profitable" needs a profit there as well. Minutes that did not exist when a round
+was made are reported apart ("fresh"): nothing, not even the author of the rules, had seen them.
+
+THE CONTROL. Every round runs a second, equal search with its own archive on the same history with the results of whole weeks
+exchanged. What it "finds" is luck; a real round has to do better.
+
+Stops do not take part in any choice. They are reported for the finalists as other settings.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from zlib import crc32
+
+import numpy as np
+from numba import njit
+
+from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, run_neural as rn, run_situations as rs, stats
+from .seconds import pace
+
+STRATEGY = ("math_hypotheses", "1.0")
+SCALES, HOLDS, TAILS, SHAPES = (5, 60, 240), (60, 240, 1440), (.02, .05, .1), ("BOTH", "HIGH", "LOW")
+SEARCH_END, CHECK_END = "2024-01-01", evaluate.HOLDOUT
+BUDGET, FINAL, LEVEL = 20_000, 10, .05
+LEAST_TRADES, LEAST_WEEKS, PRICE_OF_SIZE, ALIKE = 60, 26, .1, .5
+WEEK = 7 * data.DAY
+STOPS = {"time": (100.0, 0), "sl1": (100.0, .01), "tp1/sl1": (.01, .01), "tp2/sl1": (.02, .01), "tp1/nosl": (.01, 0)}
+EVERY_ROUND_SHOWN = 5                # later rounds put only what earned something in the test on the chart
+PAUSE = 4 * 3600                     # seconds between rounds of the service after the first five
+
+
+def folder(directory):
+    out = Path(directory) / "hypotheses"
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def save(path, write):
+    part = path.with_name(f"{path.stem}.{os.getpid()}.part{path.suffix}")
+    write(part)
+    os.replace(part, path)
+
+
+# ------------------------------------------------------------------ the adapter
+
+def raw_words(m, book, fill, table=None, step=2000, wait=pace):
+    """{word: value before the open of each minute ``fill``} (NaN unknown)."""
+    names = hs.outputs()
+    needs = np.zeros((len(names), 9), bool)
+    for j, (_, _, columns) in enumerate(names):
+        needs[j, list(columns)] = True
+    out = {}
+    for width in SCALES:
+        rows = rn.channels(m, book, width)[:, :9]
+        got = np.empty((len(fill), len(names)))
+        for a in range(0, len(fill), step):
+            wait()
+            hs.translate(rows, fill[a:a + step], width, needs, hs.COUNT, got[a:a + step])
+        for j, (space, name, _) in enumerate(names):
+            out[f"{space}.{name}@{width}"] = got[:, j]
+    for name, x in (table or {}).items():
+        out[f"TABLE.{name}"] = x
+    return out
+
+
+def translate(directory):
+    m = data.load(directory)
+    target = folder(directory) / "atoms.npz"
+    last = int(m["t"][-1])
+    if target.exists():
+        with np.load(target) as f:
+            if int(f["last"]) == last:
+                return m
+    began = time.time()
+    fill = names = None
+    file = Path(directory) / "neural-inputs.npz"
+    if file.exists() and file.stat().st_mtime > (Path(directory) / "minutes.npz").stat().st_mtime:
+        with np.load(file) as f:
+            fill, x, names = f["fill"], f["x"], f["names"].tolist()
+    if fill is None:
+        known, bars = rn.known_of(m, directory)
+        fill, x, names, _ = rn.inputs(m, known, rn.ut.targets(m, bars))
+    raw = raw_words(m, books.load(directory), fill, dict(zip(names, x.T)))
+    atoms = []
+    for v in raw.values():
+        pace()
+        atoms.append(hl.places(v))
+    save(target, lambda p: np.savez(p, last=last, fill=fill, words=np.array(list(raw)), atoms=np.stack(atoms)))
+    print(len(raw), "words of", len(fill), "moments in", round(time.time() - began), "s", flush=True)
+    return m
+
+
+# ------------------------------------------------------------------ results
+
+class World:
+    """Moments, results of a long and a short from each, and the periods."""
+
+    def __init__(self, m, fill, atoms, wait=pace):
+        self.m, self.fill, self.wait = m, fill.astype("i8"), wait
+        self.t = m["t"][self.fill]
+        self.lang = hl.Language(atoms, SCALES)
+        n = len(m["t"])
+        paid = np.cumsum(np.nan_to_num(m["funding"]) * m["o"])
+        cost = engine.COSTS.taker + engine.COSTS.slip_bps / 1e4
+        self.net = np.full((2, len(HOLDS), len(fill)), np.nan)      # [long, short]
+        self.done = np.empty((len(HOLDS), len(fill)), "i8")
+        for h, hold in enumerate(HOLDS):
+            j = self.fill + hold - 1
+            ok = j < n
+            ok[ok] = m["t"][j[ok]] - self.t[ok] == (hold - 1) * data.MIN
+            i, j = self.fill[ok], j[ok]
+            px, out = m["o"][i], m["c"][j]
+            for k, s in enumerate((1, -1)):
+                self.net[k, h, ok] = s * (out / px - 1) - cost - cost * out / px - s * (paid[j] - paid[i]) / px
+            self.done[h] = self.t + hold * data.MIN
+        a, b = evaluate.ms(SEARCH_END), evaluate.ms(CHECK_END)
+        gap = evaluate.EMBARGO_MS
+        self.week = ((self.t - self.t[0]) // WEEK).astype("i8")
+        self.search = int(np.searchsorted(self.t, a - gap - max(HOLDS) * data.MIN))
+        self.check = tuple(np.searchsorted(self.t, (a, b - gap - max(HOLDS) * data.MIN)).tolist())
+        self.sealed = int(np.searchsorted(self.t, b))
+
+    def mixed(self, seed):
+        """The same world with the results of whole weeks of the search period exchanged (none stays)."""
+        other = object.__new__(World)
+        other.__dict__.update(self.__dict__)
+        n = self.search
+        order = rn.shuffled(np.arange(n), np.random.default_rng(seed))
+        other.net = self.net.copy()
+        other.net[:, :, :n] = self.net[:, :, order]
+        return other
+
+
+@njit(cache=True)
+def _score(x, low, high, net, week, half, out):
+    """``out[hold, shape, way] = (t of the weekly results, trades, weeks with a trade, sum in both halves)`` with one
+    position at a time. ``way`` 0: up after high (down after low), 1: the opposite."""
+    first = -1
+    for k in range(len(x)):
+        if np.isfinite(x[k]):
+            first = k
+            break
+    if first < 0:
+        return
+    events = np.flatnonzero((x >= high) | (x <= low))
+    weeks = week[-1] - week[first] + 1
+    middle = (week[first] + week[-1] + 1) // 2 if half < 0 else half
+    for h in range(net.shape[1]):
+        for shape in range(3):
+            free, total, square = -1, np.zeros(2), np.zeros(2)
+            halves, now = np.zeros((2, 2)), np.zeros(2)
+            trades, active, last = 0, 0, -1
+            for k in events:
+                up = x[k] >= high
+                if k < free or (shape == 1 and not up) or (shape == 2 and up) or not np.isfinite(net[0, h, k]):
+                    continue
+                if week[k] != last:
+                    square += now ** 2
+                    now[:] = 0
+                    last = week[k]
+                    active += 1
+                for way in range(2):
+                    v = net[int(up == (way == 1)), h, k]
+                    now[way] += v
+                    total[way] += v
+                    halves[way, int(week[k] >= middle)] += v
+                trades += 1
+                free = k + (2, 8, 48)[h]
+            square += now ** 2
+            for way in range(2):
+                spread = square[way] / weeks - (total[way] / weeks) ** 2
+                o = out[h, shape, way]
+                o[0] = total[way] / weeks / np.sqrt(spread / weeks) if spread > 1e-18 else 0.0
+                o[1], o[2], o[3], o[4] = trades, active, halves[way, 0], halves[way, 1]
+
+
+def bounds(x):
+    """Tails of the values of the search period: {tail: (low, high)}; None when the sentence is not alive there."""
+    v = np.sort(x[np.isfinite(x)])
+    if len(v) < 48 * 120:
+        return None
+    n = len(v)
+    out = {q: (float(v[int(q * n)]), float(v[n - 1 - int(q * n)])) for q in TAILS}
+    return out if all(a < b for a, b in out.values()) else None
+
+
+def judge(world, s):
+    """The best way to trade the sentence in the search period, or None."""
+    x = world.lang.value(s)[:world.search]
+    b = bounds(x)
+    if b is None:
+        return None
+    best = None
+    for q, (low, high) in b.items():
+        out = np.zeros((len(HOLDS), 3, 2, 5))
+        _score(x, low, high, world.net[:, :, :world.search], world.week[:world.search], -1, out)
+        good = (out[..., 1] >= LEAST_TRADES) & (out[..., 2] >= LEAST_WEEKS) & (out[..., 3] > 0) & (out[..., 4] > 0)
+        t = np.where(good, out[..., 0], -np.inf)
+        k = np.unravel_index(np.argmax(t), t.shape)
+        if np.isfinite(t[k]) and (best is None or t[k] > best["t"]):
+            best = {"t": float(t[k]), "hold": HOLDS[k[0]], "shape": SHAPES[k[1]], "way": 1 - 2 * int(k[2]), "tail": q, "low": low, "high": high, "trades": int(out[k][1])}
+    if best:
+        best["fitness"] = best["t"] - PRICE_OF_SIZE * hl.size(s)
+    return best
+
+
+WAYS = len(HOLDS) * len(SHAPES) * 2 * len(TAILS)
+
+
+def explore(world, seed, archive, seen, budget=BUDGET, log=None):
+    """``budget`` sentences; the archive {(fields, hold): (sentence, how)} is changed in place. Returns how many were alive."""
+    rng = np.random.default_rng(seed)
+    lang, alive, tried = world.lang, 0, 0
+    if not archive:                                                 # the first round begins with every single word
+        first = [hl.canonical(w) for w in lang.atoms] + [("GLUE", w) for w in lang.atoms if w.endswith("@5")]
+    else:
+        first = []
+    keys = list(archive)
+    while tried < budget:
+        if first:
+            s = first.pop()
+        else:
+            if tried % 200 == 0 or not keys:
+                keys = list(archive)
+            dice = rng.random()
+
+            def parent():
+                some = [keys[i] for i in rng.integers(0, len(keys), 3)]
+                return archive[max(some, key=lambda k: archive[k][1]["fitness"])][0]
+            s = hl.invent(rng, lang) if dice < .3 or not keys else hl.change(rng, lang, parent(), parent() if dice > .75 else None)
+            s = hl.canonical(s)
+        text = hl.write(s)
+        if text in seen or not hl.fair(s):
+            tried += .02                                            # cannot turn for ever when nothing new is left
+            continue
+        seen.add(text)
+        tried = int(tried) + 1
+        world.wait()
+        how = judge(world, s)
+        if how:
+            alive += 1
+            key = (*hl.fields(s), how["hold"])
+            if key not in archive or how["fitness"] > archive[key][1]["fitness"]:
+                archive[key] = (s, how)
+        if log and tried % 2000 == 0:
+            log(tried, "sentences,", len(archive), "meetings of fields, best t", round(max((v[1]["t"] for v in archive.values()), default=0), 2), flush=True)
+    return alive
+
+
+def taken(world, s, how, lo=0, hi=None):
+    """(moments, sides) of the trades, one at a time."""
+    x = world.lang.value(s)
+    side = np.where(x >= how["high"], 1, np.where(x <= how["low"], -1, 0))
+    if how["shape"] != "BOTH":
+        side = np.where(side == (1 if how["shape"] == "HIGH" else -1), side, 0)
+    h = HOLDS.index(how["hold"])
+    k = np.flatnonzero((side != 0) & np.isfinite(world.net[0, h]))
+    k = k[(k >= lo) & (k < (len(x) if hi is None else hi))]
+    k = k[rs.alone(world.fill[k], world.fill[k] + how["hold"] - 1)]
+    return k, side[k] * how["way"]
+
+
+def held(world, s, how):
+    """Side held at each moment of the search period."""
+    x = np.zeros(world.search + 48, "i1")
+    for k, side in zip(*taken(world, s, how, 0, world.search)):
+        x[k:k + how["hold"] // rn.EVERY] = side
+    return x
+
+
+def alike(x, y):
+    """Overlap of two hypotheses: moments in the market on the same side, over those of the smaller one."""
+    return float((x * y > 0).sum() / max(1, min((x != 0).sum(), (y != 0).sum())))
+
+
+def finalists(world, archive, earlier, count=FINAL):
+    """The best of the archive that nobody has tested and that trade differently."""
+    out, known, sides = [], {hl.write(s) for s, _ in earlier}, [held(world, *x) for x in earlier]
+    for s, how in sorted(archive.values(), key=lambda v: -v[1]["fitness"]):
+        if hl.write(s) in known or how["fitness"] <= 0:
+            continue
+        world.wait()
+        mine = held(world, s, how)
+        if all(alike(mine, other) < ALIKE for other in sides):
+            out.append((s, how))
+            sides.append(mine)
+            if len(out) == count:
+                break
+    return out
+
+
+# ------------------------------------------------------------------ the test
+
+def weekly_p(world, k, side, how, lo, hi):
+    """One-sided p-value that the mean weekly result is not positive (Student), and the t-value."""
+    from scipy.stats import t as student
+    net = world.net[(side < 0).astype("i8"), HOLDS.index(how["hold"]), k]
+    w = world.week[lo:hi]
+    x = np.bincount(world.week[k] - w[0], net, int(w[-1] - w[0]) + 1)
+    if len(k) < 20 or x.std() == 0:
+        return 1.0, 0.0
+    value = x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))
+    return float(student.sf(value, len(x) - 1)), float(value)
+
+
+def trades(world, market, s, how, setting="time"):
+    """Simulated trades over the whole history in the minutes."""
+    goal, stop = STOPS[setting]
+    x = world.lang.value(s)
+    side = np.where(x >= how["high"], 1, np.where(x <= how["low"], -1, 0))
+    if how["shape"] != "BOTH":
+        side = np.where(side == (1 if how["shape"] == "HIGH" else -1), side, 0)
+    k = np.flatnonzero((side != 0) & np.isfinite(world.net[0, HOLDS.index(how["hold"])]))
+    i = world.fill[k]
+    q = {"fill": i, "side": (side[k] * how["way"]).astype("i8"), "px": world.m["o"][i], "rests": False}
+    # A target a hundred times away is none: a short cannot reach a negative price, a long never went there.
+    j, why, price = market.exits(q, ((goal, stop, how["hold"]),))
+    one = rs.alone(i, j[:, 0])
+    q = {a: (b[one] if isinstance(b, np.ndarray) else b) for a, b in q.items()}
+    return rn.trades_of(market, q, j[one, 0].astype("i8"), why[one, 0], price[one, 0], k[one])
+
+
+def usual(world, how, side, lo, hi):
+    """Mean result of the same sides at every moment of the period: what the entries themselves add nothing to."""
+    x = np.nanmean(world.net[:, HOLDS.index(how["hold"]), lo:hi], axis=1)
+    return float((x[0] * (side > 0) + x[1] * (side < 0)).mean()) if len(side) else 0.0
+
+
+def confirmed_below(number):
+    return LEVEL / (number * (number + 1)) / FINAL
+
+
+def record(world, market, number, place, s, how, made):
+    """Everything known about one finalist."""
+    m, tr = world.m, trades(world, market, s, how)
+    when = m["t"][tr.entry]
+    lo, hi = world.check
+    k, side = taken(world, s, how, lo, hi)
+    p, t = weekly_p(world, k, side, how, lo, hi)
+    a, b, start = evaluate.ms(SEARCH_END), evaluate.ms(CHECK_END), int(world.t[world.sealed]) if world.sealed < len(world.t) else 0
+    part = lambda ok: evaluate.describe(m, tr.take(ok))                                                    # noqa: E731
+    rec = {"strategy": f"HY_{number:03d}_{place:02d}", "formula": hl.write(s), "words": hl.words(s), "fields": [hl.FIELD_WORDS[f] for f in hl.fields(s)], "round": number, "made_ms": made,
+           "rule": how, "search": part(when < int(world.t[world.search])), "walk_forward": dict(part((when >= a) & (when < b)), p=float(f"{p:.3g}"), t=round(t, 2), needed_p=float(f"{confirmed_below(number):.2g}"),
+                                                                                               usual_bps=round(usual(world, how, side, lo, hi) * 1e4, 2)),
+           "holdout": part(when >= start) if start else {"trades": 0}, "fresh": part(when >= made)}
+    check, sealed = rec["walk_forward"], rec["holdout"]
+    if check["trades"] < 50:
+        rec["verdict"] = stats.VERDICTS[2]
+    elif p <= confirmed_below(number) and (sealed.get("net_bps") or 0) > 0:
+        rec["verdict"] = stats.VERDICTS[0]
+    elif (check["net_ci"][1] or 0) < 0:
+        rec["verdict"] = stats.VERDICTS[1]
+    else:
+        rec["verdict"] = stats.VERDICTS[3]
+    rec["confirmed"] = p <= confirmed_below(number)
+    rows = [rn.settings_row(m, name, trades(world, market, s, how, name), b) for name in STOPS]
+    return rec, [r for r in rows if r["trades"]]
+
+
+# ------------------------------------------------------------------ rounds
+
+def restore(found):
+    return hl.read(found["formula"]), found["rule"]
+
+
+def rounds_done(directory):
+    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(folder(directory).glob("round-????.json"))]
+
+
+def pack(archive):
+    return [[hl.write(s), how] for s, how in archive.values()]
+
+
+def unpack(rows):
+    return {(*hl.fields(hl.read(text)), how["hold"]): (hl.read(text), how) for text, how in rows}
+
+
+def open_world(directory, wait=pace):
+    m = translate(directory)
+    with np.load(folder(directory) / "atoms.npz") as f:
+        return World(m, f["fill"], dict(zip(f["words"].tolist(), f["atoms"])), wait)
+
+
+def one_round(world, market, before, state, budget=BUDGET, log=print):
+    """The next round: search, control, test. ``state``: archives of the search and of the control."""
+    number, began = len(before) + 1, time.time()
+    made = int(world.m["t"][-1]) + data.MIN
+    earlier = [restore(r) for x in before for r in x["records"]]
+    out = {}
+    for name, w in (("control", world.mixed(1000 + number)), ("search", world)):
+        # The control exchanges other weeks each round: its archive is judged again before it goes on.
+        archive = {}
+        for s, how in state.get(name, {}).values():
+            again = how if name == "search" else judge(w, s)
+            if again:
+                archive[(*hl.fields(s), again["hold"])] = (s, again)
+        seen = {hl.write(s) for s, _ in archive.values()}
+        alive = explore(w, number * 2 + (name == "control"), archive, seen, budget, log)
+        state[name] = archive
+        out[name] = {"tried": budget, "alive": alive, "meetings": len(archive), "best_t": sorted((round(v[1]["t"], 2) for v in archive.values()), reverse=True)[:FINAL]}
+    chosen = finalists(world, state["search"], earlier)
+    found = [record(world, market, number, i, s, how, made) for i, (s, how) in enumerate(chosen, 1)]
+    # The control's finalists take the same test: with the real results they are sentences chosen by luck.
+    luck = []
+    for s, how in finalists(world, state["control"], []):
+        k, side = taken(world, s, how, *world.check)
+        luck.append(round(weekly_p(world, k, side, how, *world.check)[1], 2))
+    return {"round": number, "made_ms": made, "seconds": round(time.time() - began), "ways_per_sentence": WAYS, **out, "control_check_t": luck, "needed_p": confirmed_below(number),
+            "records": [r for r, _ in found], "configs": {r["strategy"]: c for r, c in found}}
+
+
+def line(r):
+    a, b, c = r["search"], r["walk_forward"], r["holdout"]
+    return (f"{r['strategy']} {a.get('trades')} n{a.get('net_bps')} | check {b.get('trades')} n{b.get('net_bps')} t{b['t']} p{b['p']} (needs {b['needed_p']}) usual {b['usual_bps']}"
+            f" | 2026 {c.get('trades')} n{c.get('net_bps')} | {r['verdict']} | {r['formula']}")
+
+
+def rounds(directory, count=1, world=None):
+    world = world or open_world(directory)
+    market = rs.Market(world.m)
+    home = folder(directory)
+    for _ in range(int(count)):
+        before = rounds_done(directory)
+        file = home / "archive.json"
+        state = {k: unpack(v) for k, v in json.loads(file.read_text(encoding="utf-8")).items()} if file.exists() else {}
+        new = one_round(world, market, before, state)
+        save(file, lambda p: p.write_text(json.dumps({k: pack(v) for k, v in state.items()}), encoding="utf-8"))
+        save(home / f"round-{new['round']:04d}.json", lambda p: p.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8"))
+        print(f"round {new['round']}: {new['seconds']} s; best t of the search {new['search']['best_t'][:3]}, of the control {new['control']['best_t'][:3]}; control in the test {new['control_check_t']}", flush=True)
+        for r in new["records"]:
+            print("  ", line(r), flush=True)
+    return world
+
+
+# ------------------------------------------------------------------ journal
+
+def publish(directory, world=None, symbol="BTCUSDT"):
+    """Records of all rounds on the newest minutes, trades of those that are shown. Nothing stored is changed."""
+    from .publish_research import NOTIONAL, WHY, Store, number
+    world = world or open_world(directory)
+    m, market = world.m, rs.Market(world.m)
+    done = rounds_done(directory)
+    total = {"rounds": len(done), "tried": sum(x["search"]["tried"] for x in done), "ways": WAYS, "tested": sum(len(x["records"]) for x in done), "confirmed": sum(r["confirmed"] for x in done for r in x["records"]),
+             "false_expected": round(sum(x["needed_p"] * FINAL for x in done), 3)}
+    records, configs, kept = [], {}, []
+    for x in done:
+        for place, old in enumerate(x["records"], 1):
+            s, how = restore(old)
+            rec, rows = record(world, market, x["round"], place, s, how, x["made_ms"])
+            if not np.isclose(rec["walk_forward"]["t"], old["walk_forward"]["t"], atol=.011):
+                raise SystemExit(f"{rec['strategy']}: the history changed, t {old['walk_forward']['t']} became {rec['walk_forward']['t']}")
+            rec["engine"] = {**total, "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "control_check_t": x["control_check_t"]}
+            records.append(rec)
+            configs[rec["strategy"]] = rows
+            if x["round"] <= EVERY_ROUND_SHOWN or (rec["walk_forward"].get("net_bps") or 0) > 0:
+                kept.append((rec["strategy"], x["round"] * 100 + place, s, how))
+    if not records:
+        return
+    leaves = lambda s, k: {w: number(world.lang.atoms[w][k], 3) for w in dict.fromkeys(hl.leaves(s))}      # noqa: E731
+    with Store(STRATEGY, symbol, m) as store:
+        def rows():
+            for name, code, s, how in kept:
+                tr = trades(world, market, s, how)
+                for k in range(len(tr)):
+                    i, j, side, px = int(tr.entry[k]), int(tr.exit[k]), int(tr.side[k]), float(m["o"][tr.entry[k]])
+                    if m["c"][j] != px * (1 + side * tr.gross[k]) and abs(m["c"][j] / (px * (1 + side * tr.gross[k])) - 1) > 1e-9:
+                        raise SystemExit("a trade does not end at the price of its minute")
+                    yield (f"{name}_BASE", code * 10_000_000 + int(tr.signal[k]), f"{how['hold'] // 60}h", "MATH", px, store.at(i), "LONG" if side > 0 else "SHORT", store.at(i), px, NOTIONAL, None, None,
+                           store.at(j), float(m["c"][j]), WHY[int(tr.reason[k])], NOTIONAL * tr.gross[k], NOTIONAL * (tr.gross[k] - tr.net[k]), NOTIONAL * tr.net[k])
+
+        def reasons():
+            for _, code, s, how in kept:
+                tr, x = trades(world, market, s, how), world.lang.value(s)
+                for k in range(len(tr)):
+                    at = int(tr.signal[k])
+                    yield code * 10_000_000 + at, {"signal_ms": int(world.t[at]), "side": int(tr.side[k]), "value": number(x[at], 3), "bound": number(how["high"] if x[at] >= how["high"] else how["low"], 3),
+                                                   "hours": how["hold"] // 60, "words": hl.words(s), "parts": {hl.words(w): v for w, v in leaves(s, at).items()}, "values": {},
+                                                   "checks": ["past_only", "fill_is_next_open", "result_adds_up"]}
+        store.write(rows())
+        store.explain(reasons())
+        store.settings(records, configs)
+
+
+def work(directory):
+    """The service: publishes what is not in the journal, makes rounds, sleeps; never ends by itself."""
+    from .books import low_priority
+    low_priority()
+    while True:
+        try:
+            done = len(rounds_done(directory))
+            file = folder(directory) / f"round-{done:04d}.json"
+            wait = file.stat().st_mtime + PAUSE - time.time() if done >= EVERY_ROUND_SHOWN else 0
+            if wait > 0:
+                time.sleep(min(wait, 600))
+                continue
+            publish(directory, rounds(directory))
+        except Exception as exc:                                    # a full disk or a restarting database: say so, try again later
+            print(datetime.now(timezone.utc).isoformat(timespec="seconds"), "ERROR", repr(exc)[:500], file=sys.stderr, flush=True)
+            time.sleep(600)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    todo = {"translate": translate, "rounds": rounds, "publish": publish, "work": work}
+    if len(sys.argv) < 3 or sys.argv[1] not in todo:
+        raise SystemExit(__doc__)
+    todo[sys.argv[1]](*sys.argv[2:])
