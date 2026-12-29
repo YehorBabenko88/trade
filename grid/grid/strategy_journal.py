@@ -450,7 +450,7 @@ def trade_view(r):
 
 def build_router(get_pool, read_auth):
     router = APIRouter(prefix="/market/v1/strategy-journal")
-    cache = {}
+    cache, locks = {}, {}
 
     def identity(strategy, symbol):
         """The common head of every answer; refuses unknown strategies and symbols."""
@@ -463,11 +463,16 @@ def build_router(get_pool, read_auth):
 
     async def variants(key, symbol, mark):
         """Totals per variant, computed again when ``mark`` moved and they are old enough."""
-        at, seen, rows = cache.get((key, symbol), (0, None, None))
-        if rows is None or seen != mark and time.monotonic() - at > SUMMARY_SECONDS:
-            rows = summarize(await get_pool().fetch(SUMMARY_SQL, symbol, *key))
-            cache[key, symbol] = time.monotonic(), mark, rows
-        return rows
+        async with locks.setdefault((key, symbol), asyncio.Lock()):      # who waits gets the same answer, not another scan
+            at, seen, rows = cache.get((key, symbol), (0, None, None))
+            if rows is None or seen != mark and time.monotonic() - at > SUMMARY_SECONDS:
+                async with get_pool().acquire() as con, con.transaction(readonly=True):
+                    # The rows of one strategy lie together: its index beats reading the
+                    # whole journal, which the default cost of a random page suggests.
+                    await con.execute("SET LOCAL random_page_cost=1.1")
+                    rows = summarize(await con.fetch(SUMMARY_SQL, symbol, *key))
+                cache[key, symbol] = time.monotonic(), mark, rows
+            return rows
 
     async def density_summary(key, base, symbol):
         d = await get_pool().fetchrow("""SELECT count(*) AS total,count(*) FILTER (WHERE status='done') AS done,

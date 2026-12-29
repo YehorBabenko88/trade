@@ -1,4 +1,5 @@
 """The trade journal walks the stored history once, resumes exactly and waits for missing minutes."""
+import asyncio
 import math
 import os
 import random
@@ -200,3 +201,40 @@ def test_published_audit_trades_are_served(env):
         assert t["trades"][0]["exit_reason"] == "TP"
         assert (await ends["/patterns"]("BTCUSDT", "strategy_audit", ""))["report"] is None
     loop.run_until_complete(go())
+
+
+def test_simultaneous_summaries_read_the_journal_once():
+    reads = []
+
+    class Con:
+        async def execute(self, sql):
+            assert sql == "SET LOCAL random_page_cost=1.1"
+
+        def transaction(self, readonly):
+            return self
+
+        async def fetch(self, sql, *args):
+            reads.append(args)
+            await asyncio.sleep(.01)
+            return []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Pool:
+        def acquire(self):
+            return Con()
+
+        async def fetchrow(self, sql, *args):
+            return dict.fromkeys(("first_ts", "through", "waiting_for", "updated_at")) | {"minutes": 5, "status": "CURRENT"}
+
+    async def go():
+        pool = Pool()
+        ask = next(r.endpoint for r in build_router(lambda: pool, lambda t: None).routes if r.path.endswith("strategy-journal"))
+        return await asyncio.gather(*(ask("BTCUSDT", STRATEGY[0], "") for _ in range(5)))
+
+    answers = asyncio.run(go())
+    assert len(reads) == 1 and all(a["variants"] == [] for a in answers)
