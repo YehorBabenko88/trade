@@ -42,7 +42,7 @@ export function parse(run) {
   const m = NAME.exec(run || '');
   if (!m) return null;
   const [kind, trigger, rule, role] = m[1] ? m.slice(1, 5) : m.slice(5, 9);
-  return Object.hasOwn(RULES[kind], rule) ? {scalp: true, kind, trigger, rule, role} : null;
+  return Object.hasOwn(RULES[kind], rule) ? {scalp: true, name: run.slice(0, -role.length - 1), kind, trigger, rule, role} : null;
 }
 export const levelName = p => p.kind === 'BO' ? 'уровень' : 'начало выноса';
 const WHAT = {BREAK: 'пробой уровня', EATEN: 'вход на разъедании заявки у уровня', TURN: 'возврат после выноса, вход на развороте', GRID: 'возврат после выноса, сетка из 3 лимитных заявок'};
@@ -67,3 +67,25 @@ export function reason(p, d) {
   return {setup, rule, met, conditions, bySeconds: true, checks: (d.checks || []).length, checkNames: (d.checks || []).map(c => CHECKS[c] || c),
     others: Object.keys(FEATURES).filter(f => !used.has(f) && v[f] != null).map(f => [FEATURES[f][0], show(f)])};
 }
+
+const pc = (v, d = 3) => Number.isFinite(v) ? plus(d, ' %')(v) : '—', bp = v => pc(Number.isFinite(v) ? v / 100 : NaN);
+const EXIT = {half: 'цели 0,5 % и 1 % половинами', 'tp0.5': 'цель 0,5 %', 'tp1.5': 'цель 1,5 %', fade: 'цели 0,5 % и 1 % или угасание импульса'};
+/** «sl8/m10/fade» or «1%in300s/tp50/sl25/15m» in words. */
+export function setting(text) {
+  let m = /^sl(\d+)\/m(\d+)\/(.+)$/.exec(text);
+  if (m && EXIT[m[3]]) return `стоп ${m[1]} б.п. за уровнем, ${m[2] === '0' ? 'без выхода по импульсу' : `выход без движения за ${m[2]} с`}, ${EXIT[m[3]]}`;
+  m = /^([\d.]+)%in(\d+)s\/tp(\d+)\/sl(\d+)\/(\d+)m$/.exec(text);
+  return m ? `вынос ${m[1].replace('.', ',')} % за ${m[2] / 60} мин, цель ${m[3]} % выноса, стоп ${m[4]} % выноса за экстремумом, до ${m[5]} мин` : String(text);
+}
+/** The record of the strategy in a few sentences. */
+export function summary(p, r) {
+  const b = r.whole_history || {}, w = r.walk_forward || {}, h = r.holdout || {}, c = r.controls?.random;
+  const out = [`Вывод: ${r.verdict}.`, `Заданные параметры (${setting(r.default)}), вся история: сделок ${b.trades}, прибыльных ${share(b.win_rate)}. До издержек ${bp(b.gross_bps)} на сделку, после ${bp(b.net_bps)}.` +
+    (c ? ` Такая же сделка в случайную секунду того же дня до издержек: ${bp(c.gross_bps)}.` : '')];
+  if (w.trades) out.push(`Параметры по прошлому, 2024–2025: ${bp(w.net_bps)} на сделку (возможный разброс ${bp(w.net_ci?.[0])} … ${bp(w.net_ci?.[1])}), сделок ${w.trades}.`);
+  if (h.trades) out.push(`2026 год: ${bp(h.net_bps)} на сделку, сделок ${h.trades}.`);
+  return out;
+}
+/** [headers, rows] of all settings tried, the best before 2026 first. */
+export const settingRows = (p, rows) => [['Параметры', 'Сделок до 2026', 'Средняя, %', 'Прибыльных', '2026, сделок', '2026, средняя, %'],
+  [...rows].sort((a, b) => (b.net_bps ?? -1e9) - (a.net_bps ?? -1e9)).map(r => [setting(r.config), String(r.trades), bp(r.net_bps), r.win_rate == null ? '—' : share(r.win_rate), String(r.sealed_trades), bp(r.sealed_bps)])];

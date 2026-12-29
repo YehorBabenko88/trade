@@ -127,6 +127,14 @@ def test_every_trade_survives_the_second_reading_and_a_changed_one_does_not(made
         assert not bad[:, P.CHECKS.index(check)].any(), field
 
 
+def test_settings_keep_2026_apart():
+    t = np.zeros((3, len(R.TRADE)))
+    t[:, P.T["entry_s"]] = [P.evaluate.ms("2025-06-01") / 1000, P.evaluate.ms("2025-07-01") / 1000, P.evaluate.ms("2026-02-01") / 1000]
+    row, none = P.settings({"a": np.arange(3), "b": np.array([2])}, t, np.array([1e-4, -3e-4, 5e-4]))
+    assert (row["trades"], row["net_bps"], row["win_rate"], row["sealed_trades"], row["sealed_bps"]) == (2, -1.0, .5, 1, 5.0)
+    assert none["trades"] == 0 and none["net_bps"] is None and none["sealed_bps"] == 5.0
+
+
 def test_nothing_is_known_early(made):
     """The seconds after a signal can change without changing the signal."""
     root, m, x = made[1]

@@ -123,4 +123,5 @@ export function statRows(rows) {
     kept: Number.isFinite(r.sealed_net_bps) && Number.isFinite(r.rest_bps) ? Math.sign(r.sealed_net_bps) === Math.sign(r.net_bps) : null}))
     .sort((a, b) => a.q - b.q || b.net_bps - a.net_bps);
 }
-globalThis.TerminanStrategyReason = {parse, title, reason, statRows, levelName, summary: Research.summary, settingRows: Research.settingRows};
+globalThis.TerminanStrategyReason = {parse, title, reason, statRows, levelName,
+  summary: (p, r) => (p.scalp ? Scalper : Research).summary(p, r), settingRows: (p, rows) => (p.scalp ? Scalper : Research).settingRows(p, rows)};

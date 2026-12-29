@@ -253,6 +253,17 @@ def entry_statistics(ev, fe, t, net, buckets=5):
     return out
 
 
+def settings(variants, t, net):
+    """Every setting that was tried: its trades before 2026 and, apart from them, in 2026."""
+    sealed, out = evaluate.ms(evaluate.HOLDOUT) / 1000, []
+    for k, rows in variants.items():
+        new = t[rows, T["entry_s"]] >= sealed
+        old, late = net[rows[~new]], net[rows[new]]
+        out.append({"config": k, "trades": len(old), "net_bps": bp(old.mean()) if len(old) else None, "win_rate": round(float((old > 0).mean()), 4) if len(old) else None,
+                    "sealed_trades": len(late), "sealed_bps": bp(late.mean()) if len(late) else None})
+    return out
+
+
 # ------------------------------------------------------------------ a second reading of every stored trade
 
 CHECKS = ("signal_known", "book_known", "entry_price", "setup_true", "stop_side", "no_earlier_stop", "exit_price", "result")
@@ -381,7 +392,8 @@ def assess(directory):
                         **{f"v_{k}": np.searchsorted(fine, v) for k, v in stored.items()})
     days = len(list((Path(directory) / "scalper").glob("????-??-??.npz")))
     out = {"days": days, "trials": trials, "events": {n: int((ev[:, 1] == k).sum()) for k, n in enumerate(R.KINDS)}, "records": records, "followed": followed(ev, fe, paths),
-           "checked": len(every), "failed_checks": bad, "entry_statistics": entry}
+           "checked": len(every), "failed_checks": bad, "entry_statistics": entry,
+           "configs": {n: settings(v, t, net) for n, v in found.items()}}
     (Path(directory) / "audit-scalper.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     for r in sorted(records, key=lambda r: -((r.get("walk_forward") or {}).get("net_bps") or -1e9)):
         w, o, h, c = r["whole_history"], r.get("walk_forward") or {}, r["holdout"], r["controls"]
@@ -445,6 +457,11 @@ def publish(directory, symbol="BTCUSDT"):
         cur.execute("DELETE FROM strategy_entry_stats WHERE strategy_id=%s AND strategy_version=%s AND symbol=%s", (*STRATEGY, symbol))
         cur.executemany(f"INSERT INTO strategy_entry_stats(strategy_id,strategy_version,symbol,{','.join(names)}) VALUES({','.join(['%s'] * 18)})",
                         [(*STRATEGY, symbol, *(x[n] for n in names)) for x in found["entry_statistics"]])
+        cur.execute("DELETE FROM strategy_config_stats WHERE strategy_id=%s AND strategy_version=%s AND symbol=%s", (*STRATEGY, symbol))
+        said = [(r["strategy"], "*", json.dumps(r, ensure_ascii=False)) for r in found["records"]]
+        said += [(name, x["config"], json.dumps({k: v for k, v in x.items() if k != "config"})) for name, tried in found["configs"].items() for x in tried]
+        cur.executemany("INSERT INTO strategy_config_stats(strategy_id,strategy_version,symbol,name,config,metrics) VALUES(%s,%s,%s,%s,%s,%s)",
+                        [(*STRATEGY, symbol, *r) for r in said])
         cur.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,first_ts,through,minutes,status)
           VALUES(%s,%s,%s,%s,%s,%s,'CURRENT') ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET
           through=EXCLUDED.through,minutes=EXCLUDED.minutes,updated_at=now()""", (*STRATEGY, symbol, at(ev[0, 0]), at(ev[-1, 0]), found["days"] * 1440))

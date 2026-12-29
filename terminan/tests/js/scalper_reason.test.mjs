@@ -8,7 +8,7 @@ const D = {side: 1, level: 100000, extreme: null, signal_ms: 1.7e12, values: {le
   eaten_by_tape: 1.1, burst: 5, imbalance_5s: .4}, checks: ['signal_known', 'result']};
 
 test('scalping variants are read through the common entry points', () => {
-  assert.deepEqual(R.parse('BO_BREAK_PREV_DAY_WF'), {scalp: true, kind: 'BO', trigger: 'BREAK', rule: 'PREV_DAY', role: 'WF'});
+  assert.deepEqual(R.parse('BO_BREAK_PREV_DAY_WF'), {scalp: true, name: 'BO_BREAK_PREV_DAY', kind: 'BO', trigger: 'BREAK', rule: 'PREV_DAY', role: 'WF'});
   assert.match(R.title('RV_GRID_FULL_BASE'), /^возврат после выноса, сетка/);
   for (const bad of ['BO_TURN_ALL_BASE', 'RV_TURN_TOUCH_BASE', 'BO_BREAK_ALL']) assert.equal(R.parse(bad), null);
   assert.equal(R.levelName(R.parse('UT_POC_1H_ALL_BASE')), 'неперебитый POC 1ч'); assert.equal(R.levelName(R.parse('BO_BREAK_ALL_BASE')), 'уровень');
@@ -31,4 +31,13 @@ test('names and bounds are those of the audit script', () => {
   assert.deepEqual([...shown].sort(), [...bounds].sort());
   const checks = /CHECKS = \(([^)]*)\)/.exec(text)[1].match(/\w+/g);
   assert.equal(R.reason('BO_BREAK_ALL_WF', {...D, checks}).checkNames.some(c => /^[a-z_]+$/.test(c)), false);
+});
+
+test('the verdict and every setting are told in words', () => {
+  const p = S.parse('BO_BREAK_ALL_BASE'), T = globalThis.TerminanStrategyReason;
+  const said = T.summary(p, {verdict: 'убыточна', default: 'sl8/m10/fade', whole_history: {trades: 9, win_rate: .07, gross_bps: -.15, net_bps: -12.1}, controls: {random: {gross_bps: .03}}, walk_forward: {trades: 0}, holdout: {trades: 0}});
+  assert.equal(said.length, 2); assert.match(said[1], /стоп 8 б\.п\. за уровнем, выход без движения за 10 с.*прибыльных 7 %.*-0,121 %/);
+  assert.match(S.setting('1.5%in300s/tp50/sl25/15m'), /^вынос 1,5 % за 5 мин, цель 50 %/);
+  const [head, rows] = T.settingRows(p, [{config: 'sl3/m0/half', trades: 5, net_bps: -20, win_rate: .1, sealed_trades: 0, sealed_bps: null}, {config: 'sl8/m5/tp1.5', trades: 4, net_bps: -3, win_rate: .2, sealed_trades: 1, sealed_bps: 2}]);
+  assert.equal(head.length, rows[0].length); assert.match(rows[0][0], /цель 1,5 %/); assert.equal(rows[1][5], '—');
 });
