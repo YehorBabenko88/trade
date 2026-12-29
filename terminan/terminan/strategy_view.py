@@ -65,6 +65,8 @@ JOURNAL_COSTS = {
                     "открытые позиции в конце данных оценены по последней цене",
     "neural_walk": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; каждые полгода сеть учится только на прошлом; "
                    "исполнение по открытию следующей минуты",
+    "math_hypotheses": "100 $ в сделке, одна позиция за раз; комиссия 0,055 %, проскальзывание 0,02 %, фандинг биржи; гипотезу придумал движок на 2020–2023 годах, проверка один раз на 2024–2025; "
+                       "исполнение по открытию следующей минуты",
 }
 SOURCES = (
     {"id": "journal:legacy_grid", "kind": "journal", "label": "Журнал · Уровни (legacy_grid)", "mode": "SIMULATION"},
@@ -78,6 +80,7 @@ SOURCES = (
     {"id": "journal:level_situations", "kind": "journal", "label": "Журнал · Уровни: все ситуации, без стопов", "mode": "SIMULATION"},
     {"id": "journal:grid_baskets", "kind": "journal", "label": "Журнал · Сетки и усреднение", "mode": "SIMULATION"},
     {"id": "journal:neural_walk", "kind": "journal", "label": "Журнал · Нейросети", "mode": "SIMULATION"},
+    {"id": "journal:math_hypotheses", "kind": "journal", "label": "Журнал · Гипотезы матдвижка", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
     {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},

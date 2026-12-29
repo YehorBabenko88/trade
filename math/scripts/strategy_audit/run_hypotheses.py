@@ -38,7 +38,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, run_neural as rn, run_situations as rs, stats
+from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, levels as lv, run_neural as rn, run_situations as rs, stats
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -103,7 +103,7 @@ def translate(directory):
     if fill is None:
         known, bars = rn.known_of(m, directory)
         fill, x, names, _ = rn.inputs(m, known, rn.ut.targets(m, bars))
-    raw = raw_words(m, books.load(directory), fill, dict(zip(names, x.T)))
+    raw = raw_words(m, lv.Book(m, books.load(directory)), fill, dict(zip(names, x.T)))
     atoms = []
     for v in raw.values():
         pace()

@@ -32,3 +32,14 @@ test('entries, settings and records in words', () => {
   assert.match(text, /прибыльных 97,5 %.*\+1,040 %.*-1824 %.*до 77, не закрылись 60/);
   assert.equal(Q.settingRows({research: 'DCA'}, [{config: 's1/n4/x1/d1/tp2', sharpe: 1, year_pct: 3, drawdown_pct: 4, sealed_pct: -1, sealed_drawdown_pct: 2}])[1][0][4], '-1,00 %');
 });
+test('a hypothesis of the engine in words', () => {
+  const p = R.parse('HY_001_07_BASE');
+  assert.equal(p.name, 'HY_001_07'); assert.match(R.title('HY_012_03_BASE'), /гипотеза 12\.3/); assert.equal(R.parse('HY_1_7_BASE'), null); assert.equal(R.levelName(p), 'цена решения');
+  const e = R.reason('HY_001_07_BASE', {signal_ms: 1.7e12, side: -1, value: .93, bound: .9, hours: 4, words: '[топология: доля главной впадины, окно 4 дня]', parts: {'[топология]': .5, x: null}, values: {}, checks: ['past_only']});
+  assert.match(e.setup, /необычно высоко \(0,93, граница 0,90\): \[топология.*Шорт на 4 ч/); assert.match(e.rule, /\[топология\] = 0,50; x = —/); assert.deepEqual(e.others, []);
+  const text = Q.summary(p, {verdict: 'преимущество не доказано', words: 'A', fields: ['топология'], rule: {shape: 'BOTH', way: -1, low: -.9, high: .8, hold: 240}, search: {net_bps: 20, trades: 300},
+    walk_forward: {net_bps: -3, trades: 200, usual_bps: -15, p: .4, needed_p: .0025}, holdout: {trades: 0}, engine: {rounds: 2, tried: 40000, tested: 20, confirmed: 0, best_t: 5.1, control_best_t: 4.9}}).join(' ');
+  assert.match(text, /высоко \(выше 0,80\) — шорт; необычно низко \(ниже -0,90\) — лонг; выход через 4 ч/); assert.match(text, /случайно: 40,0 %.*меньше 0,250 %/); assert.match(text, /40\s000/);
+  const py = read('run_hypotheses.py');
+  for (const m of /STOPS = \{(.*)\}/.exec(py)[1].matchAll(/"([^"]+)":/g)) assert.notEqual(Q.settingRows(p, [{config: m[1], trades: 1}])[1][0][0], m[1]);
+});

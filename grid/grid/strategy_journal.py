@@ -61,7 +61,7 @@ UNTOUCHED = ("untouched_levels", "1.0")
 # And for math/scripts/strategy_audit/run_scalper.py: seconds of the archived book and tape.
 SCALPER = ("second_scalper", "1.0")
 # math/scripts/strategy_audit/publish_research.py: level situations without stops, grids and baskets, neural networks.
-RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk", "1.0"))
+RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk", "1.0"), ("math_hypotheses", "1.0"))
 VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER, *RESEARCH))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
