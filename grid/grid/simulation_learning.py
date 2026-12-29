@@ -67,6 +67,19 @@ SCHEMA = [
  WHERE purpose='SIMULATION_RESEARCH' AND status<>'FAILED'""",
 ]
 
+POLICY_SCHEMA = [
+"""CREATE FUNCTION simulation_learning_policy_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF NEW.train_before IS DISTINCT FROM OLD.train_before THEN
+   NEW.backfill_after:=NULL;
+   NEW.backfill_done:=false;
+ END IF;
+ RETURN NEW;
+ END $$""",
+"""CREATE TRIGGER simulation_learning_policy_backfill BEFORE UPDATE ON simulation_learning_policy
+ FOR EACH ROW EXECUTE FUNCTION simulation_learning_policy_changed()""",
+]
+
 
 def _doc(v):
     return json.loads(v) if isinstance(v, str) else v
@@ -257,7 +270,8 @@ class SimulationLearning:
             AND status IN ('queued','assigned','running') AND payload->>'research_only'='true' LIMIT 1"""):
             return False
         row=await self.pool.fetchrow("""SELECT count(*) AS n,max(sample_id) AS high FROM ml_event_samples
-            WHERE source=ANY($1::text[]) AND quality_status='GOOD' AND sample_id>$2""",list(SOURCES),policy['last_sample_id'])
+            WHERE source=ANY($1::text[]) AND quality_status='GOOD' AND sample_id>$2
+            AND label_end_ts<$3""",list(SOURCES),policy['last_sample_id'],policy['train_before'])
         if row['n'] < policy['min_new_samples']:
             return False
         high=int(row['high']); key=f"simulation-feedback:{high}"
@@ -266,7 +280,8 @@ class SimulationLearning:
         ds=await self.pool.fetchrow("SELECT id,status FROM dataset_snapshots WHERE purpose=$1 AND criteria->>'feedback_key'=$2 AND status<>'FAILED'",PURPOSE,key)
         low=await self.pool.fetchval("""SELECT min(sample_id) FROM (SELECT sample_id FROM ml_event_samples
             WHERE source=ANY($1::text[]) AND quality_status='GOOD' AND sample_id<=$2
-            ORDER BY sample_id DESC LIMIT $3) s""",list(SOURCES),high,policy['max_training_samples'])
+            AND label_end_ts<$4 ORDER BY sample_id DESC LIMIT $3) s""",list(SOURCES),high,
+            policy['max_training_samples'],policy['train_before'])
         criteria={'sources':list(SOURCES),'feedback_key':key,'sample_id_max':high,'sample_id_min':int(low),
                   'target_key':TARGET,'backend':'lightgbm'}
         if ds is None:

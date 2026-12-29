@@ -19,6 +19,7 @@ from .market_event_blocks import SCHEMA as MARKET_EVENT_BLOCKS_SQL
 from .retention_v2 import MARKET_EVENTS_SQL
 from .research_rules import SCHEMA as RESEARCH_RULES_SQL
 from .simulation_learning import SCHEMA as SIMULATION_LEARNING_SQL
+from .simulation_learning import POLICY_SCHEMA as SIMULATION_LEARNING_POLICY_SQL
 from .research_orchestrator import SCHEMA_64 as RESEARCH_ORCHESTRATOR_SQL, SCHEMA_65 as RESEARCH_ORCHESTRATOR_LLM_SQL
 log=logging.getLogger("migrations")
 
@@ -591,6 +592,7 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Simulated trades without a stop; results of every setting tried.
 (85,"strategy_config_stats",CONFIG_STATS_SQL),
 (86,"simulation_learning_feedback",SIMULATION_LEARNING_SQL),
+(87,"simulation_learning_policy_backfill",SIMULATION_LEARNING_POLICY_SQL),
 ]
 
 async def apply_migrations(pool):

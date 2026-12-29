@@ -125,3 +125,33 @@ def test_feedback_corrections_invalidate_old_labels_and_resume_after_restart(tmp
             assert (await resumed.run_once())['inserted']==0
             assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox")==receipts
     _run(scenario())
+
+
+def test_policy_cutoff_change_revisits_journal_and_excludes_newly_sealed_labels(tmp_path):
+    async def scenario():
+        from grid.simulation_learning import SimulationLearning
+        from grid.migrations import apply_migrations
+        async with Grid(tmp_path) as g:
+            # Recreate an already-installed v86 database, then upgrade twice.
+            await g.pool.execute("""DROP TRIGGER simulation_learning_policy_backfill ON simulation_learning_policy;
+                DROP FUNCTION simulation_learning_policy_changed();
+                DELETE FROM schema_migrations WHERE version=87""")
+            await apply_migrations(g.pool)
+            await apply_migrations(g.pool)
+            learner=SimulationLearning(g.pool)
+            await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-01-01'")
+            await learner.run_once()
+            assert await g.pool.fetchval("SELECT backfill_done FROM simulation_learning_policy")
+            for i in range(6):
+                await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
+                    variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
+                    notional,exit_ts,net_pnl) VALUES('test','1','BTCUSDT','A',$1,'1h','LEVEL',99,
+                    '2025-02-01','long','2025-02-02',100,100,'2025-02-03',1)""",i)
+            assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox")==0
+            await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-03-01'")
+            assert not await g.pool.fetchval("SELECT backfill_done FROM simulation_learning_policy")
+            assert (await learner.run_once())['inserted']==6
+            await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-01-01',min_new_samples=6")
+            assert not (await learner.run_once())['training_job']
+            assert await g.pool.fetchval("SELECT count(*) FROM dataset_snapshots")==0
+    _run(scenario())
