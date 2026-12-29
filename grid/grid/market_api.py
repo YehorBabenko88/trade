@@ -126,24 +126,65 @@ async def fetch_candle_rows_cached(con, symbol, step, count, cache):
     return hit[2] + await fetch_candle_rows(con, symbol, step, 2)
 
 
+# Both queries return one row per bucket: its price of the largest volume, the
+# lowest one of equals. That is the row Math's volume_profile_poc picks from the
+# whole profile; millions of rows need not leave the database for it.
 FOOTPRINT_PROFILE_SQL = """
-SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
-       price, sum(volume) AS volume
-FROM footprint_1m
-WHERE symbol=$1 AND ts >= $3 AND ts < $4
-GROUP BY bucket, price
+SELECT DISTINCT ON (bucket) bucket, price, volume FROM (
+  SELECT date_bin($2::interval, ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+         price, sum(volume) AS volume
+  FROM footprint_1m
+  WHERE symbol=$1 AND ts >= $3 AND ts < $4 AND price > 0 AND volume >= 0
+  GROUP BY 1, 2) p
+ORDER BY bucket, volume DESC, price
 """
 
 # Hourly profiles (grid.footprint_compaction) keep rolled-up POCs for buckets of
 # one hour or longer once the minute footprint is past retention.
 HOURLY_PROFILE_SQL = """
-SELECT date_bin($2::interval, h.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
-       h.price, sum(h.volume) AS volume
-FROM footprint_profile_1h h
-JOIN volume_profile_1d d ON d.symbol=h.symbol AND d.day=(h.ts AT TIME ZONE 'UTC')::date AND NOT d.stale
-WHERE h.symbol=$1 AND h.ts >= $3 AND h.ts < $4
-GROUP BY bucket, price
+SELECT DISTINCT ON (bucket) bucket, price, volume FROM (
+  SELECT date_bin($2::interval, h.ts, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
+         h.price, sum(h.volume) AS volume
+  FROM footprint_profile_1h h
+  JOIN volume_profile_1d d ON d.symbol=h.symbol AND d.day=(h.ts AT TIME ZONE 'UTC')::date AND NOT d.stale
+  WHERE h.symbol=$1 AND h.ts >= $3 AND h.ts < $4 AND h.price > 0 AND h.volume >= 0
+  GROUP BY 1, 2) p
+ORDER BY bucket, volume DESC, price
 """
+POC_TTL = 3600.0          # a closed bucket is read again after an hour (late minutes from the archive)
+POC_BUDGET = 1.5          # seconds of reading per request and source; older buckets follow with the next request
+POC_CHUNK = timedelta(hours=6)
+
+
+async def fetch_pocs(con, sql, symbol, step, start, end, cache, budget=POC_BUDGET):
+    """``{bucket: {price: volume}}`` of ``sql`` for the buckets from ``start`` to ``end``, the newest first.
+
+    ``cache`` keeps closed buckets (empty ones too). A week of footprint takes longer to read than a
+    client waits: a request reads for about ``budget`` seconds, at least one chunk, and leaves what is
+    older for the next one; until then those candles have no POC or their last known one."""
+    known = cache.setdefault((sql, symbol, step), {})
+    began, settled = time.monotonic(), datetime.now(timezone.utc) - step - timedelta(minutes=2)
+    chunk = max(1, POC_CHUNK // step)
+    buckets = [start + step * i for i in range((end - start) // step)]
+    found = {}
+    for i in range(len(buckets), 0, -chunk):
+        part = buckets[max(0, i - chunk):i]
+        now = time.monotonic()
+        need = [b for b in part if b not in known or known[b][0] < now]
+        if need and (not found or now - began < budget):
+            fresh = group_profiles(await con.fetch(sql, symbol, step, need[0], need[-1] + step))
+            for b in part:
+                if need[0] <= b <= need[-1]:
+                    found[b] = fresh.get(b, {})
+                    if b <= settled:
+                        known[b] = now + POC_TTL, found[b]
+        for b in part:
+            if b not in found:
+                found[b] = known[b][1] if b in known else {}
+    if len(known) > 20_000:
+        cache.clear()
+    return {b: p for b, p in found.items() if p}
+
 MAX_DAILY_LEVELS = 1000
 
 FOOTPRINT_SQL = """
@@ -451,7 +492,7 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
             {"symbol": r["symbol"], "status": r["status"], "tick_size": _num(r["tick_size"])}
             for r in rows]}
 
-    closed_buckets = {}
+    closed_buckets, closed_pocs = {}, {}
 
     @router.get("/candles")
     async def candles(symbol: str, timeframe: str = "1m", limit: int = 300, poc: str = "1",
@@ -480,13 +521,12 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
                     end = rows[-1]["bucket"] + step
                     # Trim by whole buckets, including gaps between stored candles.
                     start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))
-                    profiles = group_profiles(await con.fetch(FOOTPRINT_PROFILE_SQL, symbol, step, start, end))
+                    profiles = await fetch_pocs(con, FOOTPRINT_PROFILE_SQL, symbol, step, start, end, closed_pocs)
                     if minutes >= 60 and minutes % 60 == 0:
                         # Whole-hour profiles cover the same buckets exactly. They fill
                         # older buckets and days whose minutes retention has deleted
                         # (always whole days, so stored minutes are never partial).
-                        hourly = group_profiles(await con.fetch(
-                            HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], end))
+                        hourly = await fetch_pocs(con, HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], end, closed_pocs, 1.0)
                         profiles = {**hourly, **profiles}
         return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
                 "candles": shape_candles(rows[-count:], minutes, profiles)}

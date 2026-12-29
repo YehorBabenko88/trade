@@ -368,3 +368,32 @@ def test_coordinator_serves_market_api_routes():
     for name in ("instruments", "candles", "footprint", "derivatives", "overview", "nodes", "research",
                  "history", "history-analysis", "volume-profile"):
         assert "/market/v1/" + name in paths
+
+
+def test_pocs_are_read_newest_first_within_the_budget_and_closed_ones_once(monkeypatch):
+    import asyncio
+    clock, asked, step = [0.0], [], timedelta(hours=1)
+    monkeypatch.setattr(market_api.time, "monotonic", lambda: clock[0])
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + step       # the newest hour is open
+    hours = [end - step * k for k in range(24, 0, -1)]
+
+    class Con:
+        async def fetch(self, sql, symbol, width, lo, hi):
+            asked.append((round((end - hi) / step), round((end - lo) / step)))
+            clock[0] += 1.0
+            return [{"bucket": b, "price": Decimal(hours.index(b) + 1), "volume": Decimal(1)} for b in hours if lo <= b < hi and b != hours[20]]
+
+    async def go(cache):
+        return await market_api.fetch_pocs(Con(), "q", "BTCUSDT", step, hours[0], end, cache, 1.5)
+
+    cache = {}
+    first = asyncio.run(go(cache))
+    assert asked == [(0, 6), (6, 12)] and set(first) == set(hours[12:]) - {hours[20]}      # two chunks fit the budget
+    second = asyncio.run(go(cache))
+    assert asked[2:] == [(0, 1), (12, 18)]                                                # only the open hour and what was missing
+    assert set(second) == set(hours[6:]) - {hours[20]}
+    asyncio.run(go(cache))
+    clock[0] += market_api.POC_TTL + 1
+    stale = asyncio.run(go(cache))
+    assert set(stale) == set(hours) - {hours[20]}                                          # an old value stays until it is read again
+    assert all(list(stale[b]) == [Decimal(hours.index(b) + 1)] for b in stale)

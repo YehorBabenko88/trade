@@ -91,6 +91,8 @@ test('strategy trades are drawn on the candles, a row moves the chart, the stati
     assert.equal(s.selected, trades[0].id);
     assert.ok(s.start <= trades[0].entry_ms && trades[0].exit_ms <= s.end, JSON.stringify(s));
     assert.equal(s.drawn.tpsl, 2);
+    assert.equal(s.drawn.levels, 0);                                                 // other levels only on request
+    await page.check('[data-layer=levels]');
     await page.waitForFunction(() => window.StrategyView.state.drawn.levels >= 1);  // layers load after the chart settles
 
     // all three trades on a daily chart: three entries, three exits, three arrows

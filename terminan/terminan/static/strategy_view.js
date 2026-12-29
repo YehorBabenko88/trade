@@ -223,6 +223,10 @@
     draw();
   }
 
+  /** Text with a dark outline: readable over candles and lines. */
+  function label(x, text, X, Y) {
+    x.save(); x.strokeStyle = '#080d14'; x.lineWidth = 3; x.lineJoin = 'round'; x.strokeText(text, X, Y); x.restore(); x.fillText(text, X, Y);
+  }
   /** Best and worst price of a trade on its way, from the loaded candles; never beyond its own exit orders. */
   function excursion(t) {
     if (!fin(t.entry_price)) return null;
@@ -244,7 +248,7 @@
     if (fin(t.level_price) && fin(t.level_start_ms) && t.level_start_ms < t.entry_ms) {
       const from = Math.max(g.pad.l, g.xTime(t.level_start_ms)), p = R?.parse(S.run), Y = y(t.level_price);
       x.strokeStyle = x.fillStyle = '#b98cff'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(from, Y); x.lineTo(Math.max(xa, from), Y); x.stroke(); x.lineWidth = 1;
-      x.fillText((p ? 'неперебитый ' + R.levelName(p) : 'уровень') + ' ' + t.level_price, Math.max(g.pad.l + 4, Math.min(from + 4, xa - 210)), Y - 5);
+      label(x, (p ? 'неперебитый ' + R.levelName(p) : 'уровень') + ' ' + t.level_price, Math.max(g.pad.l + 4, Math.min(from + 4, xa - 210)), Y - 5);
       S.drawn.path++;
     }
     const e = excursion(t);
@@ -252,7 +256,7 @@
       const X = Math.max(xa, Math.min(xe, g.xTime(k.t) + g.dx / 2)), Y = y(k.p);
       x.fillStyle = color; x.beginPath(); x.arc(X, Y, 2.5, 0, 7); x.fill(); S.drawn.path++;
       if (k.p === t.take_profit || k.p === t.stop_loss) continue;       // the TP or SL line already says it
-      x.fillText(`${word} ${signed(v, 2)} %`, X + 5, Y + (v > 0 === (t.side === 'LONG') ? -7 : 13));
+      label(x, `${word} ${signed(v, 2)} %`, X + 5, Y + (v > 0 === (t.side === 'LONG') ? -7 : 13));
     }
   }
   function drawTrades(x, g, y, tStart, tEnd) {
@@ -276,8 +280,8 @@
           }
         }
         x.lineWidth = 1.5;
-        if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; x.fillText('TP ' + t.take_profit, xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
-        if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; x.fillText('SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
+        if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; label(x, 'TP ' + t.take_profit, xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
+        if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; label(x, 'SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
         x.setLineDash([]); x.lineWidth = 1;
         x.fillStyle = '#ffffff14'; x.fillRect(Math.min(xa, xe), g.pad.t, Math.max(2, Math.abs(xe - xa)), g.h - g.pad.t - g.pad.b);
         drawStory(x, g, y, t, xa, ya, xe);
@@ -293,7 +297,7 @@
         if (sel) { x.strokeStyle = '#fff'; x.strokeRect(xb - r / 1.4, yb - r / 1.4, 2 * r / 1.4, 2 * r / 1.4); }
         const mark = t.exit_reason === 'TIMEOUT' ? 'T' : t.exit_reason === 'OTHER' ? '•' : t.exit_reason;
         x.fillStyle = sel ? color : '#d5e0ea';
-        x.fillText(sel ? `${REASON[t.exit_reason] || mark}: ${signed(t.net_pct, 2)} %${fin(t.net_pnl) ? ' · ' + signed(t.net_pnl, 2) + ' $' : ''}` : mark, Math.min(xb + 8, right - (sel ? 170 : 20)), yb + 3);
+        label(x, sel ? `${REASON[t.exit_reason] || mark}: ${signed(t.net_pct, 2)} %${fin(t.net_pnl) ? ' · ' + signed(t.net_pnl, 2) + ' $' : ''}` : mark, Math.min(xb + 8, right - (sel ? 170 : 20)), yb + 3);
         S.drawn.exits++; S.hits.push({x: xb, y: yb, id: t.id, kind: 'exit'});
       }
     }

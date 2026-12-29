@@ -584,6 +584,9 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (82,"cluster_history",CLUSTER_HISTORY_SQL),
 # Late touches of POCs and levels; why a simulated trade was entered, and what its entries had in common.
 (83,"untouched_and_trade_details",[*UNTOUCHED_SQL,*TRADE_DETAILS_SQL]),
+# Totals of one strategy without reading the millions of trades of the others.
+(84,"strategy_journal_by_strategy",["""CREATE INDEX IF NOT EXISTS strategy_journal_trades_by_strategy
+  ON strategy_journal_trades(strategy_id,strategy_version,symbol,variant,entry_ts)"""]),
 ]
 
 async def apply_migrations(pool):
