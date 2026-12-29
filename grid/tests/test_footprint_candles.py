@@ -104,3 +104,34 @@ def test_auth_runs_before_anything_else(env):
     with pytest.raises(HTTPException) as e:
         loop.run_until_complete(ok("bad symbol", "1m", 1, "1", None, ""))
     assert e.value.status_code == 400
+
+
+def test_archived_candles_come_from_the_cluster_bars_on_one_grid(env):
+    """Older than the kept minutes: stored bars, all cells on the coarser step, no volume twice."""
+    loop, pool = env
+
+    async def go():
+        async def bar(tf, minute, step, first, buys, sells):
+            await pool.execute("""INSERT INTO cluster_bars(symbol,tf,ts,open,high,low,close,buy_volume,sell_volume,trades,minutes,
+              complete,source,step,first_level,buys,sells) VALUES($1,$2,$3,1,1,1,1,1,1,1,5,true,'trades',$4,$5,$6,$7)""",
+                               SYMBOL, tf, T0 + timedelta(minutes=minute), step, first, buys, sells)
+        await bar("5m", 0, 10.0, 10, [1.0, 2.0], [0.0, 1.0])            # levels 100 and 110
+        await bar("5m", 5, 20.0, 5, [4.0], [3.0])                        # level 100, twice as wide
+        await bar("5m", 10, 10.0, 10, [5.0], [5.0])
+        for minute, price in ((12, 101), (13, 113), (15, 101)):          # minutes 10 and 11 are already deleted
+            await pool.execute("""INSERT INTO footprint_1m(symbol,ts,price,buy_volume,sell_volume,delta,volume,buy_count,sell_count)
+              VALUES($1,$2,$3,1,0,1,1,1,0)""", SYMBOL, T0 + timedelta(minutes=minute), price)
+        route, = [r.endpoint for r in F.build_router(lambda: pool, lambda t: None).routes]
+        d = await route(SYMBOL, "5m", 4, "2", None, "")
+        assert d["step"] == "2" and d["cell_step"] == "20"
+        assert [(c["t"] - MS) // 60_000 for c in d["candles"]] == [0, 5, 10, 15]
+        assert [c["levels"] for c in d["candles"]] == [
+            [["100", "3", "1"]], [["100", "4", "3"]], [["100", "5", "5"]], [["100", "1", "0"]]]
+        old = await route(SYMBOL, "5m", 2, "10", MS + 600_000, "")       # nothing but stored bars
+        assert old["cell_step"] == "20" and old["covered_through_ms"] == MS + 600_000 and len(old["candles"]) == 2
+        inside = await route(SYMBOL, "5m", 2, "10", MS + 400_000, "")    # a bar that ends after end_ms is not shown
+        assert [c["t"] for c in inside["candles"]] == [MS]
+        minute = await route(SYMBOL, "1m", 5, "2", MS + 600_000, "")
+        assert minute["candles"] == [] and minute["cell_step"] == "2"
+
+    loop.run_until_complete(go())

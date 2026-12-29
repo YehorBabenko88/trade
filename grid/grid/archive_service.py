@@ -13,6 +13,7 @@ from .download_lanes import download_lanes
 from .maintenance import cleanup_orphan_archive_files,cleanup_owned_temp_files
 from .download_retry import recover_stale_backfills,wait_or_stop
 from .history_analysis import HistoryAnalysis
+from .cluster_history import ClusterJob
 from . import resources
 
 log=logging.getLogger("archive_service")
@@ -60,6 +61,11 @@ async def analyze_history(stop_event=None):
     async with asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=3,command_timeout=900) as pool:
         await HistoryAnalysis(pool).run(stop_event)
 
+async def follow_clusters(stop_event):
+    """Cluster bars and patterns: every minute the live ones, then finished days."""
+    async with asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=2,command_timeout=300) as pool:
+        await ClusterJob(pool,settings.market_symbols).run(stop_event)
+
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
     db=await prepare_database()
@@ -74,13 +80,15 @@ async def service_loop(stop_event=None):
     books=asyncio.create_task(orderbook_archive.run(db.pool,settings.archive_root,book_symbols,stop_event))
     scalp=asyncio.create_task(book_tape_archive.run(db.pool,settings.archive_root,stop_event))
     history=asyncio.create_task(analyze_history(stop_event))
+    clusters=asyncio.create_task(follow_clusters(stop_event))
     try:
         await _pipeline_loop(db,stop_event)
     finally:
         books.cancel()
         scalp.cancel()
         history.cancel()
-        await asyncio.gather(books,scalp,history,return_exceptions=True)
+        clusters.cancel()
+        await asyncio.gather(books,scalp,history,clusters,return_exceptions=True)
 
 async def _pipeline_loop(db,stop_event):
     while not stop_event.is_set():

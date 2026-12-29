@@ -91,6 +91,7 @@ async function setup(page, m, state = {}) {
         capture: {covered_until_ms: now}, depth: 200, tick_size: '0.0001', execution_authority: false}});
     }
     if (url.pathname === '/api/footprint-candles') { state.footprints++; return route.fulfill({json: m.footprint(url.searchParams)}); }
+    if (url.pathname === '/api/cluster-patterns') return route.fulfill({json: state.patterns ? state.patterns(url.searchParams, m) : {state: 'NOT_CONFIGURED', trading_authorized: false}});
     if (url.pathname === '/api/paper/overview')
       return route.fulfill({json: {schema: 'grid.paper.v1', simulation: true, configured: true, symbol: 'XRPUSDT', orders: [],
         fills: [], matching: {through_ms: Date.now(), state: 'OK', reason: null}, position: null, trades: []}});
@@ -113,6 +114,58 @@ async function dragSplit(page, dx) {
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x + dx, y, {steps: 10}); await page.mouse.up();
 }
+
+test('cluster patterns: markers at their candles, zones from the moment known, tooltip, switches, archived step', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  try {
+    const page = await (await browser.newContext({viewport: {width: 1700, height: 1150}, deviceScaleFactor: 2})).newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    const m = market(), state = {asked: []};
+    const plain = m.footprint;
+    m.footprint = q => {      // archived candles exist on a step of ten ticks only
+      const step = Math.max(10, Math.round(Number(q.get('step')) / TICK)), p = new URLSearchParams(q); p.set('step', px(step));
+      return {...plain(p), step: q.get('step'), cell_step: px(step)};
+    };
+    state.patterns = (q, mk) => {
+      state.asked.push(Object.fromEntries(q));
+      const last = mk.minute(), rows = mk.rows(), at = k => rows[rows.length - 1 - k];
+      const e = (tf, t, w, pattern, direction, price, features = {}) => ({tf, t, known_ms: t + w * MIN, pattern, direction, price, strength: 2, features});
+      return {schema: 'terminan.cluster-patterns.v1', state: 'OK', symbol: 'XRPUSDT', timeframe: '1m', own: '5m', longer: ['15m'], zone_bars: 12,
+        stats: [{tf: '5m', pattern: 'absorption', direction: 1, horizon_minutes: 60, events: 321, mean_bps: 0.4, ci_low_bps: -1, ci_high_bps: 2}],
+        events: [e('5m', at(5).t, 5, 'absorption', 1, Number(at(5).l)), e('5m', at(5).t, 5, 'trapped', 1, Number(at(5).l)),
+          e('5m', at(9).t, 5, 'exhaustion', -1, Number(at(9).h)),
+          e('15m', last - 35 * MIN, 15, 'stacked_imbalance', 1, mk.mid(last) * TICK, {lo: (mk.mid(last) - 6) * TICK, hi: (mk.mid(last) - 2) * TICK})],
+        dropped: 0, truncated: false, trading_authorized: false};
+    };
+    await setup(page, m, state);
+    await page.goto('http://127.0.0.1:8765/');
+    await page.waitForFunction(() => window.TerminanTerminal?.ladder().rows > 20 && window.TerminanTerminal.debug().rows >= 60);
+    const chartW = await page.locator('#chart').evaluate(c => c.clientWidth);
+    await dragSplit(page, -Math.round(chartW * 0.8));
+    let d = await waitFor(page, x => x.columns > 20 && x.patterns?.boxes.length === 3, 'patterns drawn');
+    assert.equal(d.fetchMult, 10, 'the view takes the step of the archive');
+    assert.equal(d.mult % 10, 0);
+    assert.ok(Number(state.asked[0].end_ms) > Number(state.asked[0].start_ms));
+    const rows = await page.evaluate(() => window.TerminanPage.rows.map(r => r.t));
+    const xOf = t => d.columnXs.find(c => c.t === t).x;
+    const two = d.patterns.boxes.find(b => b.n === 2), zone = d.patterns.boxes.find(b => b.tf === '15m');
+    assert.ok(Math.abs(two.x + two.w / 2 - xOf(rows[rows.length - 6])) < 1, 'the marker is at its candle');
+    const known = xOf(m.minute() - 20 * MIN), dx = xOf(rows[1]) - xOf(rows[0]);
+    assert.ok(Math.abs(zone.x - (known - dx / 2)) < 1, 'the zone starts when the pattern is known');
+    const c = await page.locator('#curtain').boundingBox();
+    await page.mouse.move(c.x + two.x + two.w / 2, c.y + two.y + two.h / 2);
+    const tip = page.locator('#curtain-tip');
+    await tip.waitFor({state: 'visible'});
+    assert.match(await tip.innerText(), /Поглощение[\s\S]*321 случаев, от нуля не отличается[\s\S]*Ловушка/);
+    if (process.env.PATTERN_SHOT) await page.screenshot({path: process.env.PATTERN_SHOT});
+    await page.uncheck('#curtain-patterns');
+    d = await waitFor(page, x => x.patterns.boxes.length === 1, 'only the zone is left');
+    await page.uncheck('#curtain-zones');
+    d = await waitFor(page, x => x.patterns.boxes.length === 0, 'nothing drawn');
+    assert.equal(d.settings.patterns, false);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
 
 test('cluster curtain: open, align, tie, live filling, new candle, close, persistence', async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});

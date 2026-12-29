@@ -16,7 +16,7 @@ export const NICE = Object.freeze([1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 
 export const MIN_TEXT_PX = 11;      // a level lower than this shows colour only
 export const MAX_FETCH_LEVELS = 300; // levels per candle asked from Grid (Grid refuses above 400)
 export const MAX_FETCH_CELLS = 30000;
-export const DEFAULTS = Object.freeze({open: false, frac: 0.45, mode: 'volume', tie: false, walls: false, minMult: 1});
+export const DEFAULTS = Object.freeze({open: false, frac: 0.45, mode: 'volume', tie: false, walls: false, patterns: true, zones: true, minMult: 1});
 
 /** Curtain settings from storage, every field checked. */
 export function sanitizeCurtain(value) {
@@ -25,7 +25,7 @@ export function sanitizeCurtain(value) {
   return {
     open: v.open === true, frac,
     mode: MODES.includes(v.mode) ? v.mode : DEFAULTS.mode,
-    tie: v.tie === true, walls: v.walls === true,
+    tie: v.tie === true, walls: v.walls === true, patterns: v.patterns !== false, zones: v.zones !== false,
     minMult: NICE.includes(v.minMult) ? v.minMult : DEFAULTS.minMult,
   };
 }

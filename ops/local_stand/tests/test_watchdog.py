@@ -156,6 +156,32 @@ def test_recovering_database_is_only_waited_for(stand, monkeypatch):
     assert stand.check_database() == "ok"
 
 
+def test_workers_of_a_dead_service_are_found_and_living_ones_left(stand):
+    """A real pool whose parent is killed; Windows leaves the worker."""
+    code = ("import multiprocessing as mp, time\n"
+            "if __name__ == '__main__':\n"
+            "    p = mp.get_context('spawn').Process(target=time.sleep, args=(120,)); p.start(); print(p.pid, flush=True); time.sleep(120)\n")
+    (stand.root / "trade/svc/pool.py").write_text(code)
+    parent = subprocess.Popen([sys.executable, "pool.py"], cwd=stand.root / "trade/svc", stdout=subprocess.PIPE, text=True)
+    child = wd.psutil.Process(int(parent.stdout.readline()))
+    try:
+        time.sleep(.5)
+        assert child.pid not in [p.pid for p in stand.orphans()]
+        for p in wd.psutil.Process(parent.pid).children():      # the launcher's interpreter is the real parent
+            if p.pid != child.pid:
+                p.kill() if p.name().startswith("python") else None
+        parent.kill()
+        parent.wait(5)
+        time.sleep(.5)
+        assert [p.pid for p in stand.orphans()] == [child.pid]
+        wd.stop_tree(stand.orphans())
+        assert not child.is_running()
+    finally:
+        if child.is_running():
+            child.kill()
+        parent.stdout.close()
+
+
 def test_one_pass_at_a_time(tmp_path):
     a = wd.single_instance(tmp_path / "lock")
     assert a and wd.single_instance(tmp_path / "lock") is None

@@ -160,9 +160,9 @@ test('the fetched step keeps every candle under the level bound', () => {
 
 test('settings are sanitised', () => {
   assert.deepEqual(C.sanitizeCurtain({open: 'yes', frac: 7, mode: 'x', tie: true, walls: 1, minMult: 3}),
-    {open: false, frac: 0.45, mode: 'volume', tie: true, walls: false, minMult: 1});
-  assert.deepEqual(C.sanitizeCurtain({open: true, frac: 0.6, mode: 'delta', minMult: 5}),
-    {open: true, frac: 0.6, mode: 'delta', tie: false, walls: false, minMult: 5});
+    {open: false, frac: 0.45, mode: 'volume', tie: true, walls: false, patterns: true, zones: true, minMult: 1});
+  assert.deepEqual(C.sanitizeCurtain({open: true, frac: 0.6, mode: 'delta', patterns: false, minMult: 5}),
+    {open: true, frac: 0.6, mode: 'delta', tie: false, walls: false, patterns: false, zones: true, minMult: 5});
 });
 
 test('cell colours follow the dominant side with intensity by share', () => {

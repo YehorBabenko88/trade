@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -165,6 +166,26 @@ class Stand:
         for p in psutil.process_iter(["name"]):
             if (p.info["name"] or "").lower().startswith("python") and self.is_ours(p, service):
                 out.append(p)
+        return out
+
+    def orphans(self):
+        """Pool workers of this stand whose service is gone: Windows does not end them with it."""
+        out = []
+        for p in psutil.process_iter(["name"]):
+            if not (p.info["name"] or "").lower().startswith("python"):
+                continue
+            try:
+                parent = re.search(r"multiprocessing\.spawn .*parent_pid=(\d+)", " ".join(p.cmdline()))
+                if not parent or Path(self.root / "trade") not in Path(p.cwd()).parents:
+                    continue
+                try:            # a younger process with that PID is not the parent
+                    if psutil.Process(int(parent[1])).create_time() <= p.create_time():
+                        continue
+                except psutil.NoSuchProcess:
+                    pass
+                out.append(p)
+            except (psutil.Error, OSError):
+                pass
         return out
 
     def healthy(self, service):
@@ -360,6 +381,13 @@ class Stand:
         results = {}
         if self.paused() and not check_only:
             return {"maintenance": "paused"}
+        try:
+            left = [] if check_only else self.orphans()
+            if left:
+                self.log(f"stopping workers of services that are gone: {sorted(p.pid for p in left)}")
+                stop_tree(left)
+        except Exception as e:
+            self.log(f"ERROR leftovers: {type(e).__name__}: {e}")
         try:
             results["postgres"] = self.check_database(check_only)
         except Exception as e:

@@ -6,9 +6,11 @@
 // Pure logic: static/cluster_curtain.js. Wiring: static/terminal.js.
 // DISPLAY ONLY: no orders are placed from here.
 import * as C from './cluster_curtain.js';
+import * as P from './cluster_patterns.js';
 
 const KEY = 'terminan.curtain.v1.';
 const FOOT_ROW = 13, FOOT_ROWS = 3, EDGE = 22, OPEN_MS = 220, FLASH_MS = 750, TWEEN_MS = 280, APPEAR_MS = 340;
+const PATTERN_REFRESH_MS = 30000, PATTERN_PAD = 150;
 const REFRESH_MS = 5000, CHART_KICK_MS = 4000, MIN_OPEN_PX = 24, MAX_BUMPS = 4;
 const FONT = '"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace';
 const POC = '#f2d14b', LINE = 'rgba(79,209,181,.85)';
@@ -47,14 +49,18 @@ export function createCurtain(host) {
   split.setAttribute('aria-label', 'Шторка кластеров: перетащите влево, двойной клик — открыть или закрыть');
   split.title = 'Шторка кластеров: тяните влево · двойной клик — открыть/закрыть';
   split.innerHTML = '<i></i>';
-  host.wrap.append(cv, split);
+  const tip = document.createElement('div');
+  tip.id = 'curtain-tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true;
+  tip.style.cssText = 'position:absolute;z-index:30;max-width:340px;padding:7px 9px;pointer-events:none;background:#0d1620;'
+    + 'border:1px solid rgba(143,211,255,.35);border-radius:6px;font:12px/1.4 system-ui,sans-serif;color:#d7e3ee';
+  host.wrap.append(cv, split, tip);
   const ctx = cv.getContext('2d');
   const stat = document.createElement('canvas'), sctx = stat.getContext('2d');
 
   const V = {
     symbol: null, settings: C.sanitizeCurtain(null), width: 0, anim: null, drag: null, raf: 0, pw: 0,
     staticKey: '', data: null, live: null, appear: new Map(), knownLast: null, chartKick: 0, tapeFrom: null,
-    frame: null, layout: {w: 0, h: 0, dpr: 1, left: 0, top: 0},
+    marks: null, boxes: [], frame: null, layout: {w: 0, h: 0, dpr: 1, left: 0, top: 0},
     stats: {frames: 0, total: 0, max: 0, times: [], steady: [], rebuild: [], staticRenders: 0, staticTotal: 0, staticMax: 0, fetches: 0},
   };
 
@@ -62,7 +68,7 @@ export function createCurtain(host) {
   function save() { try { localStorage.setItem(KEY + V.symbol, JSON.stringify(V.settings)); } catch (e) { /* storage off */ } }
   function symbolChanged(symbol) {
     if (symbol === V.symbol) return;
-    V.symbol = symbol; V.settings = load(symbol); V.data = null; V.live = null; V.appear.clear(); V.knownLast = null;
+    V.symbol = symbol; V.settings = load(symbol); V.data = null; V.live = null; V.marks = null; V.boxes = []; tip.hidden = true; V.appear.clear(); V.knownLast = null;
     V.tapeFrom = null; V.staticKey = ''; V.anim = null; V.width = -1;   // the width is set on the next layout
     toolsUI(); schedule();
   }
@@ -89,6 +95,8 @@ export function createCurtain(host) {
         + [1, 2, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000].map(n => `<option value="${n}">×${n}</option>`).join('') + '</select></label>'
         + '<button type="button" id="curtain-tie" aria-pressed="false" title="Стакан движется вместе с ценовой шкалой графика: одна цена — одна строка">⛓ Стакан к графику</button>'
         + '<label title="Плотности стакана линиями поперёк шторки"><input type="checkbox" id="curtain-walls"> Стены</label>'
+        + '<label title="Кластерные паттерны на своих свечах: ▲ в пользу роста, ▼ в пользу падения. Наведите курсор на метку. Это описание прошлого, не сигнал к сделке"><input type="checkbox" id="curtain-patterns"> Паттерны</label>'
+        + '<label title="Паттерны двух старших таймфреймов — зонами цены, с момента, когда они стали известны"><input type="checkbox" id="curtain-zones"> Старшие ТФ</label>'
         + '<span id="curtain-info" class="muted" role="status"></span>';
       t.querySelector('#curtain-toggle').addEventListener('click', () => setOpen(!V.settings.open));
       t.querySelector('#curtain-modes').addEventListener('click', e => {
@@ -100,6 +108,7 @@ export function createCurtain(host) {
       });
       t.querySelector('#curtain-tie').addEventListener('click', () => setTie(!V.settings.tie));
       t.querySelector('#curtain-walls').addEventListener('change', e => { V.settings.walls = e.target.checked; save(); schedule(); });
+      for (const k of ['patterns', 'zones']) t.querySelector('#curtain-' + k).addEventListener('change', e => { V.settings[k] = e.target.checked; tip.hidden = true; save(); schedule(); });
     }
     const s = V.settings;
     t.querySelector('#curtain-toggle').setAttribute('aria-pressed', String(s.open));
@@ -107,6 +116,7 @@ export function createCurtain(host) {
     t.querySelector('#curtain-step').value = String(s.minMult);
     t.querySelector('#curtain-tie').setAttribute('aria-pressed', String(s.tie));
     t.querySelector('#curtain-walls').checked = s.walls;
+    t.querySelector('#curtain-patterns').checked = s.patterns; t.querySelector('#curtain-zones').checked = s.zones;
   }
   function setTie(on) { V.settings.tie = on; save(); toolsUI(); V.staticKey = ''; host.redrawChart(); schedule(); }
 
@@ -181,6 +191,9 @@ export function createCurtain(host) {
       if (v.state !== 'OK') { d.error = v.state === 'NOT_CONFIGURED' ? 'Grid не настроен' : v.state; d.failures++; return; }
       if (v.trading_authorized !== false) throw Error('contract');
       const tfMs = st.tfMs;
+      // Archived candles have coarser levels: the whole view takes their step and asks again.
+      const cell = Math.round(Number(v.cell_step) / d.tick);
+      if (cell > d.fm && d.bumps < MAX_BUMPS) { d.bumps++; d.fm = cell; d.cols.clear(); d.fetched.clear(); d.version++; d.refreshAt = 0; return; }
       if (Number.isFinite(v.start_ms) && Number.isFinite(v.end_ms)) for (let t = v.start_ms; t < v.end_ms; t += tfMs) d.fetched.add(t);
       if (endT != null) for (let t = endT - limit * tfMs; t < endT; t += tfMs) d.fetched.add(t);
       let changed = false;
@@ -218,6 +231,86 @@ export function createCurtain(host) {
     const hi = Math.max(...missing), lo = Math.max(Math.min(...missing), hi - 199 * st.tfMs);
     fetchWindow(st, d, hi + st.tfMs, Math.round((hi - lo) / st.tfMs) + 1);
   }
+
+  // ------------------------------------------------------------ patterns
+  async function ensurePatterns(st, geo) {
+    const M = V.marks, now = performance.now(), rows = st.rows, {start, end} = geo.box;
+    const from = rows[start]?.t, to = rows[end - 1]?.t + st.tfMs;
+    if (!(to > from)) return;
+    const same = M && M.symbol === st.symbol && M.tf === st.tf;
+    if (same && (M.busy || now < M.retryAt || (from >= M.from && to <= M.to && now < M.freshTill))) return;
+    const m = V.marks = {symbol: st.symbol, tf: st.tf, from: rows[Math.max(0, start - PATTERN_PAD)].t,
+      to: rows[Math.min(rows.length, end + PATTERN_PAD) - 1].t + st.tfMs, busy: true, retryAt: 0, freshTill: 0,
+      events: same ? M.events : [], stats: same ? M.stats : [], own: same ? M.own : null, zoneBars: same ? M.zoneBars : 0,
+      by: same ? M.by : new Map(), error: null, failures: same ? M.failures : 0};
+    try {
+      const q = new URLSearchParams({symbol: st.symbol, timeframe: st.tf, start_ms: String(m.from), end_ms: String(m.to)});
+      const r = await fetch('/api/cluster-patterns?' + q, {cache: 'no-store', signal: AbortSignal.timeout(15000)});
+      const v = await r.json();
+      if (!r.ok || v.state !== 'OK' || v.trading_authorized !== false) throw Error(v.error || v.state || 'HTTP ' + r.status);
+      m.events = v.events; m.stats = v.stats; m.own = v.own; m.zoneBars = v.zone_bars; m.by = P.markers(v.events, v.own);
+      m.failures = 0; m.freshTill = performance.now() + PATTERN_REFRESH_MS;
+    } catch (e) { m.failures++; m.error = 'паттерны недоступны: ' + e.message; m.retryAt = performance.now() + 5000 * 2 ** Math.min(m.failures, 4); }
+    finally { m.busy = false; if (V.marks === m) schedule(); }
+  }
+  const UP = '#5be3ab', DOWN = '#ff8299';
+  function drawPatterns(g, st, geo) {
+    V.boxes = [];
+    const M = V.marks, {box, footTop, xL} = geo; if (!M || M.symbol !== st.symbol || M.tf !== st.tf) return;
+    const rows = st.rows, dp = geo.d.dp;
+    g.save(); g.beginPath(); g.rect(xL, 0, box.pw - xL, footTop); g.clip(); g.textBaseline = 'middle';
+    if (V.settings.zones) {
+      const t0 = rows[box.start].t, x = t => box.xAt(box.start) - box.dx / 2 + (t - t0) / st.tfMs * box.dx;
+      const seen = new Set();
+      for (const z of P.zones(M.events, M.own, M.zoneBars, {from: t0, to: rows[box.end - 1].t + st.tfMs, lo: box.lo, hi: box.hi})) {
+        const a = Math.max(xL, x(z.from)), b = Math.min(box.pw, x(z.to)); if (b - a < 2) continue;
+        const top = box.y(z.hi), h = Math.max(2, box.y(z.lo) - top), rgb = z.dir > 0 ? '91,227,171' : '255,130,153';
+        g.fillStyle = `rgba(${rgb},${h > 2 ? .10 : .6})`; g.fillRect(a, top - (h > 2 ? 0 : 1), b - a, h);
+        g.strokeStyle = `rgba(${rgb},.45)`; g.lineWidth = 1; if (h > 2) g.strokeRect(a + .5, top + .5, b - a - 1, h - 1);
+        V.boxes.push({x: a, y: top - 3, w: b - a, h: h + 6, list: [z.e]});
+        const slot = Math.round(top / 11) + '|' + Math.round(b / 90);       // one label per place
+        if (seen.has(slot)) continue; seen.add(slot);
+        g.font = '9px ' + FONT; g.textAlign = 'right'; g.fillStyle = `rgba(${rgb},.95)`;
+        g.fillText(`${z.dir > 0 ? '▲' : '▼'}${z.e.tf} ${P.PATTERNS[z.e.pattern][0]}`, b - 3, top + h / 2 - (h < 12 ? 7 : 0));
+      }
+    }
+    if (V.settings.patterns) for (let i = box.start; i < box.end; i++) {
+      const m = M.by.get(rows[i].t), X = box.xAt(i); if (!m || X + box.dx / 2 < xL) continue;
+      for (const [list, up] of [[m.up, true], [m.down, false]]) {
+        if (!list.length) continue;
+        const edge = box.y(Number(up ? rows[i].l : rows[i].h)), s = Math.max(3, Math.min(6, box.dx * .22)), k = up ? 1 : -1;
+        const y = Math.max(s + 2, Math.min(footTop - s - 2, edge + k * 5));
+        g.fillStyle = up ? UP : DOWN; g.strokeStyle = '#080d14'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(X, y); g.lineTo(X - s, y + k * s * 1.4); g.lineTo(X + s, y + k * s * 1.4); g.closePath(); g.stroke(); g.fill();
+        const text = P.markerText(list, box.dx - 2), ty = y + k * (s * 1.4 + 7);
+        if (text) { g.font = '9px ' + FONT; g.textAlign = 'center'; g.lineWidth = 3; g.strokeText(text, X, ty); g.fillText(text, X, ty); }
+        // The price each pattern is about, as a short tick on the column.
+        for (const e of list) { const py = Math.round(box.y(e.price)); g.fillRect(X - box.dx / 2 + 1, py, Math.max(3, box.dx * .16), 1.5); }
+        const h = s * 1.4 + (text ? 14 : 2);
+        V.boxes.push({x: X - Math.max(s, box.dx / 2 - 1), y: up ? y : y - h, w: 2 * Math.max(s, box.dx / 2 - 1), h, list});
+      }
+    }
+    g.restore();
+    V.priceText = p => Number(p).toFixed(dp);
+  }
+  host.chart.addEventListener('pointermove', e => {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const b = V.width > 0.5 && !V.drag ? P.hit(V.boxes, x, y) : null;
+    if (!b) { tip.hidden = true; return; }
+    if (tip.box !== b) {
+      tip.box = b; tip.replaceChildren();
+      for (const l of P.lines(b.list, V.marks ? V.marks.stats : [], V.priceText)) {
+        const head = document.createElement('b'), body = document.createElement('div');
+        head.textContent = l.head; head.style.color = l.dir > 0 ? UP : DOWN;
+        body.textContent = l.text + (l.past ? ' · ' + l.past : ''); body.style.marginBottom = '4px'; tip.append(head, body);
+      }
+    }
+    tip.hidden = false;
+    const left = parseFloat(cv.style.left || '0'), top = parseFloat(cv.style.top || '0');
+    tip.style.left = left + Math.max(0, Math.min(x + 14, V.layout.w - tip.offsetWidth - 4)) + 'px';
+    tip.style.top = top + Math.max(0, y + 16 + tip.offsetHeight > V.layout.h ? y - tip.offsetHeight - 12 : y + 16) + 'px';
+  });
+  host.chart.addEventListener('pointerleave', () => { tip.hidden = true; });
 
   // ------------------------------------------------------------ live candle
   function updateLive(st, d, geo, now) {
@@ -498,6 +591,7 @@ export function createCurtain(host) {
     const d = dataFor(st);
     const geo = geometry(st, d); geo.d = d; geo.settings = V.settings;
     if (V.width > 0.5 || V.settings.open) ensureData(st, d, geo);
+    if (V.width > 0.5 && (V.settings.patterns || V.settings.zones)) ensurePatterns(st, geo);
     updateLive(st, d, geo, t0);
     if (V.width <= 0.5) { info(st, d, geo); return finish(t0, !!V.anim); }
     const L = V.live, liveIdx = L ? L.idx : -1;
@@ -539,6 +633,7 @@ export function createCurtain(host) {
       if (s) for (const l of s.levels) { const b = C.levelBand(l.u, geo.mult, d.tick, box.y, geo.rowTicks); cells.push({u: l.u, top: b.top, bottom: b.bottom, mid: b.mid, vol: l.vol}); }
     }
     drawWalls(ctx, st, geo);
+    drawPatterns(ctx, st, geo);
     ctx.restore();
     // The edge of the curtain: a soft shadow over the candles and a bright line.
     if (geo.xL > 0) {
@@ -566,7 +661,7 @@ export function createCurtain(host) {
   }
   function info(st, d, geo) {
     const el = host.tools && host.tools.querySelector('#curtain-info'); if (!el) return;
-    const text = d.error ? d.error : !V.settings.open && V.width <= 0.5 ? 'потяните линию у стакана влево'
+    const text = d.error ? d.error : V.marks?.error && V.width > 0.5 ? V.marks.error : !V.settings.open && V.width <= 0.5 ? 'потяните линию у стакана влево'
       : 'шаг ' + (geo.mult * d.tick).toFixed(d.dp) + (geo.text ? '' : ' · только цвет') + (geo.tie ? ' · стакан привязан' : '')
         + (d.covered ? ' · футпринт до ' + hhmm(d.covered) + ' UTC + лента' : '');
     if (el.textContent !== text) el.textContent = text;
@@ -612,6 +707,7 @@ export function createCurtain(host) {
         live: L ? {t: L.t, vol: L.stats.vol, delta: L.stats.delta, levels: L.stats.levels.length, added: L.added, partial: L.partial} : null,
         liveX: F && F.liveIdx >= 0 ? F.geo.box.xAt(F.liveIdx) : null,
         columnXs: F ? Array.from({length: F.geo.box.end - F.geo.box.start}, (_, k) => ({t: host.state().rows[F.geo.box.start + k]?.t, x: F.geo.box.xAt(F.geo.box.start + k)})) : [],
+        patterns: V.marks ? {events: V.marks.events.length, own: V.marks.own, error: V.marks.error, boxes: V.boxes.map(b => ({x: b.x, y: b.y, w: b.w, h: b.h, n: b.list.length, tf: b.list[0].tf}))} : null,
         frames: S.frames, frameMsMean: S.frames ? S.total / S.frames : 0, frameMsMax: S.max,
         frameMsP95: times.length ? times[Math.floor(times.length * 0.95)] : 0,
         steady: summary(S.steady), rebuild: summary(S.rebuild),

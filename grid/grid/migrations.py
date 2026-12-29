@@ -5,6 +5,7 @@ from .strategy_journal import SCHEMA as STRATEGY_JOURNAL_SQL
 from .orderbook_archive import SCHEMA as ORDERBOOK_ARCHIVE_SQL
 from .orderbook_archive import FILES_SCHEMA as ORDERBOOK_FILES_SQL
 from .pattern_events import SCHEMA as PATTERN_EVENTS_SQL
+from .cluster_history import SCHEMA as CLUSTER_HISTORY_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -577,6 +578,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Retention passes over everything but the kept order book snapshots.
 (80,"market_events_not_book_index",MARKET_EVENTS_SQL),
 (81,"research_rule_runs",RESEARCH_RULES_SQL),
+# Cluster (footprint) bars and patterns of the whole history (grid.cluster_history).
+(82,"cluster_history",CLUSTER_HISTORY_SQL),
 ]
 
 async def apply_migrations(pool):

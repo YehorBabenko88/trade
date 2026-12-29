@@ -797,6 +797,46 @@ def grid_source_status():
     return {**status, "connection": "CONNECTED", "instruments": count}
 
 
+CLUSTER_PATTERNS_SCHEMA = "grid.cluster-patterns.v1"
+MAX_CLUSTER_PATTERNS = 10_000
+
+
+def cluster_patterns(symbol, timeframe, start_ms, end_ms):
+    """Stored cluster patterns of a chart window (Grid ``/market/v1/cluster-patterns``), read-only.
+
+    Malformed rows are dropped and counted; a refusal by Grid is ``GRID_REFUSED``."""
+    validate(symbol)
+    if timeframe not in FOOTPRINT_TIMEFRAMES:
+        raise ValueError("invalid timeframe")
+    if any(type(x) is not int or not 0 <= x <= 253402300799999 for x in (start_ms, end_ms)) or start_ms >= end_ms:
+        raise ValueError("invalid window")
+    base = {"schema": "terminan.cluster-patterns.v1", "symbol": symbol, "timeframe": timeframe, "own": None, "longer": [],
+            "zone_bars": 0, "events": [], "stats": [], "dropped": 0, "truncated": False, "trading_authorized": False}
+    if grid_endpoint() is None:
+        return {**base, "state": "NOT_CONFIGURED"}
+    try:
+        body = grid_call("GET", "/market/v1/cluster-patterns", symbol=symbol, timeframe=timeframe, start_ms=start_ms, end_ms=end_ms)
+    except GridRefused as exc:
+        return {**base, "state": "GRID_REFUSED", "grid_status": exc.status}
+    if (body.get("schema") != CLUSTER_PATTERNS_SCHEMA or body.get("symbol") != symbol
+            or body.get("timeframe") != timeframe or body.get("trading_authorized") is not False):
+        raise GridUnavailable("invalid cluster-patterns contract")
+    rows, stats = body.get("events"), body.get("stats")
+    if type(rows) is not list or len(rows) > MAX_CLUSTER_PATTERNS or type(stats) is not list or len(stats) > 2000:
+        raise GridUnavailable("invalid cluster patterns")
+
+    def finite(x):
+        return type(x) in (int, float) and math.isfinite(x)
+
+    events = [e for e in rows if type(e) is dict and type(e.get("t")) is int and type(e.get("known_ms")) is int
+              and e["known_ms"] > e["t"] and e.get("direction") in (1, -1) and finite(e.get("price")) and e["price"] > 0
+              and finite(e.get("strength")) and isinstance(e.get("pattern"), str) and re.fullmatch(r"[a-z_]{1,40}", e["pattern"])
+              and isinstance(e.get("tf"), str) and type(e.get("features")) is dict]
+    return {**base, "state": "OK", "own": body.get("own"), "longer": body.get("longer") or [], "zone_bars": body.get("zone_bars") or 0,
+            "events": events, "stats": [s for s in stats if type(s) is dict], "dropped": len(rows) - len(events),
+            "truncated": body.get("truncated") is True}
+
+
 FOOTPRINT_CANDLES_SCHEMA = "grid.footprint-candles.v1"
 FOOTPRINT_TIMEFRAMES = ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h")
 MAX_FOOTPRINT_CANDLES = 200
@@ -866,6 +906,9 @@ def footprint_candles(symbol, timeframe="1m", limit=60, step=None, end_ms=None):
     covered = body.get("covered_through_ms")
     if covered is not None and (type(covered) is not int or covered < 0):
         raise GridUnavailable("invalid footprint coverage")
+    cell_step = body.get("cell_step", step)
+    if not isinstance(cell_step, str) or not FOOTPRINT_STEP.fullmatch(cell_step) or not Decimal(cell_step) > 0:
+        raise GridUnavailable("invalid footprint step")
     return {**base, "state": "OK", "step": body.get("step") if isinstance(body.get("step"), str) else step,
-            "start_ms": body.get("start_ms"), "end_ms": body.get("end_ms"),
+            "cell_step": cell_step, "start_ms": body.get("start_ms"), "end_ms": body.get("end_ms"),
             "candles": candles, "covered_through_ms": covered, "dropped_cells": dropped}
