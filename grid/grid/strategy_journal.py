@@ -66,6 +66,7 @@ CLOSED_AFTER = timedelta(minutes=2)
 REPORT_EVERY = timedelta(days=1)       # the archive keeps adding trade-side context to older hours
 DENSITY_REPORT_EVERY = timedelta(hours=6)
 DENSITY_REPORT_DAYS = 28               # fewer days cannot show anything
+SUMMARY_TIMEOUT = 180                  # seconds for one computation, also from a cold disk
 SUMMARY_SECONDS = 600                  # totals over millions of trades are not recomputed more often
 MAX_TRADES = 1000
 MINUTE = timedelta(minutes=1)
@@ -450,7 +451,7 @@ def trade_view(r):
 
 def build_router(get_pool, read_auth):
     router = APIRouter(prefix="/market/v1/strategy-journal")
-    cache, locks = {}, {}
+    cache, running = {}, {}
 
     def identity(strategy, symbol):
         """The common head of every answer; refuses unknown strategies and symbols."""
@@ -462,17 +463,35 @@ def build_router(get_pool, read_auth):
                      "strategy_version": key[1], **AUTHORITY, "symbol": symbol}
 
     async def variants(key, symbol, mark):
-        """Totals per variant, computed again when ``mark`` moved and they are old enough."""
-        async with locks.setdefault((key, symbol), asyncio.Lock()):      # who waits gets the same answer, not another scan
-            at, seen, rows = cache.get((key, symbol), (0, None, None))
-            if rows is None or seen != mark and time.monotonic() - at > SUMMARY_SECONDS:
-                async with get_pool().acquire() as con, con.transaction(readonly=True):
-                    # The rows of one strategy lie together: its index beats reading the
-                    # whole journal, which the default cost of a random page suggests.
-                    await con.execute("SET LOCAL random_page_cost=1.1")
-                    rows = summarize(await con.fetch(SUMMARY_SQL, symbol, *key))
-                cache[key, symbol] = time.monotonic(), mark, rows
-            return rows
+        """Totals per variant, computed again when ``mark`` moved and they are old enough.
+
+        One computation serves everybody who asks and outlives a client that gave up waiting
+        (the first read of a large journal from a cold disk). Known totals are answered at
+        once while newer ones are computed."""
+        async def compute():
+            async with get_pool().acquire() as con, con.transaction(readonly=True):
+                # The rows of one strategy lie together: its index beats reading the
+                # whole journal, which the default cost of a random page suggests.
+                await con.execute("SET LOCAL random_page_cost=1.1")
+                rows = summarize(await con.fetch(SUMMARY_SQL, symbol, *key, timeout=SUMMARY_TIMEOUT))
+            cache[key, symbol] = time.monotonic(), mark, rows
+
+        def done(task):
+            running.pop((key, symbol), None)
+            if not task.cancelled() and task.exception():
+                log.warning("journal summary failed", exc_info=task.exception(),
+                            extra={"event": "strategy_journal_summary_failed", "component": key[0]})
+
+        at, seen, rows = cache.get((key, symbol), (0, None, None))
+        if rows is None or seen != mark and time.monotonic() - at > SUMMARY_SECONDS:
+            task = running.get((key, symbol))
+            if task is None:
+                task = running[key, symbol] = asyncio.create_task(compute())
+                task.add_done_callback(done)
+            if rows is None:
+                await asyncio.shield(task)
+                rows = cache[key, symbol][2]
+        return rows
 
     async def density_summary(key, base, symbol):
         d = await get_pool().fetchrow("""SELECT count(*) AS total,count(*) FILTER (WHERE status='done') AS done,

@@ -203,8 +203,9 @@ def test_published_audit_trades_are_served(env):
     loop.run_until_complete(go())
 
 
-def test_simultaneous_summaries_read_the_journal_once():
-    reads = []
+def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
+    from grid import strategy_journal
+    reads, minutes = [], [5]
 
     class Con:
         async def execute(self, sql):
@@ -213,9 +214,9 @@ def test_simultaneous_summaries_read_the_journal_once():
         def transaction(self, readonly):
             return self
 
-        async def fetch(self, sql, *args):
+        async def fetch(self, sql, *args, timeout):
             reads.append(args)
-            await asyncio.sleep(.01)
+            await asyncio.sleep(.05)
             return []
 
         async def __aenter__(self):
@@ -229,12 +230,23 @@ def test_simultaneous_summaries_read_the_journal_once():
             return Con()
 
         async def fetchrow(self, sql, *args):
-            return dict.fromkeys(("first_ts", "through", "waiting_for", "updated_at")) | {"minutes": 5, "status": "CURRENT"}
+            return dict.fromkeys(("first_ts", "through", "waiting_for", "updated_at")) | {"minutes": minutes[0], "status": "CURRENT"}
 
     async def go():
         pool = Pool()
         ask = next(r.endpoint for r in build_router(lambda: pool, lambda t: None).routes if r.path.endswith("strategy-journal"))
-        return await asyncio.gather(*(ask("BTCUSDT", STRATEGY[0], "") for _ in range(5)))
+        with pytest.raises(asyncio.TimeoutError):                        # the client gives up, the computation goes on
+            await asyncio.wait_for(ask("BTCUSDT", STRATEGY[0], ""), .01)
+        answers = await asyncio.gather(*(ask("BTCUSDT", STRATEGY[0], "") for _ in range(5)))
+        assert len(reads) == 1 and all(a["variants"] == [] for a in answers)
+        monkeypatch.setattr(strategy_journal, "SUMMARY_SECONDS", -1)
+        minutes[0] = 6
+        for _ in range(3):                                               # old totals at once, one refresh behind them
+            await asyncio.wait_for(ask("BTCUSDT", STRATEGY[0], ""), .03)
+        await asyncio.sleep(.1)
+        assert len(reads) == 2
+        await ask("BTCUSDT", STRATEGY[0], "")
+        await asyncio.sleep(.1)
+        assert len(reads) == 2                                           # nothing new to compute
 
-    answers = asyncio.run(go())
-    assert len(reads) == 1 and all(a["variants"] == [] for a in answers)
+    asyncio.run(go())
