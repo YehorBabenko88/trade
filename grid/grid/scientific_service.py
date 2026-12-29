@@ -18,6 +18,23 @@ from .scientific_repair import repair_outcomes,with_basis
 
 log=logging.getLogger("scientific_service")
 
+MICRO_AGENTS_SQL="""WITH RECURSIVE keys AS (
+  (SELECT symbol,agent FROM micro_agent_signals ORDER BY symbol,agent LIMIT 1)
+  UNION ALL
+  SELECT n.symbol,n.agent FROM keys k CROSS JOIN LATERAL (
+    SELECT symbol,agent FROM micro_agent_signals WHERE (symbol,agent)>(k.symbol,k.agent)
+    ORDER BY symbol,agent LIMIT 1) n)
+  SELECT x.symbol,x.event_ts,x.agent,x.state,x.score,x.direction,x.features
+  FROM keys k CROSS JOIN LATERAL (
+    SELECT s.*,max(s.event_ts) OVER() newest FROM (
+      SELECT symbol,event_ts,agent,state,score,direction,features FROM micro_agent_signals
+      WHERE symbol=k.symbol AND agent=k.agent
+        AND (source_event_id IS NULL OR source_event_id<=$1)
+        AND ($2::timestamptz IS NULL OR event_ts<=$2)
+      ORDER BY event_ts DESC LIMIT 600) s) x
+  WHERE x.event_ts>x.newest-interval '7 days' ORDER BY x.symbol,x.agent,x.event_ts"""
+
+
 class ScientificResearchService:
     def __init__(self,pool,poll_seconds=.25,batch_size=500):
         self.pool=pool;self.poll_seconds=float(poll_seconds);self.batch_size=max(10,int(batch_size))
@@ -75,18 +92,9 @@ class ScientificResearchService:
         # K-1: the 7-day horizon is measured back from each (symbol, agent)'s own
         # newest checkpointed signal (exchange time), not from the database clock:
         # replayed or delayed history would otherwise hydrate nothing.
-        rows=await self.pool.fetch("""WITH scoped AS (
-          SELECT symbol,event_ts,agent,state,score,direction,features,
-                 max(event_ts) OVER(PARTITION BY symbol,agent) newest
-          FROM micro_agent_signals
-          WHERE (source_event_id IS NULL OR source_event_id<=$1)
-            AND ($2::timestamptz IS NULL OR event_ts<=$2)
-        ), ranked AS (
-          SELECT symbol,event_ts,agent,state,score,direction,features,
-                 row_number() OVER(PARTITION BY symbol,agent ORDER BY event_ts DESC) rn
-          FROM scoped WHERE event_ts>newest-interval '7 days')
-          SELECT symbol,event_ts,agent,state,score,direction,features
-          FROM ranked WHERE rn<=600 ORDER BY symbol,agent,event_ts""",
+        # Each agent's newest 600 rows come from the (symbol,agent,event_ts) index:
+        # a window over the whole table outlived the pool's timeout and stopped the start.
+        rows=await self.pool.fetch(MICRO_AGENTS_SQL,
           int(self.last_id),self.last_event_ts)
         groups={}
         latest={}

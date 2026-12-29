@@ -278,3 +278,42 @@ def test_db_stats_uses_catalog_estimates():
 def test_db_stats_has_no_full_count_of_big_tables():
     source = Path(__file__).resolve().parents[1].joinpath("grid/db_stats.py").read_text(encoding="utf-8")
     assert 'f"SELECT count(*) FROM {t}"' not in source
+
+
+OLD_AGENTS_SQL = """WITH scoped AS (
+  SELECT symbol,event_ts,agent,state,score,direction,features,
+         max(event_ts) OVER(PARTITION BY symbol,agent) newest
+  FROM micro_agent_signals
+  WHERE (source_event_id IS NULL OR source_event_id<=$1) AND ($2::timestamptz IS NULL OR event_ts<=$2)
+), ranked AS (
+  SELECT symbol,event_ts,agent,state,score,direction,features,
+         row_number() OVER(PARTITION BY symbol,agent ORDER BY event_ts DESC) rn
+  FROM scoped WHERE event_ts>newest-interval '7 days')
+  SELECT symbol,event_ts,agent,state,score,direction,features
+  FROM ranked WHERE rn<=600 ORDER BY symbol,agent,event_ts"""
+
+
+def test_agent_hydration_matches_window_query_and_reads_only_the_newest_rows():
+    from grid.scientific_service import MICRO_AGENTS_SQL
+
+    async def scenario(pool):
+        async with pool.acquire() as con:
+            await con.execute("""CREATE TABLE micro_agent_signals(symbol text NOT NULL,event_ts timestamptz NOT NULL,
+              agent text NOT NULL,state text,score double precision,direction text,features jsonb,source_event_id bigint);
+              CREATE INDEX micro_agent_signals_lookup_idx ON micro_agent_signals(symbol,agent,event_ts DESC)""")
+            assert await con.fetch(MICRO_AGENTS_SQL, 10, None) == []
+            # AAA/oi: dense; AAA/volume: 20 days, so the 7-day bound cuts; BBB/oi: a handful.
+            for symbol, agent, seconds, n, first in (("AAA", "oi", 60, 5000, 0), ("AAA", "volume", 3600, 480, 5000),
+                                                     ("BBB", "oi", 60, 7, 5480)):
+                await con.execute("""INSERT INTO micro_agent_signals SELECT $1,$2::timestamptz+make_interval(secs=>i*$4),$3,'S',i,
+                  'UP',jsonb_build_object('i',i),CASE WHEN i%5=0 THEN NULL ELSE $6+i END FROM generate_series(0,$5-1) i""",
+                                  symbol, T0, agent, float(seconds), n, first)
+            await con.execute("ANALYZE micro_agent_signals")
+            for last, at in ((10**9, None), (3000, None), (10**9, T0 + timedelta(hours=30)), (0, T0 - timedelta(days=1))):
+                old = await con.fetch(OLD_AGENTS_SQL, last, at)
+                new = await con.fetch(MICRO_AGENTS_SQL, last, at)
+                assert [tuple(r) for r in new] == [tuple(r) for r in old], (last, at)
+            assert len(await con.fetch(MICRO_AGENTS_SQL, 10**9, None)) == 600 + 168 + 7
+            text = await plan(con, MICRO_AGENTS_SQL, 10**9, None)
+            assert "Seq Scan on micro_agent_signals" not in text, text
+    with_schema(scenario)
