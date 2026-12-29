@@ -551,7 +551,8 @@ def build_router(get_pool, read_auth):
         return {**base, "status": state["status"], "first_ms": _ms(state["first_ts"]),
                 "through_ms": _ms(state["through"]), "minutes": state["minutes"],
                 "waiting_for_ms": _ms(state["waiting_for"]), "updated_ms": _ms(state["updated_at"]),
-                "variants": await variants(key, symbol, state["minutes"])}
+                # A walked journal changes with its minutes; a published one also with every publication.
+                "variants": await variants(key, symbol, state["minutes"] if key in WALKED else (state["minutes"], state["updated_at"]))}
 
     @router.get("/trades")
     async def trades(symbol: str, variant: str, start_ms: int | None = None, end_ms: int | None = None,

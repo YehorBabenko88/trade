@@ -250,3 +250,46 @@ def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
         assert len(reads) == 2                                           # nothing new to compute
 
     asyncio.run(go())
+
+
+def test_a_new_publication_on_the_same_minutes_is_noticed(monkeypatch):
+    """The hypothesis engine adds rounds without new minutes; journals that are walked change with their minutes only."""
+    from grid import strategy_journal
+    reads, changed = [], [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+
+    class Con:
+        async def execute(self, sql):
+            pass
+
+        def transaction(self, readonly):
+            return self
+
+        async def fetch(self, sql, symbol, name, version, timeout):
+            reads.append(name)
+            return []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Pool:
+        def acquire(self):
+            return Con()
+
+        async def fetchrow(self, sql, *args):
+            return dict.fromkeys(("first_ts", "through", "waiting_for")) | {"minutes": 5, "status": "CURRENT", "updated_at": changed[0]}
+
+    async def go():
+        pool = Pool()
+        ask = next(r.endpoint for r in build_router(lambda: pool, lambda t: None).routes if r.path.endswith("strategy-journal"))
+        monkeypatch.setattr(strategy_journal, "SUMMARY_SECONDS", -1)
+        for step in range(2):
+            changed[0] += timedelta(minutes=step)
+            for name in ("math_hypotheses", STRATEGY[0]):
+                for _ in range(2):
+                    await ask("BTCUSDT", name, "")
+                    await asyncio.sleep(.01)
+        assert reads.count("math_hypotheses") == 2 and reads.count(STRATEGY[0]) == 1
+    asyncio.run(go())
