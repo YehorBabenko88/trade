@@ -128,16 +128,21 @@ def min_tp_price(side, entry_fill, costs, minimum_fraction, holding_ms=0, stop=N
     if not math.isfinite(pe) or pe <= 0:
         raise ValueError("entry_fill")
     m = float(minimum_fraction)
+    if not math.isfinite(m) or m < 0:
+        raise ValueError("minimum_fraction must be finite and nonnegative")
     phi = funding_fraction(costs, holding_ms)
     ax = costs.exit_adverse_bps / 1e4
     if _side(side) > 0:
-        x = pe * (1 + costs.entry_fee_rate + m) / ((1 - ax) * (1 - costs.exit_fee_rate) - phi)
-        if x <= 0:
+        denominator = (1 - ax) * (1 - costs.exit_fee_rate) - phi
+        if denominator <= 0 or not math.isfinite(denominator):
+            raise ValueError(TP_BELOW_MIN_NET)
+        x = pe * (1 + costs.entry_fee_rate + m) / denominator
+        if x <= 0 or not math.isfinite(x):
             raise ValueError(TP_BELOW_MIN_NET)
         return x
     mark = max(float(stop), pe) if stop is not None else 1.1 * pe
     x = (pe * (1 - costs.entry_fee_rate - m) - phi * mark) / ((1 + ax) * (1 + costs.exit_fee_rate))
-    if x <= 0:
+    if x <= 0 or not math.isfinite(x):
         raise ValueError(TP_BELOW_MIN_NET)
     return x
 
@@ -272,7 +277,14 @@ def trade_net_pct(t):
         notional = float(_get(t, "entry_price")) * float(_get(t, "qty"))
     if not notional:
         return None
-    return float(_get(t, "net_pnl")) / float(notional) * 100.0
+    try:
+        notional, net = float(notional), float(_get(t, "net_pnl"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(notional) or notional <= 0 or not math.isfinite(net):
+        return None
+    pct = net / notional * 100.0
+    return pct if math.isfinite(pct) else None
 
 
 def exit_summary(trades, policy=DEFAULT_EXIT_POLICY, skipped=None):
@@ -298,6 +310,7 @@ def exit_summary(trades, policy=DEFAULT_EXIT_POLICY, skipped=None):
         r = s.get("reason") if isinstance(s, dict) else str(s)
         skips[r] = skips.get(r, 0) + 1
     return {"policy": policy.document(), "trades": n, "exits": counts,
+            "invalid_net_trades": n - len(nets),
             "shares": {k: (v / n if n else None) for k, v in counts.items()},
             "net_pct_per_trade": {"mean": (math.fsum(nets) / len(nets)) if nets else None,
                                   "min": min(nets) if nets else None, "max": max(nets) if nets else None},

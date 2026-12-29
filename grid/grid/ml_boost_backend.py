@@ -22,13 +22,15 @@ class TabularBoostBackend:
         if kind not in ("xgboost","lightgbm"):raise ValueError("unsupported backend")
         self.kind=kind;self.threads=max(1,int(threads));self.seed=int(seed)
 
-    def _xy(self,rows,params,feature_names=None):
+    def _xy(self,rows,params,feature_names=None,*,require_target=True):
         target_key=params.get("target_key")
-        if not target_key:raise ValueError("target_key is required")
+        if require_target and not target_key:raise ValueError("target_key is required")
         features=[_numeric_features(r) for r in rows]
         names=feature_names or sorted({k for f in features for k in f})
         if not names:raise ValueError("dataset has no numeric features")
         X=[[f.get(k,float("nan")) for k in names] for f in features]
+        if not require_target:
+            return X,[],names
         y=[]
         for r in rows:
             target=r.get("target") or {}
@@ -61,7 +63,7 @@ class TabularBoostBackend:
         return {"model":model,"feature_names":names,"params":params,"backend":self.kind}
 
     def predict(self,bundle,rows):
-        X,_,_=self._xy(rows,bundle["params"],bundle["feature_names"])
+        X,_,_=self._xy(rows,bundle["params"],bundle["feature_names"],require_target=False)
         model=bundle["model"]
         if bundle["params"].get("objective")=="binary" and hasattr(model,"predict_proba"):
             return model.predict_proba(X)[:,1].tolist()
@@ -70,7 +72,15 @@ class TabularBoostBackend:
     def evaluate(self,rows,pred,target_key=None):
         if not target_key:raise ValueError("target_key is required for evaluation")
         _,y,_=self._xy(rows,{"target_key":target_key})
-        mse=sum((a-b)**2 for a,b in zip(y,pred))/max(1,len(y))
+        try:
+            pred=[float(v) for v in pred]
+            if len(pred)!=len(y) or not pred or not all(math.isfinite(v) for v in pred):
+                raise ValueError("prediction count or values invalid")
+            mse=math.fsum((a-b)**2 for a,b in zip(y,pred))/len(y)
+            if not math.isfinite(mse):
+                raise ValueError("prediction error is nonfinite")
+        except (TypeError,OverflowError) as exc:
+            raise ValueError("prediction values invalid") from exc
         return {"mse":mse,"rmse":mse**.5,"samples":len(y)}
 
     async def serialize(self,bundle):

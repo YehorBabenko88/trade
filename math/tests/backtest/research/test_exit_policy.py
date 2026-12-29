@@ -13,6 +13,29 @@ COSTS = xp.ExitCosts(entry_fee_rate=.00055, exit_fee_rate=.0002, entry_adverse_b
                      funding_bps_per_8h=1.0)
 
 
+@pytest.mark.parametrize("minimum", [float("nan"), float("inf"), -0.01])
+def test_minimum_tp_rejects_invalid_profit_fraction(minimum):
+    with pytest.raises(ValueError):
+        xp.min_tp_price("long", 100.0, COSTS, minimum)
+
+
+def test_large_finite_long_target_remains_mathematically_valid():
+    assert xp.min_tp_price("long", 100.0, xp.ExitCosts(0.0, 0.0), 1.0) == 200.0
+
+
+def test_impossible_long_target_is_a_refusal_not_division_by_zero():
+    costs = xp.ExitCosts(0.0, 0.0, funding_bps_per_8h=10_000)
+    with pytest.raises(ValueError, match=xp.TP_BELOW_MIN_NET):
+        xp.min_tp_price("long", 100.0, costs, .01, holding_ms=1)
+
+
+@pytest.mark.parametrize("net", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_pnl_cannot_pass_take_profit_invariant(net):
+    report = xp.exit_summary([{"exit_reason": "TP", "entry_notional": 100, "net_pnl": net}])
+    assert not report["tp_invariant_ok"] and report["tp_below_min_net"] == 1
+    assert report["net_pct_per_trade"] == {"mean": None, "min": None, "max": None}
+
+
 @pytest.mark.parametrize("side", ["long", "short"])
 @pytest.mark.parametrize("costs", [COSTS, xp.ExitCosts(.0006, .0006, 2.0, 2.0, 0.0), xp.ExitCosts(0, 0)])
 def test_min_take_profit_nets_exactly_the_minimum(side, costs):

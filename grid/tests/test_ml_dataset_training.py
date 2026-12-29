@@ -16,6 +16,23 @@ def test_walk_forward_never_randomly_mixes_future_into_train():
         assert all(t["event_ts"]<valid[0]["event_ts"] for t in train)
 
 
+def test_walk_forward_validates_the_latest_remainder_samples():
+    a = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [{"event_ts": a + timedelta(hours=i)} for i in range(65)]
+    folds = walk_forward(rows, folds=5, embargo_minutes=0)
+    assert folds[-1][1][-1] == rows[-1]
+    validated = [r for _, valid in folds for r in valid]
+    assert validated == rows[65 // 6:]
+
+
+def test_walk_forward_keeps_equal_timestamps_in_one_validation_period():
+    a = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [{"event_ts": a + timedelta(hours=i // 3)} for i in range(65)]
+    folds = walk_forward(rows, folds=5, embargo_minutes=0)
+    for (_, earlier), (_, later) in zip(folds, folds[1:]):
+        assert earlier[-1]["event_ts"] < later[0]["event_ts"]
+
+
 def test_remote_bundle_training_uses_walk_forward_not_in_sample_evaluation():
     from pathlib import Path
     text=Path("grid/ml_compute_entry.py").read_text(encoding="utf-8")

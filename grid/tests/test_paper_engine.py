@@ -84,10 +84,27 @@ def test_stop_fills_at_the_worse_of_trigger_and_trade_on_a_gap():
     pos = {"default": D("1")}
     sl = order(1, "sell", "stop", "1", "95", reduce_only=True, role="sl")
     [f] = e.match([sl], [trade(1100, "96"), trade(1200, "93")], [], POLICY, pos).fills
-    assert (f["price"], f["basis"], f["exchange_ts_ms"]) == (D("93"), "stop_gap", 1200)
+    assert (f["price"], f["basis"], f["exchange_ts_ms"]) == (D("92.9814"), "stop_gap", 1200)
     buy_stop = order(2, "buy", "stop", "1", "105")
     [g] = e.match([buy_stop], [trade(1100, "105")], [], POLICY, {}).fills
-    assert (g["price"], g["basis"]) == (D("105"), "stop")
+    assert (g["price"], g["basis"]) == (D("105.021"), "stop")
+
+
+@pytest.mark.parametrize("side,position,trigger,reference", [
+    ("sell", "1", "95", "93"), ("buy", "-1", "105", "107")])
+def test_triggered_stop_pays_market_slippage(side, position, trigger, reference):
+    sl = order(1, side, "stop", "1", trigger, reduce_only=True, role="sl")
+    [fill] = e.match([sl], [trade(1200, reference)], [], POLICY, {"default": D(position)}).fills
+    expected, _ = e.market_price(D(reference), side, D("1"), None, POLICY)
+    assert fill["price"] == expected
+    assert fill["fee"] == expected * POLICY.taker_fee_rate
+
+
+def test_triggered_stop_walks_depth_for_actual_reduce_only_quantity():
+    sl = order(1, "sell", "stop", "10", "95", reduce_only=True, role="sl")
+    b = book(1100, [("93", "1"), ("92", "1"), ("90", "10")], [("94", "10")])
+    [fill] = e.match([sl], [trade(1200, "93")], [b], POLICY, {"default": D("2")}).fills
+    assert fill["qty"] == D("2") and fill["price"] == D("92.5")
 
 
 def test_entry_creates_oco_children_and_one_fill_cancels_the_other():
@@ -112,7 +129,7 @@ def test_children_never_fill_on_the_parents_own_trade():
     r = e.match([entry], [trade(1100, "100", tid="a"), trade(1100, "90", tid="b"), trade(1101, "98")], [], POLICY, pos)
     roles = [f["role"] for f in r.fills]
     assert roles == ["entry", "sl"]
-    assert r.fills[1]["exchange_ts_ms"] == 1101 and r.fills[1]["price"] == D("98")
+    assert r.fills[1]["exchange_ts_ms"] == 1101 and r.fills[1]["price"] == D("97.9804")
     assert ("c1", "OCO") in r.cancels   # the TP sibling
 
 

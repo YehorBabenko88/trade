@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parents[1]
-for p in (HERE, HERE.parent / "python", HERE.parents[1] / "grid"):
+for p in (HERE, HERE.parents[1] / "grid"):
     sys.path.insert(0, str(p))
 
 from strategy_audit import books, data, engine, evaluate, stats  # noqa: E402

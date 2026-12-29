@@ -259,6 +259,12 @@ def match(orders, trades, books, policy, positions, *, averages=None):
                     live.remove(o)
                     continue
                 qty = min(qty, abs(position))
+            if typ == "stop":
+                # Triggering converts the stop to a market order. Price the
+                # actual closing quantity against depth, or the same adverse
+                # fallback as other market fills, after applying reduce-only.
+                book = book if book is not None else book_at(books, trade.t)
+                fill_price, _ = market_price(fill_price, side, qty, book, policy)
             rate = policy.maker_fee_rate if liquidity == "maker" else policy.taker_fee_rate
             role = o.get("role", "entry")
             attached = o.get("tp")

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from bisect import bisect_left
 
 def _get(r,key,default=None):
     try:return r[key]
@@ -10,8 +11,12 @@ def walk_forward(rows,folds=5,embargo_minutes=240):
     n=len(rows)
     if n<folds+1:return []
     block=max(1,n//(folds+1)); out=[]
-    for i in range(1,folds+1):
-        val_start=i*block; val_end=min(n,(i+1)*block)
+    times=[r["event_ts"] for r in rows]
+    # A timestamp is one information boundary, even across many instruments.
+    # Keep ties in the later period and include the final division remainder.
+    edges=[bisect_left(times,times[i*block]) for i in range(1,folds+1)] + [n]
+    for val_start,val_end in zip(edges,edges[1:]):
+        if val_start==val_end:continue
         if val_start>=n:break
         validation=rows[val_start:val_end]
         boundary=validation[0]["event_ts"]-timedelta(minutes=embargo_minutes)

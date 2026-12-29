@@ -265,7 +265,7 @@ def test_close_position_and_stop_gap_fill():
         await pt.run_once(pool, at_ms=T + 10_000, coverage=continuous())
         async with pool.acquire() as con:
             sl = await con.fetchrow("SELECT * FROM paper_fills WHERE role='sl'")
-        assert (sl["price"], sl["basis"], sl["side"]) == (D("94"), "stop_gap", "sell")
+            assert (sl["price"], sl["basis"], sl["side"]) == (D("93.9812"), "stop_gap", "sell")
         with pytest.raises(pt.Rejected) as e:
             await pt.close_position(pool, "default", {"client_id": "close-0001", "symbol": "BTCUSDT"})
         assert e.value.code == "NO_POSITION"
