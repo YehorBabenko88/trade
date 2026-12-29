@@ -94,3 +94,10 @@ def test_trades_are_paid_as_everywhere():
     p = np.repeat(np.random.default_rng(3).uniform(-1, 1, len(fill) // 16 + 1), 16)[:len(fill)]
     tr = rn.policy_trades(k, fill, p, .25)
     assert len(tr) and (tr.entry[1:] >= tr.exit[:-1]).all() and set(tr.reason) == {engine.TIME}
+
+
+def test_no_file_of_a_model_replaces_the_inputs_where_case_does_not_matter():
+    models = {f"neural-{m}.npz".lower() for m in rn.PRICE_MODELS + rn.META_MODELS}
+    text = open(rn.__file__, encoding="utf-8").read()
+    fixed = {x.lower() for x in __import__("re").findall(r'"(neural-[a-z]+\.npz)"', text)}
+    assert {"neural-inputs.npz", "neural-signals.npz", "neural-trades.npz"} <= fixed and not fixed & models

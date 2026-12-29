@@ -112,7 +112,7 @@ def situations(directory, m, symbol):
     if found["failed_checks"]:
         raise SystemExit("trades failed the second reading: nothing stored")
     sig = rs.signals(m, rs.sources(m, rc.load(directory)[1]))
-    with np.load(Path(directory) / "neural-meta.npz") as f:
+    with np.load(Path(directory) / "neural-signals.npz") as f:
         who, x, names = f["who"], f["x"], f["names"].tolist()
     with np.load(Path(directory) / "situations-trades.npz") as z, Store(rs.STRATEGY, symbol, m) as store:
         for key, q in sig.items():
@@ -207,7 +207,7 @@ def networks(directory, m, symbol):
     found = loads(directory, "audit-neural.json")
     with np.load(Path(directory) / "neural-inputs.npz") as f:
         x, names = f["x"], f["names"].tolist()
-    with np.load(Path(directory) / "neural-meta.npz") as f:
+    with np.load(Path(directory) / "neural-signals.npz") as f:
         z, zx, znames = {k: f[k] for k in ("fill", "who", "px")}, f["x"], f["names"].tolist()
     out = {}
     for model in rn.PRICE_MODELS + rn.META_MODELS:

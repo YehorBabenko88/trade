@@ -163,7 +163,7 @@ def features(directory):
     order = np.argsort(np.concatenate([p[0] for p in parts]), kind="stable")
     fields = ("fill", "x", "who", "exit", "why", "price", "net", "side", "px")
     out = {f: np.concatenate([p[k] for p in parts])[order] for k, f in enumerate(fields)}
-    np.savez(Path(directory) / "neural-meta.npz", names=np.array([*names, "age", "next_level", "side"]), **out)
+    np.savez(Path(directory) / "neural-signals.npz", names=np.array([*names, "age", "next_level", "side"]), **out)
     print(len(order), "level signals")
 
 
@@ -405,7 +405,7 @@ def learn(directory, models=()):
     end = int(m["t"][-1]) + 1
     for model in models or PRICE_MODELS + META_MODELS:
         if model in META_MODELS:
-            with np.load(Path(directory) / "neural-meta.npz") as f:
+            with np.load(Path(directory) / "neural-signals.npz") as f:
                 fill, x, who, leave, y = (f[k] for k in ("fill", "x", "who", "exit", "net"))
             t, done = m["t"][fill], m["t"][leave.max(1)]
             hot = [(who[:, c] == v).astype("f4") for c, n in ((0, len(rs.SOURCES)), (1, len(rs.SITUATIONS))) for v in range(n)] + [who[:, 2].astype("f4")]
@@ -494,7 +494,7 @@ def build(directory, m):
             continue
         for c, hold in enumerate(HORIZONS):
             found[f"NN_{model}_{hold // 60}H"] = {f"e{e * 1e4:g}": price_trades(market, fill, out[:, c], hold, e) for e in EDGES}
-    with np.load(Path(directory) / "neural-meta.npz") as f:
+    with np.load(Path(directory) / "neural-signals.npz") as f:
         z = {k: f[k] for k in ("fill", "who", "exit", "why", "price", "side", "px")}
     for model in META_MODELS:
         file = Path(directory) / f"neural-{model}.npz"
