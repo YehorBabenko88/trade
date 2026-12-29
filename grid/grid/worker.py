@@ -157,6 +157,7 @@ class Worker:
     async def heartbeat(self):
         async with aiohttp.ClientSession() as s:
             while True:
+                pause=settings.heartbeat_seconds
                 # CPU sampling and release hashing block for a noticeable time;
                 # keep them off the event loop that also drives live streams.
                 snap=await asyncio.to_thread(snapshot)
@@ -324,6 +325,9 @@ class Worker:
                             log.warning("coordinator heartbeat rejected",extra={"event":"heartbeat_rejected"})
                 except Exception:
                     log.exception("heartbeat failed",extra={"event":"heartbeat_failed"})
+                    # Pause + 10 s timeout + pause is the whole assignment lease, so a
+                    # full pause here would stop the collectors after a single timeout.
+                    pause=min(1.0,pause)
                     if await asyncio.to_thread(internet_available):
                         mark_internet_success()
                     elif decommission_due(settings.decommission_days):
@@ -341,7 +345,7 @@ class Worker:
                     # Worker.run() so ML/process-tree and WAL cleanup runs first.
                     log.info("graceful worker restart requested",extra={"event":"worker_restart_requested"})
                     return
-                await asyncio.sleep(settings.heartbeat_seconds)
+                await asyncio.sleep(pause)
 
     async def set_operator_stop(self,stopped):
         flag=os.path.join(os.environ.get("ProgramData",r"C:\ProgramData"),"BybitClusterGrid","operator.stop")

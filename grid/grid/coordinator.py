@@ -504,8 +504,14 @@ async def create_bootstrap_envelope(payload:dict,x_grid_token:str=Header(default
     }
 
 
+def require_allowed_node(node_id):
+    """ALLOWED_NODES limits which PCs may work for this CONTROL (empty: no limit)."""
+    if settings.allowed_nodes and str(node_id) not in settings.allowed_nodes:
+        raise HTTPException(403,"node is outside ALLOWED_NODES")
+
 @app.post("/enroll")
 async def enroll_node(payload:dict):
+    require_allowed_node(payload.get("node_id"))
     try:
         credential=await enroll(
             db.pool,
@@ -527,6 +533,7 @@ async def node_auth(node_id,credential,fleet_token=None):
     """
     if not node_id or not credential or not await authenticate_agent(db.pool,str(node_id),credential):
         raise HTTPException(401,"node credential required")
+    require_allowed_node(node_id)
 
 
 @app.post("/nodes/{node_id}/credential")
@@ -539,6 +546,7 @@ async def issue_credential(node_id:str,payload:dict|None=None,x_grid_token:str=H
     auth(x_grid_token)
     if not valid_node_id(node_id):
         raise HTTPException(400,"invalid node id")
+    require_allowed_node(node_id)
     current=(payload or {}).get("current")
     if current is not None and type(current) is not str:
         raise HTTPException(400,"current must be a string")

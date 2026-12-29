@@ -24,7 +24,7 @@ import logging
 import os
 import pathlib
 import shutil
-import tempfile
+import uuid
 import time
 from datetime import date, datetime, timedelta, timezone
 
@@ -211,12 +211,24 @@ async def download(symbol, day, directory):
     raise last
 
 
+def work_directory(root):
+    """New work folder with the permissions of ``root``.
+
+    Not mkdtemp: on Windows it cuts inheritance, and the hard link in ``publish``
+    carries that into the archive. Files written by an elevated service would then
+    be unreadable for the same user without administrator rights.
+    """
+    work = pathlib.Path(root) / f"{WORK_PREFIX}{uuid.uuid4().hex}"
+    work.mkdir()
+    return work
+
+
 async def process(pool, job, root, math=run_math, fetch=download):
     """Download, replay and store one claimed day. Returns Math's totals."""
     symbol, day = job["symbol"], job["day"]
     start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
     day_ms = int(start.timestamp() * 1000)
-    work = pathlib.Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=root))
+    work = work_directory(root)
     try:
         destination = store.archive_path(root, symbol, day)
         local_book = work / "book.zip"

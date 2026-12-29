@@ -38,7 +38,10 @@ class Settings(BaseSettings):
     postgres_dsn: str = ""
     bybit_ws_url: str = "wss://stream.bybit.com/v5/public/linear"
     bybit_rest_url: str = "https://api.bybit.com"
-    market_symbols: tuple[str, ...] = ()
+    # Bitcoin only for now. MARKET_SYMBOLS='["BTCUSDT","ETHUSDT"]' widens it, [] means all.
+    market_symbols: tuple[str, ...] = ("BTCUSDT",)
+    # Node ids that may work for this CONTROL; empty: every enrolled node.
+    allowed_nodes: tuple[str, ...] = ()
 
     @field_validator("market_symbols")
     @classmethod
@@ -48,6 +51,15 @@ class Settings(BaseSettings):
         ):
             raise ValueError("market_symbols must contain unique uppercase instrument symbols")
         return symbols
+
+    @field_validator("allowed_nodes")
+    @classmethod
+    def validate_allowed_nodes(cls, nodes):
+        if len(set(nodes)) != len(nodes) or any(
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", node) for node in nodes
+        ):
+            raise ValueError("allowed_nodes must contain unique node ids")
+        return nodes
 
     bybit_archive_base_url: str = "https://public.bybit.com/trading"
     archive_root: str = "C:/ProgramData/BybitClusterGrid/archive-cache"
