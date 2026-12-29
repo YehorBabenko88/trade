@@ -5,6 +5,7 @@
 // Everything is polled REST with backoff; there is no streaming socket.
 import * as D from './dom_ladder.js';
 import {createCurtain} from './cluster_view.js';
+import {create as createCandlePatterns} from './candle_patterns.js';
 const P = window.TerminanPage;
 const $ = id => document.getElementById(id);
 const GRID = 'grid.market.v1';
@@ -524,6 +525,15 @@ function drawAverages(ctx, box, rows, settings) {
   }
 }
 
+const candlePatterns = createCandlePatterns({redraw: () => redraw(), fetchJSON: u => P.api(u)});
+const PATTERNS_KEY = 'terminan.candlePatterns';
+{
+  const box = $('show-candle-patterns');
+  if (box) {
+    try { box.checked = localStorage.getItem(PATTERNS_KEY) === '1'; } catch { /* storage off: starts unchecked */ }
+    box.addEventListener('change', () => { try { localStorage.setItem(PATTERNS_KEY, box.checked ? '1' : '0'); } catch { /* not kept */ } redraw(); });
+  }
+}
 function drawChart() {
   const c = $('chart'); if (!c) return;
   const dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight;
@@ -594,6 +604,8 @@ function drawChart() {
     if ($('showpoc')?.checked && r.poc != null && Number.isFinite(num(r.poc))) { x.fillStyle = '#f2d14b'; x.fillRect(X - Math.max(1, dx * .45), y(num(r.poc)) - 1, Math.max(2, dx * .9), 2); }
   });
   x.restore();
+  if ($('show-candle-patterns')?.checked) candlePatterns.draw(x, {symbol: S.symbol, tf: S.tf, tfMs: timeframeMs(S.tf), rows, start, end, dx, xAt, y, left: 0, right: pw, top: 0, bottom: ph});
+  else candlePatterns.clear();
   const sma = $('show-sma')?.checked && chartSma();
   if(sma){x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();drawAverages(x,S.chartBox,rows,sma);x.restore();}
   // backtest trades (research simulation, toggle)
@@ -785,6 +797,7 @@ function chartEvents() {
       const i = box.start + Math.floor(X / box.dx), r = S.rows[i];
       c.style.cursor = X < box.pw && S.lines.some(l => Math.abs(l.Y - Y) <= 5) ? 'ns-resize' : 'crosshair';
       $('chart-tip').textContent = r ? utc(r.t).slice(0, 16) + '  O ' + r.o + '  H ' + r.h + '  L ' + r.l + '  C ' + r.c + (r.v != null ? '  V ' + D.plain(r.v) : '') + (r.poc != null ? '  POC ' + D.plain(r.poc) : '') : '';
+      const found = X < box.pw && candlePatterns.hit(X, Y); c.title = found || '';
     }
     if (S.drag?.kind === 'pan' && box) {
       S.offset = Math.max(0, Math.min(Math.max(0, S.rows.length - 10), S.drag.offset0 + (X - S.drag.x0) / box.dx));
@@ -1089,7 +1102,7 @@ window.TerminanTerminal = {
   debug() {
     const r = $('chart').getBoundingClientRect();
     return {symbol: S.symbol, rows: S.rows.length, first: S.rows[0]?.t ?? null, drawn: {...S.drawn}, offset: S.offset,
-      studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]},
+      studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]}, candlePatterns: {drawn: candlePatterns.drawn, hits: candlePatterns.hits.map(h => ({x: h.x, y: h.y, w: h.w, h: h.h})), error: candlePatterns.error},
       lines: S.lines.map(l => ({id: l.order.id, field: l.field, x: r.left + 20, y: r.top + l.Y})), mode: S.mode};
   },
   // Read-only snapshot of the cluster curtain for tests and diagnostics.

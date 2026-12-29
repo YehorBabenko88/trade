@@ -6,6 +6,8 @@ from .orderbook_archive import SCHEMA as ORDERBOOK_ARCHIVE_SQL
 from .orderbook_archive import FILES_SCHEMA as ORDERBOOK_FILES_SQL
 from .pattern_events import SCHEMA as PATTERN_EVENTS_SQL
 from .cluster_history import SCHEMA as CLUSTER_HISTORY_SQL
+from .untouched import SCHEMA as UNTOUCHED_SQL
+from .strategy_journal import DETAIL_SCHEMA as TRADE_DETAILS_SQL
 from .footprint_compaction import PRUNED_SCHEMA, SCHEMA as FOOTPRINT_COMPACTION_SQL
 from .series_research import SCHEMA as SERIES_RESEARCH_SQL
 from .research_lab import SCHEMA as RESEARCH_LAB_SQL
@@ -580,6 +582,8 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (81,"research_rule_runs",RESEARCH_RULES_SQL),
 # Cluster (footprint) bars and patterns of the whole history (grid.cluster_history).
 (82,"cluster_history",CLUSTER_HISTORY_SQL),
+# Late touches of POCs and levels; why a simulated trade was entered, and what its entries had in common.
+(83,"untouched_and_trade_details",[*UNTOUCHED_SQL,*TRADE_DETAILS_SQL]),
 ]
 
 async def apply_migrations(pool):

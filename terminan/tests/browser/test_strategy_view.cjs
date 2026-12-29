@@ -195,3 +195,53 @@ test('the terminal has a tab that opens the window for the selected instrument',
     await browser.close();
   }
 });
+
+test('a click on a trade shows why it was entered, its path and result; clusters and candle patterns on request', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  const errors = [], requests = [], RUN = 'UT_POC_1H_DELTA_WITH_BASE';
+  const trades = DOC.response.trades.map((t, i) => ({...t, level_id: 100 + i}));
+  try {
+    const page = await openPage(browser, errors, requests);
+    const json = (path, f) => page.route(u => u.pathname === path, r => r.fulfill({json: f(new URL(r.request().url()).searchParams)}));
+    await json('/api/strategy-view/sources', () => ({sources: [{id: 'journal:untouched_levels', kind: 'journal', label: 'Неперебитые', mode: 'SIMULATION'}], not_drawable: [], trading_authorized: false}));
+    await json('/api/strategy-view/runs', () => ({configured: true, runs: [{id: RUN, label: RUN, trades: 3, net_pnl: 1.17},
+      ...Array.from({length: 40}, (_, i) => ({id: 'V' + i, label: 'V' + i, trades: 1, net_pnl: 0}))]}));
+    await json('/api/strategy-view/trades', () => ({...DOC.response, trades}));
+    await json('/api/strategy-view/detail', q => ({level_id: Number(q.get('level_id')), trading_authorized: false, detail: {mode: 'TOWARD', family: 'POC_1H', target: 101, target_born_ms: trades[0].level_start_ms,
+      signal_ms: trades[0].entry_ms, signal_price: 99, needed_away_pct: 1.5, needed_age_days: null, values: {delta_15m: .14, age_h: 80, imbalance: -.25}, checks: ['signal_before_fill', 'target_untouched']}}));
+    await json('/api/strategy-view/entry-stats', () => ({family: 'UT_POC_1H', rows: [{feature: 'delta_15m', bucket: 4, lo: .1, hi: null, trades: 500, win_rate: .5, net_bps: 12, rest_bps: -20, q: .01, sealed_net_bps: -3}]}));
+    await json('/api/candle-patterns', q => ({state: 'OK', trading_authorized: false, own: '1h', longer: ['4h', '1d'], events: [
+      {tf: '1h', t: trades[0].entry_ms, from_ms: trades[0].entry_ms, known_ms: trades[0].entry_ms + 36e5, pattern: 'pin_bar', direction: 1, price: 100, strength: 1, high: 101, low: 99}]}));
+    await json('/api/footprint-candles', q => ({state: 'OK', trading_authorized: false, cell_step: '0.1', candles: [{t: trades[0].entry_ms, levels: [['99.9', '3', '1'], ['100', '5', '6']]}]}));
+    await page.goto(`http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:untouched_levels&run=${RUN}`);
+    await page.locator('#sv-table tbody tr').first().waitFor();
+    await page.waitForFunction(() => window.StrategyView.state.rows.length > 0 && !window.StrategyView.state.loading);
+
+    // the runs are named in words and can be searched
+    assert.match(await page.locator('#sv-run option:checked').innerText(), /к неперебитому POC 1ч · .* · 3 сд\./);
+    await page.fill('#sv-run-filter', 'poc 1ч покупки'); assert.equal(await page.locator('#sv-run option').count(), 1);
+    await page.fill('#sv-run-filter', 'v3'); assert.equal(await page.locator('#sv-run option').count(), 11);
+    await page.fill('#sv-run-filter', ''); await page.selectOption('#sv-run', RUN);
+
+    // a click leaves only this trade on the chart, with the reason beside it and in the row
+    assert.equal(await page.isChecked('#sv-all'), true);
+    await page.locator(`#sv-table tbody tr[data-id="${trades[0].id}"]`).click();
+    await page.waitForFunction(() => !window.StrategyView.state.loading && window.StrategyView.state.drawn.entries === 1);
+    assert.equal(await page.isChecked('#sv-all'), false);
+    await page.locator('#sv-reason li').waitFor();
+    const why = await page.locator('#sv-reason').innerText();
+    assert.match(why, /Цена ушла на 1,98 % \(нужно от 1,5 %\) от неперебитого POC 1ч 101/);
+    assert.match(why, /✓ Дельта 15 мин, по сделке: \+14,0 % \(нужно от \+10,0 %\)/);
+    assert.match(why, /2 из 2 проверок/);
+    assert.match(await page.locator('.sv-trade-preview .sv-reason').innerText(), /Почему вошли/);
+    assert.ok(await page.evaluate(() => window.StrategyView.state.drawn.path) >= 2);   // best and worst price on the way
+    assert.match(await page.locator('#sv-entry-stats').innerText(), /надёжно отличаются 1, из них сохранили знак в 2026 году 0[\s\S]*от \+10,0 %/);
+
+    assert.equal(requests.some(r => r.startsWith('/api/footprint-candles') || r.startsWith('/api/candle-patterns')), false);
+    await page.check('#sv-clusters');
+    await page.waitForFunction(() => window.StrategyView.state.drawn.clusters === 2);
+    await Promise.all([page.waitForResponse(r => r.url().includes('/api/candle-patterns')), page.check('#sv-candle-patterns')]);
+    if (process.env.STRATEGY_REASON_SCREENSHOT) { await page.waitForTimeout(300); await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({path: process.env.STRATEGY_REASON_SCREENSHOT}); }
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

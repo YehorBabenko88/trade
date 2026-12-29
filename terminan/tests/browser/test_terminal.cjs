@@ -260,7 +260,9 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     const page=await browser.newPage({viewport:{width:1440,height:1000}});
     await setup(page,mockGrid());
     await page.goto('http://127.0.0.1:8765/');
-    await page.waitForFunction(()=>window.TerminanTerminal?.debug().studies.levels.length);
+    // The panels above and below settle for a moment and move the chart: wait until the line stands still.
+    await page.waitForFunction(()=>{const y=window.TerminanTerminal?.debug().studies.levels[0]?.Y,s=window.__still||(window.__still={});
+      if(y!==s.y)Object.assign(s,{y,at:performance.now()}); return y!=null&&performance.now()-s.at>500;});
     const level=await page.evaluate(()=>window.TerminanTerminal.debug().studies.levels[0]);
     await page.locator('#chart-level-mode').click();
     await page.locator('#chart').click({position:{x:level.at+25,y:level.Y}});

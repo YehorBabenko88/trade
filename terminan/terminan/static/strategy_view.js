@@ -1,8 +1,9 @@
 // «Стратегии на графике»: where a simulated strategy entered and left, on the
 // instrument's candles over the whole stored history, with its statistics.
 //
-// Read-only. Data: /api/strategy-view/{sources,runs,trades,layers} and
-// /api/candles (Grid through Terminan). Candles load lazily while the chart is
+// Read-only. Data: /api/strategy-view/{sources,runs,trades,detail,entry-stats,layers},
+// /api/candles, /api/footprint-candles (Grid through Terminan). The words of an
+// entry's reason are in strategy_reason.js, candle patterns in candle_patterns.js. Candles load lazily while the chart is
 // dragged back or forward in time; a click on a trade moves the chart to it.
 // Nothing here is a signal or an order. All API text is rendered with
 // textContent or drawn on the canvas, never as HTML.
@@ -21,8 +22,11 @@
     rows: [], olderDone: false, newerDone: true, loading: false, right: 0, count: 120,
     sel: null, markers: new Map(), selected: null, layers: null, layerKey: '', hits: [],
     sort: {key: 'entry_ms', dir: -1}, drawn: {candles: 0, entries: 0, exits: 0, arrows: 0, tpsl: 0, levels: 0, reactions: 0,
-      signals: 0, walls: 0, patterns: 0}, epoch: 0, markerKey: '', sources: null,
+      signals: 0, walls: 0, patterns: 0, clusters: 0, path: 0}, epoch: 0, markerKey: '', sources: null,
+    focus: false, runs: [], details: new Map(), clusters: null,
   };
+  const R = window.TerminanStrategyReason;
+  const candlePatterns = window.TerminanCandlePatterns?.create({redraw: () => draw(), fetchJSON: u => getJSON(u)});
 
   // ------------------------------------------------------------ helpers
   function el(tag, text, cls) {
@@ -125,6 +129,7 @@
     }
     x.save(); x.beginPath(); x.rect(g.pad.l, 0, g.pw, g.h - g.pad.b); x.clip();
     drawLayersBelow(x, g, y, tStart, tEnd, lo, hi);
+    const clusters = $('sv-clusters').checked && drawClusters(x, g, y, a, b, lo, hi);
     // candles
     const body = Math.max(1, g.dx * 0.62);
     view.forEach((r, k) => {
@@ -133,8 +138,12 @@
       x.strokeStyle = x.fillStyle = up ? '#26b98f' : '#ef5f6f';
       x.beginPath(); x.moveTo(Math.round(X) + .5, y(N(r.h))); x.lineTo(Math.round(X) + .5, y(N(r.l))); x.stroke();
       const top = Math.min(y(N(r.o)), y(N(r.c)));
-      x.fillRect(X - body / 2, top, body, Math.max(1, Math.abs(y(N(r.o)) - y(N(r.c)))));
+      const tall = Math.max(1, Math.abs(y(N(r.o)) - y(N(r.c))));
+      if (clusters) x.strokeRect(X - g.dx * .46, top, g.dx * .92, tall); else x.fillRect(X - body / 2, top, body, tall);
     });
+    if ($('sv-candle-patterns').checked) candlePatterns?.draw(x, {symbol: S.symbol, tf: S.tf, tfMs: tfMs(), rows: S.rows, start: a, end: b + 1, dx: g.dx,
+      xAt: g.xAt, y, left: g.pad.l, right: g.w - g.pad.r, top: g.pad.t, bottom: g.h - g.pad.b});
+    else candlePatterns?.clear();
     drawLayersAbove(x, g, y, tStart, tEnd);
     drawTrades(x, g, y, tStart, tEnd);
     x.restore();
@@ -164,9 +173,92 @@
     x.fillStyle = color; x.beginPath(); x.moveTo(x1, y1);
     x.lineTo(x1 - L * Math.cos(ang - 0.4), y1 - L * Math.sin(ang - 0.4)); x.lineTo(x1 - L * Math.cos(ang + 0.4), y1 - L * Math.sin(ang + 0.4)); x.fill();
   }
+  // ------------------------------------------------------------ clusters inside the candles
+  // Volume by price of the visible candles, from Grid's footprint: teal bought, red sold, yellow the candle's POC.
+  const CLUSTER_TFS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h']);
+  function drawClusters(x, g, y, a, b, lo, hi) {
+    const say = m => { $('sv-clustermsg').textContent = m; };
+    if (!CLUSTER_TFS.has(S.tf)) { say('Кластеры есть на таймфреймах до 4h'); return false; }
+    if (g.dx < 14) { say('Кластеры: приблизьте график'); return false; }
+    const from = S.rows[a].t, to = S.rows[b].t + tfMs(), key = [S.symbol, S.tf, from, to].join('|'), C = S.clusters;
+    if (!C || C.key !== key) loadClusters(key, to, Math.min(200, Math.round((to - from) / tfMs())), hi - lo);
+    if (!C || C.tf !== S.tf || C.symbol !== S.symbol) return false;
+    say(C.message);
+    if (!C.by.size) return false;
+    const h = Math.max(1, y(lo) - y(lo + C.step) - .5), half = g.dx * .46;
+    for (let i = a; i <= b; i++) {
+      const cells = C.by.get(S.rows[i].t); if (!cells) continue;
+      const X = g.xAt(i) - half;
+      for (const [p, buy, sell] of cells.levels) {
+        const k = 2 * half / cells.most, Y = y(p + C.step);
+        x.fillStyle = '#26b98f99'; x.fillRect(X, Y, buy * k, h);
+        x.fillStyle = '#ef5f6f99'; x.fillRect(X + buy * k, Y, sell * k, h);
+        S.drawn.clusters++;
+      }
+      x.fillStyle = '#f2d14b'; x.fillRect(X, y(cells.poc + C.step / 2) - 1, 2 * half, 2);
+    }
+    return true;
+  }
+  async function loadClusters(key, to, limit, range) {
+    const symbol = S.symbol, tf = S.tf, old = S.clusters && S.clusters.tf === tf && S.clusters.symbol === symbol ? S.clusters : null;
+    S.clusters = {...(old || {by: new Map(), step: 1, message: 'Кластеры: загрузка…', symbol, tf}), key};
+    try {
+      let step = niceStep(range / 45), v;
+      for (let i = 0; i < 4; i++) {
+        v = await getJSON('/api/footprint-candles?' + qs({symbol, timeframe: tf, limit, end_ms: to, step: String(Number(step.toPrecision(3)))}));
+        if (S.clusters.key !== key) return;
+        if (v.state !== 'GRID_REFUSED') break;
+        step *= 4;
+      }
+      if (v.state !== 'OK') throw new Error(v.state);
+      const by = new Map();
+      for (const c of v.candles) {
+        const levels = c.levels.map(l => l.map(Number)); if (!levels.length) continue;
+        const top = levels.reduce((m, l) => l[1] + l[2] > m[1] + m[2] ? l : m);
+        by.set(c.t, {levels, most: top[1] + top[2], poc: top[0]});
+      }
+      S.clusters = {key, symbol, tf, by, step: Number(v.cell_step) || step, message: by.size ? 'Кластеры: зелёный — покупки, красный — продажи, жёлтая черта — POC свечи'
+        : 'Кластеров здесь нет' + (TF_MS[tf] < 3e5 ? ': минутные хранятся месяц, для старых сделок выберите 5m' : '')};
+    } catch (e) { if (S.clusters.key === key) S.clusters = {key, symbol, tf, by: new Map(), step: 1, message: 'Кластеры недоступны: ' + e.message}; }
+    draw();
+  }
+
+  /** Best and worst price of a trade on its way, from the loaded candles; never beyond its own exit orders. */
+  function excursion(t) {
+    if (!fin(t.entry_price)) return null;
+    const s = t.side === 'LONG' ? 1 : -1, end = t.exit_ms ?? Infinity;
+    let best = null, worst = null;
+    for (const r of S.rows) {
+      if (r.t + tfMs() <= t.entry_ms || r.t > end || (r.t === end && end > t.entry_ms && t.exit_reason === 'TIMEOUT')) continue;
+      const up = N(s > 0 ? r.h : r.l), down = N(s > 0 ? r.l : r.h);
+      if (!best || (up - best.p) * s > 0) best = {p: up, t: r.t};
+      if (!worst || (down - worst.p) * s < 0) worst = {p: down, t: r.t};
+    }
+    if (!best) return null;
+    if (fin(t.take_profit) && (best.p - t.take_profit) * s > 0) best.p = t.take_profit;
+    if (fin(t.stop_loss) && (worst.p - t.stop_loss) * s < 0) worst.p = t.stop_loss;
+    return {best, worst, bestPct: 100 * s * (best.p / t.entry_price - 1), worstPct: 100 * s * (worst.p / t.entry_price - 1)};
+  }
+  function drawStory(x, g, y, t, xa, ya, xe) {
+    // The level the trade is about, from its candle to the entry.
+    if (fin(t.level_price) && fin(t.level_start_ms) && t.level_start_ms < t.entry_ms) {
+      const from = Math.max(g.pad.l, g.xTime(t.level_start_ms)), p = R?.parse(S.run), Y = y(t.level_price);
+      x.strokeStyle = x.fillStyle = '#b98cff'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(from, Y); x.lineTo(Math.max(xa, from), Y); x.stroke(); x.lineWidth = 1;
+      x.fillText((p ? 'неперебитый ' + R.levelName(p) : 'уровень') + ' ' + t.level_price, Math.max(g.pad.l + 4, Math.min(from + 4, xa - 210)), Y - 5);
+      S.drawn.path++;
+    }
+    const e = excursion(t);
+    if (e) for (const [k, v, color, word] of [[e.best, e.bestPct, '#4fd1b5', 'лучшее'], [e.worst, e.worstPct, '#f0883e', 'худшее']]) {
+      const X = Math.max(xa, Math.min(xe, g.xTime(k.t) + g.dx / 2)), Y = y(k.p);
+      x.fillStyle = color; x.beginPath(); x.arc(X, Y, 2.5, 0, 7); x.fill(); S.drawn.path++;
+      if (k.p === t.take_profit || k.p === t.stop_loss) continue;       // the TP or SL line already says it
+      x.fillText(`${word} ${signed(v, 2)} %`, X + 5, Y + (v > 0 === (t.side === 'LONG') ? -7 : 13));
+    }
+  }
   function drawTrades(x, g, y, tStart, tEnd) {
     const right = g.w - g.pad.r;
     for (const t of S.markers.values()) {
+      if (S.focus && S.selected && t.id !== S.selected) continue;
       const exitMs = t.exit_ms == null ? null : t.exit_ms;
       if (t.entry_ms >= tEnd || (exitMs != null ? exitMs : tEnd) < tStart) continue;
       const xa = g.xTime(t.entry_ms), ya = y(priceOf(t, 'entry'));
@@ -188,6 +280,7 @@
         if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; x.fillText('SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
         x.setLineDash([]); x.lineWidth = 1;
         x.fillStyle = '#ffffff14'; x.fillRect(Math.min(xa, xe), g.pad.t, Math.max(2, Math.abs(xe - xa)), g.h - g.pad.t - g.pad.b);
+        drawStory(x, g, y, t, xa, ya, xe);
       }
       if (xb != null) { arrow(x, xa, ya, xb, yb, color + (sel ? '' : 'aa')); S.drawn.arrows++; }
       const s = t.side === 'LONG' ? 1 : -1, r = sel ? 7 : 5;
@@ -198,7 +291,9 @@
       if (xb != null) {
         x.fillStyle = color; x.fillRect(xb - r / 1.4, yb - r / 1.4, 2 * r / 1.4, 2 * r / 1.4);
         if (sel) { x.strokeStyle = '#fff'; x.strokeRect(xb - r / 1.4, yb - r / 1.4, 2 * r / 1.4, 2 * r / 1.4); }
-        x.fillStyle = '#d5e0ea'; x.fillText(t.exit_reason === 'TIMEOUT' ? 'T' : t.exit_reason === 'OTHER' ? '•' : t.exit_reason, xb + 6, yb + 3);
+        const mark = t.exit_reason === 'TIMEOUT' ? 'T' : t.exit_reason === 'OTHER' ? '•' : t.exit_reason;
+        x.fillStyle = sel ? color : '#d5e0ea';
+        x.fillText(sel ? `${REASON[t.exit_reason] || mark}: ${signed(t.net_pct, 2)} %${fin(t.net_pnl) ? ' · ' + signed(t.net_pnl, 2) + ' $' : ''}` : mark, Math.min(xb + 8, right - (sel ? 170 : 20)), yb + 3);
         S.drawn.exits++; S.hits.push({x: xb, y: yb, id: t.id, kind: 'exit'});
       }
     }
@@ -504,7 +599,43 @@
       t.regime ? `Режим  ${t.regime}` : null,
     ].filter(Boolean).join('\n');
   }
-  function detail(t) { $('sv-trade').textContent = detailText(t); }
+  function detail(t) { $('sv-trade').textContent = detailText(t); showReason(t, $('sv-reason'), true); }
+
+  // ------------------------------------------------------------ why the trade was entered
+  async function reasonOf(t) {
+    if (!S.source.startsWith('journal:') || !Number.isSafeInteger(t.level_id) || !R?.parse(S.run)) return null;
+    const key = S.source + '|' + t.level_id;
+    if (!S.details.has(key)) {
+      const d = await getJSON('/api/strategy-view/detail?' + qs({symbol: S.symbol, source: S.source, level_id: t.level_id}));
+      if (S.details.size > 500) S.details.clear();
+      S.details.set(key, d.detail);
+    }
+    return R.reason(S.run, S.details.get(key));
+  }
+  /** Fills ``box``: what happened, the rule with its values, the checks; every other indicator is folded away. */
+  async function showReason(t, box, full) {
+    box.replaceChildren(); box.dataset.trade = t ? t.id : '';
+    if (!t) return;
+    let r = null, failed = null;
+    try { r = await reasonOf(t); } catch (e) { failed = e.message; }
+    if (box.dataset.trade !== t.id) return;
+    box.append(el('h3', 'Почему вошли'));
+    if (!r) {
+      box.append(el('p', failed ? 'Причина входа недоступна: ' + failed : t.signal || 'Источник не хранит причину входа.'));
+      if (!failed && t.signal) box.append(el('p', 'Значения показателей на момент входа эта стратегия не сохраняла.', 'sv-muted'));
+      return;
+    }
+    box.append(el('p', r.setup), el('p', 'Условие стратегии: ' + r.rule + '.'));
+    const list = el('ul');
+    for (const c of r.conditions) list.append(el('li', (c.ok ? '✓ ' : '✗ ') + c.text, c.ok ? 'pos' : 'neg'));
+    if (r.conditions.length) box.append(list);
+    if (!r.met) box.append(el('p', 'Сохранённые значения не подтверждают условие.', 'neg'));
+    const checks = el('p', `Вход проверен по минутам: ${r.checks} из ${r.checks} проверок пройдены`, 'sv-muted'); checks.title = r.checkNames.join('\n');
+    box.append(checks);
+    if (!full) return;
+    const more = el('details'); more.append(el('summary', 'Остальные показатели на момент входа'), table(['Показатель', 'Значение'], r.others, {num: [false, true]}));
+    box.append(more);
+  }
 
   function tradeFrame(t, bars = 120) {
     const preferred = Object.hasOwn(TF_MS, t.chart_timeframe) ? t.chart_timeframe : S.tf;
@@ -518,12 +649,14 @@
     const closing = existing?.previousElementSibling === row;
     existing?.remove();
     if (closing) return;
-    select(t.id, true);
+    focusOn(true); select(t.id, true);
     const line = el('tr', null, 'sv-trade-preview'), cell = el('td'), canvas = el('canvas');
     const note = el('p', 'Загрузка свечей…', 'sv-muted');
     canvas.setAttribute('aria-label', 'Участок сделки от входа до выхода');
     cell.colSpan = COLUMNS.length;
-    cell.append(note, canvas); line.append(cell); row.after(line);
+    const why = el('div', null, 'sv-reason'), up = el('button', 'К большому графику ↑'); up.type = 'button';
+    up.addEventListener('click', () => $('sv-chart').scrollIntoView({block: 'center'}));
+    cell.append(note, canvas, why, up); line.append(cell); row.after(line); showReason(t, why, false);
     const tf = tradeFrame(t), step = TF_MS[tf], end = t.exit_ms ?? t.entry_ms;
     try {
       const rows = await getJSON('/api/candles?' + qs({symbol:S.symbol,timeframe:tf,limit:160,end_ms:end+12*step,poc:0}));
@@ -553,6 +686,7 @@
       }
     } catch { if (line.isConnected) note.textContent = 'Свечи сделки недоступны'; }
   }
+  function focusOn(on) { S.focus = on; $('sv-all').checked = !on; }
   function select(id, jump) {
     S.selected = id;
     const t = S.markers.get(id);
@@ -573,7 +707,7 @@
     if (!list.length) return;
     const i = list.findIndex(t => t.id === S.selected);
     const next = list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + dir))];
-    select(next.id, true);
+    focusOn(true); select(next.id, true);
   }
 
   // ------------------------------------------------------------ selection
@@ -601,14 +735,40 @@
     try {
       const d = await getJSON('/api/strategy-view/runs?' + qs({symbol: S.symbol, source: S.source}));
       const runs = d.runs || [];
-      sel.replaceChildren(...runs.map(r => {
-        const o = el('option', r.label + (r.trades != null ? ` · ${r.trades} сд.` : '') + (fin(r.net_pnl) ? ` · ${signed(r.net_pnl, 0)} $` : fin(r.net_bps) ? ` · ${signed(r.net_bps, 0)} б.п.` : ''));
-        o.value = r.id; return o;
-      }));
+      S.runs = runs.map(r => ({...r, words: R?.title(r.id) || r.label}));
+      $('sv-run-filter').hidden = runs.length < 30; $('sv-run-filter').value = '';
+      showRuns(keep);
       if (!runs.length) sel.replaceChildren(el('option', d.configured === false ? 'Grid не настроен' : 'нет вариантов'));
-      if (keep && runs.some(r => r.id === keep)) sel.value = keep;
-      S.run = runs.length ? sel.value : '';
     } catch (e) { sel.replaceChildren(el('option', 'недоступно: ' + e.message)); S.run = ''; }
+  }
+  /** The runs that contain every word of the filter; the chosen one stays when it is among them. */
+  function showRuns(keep) {
+    const words = $('sv-run-filter').value.toLowerCase().split(/\s+/).filter(Boolean), sel = $('sv-run');
+    const list = S.runs.filter(r => { const text = (r.id + ' ' + r.words).toLowerCase(); return words.every(w => text.includes(w)); });
+    sel.replaceChildren(...list.map(r => {
+      const o = el('option', r.words + (r.trades != null ? ` · ${r.trades} сд.` : '') + (fin(r.net_pnl) ? ` · ${signed(r.net_pnl, 0)} $` : fin(r.net_bps) ? ` · ${signed(r.net_bps, 0)} б.п.` : ''));
+      o.value = r.id; o.title = r.id; return o;
+    }));
+    if (!list.length) sel.replaceChildren(el('option', 'ничего не найдено'));
+    if (keep && list.some(r => r.id === keep)) sel.value = keep;
+    S.run = list.length ? sel.value : '';
+  }
+  async function entryStats() {
+    const box = $('sv-entry-stats'), run = S.run;
+    $('sv-entry').hidden = !R?.parse(run);
+    if ($('sv-entry').hidden) return;
+    try {
+      const d = await getJSON('/api/strategy-view/entry-stats?' + qs({symbol: S.symbol, source: S.source, run}));
+      if (S.run !== run) return;
+      const rows = R.statRows(d.rows || []), sure = rows.filter(r => r.sure), kept = sure.filter(r => r.kept);
+      const bp = v => (fin(v) ? signed(v / 100, 3) : '—');
+      const t = table(['Показатель при входе', 'Значение', 'Сделок', 'Прибыльных', 'Средняя, %', 'Остальные, %', 'Отличие', 'Средняя в 2026, %'],
+        rows.slice(0, 60).map(r => [r.name, r.range, r.trades, pct(r.win_rate), bp(r.net_bps), bp(r.rest_bps), r.sure ? 'надёжно' : 'может быть случайным', bp(r.sealed_net_bps)]),
+        {num: [false, false, true, true, true, true, false, true]});
+      [...t.querySelectorAll('tbody tr')].forEach((tr, i) => { for (const [c, v] of [[4, rows[i].net_bps], [7, rows[i].sealed_net_bps]]) if (cls(v)) tr.children[c].classList.add(cls(v)); });
+      box.replaceChildren(el('p', rows.length ? `Все входы этого семейства (${d.family}) без отбора, до 2026 года, после издержек. Диапазонов ${rows.length}, надёжно отличаются ${sure.length}, ` +
+        `из них сохранили знак в 2026 году ${kept.length}.` : 'Статистики для этого семейства нет.', 'sv-muted'), ...(rows.length ? [t] : []));
+    } catch (e) { box.textContent = 'Статистика входов недоступна: ' + e.message; }
   }
   async function loadSelection() {
     selectedPeriod();
@@ -618,10 +778,10 @@
     $('sv-honesty').textContent = 'Загрузка сделок и статистики…';
     try {
       const d = await getJSON('/api/strategy-view/trades?' + qs({symbol: S.symbol, source: S.source, run: S.run, start_ms: S.fromMs, end_ms: S.toMs}), 40000);
-      S.sel = d; S.selected = null; S.markerKey = '';
+      S.sel = d; S.selected = null; S.markerKey = ''; focusOn(false);
       setTrades(d.trades || []);
       honesty(d); cards(d.stats || {}); renderTable(); detail(null);
-      patterns();
+      patterns(); entryStats();
       const newest = (d.trades || [])[0];
       if (newest) { select(newest.id, true); } else loadAround(S.toMs);
     } catch (e) {
@@ -734,7 +894,7 @@
       if (drag && !drag.moved) {
         const h = hit(e), t = h?.id ? S.markers.get(h.id) : null;
         $('sv-popup').hidden = !t;
-        if (t) { $('sv-tip').hidden = true; $('sv-popup-text').textContent = detailText(t); select(h.id, true); }
+        if (t) { $('sv-tip').hidden = true; $('sv-popup-text').textContent = detailText(t); showReason(t, $('sv-popup-reason'), false); focusOn(true); select(h.id, true); }
       }
       if (drag && drag.moved) afterMove();
       drag = null;
@@ -752,6 +912,18 @@
       const r = viewRange(); S.tf = $('sv-tf').value; loadAround(r ? (r.start + r.end) / 2 : null);
     });
     $('sv-latest').addEventListener('click', () => loadAround(null));
+    $('sv-all').addEventListener('change', () => { S.focus = !$('sv-all').checked; draw(); });
+    $('sv-candle-patterns').addEventListener('change', draw);
+    $('sv-clusters').addEventListener('change', () => {
+      const on = $('sv-clusters').checked; $('sv-clustermsg').textContent = '';
+      const width = $('sv-chart').clientWidth;
+      if (on && width / S.count < 20) {        // wide enough candles to read the volume inside
+        const t = S.selected && S.markers.get(S.selected), mid = t ? indexOfTime(t.entry_ms) : S.right - S.count / 2;
+        S.count = Math.max(20, Math.floor(width / 24)); S.right = mid + S.count / 2; clampRight();
+      }
+      draw(); afterMove();
+    });
+    $('sv-run-filter').addEventListener('input', () => showRuns(S.run));
     $('sv-popup-close').addEventListener('click', () => { $('sv-popup').hidden = true; });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') $('sv-popup').hidden = true; });
     $('sv-prev').addEventListener('click', () => step(-1));
@@ -778,10 +950,11 @@
     return best;
   }
   function hover(e) {
-    const h = hit(e), tip = $('sv-tip');
-    if (!h) { tip.hidden = true; return; }
-    let text;
-    if (h.id) {
+    const h = hit(e), tip = $('sv-tip'), box = $('sv-chart').getBoundingClientRect();
+    let text = h ? null : candlePatterns?.hit(e.clientX - box.left, e.clientY - box.top);
+    if (!h && !text) { tip.hidden = true; return; }
+    if (!h) { /* a candle pattern: its lines are ready */ }
+    else if (h.id) {
       const t = S.markers.get(h.id);
       text = `${t.side} ${h.kind === 'entry' ? 'вход' : 'выход ' + (REASON[t.exit_reason] || t.exit_reason)}\n` +
         `вход ${utc(t.entry_ms)} @ ${num(t.entry_price, 4)}\nвыход ${t.exit_ms == null ? 'открыта' : utc(t.exit_ms) + ' @ ' + num(t.exit_price, 4)}\n` +
@@ -795,7 +968,8 @@
     }
     tip.textContent = text; tip.hidden = false;
     const r = $('sv-chart').getBoundingClientRect();
-    tip.style.left = Math.min(r.width - 300, h.x + 12) + 'px'; tip.style.top = Math.max(0, h.y + 12) + 'px';
+    const at = h || {x: e.clientX - r.left, y: e.clientY - r.top};
+    tip.style.left = Math.min(r.width - 300, at.x + 12) + 'px'; tip.style.top = Math.max(0, at.y + 12) + 'px';
   }
 
   async function start() {
@@ -821,7 +995,7 @@
           const [a,b,c,d] = t.id.split(':');
           return a===ms && b===tf && c===type && Number(d)===Number(price);
         });
-        if (trade) select(trade.id,true);
+        if (trade) { focusOn(true); select(trade.id,true); }
       }
     } else loadAround(null);
   }

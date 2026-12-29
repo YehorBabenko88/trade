@@ -54,6 +54,8 @@ JOURNAL_COSTS = {
                        "и проскальзыванием",
     "strategy_audit": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
                       "TP от 1 % чистыми; исполнение по открытию следующей минуты",
+    "untouched_levels": "100 $ в сделке; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
+                        "TP от 1 % чистыми; исполнение по открытию следующей минуты; каждый вход проверен отдельно",
 }
 SOURCES = (
     {"id": "journal:legacy_grid", "kind": "journal", "label": "Журнал · Уровни (legacy_grid)", "mode": "SIMULATION"},
@@ -62,6 +64,7 @@ SOURCES = (
     {"id": "journal:poc_reversion", "kind": "journal", "label": "Журнал · Возврат к POC", "mode": "SIMULATION"},
     {"id": "journal:book_tape_scalp", "kind": "journal", "label": "Журнал · Стакан и лента", "mode": "SIMULATION"},
     {"id": "journal:strategy_audit", "kind": "journal", "label": "Журнал · Аудит стратегий", "mode": "SIMULATION"},
+    {"id": "journal:untouched_levels", "kind": "journal", "label": "Журнал · Неперебитые POC и уровни", "mode": "SIMULATION"},
     {"id": "simulation", "kind": "simulation", "label": "Научные симуляции (scientific simulation)", "mode": "SIMULATION"},
     {"id": "rules", "kind": "rules", "label": "Пользовательские прогоны", "mode": "SIMULATION"},
     {"id": "paper", "kind": "paper", "label": "Paper-счёт (симулятивные ордера)", "mode": "PAPER"},
@@ -136,6 +139,9 @@ def journal_trade(t):
         "holding_ms": None if exit_ms is None else exit_ms - t["entry_ts_ms"],
         "tp_net_pct": _tp_net_pct(entry, _finite(t.get("take_profit")), fee_pct),
         "vol_24h": _finite(t.get("vol_24h")), "trend_7d": _finite(t.get("trend_7d")),
+        "level_id": t.get("level_id") if type(t.get("level_id")) is int else None,
+        "level_price": _finite(t.get("level_price")),
+        "level_start_ms": t.get("level_start_ms") if type(t.get("level_start_ms")) is int else None,
     }
     if t.get('chart_timeframe'):
         out['chart_timeframe'] = t['chart_timeframe']
@@ -531,6 +537,34 @@ def runs(symbol, source):
              'trades':r['result']['trades'],'net_pnl':r['result']['net_pnl']}
             for r in rows if r['status']=='done' and r['rule']['kind'] in ('strategy','smc')]}
     return {**base, "configured": True, "runs": [{"id": "default", "label": "paper-счёт default"}]}
+
+
+def detail(symbol, source, level_id):
+    """Why one journal trade was entered: rule values and checks stored with its signal, or null."""
+    data.validate(symbol)
+    if _source(source)["kind"] != "journal" or type(level_id) is not int or not 0 <= level_id < 2**53:
+        raise ValueError("invalid trade")
+    base = {"schema": SCHEMA, "symbol": symbol, "source": source, "level_id": level_id, "trading_authorized": False}
+    if data.grid_endpoint() is None:
+        return {**base, "configured": False, "detail": None}
+    found = data.strategy_journal(symbol, "detail", strategy=source.split(":", 1)[1], level_id=level_id).get("detail")
+    return {**base, "configured": True, "detail": found if type(found) is dict else None}
+
+
+FAMILY = re.compile(r"^(UT_(?:POC|LVL)_[0-9A-Z]+|UR_(?:POC|LVL)_[0-9A-Z]+_(?:BOUNCE|BREAK))_")
+
+
+def entry_stats(symbol, source, run):
+    """Results of the entries of the run's family by the value of each indicator at the entry (counted by Grid's audit)."""
+    data.validate(symbol)
+    if _source(source)["kind"] != "journal":
+        raise ValueError("invalid source")
+    family = FAMILY.match(run or "")
+    base = {"schema": SCHEMA, "symbol": symbol, "source": source, "family": family and family[1], "rows": [], "trading_authorized": False}
+    if family is None or data.grid_endpoint() is None:
+        return base
+    rows = data.strategy_journal(symbol, "entry-stats", strategy=source.split(":", 1)[1], family=family[1]).get("rows")
+    return {**base, "rows": [r for r in rows or [] if type(r) is dict and isinstance(r.get("feature"), str)]}
 
 
 LAYER_NAMES = ("levels", "reactions", "signals", "walls", "patterns")

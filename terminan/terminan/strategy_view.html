@@ -7,7 +7,7 @@
 <section class="sv-controls" aria-label="Выбор">
 <label>Инструмент <input id="sv-symbol" list="sv-symbols" value="BTCUSDT" size="11" autocomplete="off"><datalist id="sv-symbols"></datalist></label>
 <label>Источник <select id="sv-source"></select></label>
-<label>Вариант / прогон <select id="sv-run"></select></label>
+<label>Вариант / прогон <input id="sv-run-filter" type="search" placeholder="найти: poc 1ч дельта" size="18" aria-label="Поиск варианта" hidden><select id="sv-run"></select></label>
 <label>С <input id="sv-from" type="date"></label><label>по <input id="sv-to" type="date"></label>
 <span class="sv-presets" role="group" aria-label="Период"><button type="button" data-days="0">Вся история</button><button type="button" data-days="365">Год</button><button type="button" data-days="90">90 д</button><button type="button" data-days="30">30 д</button></span>
 <button id="sv-load" type="button" class="sv-primary">Показать</button>
@@ -16,14 +16,14 @@
 <main class="sv-main">
 <section class="sv-chartpane" aria-label="График">
 <div class="sv-toolbar"><select id="sv-tf" aria-label="Таймфрейм"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option selected>1h</option><option>2h</option><option>4h</option><option>6h</option><option>12h</option><option>1d</option></select>
-<span class="sv-layers" role="group" aria-label="Слои"><label><input type="checkbox" data-layer="levels" checked> Уровни</label><label><input type="checkbox" data-layer="reactions"> Реакции у уровней</label><label><input type="checkbox" data-layer="signals"> Сигналы микро-агентов</label><label><input type="checkbox" data-layer="walls"> Плотности</label><label><input type="checkbox" data-layer="patterns"> Паттерны</label></span>
+<span class="sv-layers" role="group" aria-label="Слои"><label><input type="checkbox" data-layer="levels" checked> Уровни</label><label><input type="checkbox" data-layer="reactions"> Реакции у уровней</label><label><input type="checkbox" data-layer="signals"> Сигналы микро-агентов</label><label><input type="checkbox" data-layer="walls"> Плотности</label><label><input type="checkbox" data-layer="patterns"> Паттерны стакана и ленты</label><label><input type="checkbox" id="sv-candle-patterns"> Свечные паттерны</label><label><input type="checkbox" id="sv-clusters"> Кластеры</label><label title="Снимите, чтобы на графике осталась только выбранная сделка"><input type="checkbox" id="sv-all" checked> Все сделки</label></span>
 <button id="sv-prev" type="button" title="Предыдущая сделка">◀ сделка</button><button id="sv-next" type="button" title="Следующая сделка">сделка ▶</button><button id="sv-latest" type="button" title="К последней свече">⇥</button></div>
-<div id="sv-chartwrap"><canvas id="sv-chart" aria-label="Свечи, входы и выходы стратегии, слои"></canvas><div id="sv-tip" role="tooltip" hidden></div><aside id="sv-popup" class="sv-popup" aria-label="Данные выбранной сделки" hidden><button type="button" id="sv-popup-close" aria-label="Закрыть сведения">×</button><pre id="sv-popup-text"></pre></aside><p id="sv-chartmsg" class="sv-muted"></p></div>
-<div class="sv-legend sv-muted">▲▼ вход (лонг / шорт) · ■ выход: зелёный — прибыль, красный — убыток · стрелка — от входа к выходу · у выбранной сделки — линии TP и SL · колесо — масштаб, перетаскивание — история (догружается)</div>
-<canvas id="sv-equity" aria-label="Кривая результата и просадка"></canvas><p id="sv-layermsg" class="sv-muted"></p>
+<div id="sv-chartwrap"><canvas id="sv-chart" aria-label="Свечи, входы и выходы стратегии, слои"></canvas><div id="sv-tip" role="tooltip" hidden></div><aside id="sv-popup" class="sv-popup" aria-label="Данные выбранной сделки" hidden><button type="button" id="sv-popup-close" aria-label="Закрыть сведения">×</button><pre id="sv-popup-text"></pre><div id="sv-popup-reason" class="sv-reason"></div></aside><p id="sv-chartmsg" class="sv-muted"></p></div>
+<div class="sv-legend sv-muted">▲▼ вход (лонг / шорт) · ■ выход: зелёный — прибыль, красный — убыток · стрелка — от входа к выходу · у выбранной сделки — уровень, TP и SL, лучшая и худшая цена по пути, итог · колесо — масштаб, перетаскивание — история (догружается)</div>
+<canvas id="sv-equity" aria-label="Кривая результата и просадка"></canvas><p id="sv-layermsg" class="sv-muted"></p><p id="sv-clustermsg" class="sv-muted"></p>
 </section>
 <aside class="sv-side" aria-label="Сделка и статистика">
-<h2>СДЕЛКА</h2><div id="sv-trade" class="sv-muted">Нажмите на маркер или строку таблицы.</div>
+<h2>СДЕЛКА</h2><div id="sv-trade" class="sv-muted">Нажмите на маркер или строку таблицы.</div><div id="sv-reason" class="sv-reason"></div>
 <h2>СТАТИСТИКА ВЫБОРКИ</h2><div id="sv-cards" class="sv-cards"></div><p id="sv-statnote" class="sv-muted"></p>
 </aside>
 </main>
@@ -36,9 +36,12 @@
 <label>Итог <select id="sv-f-result"><option value="">все</option><option value="win">прибыльные</option><option value="loss">убыточные</option></select></label>
 <label>Поиск <input id="sv-f-text" placeholder="сигнал, дата"></label><span id="sv-f-count" class="sv-muted"></span><button id="sv-more" type="button" hidden>Загрузить более старые</button></div>
 <div class="sv-tablewrap"><table id="sv-table" class="sv-grid"></table></div>
+<section id="sv-entry" hidden><h2>ПРИ КАКИХ ПОКАЗАТЕЛЯХ ВХОДЫ ПРИБЫЛЬНЫ И УБЫТОЧНЫ</h2><div id="sv-entry-stats" class="sv-muted sv-entry-stats">Загрузка…</div></section>
 <div class="sv-cols sv-cols2"><div><h2>ЗАКОНОМЕРНОСТИ СТРАТЕГИИ (журнал, старая часть → новая часть)</h2><div id="sv-patterns" class="sv-muted">—</div></div>
 <div><h2>ИССЛЕДОВАНИЯ: ПРОТОКОЛ, КАМПАНИИ, ОРКЕСТРАТОР</h2><div id="sv-research" class="sv-muted">Загрузка…</div><div id="sv-report"></div></div></div>
 <details class="sv-audit"><summary>Источники сделок и сигналов (что можно и что нельзя показать)</summary><div id="sv-audit"></div></details>
 </section>
+<script type="module" src="/static/candle_patterns.js"></script>
+<script type="module" src="/static/strategy_reason.js"></script>
 <script src="/static/strategy_view.js" defer></script>
 </html>

@@ -37,7 +37,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 
 from . import minute_source
-from .derived_pipeline import DerivedPipeline
+from .derived_pipeline import POC_UPDATE_SQL, DerivedPipeline
 from .control_state import set_consumer_watermarks
 from .db import add_missing_columns
 from .retention_v2 import DERIVED_CONSUMER, DERIVED_DATASETS, register_consumer
@@ -184,10 +184,6 @@ POC_INSERT_SQL = """INSERT INTO poc_lifecycle
   source_close=EXCLUDED.source_close,source_regime=EXCLUDED.source_regime,
   source_features=EXCLUDED.source_features"""
 
-POC_UPDATE_SQL = """UPDATE poc_lifecycle SET status=$3,first_touch_ts=$4,
-  first_touch_minutes=$5,first_touch_kind=$6,cross_ts=$7,acceptance_ts=$8,
-  touch_count=$9,max_distance_pct=$10,last_checked_ts=$11
-  WHERE symbol=$1 AND source_ts=$2"""
 
 
 class ReplayFeatures(UnifiedFeatureBuilder):

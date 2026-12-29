@@ -14,6 +14,7 @@ from .maintenance import cleanup_orphan_archive_files,cleanup_owned_temp_files
 from .download_retry import recover_stale_backfills,wait_or_stop
 from .history_analysis import HistoryAnalysis
 from .cluster_history import ClusterJob
+from . import untouched
 from . import resources
 
 log=logging.getLogger("archive_service")
@@ -66,6 +67,11 @@ async def follow_clusters(stop_event):
     async with asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=2,command_timeout=300) as pool:
         await ClusterJob(pool,settings.market_symbols).run(stop_event)
 
+async def follow_untouched(stop_event):
+    """Touches of POCs and levels in minutes that came after the live trackers had passed them."""
+    async with asyncpg.create_pool(settings.postgres_dsn,min_size=1,max_size=2,command_timeout=300) as pool:
+        await untouched.run(pool,settings.market_symbols,stop_event)
+
 async def service_loop(stop_event=None):
     stop_event=stop_event or asyncio.Event()
     db=await prepare_database()
@@ -81,6 +87,7 @@ async def service_loop(stop_event=None):
     scalp=asyncio.create_task(book_tape_archive.run(db.pool,settings.archive_root,stop_event))
     history=asyncio.create_task(analyze_history(stop_event))
     clusters=asyncio.create_task(follow_clusters(stop_event))
+    touches=asyncio.create_task(follow_untouched(stop_event))
     try:
         await _pipeline_loop(db,stop_event)
     finally:
@@ -88,7 +95,8 @@ async def service_loop(stop_event=None):
         scalp.cancel()
         history.cancel()
         clusters.cancel()
-        await asyncio.gather(books,scalp,history,clusters,return_exceptions=True)
+        touches.cancel()
+        await asyncio.gather(books,scalp,history,clusters,touches,return_exceptions=True)
 
 async def _pipeline_loop(db,stop_event):
     while not stop_event.is_set():

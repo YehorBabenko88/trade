@@ -22,18 +22,37 @@ class PocLevel:
     last_checked_ts: object=None
 
 class PocLifecycleTracker:
-    """Tracks whether each historical minute POC is revisited; no assumption that revisit is inevitable."""
+    """Tracks whether each historical minute POC is revisited; no assumption that revisit is inevitable.
+
+    An untouched POC is never forgotten: ``max_open`` bounds only those already
+    touched. (It used to drop the oldest of all: a POC untouched for 5000 minutes
+    then stayed NAKED for ever, 13,406 of 14,829 of them wrongly.)"""
     def __init__(self,tolerance_pct=0.00015,accept_bars=2,max_open=5000):
         self.tolerance_pct=float(tolerance_pct); self.accept_bars=int(accept_bars)
-        self.max_open=int(max_open); self.open={}
+        self.max_open=int(max_open); self.open={}; self.touched={}
 
     def register(self,symbol,ts,poc_price,source_close):
         if poc_price is None: return None
         level=PocLevel(ts,float(poc_price),float(source_close))
         levels=self.open.setdefault(symbol,[])
         levels.append(level)
-        if len(levels)>self.max_open: del levels[:len(levels)-self.max_open]
+        self.touched[symbol]=self.touched.get(symbol,0)
+        if self.touched[symbol]>self.max_open*1.1: self.trim(symbol)
         return level
+
+    def restore(self,symbol,levels):
+        self.open[symbol]=list(levels); self.trim(symbol)
+
+    def trim(self,symbol):
+        """Forget the oldest touched POCs beyond ``max_open``, and the accepted ones."""
+        levels=[x for x in self.open.get(symbol,[]) if x.status!=ACCEPTED]
+        spare=sum(x.first_touch_ts is not None for x in levels)-self.max_open
+        kept=[]
+        for x in levels:
+            if spare>0 and x.first_touch_ts is not None: spare-=1
+            else: kept.append(x)
+        self.open[symbol]=kept
+        self.touched[symbol]=sum(x.first_touch_ts is not None for x in kept)
 
     def observe(self,symbol,ts,open_,high,low,close):
         events=[]
@@ -48,7 +67,7 @@ class PocLifecycleTracker:
                 x.touch_count+=1
                 first_touch_now=x.first_touch_ts is None
                 if first_touch_now:
-                    x.first_touch_ts=ts
+                    x.first_touch_ts=ts; self.touched[symbol]=self.touched.get(symbol,0)+1
                     try: x.first_touch_minutes=max(1,int((ts-x.source_ts).total_seconds()//60))
                     except Exception: x.first_touch_minutes=None
                     if abs(o-p)<=tol: x.first_touch_kind="OPEN_AT_POC"

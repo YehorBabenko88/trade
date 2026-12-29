@@ -230,8 +230,10 @@ def test_micro_agent_hydration_horizon_follows_the_data_not_the_db_clock(pg):
     tree = ast.parse((ROOT / "grid/grid/scientific_service.py").read_text(encoding="utf-8"))
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)
                   and n.name == "_hydrate_micro_agents")
-    sql = next(n for n in ast.walk(method) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-               and n.func.attr == "fetch").args[0].value
+    used = next(n for n in ast.walk(method) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "fetch").args[0].id
+    from grid import scientific_service
+    sql = getattr(scientific_service, used)
     assert "now()" not in sql
     loop, pool = pg
     newest = datetime(2025, 1, 10, tzinfo=timezone.utc)

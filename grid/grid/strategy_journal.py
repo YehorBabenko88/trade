@@ -56,7 +56,9 @@ BOOK_STRATEGIES = (DENSITY, SCALP)
 WALKED = (STRATEGY, HARVEST, POC)
 # Written once by math/scripts/strategy_audit/publish.py: nothing here walks it.
 AUDIT = ("strategy_audit", "1.0")
-VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT))
+# The same for math/scripts/strategy_audit/run_untouched.py, with a detail row per trade.
+UNTOUCHED = ("untouched_levels", "1.0")
+VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
 MIN_NEW_MINUTES = 10           # do not start a process for every new minute
@@ -91,6 +93,23 @@ SCHEMA = [
     created_at timestamptz NOT NULL DEFAULT now())""",
     """CREATE INDEX IF NOT EXISTS strategy_journal_reports_latest_idx
     ON strategy_journal_reports(symbol,strategy_id,strategy_version,id DESC)""",
+]
+
+DETAIL_SCHEMA = [
+    # Why a trade was entered: the rule, the target, the values known at the entry and the checks of the entry.
+    # Variants that traded the same signal share its row: ``signal_id`` is the ``level_id`` of their trades.
+    """CREATE TABLE IF NOT EXISTS strategy_signal_details(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL, signal_id bigint NOT NULL,
+    detail jsonb NOT NULL, PRIMARY KEY(symbol,strategy_id,strategy_version,signal_id))""",
+    # Results of the entries by the value of one indicator at the entry (one row per range of values).
+    """CREATE TABLE IF NOT EXISTS strategy_entry_stats(
+    strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL, family text NOT NULL,
+    feature text NOT NULL, bucket smallint NOT NULL, lo double precision, hi double precision,
+    trades integer NOT NULL, win_rate double precision, net_bps double precision, ci_low_bps double precision,
+    ci_high_bps double precision, rest_bps double precision, q double precision,
+    sealed_trades integer NOT NULL DEFAULT 0, sealed_win_rate double precision, sealed_net_bps double precision,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(symbol,strategy_id,strategy_version,family,feature,bucket))""",
 ]
 
 # Length of the unbroken run of minutes after $2: with one minute missing, every
@@ -421,7 +440,7 @@ def summarize(rows):
 
 def trade_view(r):
     return {"variant": r["variant"], "timeframe": r["timeframe"], "level_type": r["level_type"],
-            "chart_timeframe": "1m", "notional": r["notional"],
+            "level_id": r["level_id"], "chart_timeframe": "1m", "notional": r["notional"],
             "level_price": r["level_price"], "level_start_ms": _ms(r["level_start"]), "direction": r["direction"],
             "entry_ts_ms": _ms(r["entry_ts"]), "entry_price": r["entry_price"], "take_profit": r["take_profit"],
             "stop_loss": r["stop_loss"], "exit_ts_ms": _ms(r["exit_ts"]), "exit_price": r["exit_price"],
@@ -514,6 +533,28 @@ def build_router(get_pool, read_auth):
           ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *key, limit + 1)
         return {**base, "variant": variant, "truncated": len(rows) > limit,
                 "trades": [trade_view(r) for r in rows[:limit]]}
+
+    @router.get("/detail")
+    async def detail(symbol: str, level_id: int, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
+        """The reason of one entry; ``detail`` is null for strategies that store none."""
+        read_auth(x_grid_token)
+        key, base = identity(strategy, symbol)
+        if not 0 <= level_id < 2**63:
+            raise HTTPException(400, "invalid level_id")
+        value = await get_pool().fetchval("""SELECT detail FROM strategy_signal_details WHERE symbol=$1
+          AND strategy_id=$2 AND strategy_version=$3 AND signal_id=$4""", symbol, *key, level_id)
+        return {**base, "level_id": level_id, "detail": json.loads(value) if isinstance(value, str) else value}
+
+    @router.get("/entry-stats")
+    async def entry_stats(symbol: str, family: str = "", strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
+        """Results of the entries by the value of each indicator at the entry."""
+        read_auth(x_grid_token)
+        key, base = identity(strategy, symbol)
+        rows = await get_pool().fetch("""SELECT family,feature,bucket,lo,hi,trades,win_rate,net_bps,ci_low_bps,ci_high_bps,
+          rest_bps,q,sealed_trades,sealed_win_rate,sealed_net_bps FROM strategy_entry_stats WHERE symbol=$1
+          AND strategy_id=$2 AND strategy_version=$3 AND ($4='' OR family=$4) ORDER BY family,feature,bucket LIMIT 5000""",
+                                      symbol, *key, family)
+        return {**base, "rows": [dict(r) for r in rows]}
 
     @router.get("/patterns")
     async def patterns(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):

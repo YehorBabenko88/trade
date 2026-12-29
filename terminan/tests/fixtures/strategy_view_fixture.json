@@ -7555,7 +7555,10 @@
     "tp_net_pct": 0.89,
     "vol_24h": null,
     "trend_7d": null,
-    "regime": null
+    "regime": null,
+    "level_id": null,
+    "level_price": 100.0,
+    "level_start_ms": 1735862400000
    },
    {
     "id": "1736240400000:1H:SELL:100.0",
@@ -7579,7 +7582,10 @@
     "tp_net_pct": 0.89,
     "vol_24h": null,
     "trend_7d": null,
-    "regime": null
+    "regime": null,
+    "level_id": null,
+    "level_price": 100.0,
+    "level_start_ms": 1736035200000
    },
    {
     "id": "1736157600000:4H:BUY:100.0",
@@ -7603,7 +7609,10 @@
     "tp_net_pct": 1.89,
     "vol_24h": null,
     "trend_7d": null,
-    "regime": null
+    "regime": null,
+    "level_id": null,
+    "level_price": 100.0,
+    "level_start_ms": 1735948800000
    }
   ],
   "sent_truncated": false,

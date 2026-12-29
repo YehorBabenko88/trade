@@ -11,6 +11,14 @@ from .minute_source import minutes_sql
 
 log=logging.getLogger("derived_pipeline")
 
+# An earlier first touch already stored (grid.untouched found it in minutes that came late) stays.
+POC_UPDATE_SQL="""UPDATE poc_lifecycle SET status=$3,first_touch_ts=LEAST(first_touch_ts,$4),
+  first_touch_minutes=CASE WHEN first_touch_ts<$4 THEN first_touch_minutes ELSE $5 END,
+  first_touch_kind=CASE WHEN first_touch_ts<$4 THEN first_touch_kind ELSE $6 END,
+  cross_ts=LEAST(cross_ts,$7),acceptance_ts=$8,
+  touch_count=GREATEST(touch_count,$9),max_distance_pct=GREATEST(max_distance_pct,$10),last_checked_ts=$11
+  WHERE symbol=$1 AND source_ts=$2"""
+
 WARM_SQL=f"""SELECT min(ts) min_ts,max(ts) max_ts,max(high) high,min(low) low,
   (array_agg(open ORDER BY ts))[1] open,(array_agg(close ORDER BY ts DESC))[1] close
 FROM {minutes_sql('$1','$2','$3')} d"""
@@ -53,15 +61,18 @@ class DerivedPipeline:
             x=self.levels.tracker.register(symbol,r["timeframe"],r["level_kind"],r["source_ts"],r["price"],side)
             x.tests=int(r["test_count"] or 0)
         open_=[]
-        for r in await self.pool.fetch("""SELECT * FROM (SELECT * FROM poc_lifecycle
-          WHERE symbol=$1 AND status<>'ACCEPTED' AND ($2::timestamptz IS NULL OR source_ts<=$2)
-          ORDER BY source_ts DESC LIMIT $3) x ORDER BY source_ts""",symbol,through,self.poc.max_open):
+        # Every untouched POC, whatever its age, and the newest of the others.
+        for r in await self.pool.fetch("""SELECT * FROM (
+          (SELECT * FROM poc_lifecycle WHERE symbol=$1 AND status='NAKED' AND ($2::timestamptz IS NULL OR source_ts<=$2))
+          UNION ALL (SELECT * FROM poc_lifecycle
+          WHERE symbol=$1 AND status IN ('TOUCHED','CROSSED') AND ($2::timestamptz IS NULL OR source_ts<=$2)
+          ORDER BY source_ts DESC LIMIT $3)) x ORDER BY source_ts""",symbol,through,self.poc.max_open):
             x=PocLevel(r["source_ts"],float(r["poc_price"]),float(r["source_close"] or r["poc_price"]))
             x.status=r["status"];x.first_touch_ts=r["first_touch_ts"];x.first_touch_minutes=r["first_touch_minutes"]
             x.first_touch_kind=r["first_touch_kind"];x.cross_ts=r["cross_ts"];x.acceptance_ts=r["acceptance_ts"]
             x.touch_count=int(r["touch_count"] or 0);x.max_distance_pct=float(r["max_distance_pct"] or 0)
             open_.append(x)
-        self.poc.open[symbol]=open_
+        self.poc.restore(symbol,open_)
         self.restored.add(symbol)
 
     async def _warm_generator(self,symbol,ts):
@@ -79,10 +90,7 @@ class DerivedPipeline:
         self.warmed.add(symbol)
 
     async def _persist_poc(self,symbol,x,ts):
-        await self.pool.execute("""UPDATE poc_lifecycle SET status=$3,first_touch_ts=$4,
-          first_touch_minutes=$5,first_touch_kind=$6,cross_ts=$7,acceptance_ts=$8,
-          touch_count=$9,max_distance_pct=$10,last_checked_ts=$11
-          WHERE symbol=$1 AND source_ts=$2""",
+        await self.pool.execute(POC_UPDATE_SQL,
           symbol,x.source_ts,x.status,x.first_touch_ts,x.first_touch_minutes,x.first_touch_kind,
           x.cross_ts,x.acceptance_ts,int(x.touch_count),float(x.max_distance_pct),ts)
 

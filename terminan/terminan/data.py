@@ -39,6 +39,8 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal/trades": "grid.strategy-journal.v1",
     "strategy-journal/patterns": "grid.strategy-journal.v1",
     "strategy-journal/stats": "grid.strategy-journal.v1",
+    "strategy-journal/detail": "grid.strategy-journal.v1",
+    "strategy-journal/entry-stats": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
     "chart-layers": "grid.chart-layers.v1",
 }
@@ -460,7 +462,7 @@ def level_reactions(symbol, horizon=60):
 
 VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
 JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp",
-                      "strategy_audit")
+                      "strategy_audit", "untouched_levels")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 
@@ -835,6 +837,42 @@ def cluster_patterns(symbol, timeframe, start_ms, end_ms):
     return {**base, "state": "OK", "own": body.get("own"), "longer": body.get("longer") or [], "zone_bars": body.get("zone_bars") or 0,
             "events": events, "stats": [s for s in stats if type(s) is dict], "dropped": len(rows) - len(events),
             "truncated": body.get("truncated") is True}
+
+
+CANDLE_PATTERNS_SCHEMA = "grid.candle-patterns.v1"
+
+
+def candle_patterns(symbol, timeframe, start_ms, end_ms):
+    """Candle patterns of a chart window and of the next longer timeframes (Grid ``/market/v1/candle-patterns``), read-only.
+
+    Malformed rows are dropped and counted; a refusal by Grid is ``GRID_REFUSED``."""
+    validate(symbol)
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("invalid timeframe")
+    if any(type(x) is not int or not 0 <= x <= 253402300799999 for x in (start_ms, end_ms)) or start_ms >= end_ms:
+        raise ValueError("invalid window")
+    base = {"schema": "terminan.candle-patterns.v1", "symbol": symbol, "timeframe": timeframe, "own": timeframe, "longer": [],
+            "events": [], "dropped": 0, "trading_authorized": False}
+    if grid_endpoint() is None:
+        return {**base, "state": "NOT_CONFIGURED"}
+    try:
+        body = grid_call("GET", "/market/v1/candle-patterns", symbol=symbol, timeframe=timeframe, start_ms=start_ms, end_ms=end_ms)
+    except GridRefused as exc:
+        return {**base, "state": "GRID_REFUSED", "grid_status": exc.status}
+    rows = body.get("events")
+    if (body.get("schema") != CANDLE_PATTERNS_SCHEMA or body.get("symbol") != symbol or body.get("timeframe") != timeframe
+            or body.get("trading_authorized") is not False or type(rows) is not list or len(rows) > MAX_CLUSTER_PATTERNS):
+        raise GridUnavailable("invalid candle-patterns contract")
+
+    def good(e):
+        return (type(e) is dict and e.get("tf") in TIMEFRAMES and all(type(e.get(k)) is int for k in ("t", "from_ms", "known_ms"))
+                and e["from_ms"] <= e["t"] < e["known_ms"] and e.get("direction") in (1, 0, -1)
+                and all(type(e.get(k)) in (int, float) and math.isfinite(e[k]) for k in ("price", "strength", "high", "low"))
+                and e["high"] >= e["low"] > 0 and isinstance(e.get("pattern"), str) and re.fullmatch(r"[a-z_]{1,40}", e["pattern"]))
+
+    events = [e for e in rows if good(e)]
+    return {**base, "state": "OK", "longer": [x for x in body.get("longer") or [] if x in TIMEFRAMES], "events": events,
+            "dropped": len(rows) - len(events)}
 
 
 FOOTPRINT_CANDLES_SCHEMA = "grid.footprint-candles.v1"

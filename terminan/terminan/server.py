@@ -299,6 +299,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/strategy-view/trades':
                     result=strategy_view.trades(symbol,q.get('source',[''])[0],q.get('run',[''])[0],_int_param(q,'start_ms'),
                         _int_param(q,'end_ms'),with_stats=q.get('stats',['1'])[0]!='0')
+                elif url.path == '/api/strategy-view/detail':
+                    result=strategy_view.detail(symbol,q.get('source',[''])[0],_int_param(q,'level_id'))
+                elif url.path == '/api/strategy-view/entry-stats':
+                    result=strategy_view.entry_stats(symbol,q.get('source',[''])[0],q.get('run',[''])[0])
                 elif url.path == '/api/strategy-view/layers':
                     result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
@@ -330,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/footprint-candles":
                     result = data.footprint_candles(symbol,timeframe,limit=_int_param(q,'limit',60),
                                                     step=q.get('step',[None])[0],end_ms=_int_param(q,'end_ms'))
+                elif url.path == "/api/candle-patterns":
+                    result = data.candle_patterns(symbol,timeframe,_int_param(q,'start_ms'),_int_param(q,'end_ms'))
                 elif url.path == "/api/cluster-patterns":
                     result = data.cluster_patterns(symbol,timeframe,_int_param(q,'start_ms'),_int_param(q,'end_ms'))
                 elif url.path == "/api/grid/source": result = data.grid_source_status()
@@ -373,6 +379,8 @@ STATIC_FILES = {
     "/static/cluster_curtain.js": ("static/cluster_curtain.js", _JS, "no-cache"),
     "/static/cluster_patterns.js": ("static/cluster_patterns.js", _JS, "no-cache"),
     "/static/cluster_view.js": ("static/cluster_view.js", _JS, "no-cache"),
+    "/static/candle_patterns.js": ("static/candle_patterns.js", _JS, "no-cache"),
+    "/static/strategy_reason.js": ("static/strategy_reason.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
