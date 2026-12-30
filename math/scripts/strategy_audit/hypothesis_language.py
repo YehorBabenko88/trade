@@ -197,6 +197,7 @@ def read(text):
 
 
 FIELD_WORDS = {
+    "PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа",
     "RIEMANN": "риманова геометрия", "FISHER": "геометрия Фишера", "ROUGH": "сигнатуры путей", "ALGEBRA": "алгебраические кривые", "TOPOLOGY": "топология",
     "OPERATOR": "оператор Купмана", "INFORMATION": "теория информации", "TRANSPORT": "оптимальный транспорт", "MATRIX": "спектр матриц", "FRACTAL": "фракталы",
     "CURVE": "геометрия кривой", "SPHERE": "углы на сфере", "HAWKES": "самовозбуждение", "TAILS": "хвосты распределения", "SPECTRUM": "гармоники (характеры)",
@@ -239,6 +240,13 @@ TABLE_WORDS = {
     "volatility_rank": "режим волатильности"}
 PAIR_WORDS = {"MEET": "{} и {} согласны", "DIVERGE": "{} сильнее, чем {}", "PRODUCT": "{}, умноженное на {}", "WHEN": "{}, когда высоко: {}", "UNLESS": "{}, когда низко: {}",
               "REST": "{} без влияния: {}", "LEADS": "{} опережает: {}", "BIND": "связь за сутки: {} и {}"}
+
+for _word, _text in {
+        "PLACES.american": "премия Coinbase к Binance", "PLACES.american_turn": "изменение премии Coinbase", "PLACES.spot_delta": "дельта спота Binance",
+        "PLACES.futures_delta": "дельта фьючерса Binance", "PLACES.spot_share": "доля спота в обороте", "PLACES.american_share": "доля Coinbase в обороте спота", "PLACES.gap": "цена Bybit против Binance",
+        "FORCED.size": "объём ликвидаций", "FORCED.side": "ликвидируют шорты, а не лонги", "CROWD.large": "перевес лонгов у крупных", "CROWD.against": "крупные против толпы",
+        "CROWD.large_turn": "изменение позиций крупных", "CROWD.interest": "рост открытого интереса Binance"}.items():
+    OUTPUT_WORDS[f"{_word}_late"], OUTPUT_WORDS[f"{_word}_whole"] = f"{_text}, последняя четверть", f"{_text}, всё время"
 
 
 def words(s, inner=False):

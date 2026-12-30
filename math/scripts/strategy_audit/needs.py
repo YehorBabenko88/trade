@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, knowledge
+from . import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, knowledge, outside
 
 ORDER, SILENT, KEEP = ("FIX", "DATA", "IDEA", "CODE", "WAIT"), 60, 200
 DAY = 86_400_000
@@ -91,7 +91,9 @@ def of_translators(state, made):
             yield f"tools:{f}", "CODE", "сборка переводчиков", f"Статьи об области «{name}» почти не говорят о тех действиях, которые движок для неё знает: нужны новые.", f"статей: {len(read)}, со знакомыми действиями: {known}", len(read)
 
 
-def of_data(atoms, until_ms, now_ms):
+def of_data(atoms, until_ms, now_ms, outside_ms=None):
+    if outside_ms and now_ms - outside_ms > (OLD_DATA + 1) * DAY:
+        yield "outside", "DATA", "данные рынка", "Записи других бирж перестали обновляться.", f"дней: {(now_ms - outside_ms) / DAY:.0f}", 50
     age = (now_ms - until_ms) / DAY
     if age > OLD_DATA:
         yield "export", "DATA", "данные рынка", "Выгрузка истории для движка устарела: её нужно сделать заново, иначе гипотезы не проверяются на новых минутах.", f"дней: {age:.0f}", 60
@@ -105,6 +107,13 @@ def of_data(atoms, until_ms, now_ms):
     short = [k for k, v in share.items() if .01 <= v < .7]
     if short:
         yield "short", "DATA", "данные рынка", "Часть величин (в основном стакан) известна меньше чем на 70 % истории: гипотезы о них проверяются на коротком сроке.", f"величин: {len(short)}, в среднем известно {np.mean([share[k] for k in short]):.0%}", 20
+
+
+def of_loading(directory, now_ms):
+    state = outside.forced_state(directory)
+    left = (now_ms - state["at"]) / DAY
+    if left > OLD_DATA + 1:
+        yield "forced", "WAIT", "данные рынка", "История ликвидаций ещё загружается: биржа отдаёт её медленно. Величины о ликвидациях включатся, когда она станет полной.", f"загружено до {datetime.fromtimestamp(state['at'] / 1000, timezone.utc):%d.%m.%Y}", 30
 
 
 def of_search(records):
@@ -133,7 +142,7 @@ def collect(directory, world, records, state, now=None):
     """The board as it is now: new wishes are added, those whose cause is gone are closed."""
     now_ms, board, made = int((now or time.time()) * 1000), load(directory), am.load(directory)
     seen = {}
-    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms), of_search(records), of_translators(state, made), of_knowledge(state)):
+    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_search(records), of_translators(state, made), of_knowledge(state)):
         for key, kind, who, text, why, weight in source:
             seen[key] = {"kind": kind, "who": who, "text": text, "why": why, "weight": weight}
     for key, w in seen.items():

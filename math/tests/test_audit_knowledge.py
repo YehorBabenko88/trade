@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from strategy_audit import hypothesis_language as hl, hypothesis_spaces as hs, knowledge as kn  # noqa: E402
+from strategy_audit import hypothesis_language as hl, hypothesis_spaces as hs, knowledge as kn, outside  # noqa: E402
 
 ENTRY = """<entry><id>http://arxiv.org/abs/{id}</id><title>{title}</title><summary>{text}</summary><published>{date}T00:00:00Z</published><category term="{cat}"/></entry>"""
 
@@ -52,7 +52,7 @@ def test_a_strange_answer_is_refused():
 
 
 def test_every_field_has_phrases_and_sentences_cross_the_links():
-    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE"}
+    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE", *outside.FIELDS}
     assert set(kn.PHRASES) == fields == set(hl.FIELD_WORDS)
     lang = hl.Language({f"{f}.x@{w}": np.zeros(3) for f in ("ROUGH", "TOPOLOGY", "ZETA") for w in (5, 60)}, (5, 60))
     rng = np.random.default_rng(0)

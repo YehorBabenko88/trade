@@ -38,7 +38,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, run_neural as rn, run_situations as rs, stats
+from . import adapter_maker, angles, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, outside, run_neural as rn, run_situations as rs, stats
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -279,8 +279,9 @@ def explore(world, seed, archive, seen, budget=BUDGET, log=None):
     lang, alive, tried = world.lang, 0, 0
     if not archive:                                                 # the first round begins with every single word
         first = [hl.canonical(w) for w in lang.atoms] + [("GLUE", w) for w in lang.atoms if w.endswith("@5")]
-    else:
-        first = []
+    else:                                                           # later the words of fields it has never met
+        met = {f for key in archive for f in key[:-1]}
+        first = [hl.canonical(w) for w in lang.atoms if hl.field(w) not in met]
     keys = list(archive)
     while tried < budget:
         if first:
@@ -450,6 +451,7 @@ def open_world(directory, wait=pace):
     archives = json.loads(file.read_text(encoding="utf-8")).values() if file.exists() else ()
     spoken = [r["formula"] for x in rounds_done(directory) for r in x["records"]] + [text for rows in archives for text, _ in rows]
     words.update(adapter_maker.atoms(directory, m, fill, SCALES, adapter_maker.used_words(spoken)))
+    words.update(outside.atoms(directory, m, fill))
     world = World(m, fill, words, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
     return world
@@ -620,8 +622,17 @@ def work(directory):
             file = folder(directory) / f"round-{done:04d}.json"
             wait = file.stat().st_mtime + PAUSE - time.time() if done >= EVERY_ROUND_SHOWN else 0
             if wait > 0:
-                time.sleep(min(wait, 600))
+                try:
+                    outside.trickle(directory, min(wait, 600))      # sleeps when there is nothing left to read
+                except Exception as exc:                            # not worth a wish each time: the board tells when it stands still
+                    print("outside: liquidations", repr(exc)[:200], file=sys.stderr, flush=True)
+                    time.sleep(min(wait, 600))
                 continue
+            try:
+                outside.refresh(directory)
+            except Exception as exc:                                # another exchange does not answer: its last days stay unknown
+                print("outside: ERROR", repr(exc)[:300], file=sys.stderr, flush=True)
+                needs.fail(directory, "данные других бирж", exc)
             knowledge.refresh(directory)
             publish(directory, rounds(directory))
             learn_again(directory)

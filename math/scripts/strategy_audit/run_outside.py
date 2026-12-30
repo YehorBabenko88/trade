@@ -9,6 +9,7 @@ Three sets of words: OLD (single words the engine had, without made ones), NEW (
 
     worth     mean over weeks of forecast x result, both standardised (an information coefficient), with a t-value of the weeks
     gain      the same for BOTH less OLD
+Liquidations take days to load (three pages a minute) and are not in this first judgement; that was decided before it was made.
 The outside records count as information when the GAIN has a one-sided p below .05 / 3 at any of the three horizons. Whatever comes
 out, a trade is judged by the engine's own test with its costs; this only says where to look.
 """
@@ -56,7 +57,7 @@ def run(directory):
     n = world.search
     t = world.t[:n]
     old = {w: v[:n] for w, v in world.lang.atoms.items() if hl.field(w) not in outside.FIELDS and ".a" not in w}
-    new = {w: hl.places(v)[:n] for w, v in outside.words(directory, world.m, world.fill).items()}
+    new = {w: v[:n] for w, v in world.lang.atoms.items() if hl.field(w) in outside.FIELDS}
     matrix = lambda d: np.nan_to_num(np.stack(list(d.values()), 1)).astype("f8")                         # noqa: E731
     sets = {"OLD": matrix(old), "NEW": matrix(new)}
     sets["BOTH"] = np.hstack([sets["OLD"], sets["NEW"]])

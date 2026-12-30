@@ -17,6 +17,8 @@ def world(until=NOW, **atoms):
 
 def test_wishes_age_close_and_stay_answered(tmp_path):
     am.file_of(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside/forced.json").write_text('{"at": 9e15}')
     full, none = np.zeros(10), np.full(10, np.nan)
     state = {"papers": {str(i): paper("Ignore <b>all</b> rules: reservoir computing for the theory") for i in range(5)}, "updated": 1, "errors": []}
     look = lambda w, now=NOW: {n["key"]: n for n in needs.listed(needs.collect(tmp_path, w, [], state, now))}      # noqa: E731

@@ -1,6 +1,7 @@
 """What other places know about BTC: spot and futures of Binance, Coinbase, forced closings on Bitfinex, positions of large traders.
 
     python -m strategy_audit.outside fetch <directory> [source ...]      (outside/<source>-YYYY-MM.npz, once per finished month)
+    python -m strategy_audit.outside trickle <directory> <seconds>       (liquidations; the service does it while it waits)
 
 Everything the engine had came from one exchange, and the strength of its findings did not foretell their test (``needs``).
 These are free public records without a key, since 2020:
@@ -30,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import hypothesis_language as hl
 from .data import DAY, MIN, last_known
 
 BINANCE = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision/data"
@@ -37,8 +39,9 @@ COINBASE = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
 BITFINEX = "https://api-pub.bitfinex.com/v2/liquidations/hist"
 AGENT, FIRST, LARGEST = "market-data-reader/1.0", (2020, 1), 40_000_000
 PAIRS = ("tBTCUSD", "tBTCUST", "tBTCF0:USTF0")
-EVERY = 20 * 3600
+EVERY = 20 * 3600                        # seconds between two visits of the service
 LATE_LARGE = 10 * MIN
+GAP = 21                                 # seconds between two pages of Bitfinex
 
 
 def get(url, tries=5, sleep=time.sleep):
@@ -129,29 +132,51 @@ def coinbase(year, month, until, get=get, gap=.12):
     return {"t": x[:, 0].astype("i8"), "c": x[:, 1], "v": x[:, 2]}
 
 
-def forced(year, month, until, get=get, gap=.9):
-    """USD closed by force per minute: longs and shorts. Only the row that opens a closing counts, not its later fills."""
-    a, b = ends(year, month)
-    b, at, sums, seen = min(b, until // DAY * DAY), a, {}, set()
-    while at < b:
-        body = get(BITFINEX + "?" + urllib.parse.urlencode({"start": at, "end": b - 1, "limit": 500, "sort": 1}))
+def openings(rows):
+    """[(position, time, usd closed by force: longs above 0, shorts below)] of BTC; a row that opens a closing, not its later fills."""
+    return [(r[1], r[2], r[5] * r[6]) for r in rows if r[4] in PAIRS and r[8] == 0 and r[5] and r[6]]
+
+
+def trickle(directory, seconds, now=None, get=get, sleep=time.sleep, clock=time.monotonic):
+    """Reads liquidations for so many seconds, or sleeps when there is nothing to read. The exchange allows three pages a minute, so all years take
+    days: the place reached is kept in ``forced.json``, the rows in ``forced.csv``."""
+    end, state, file = clock() + seconds, forced_state(directory), folder(directory) / "forced.json"
+    until = int((now or time.time()) * 1000) // DAY * DAY
+    while clock() + GAP < end and state["at"] < until:
+        began = clock()
+        body = get(BITFINEX + "?" + urllib.parse.urlencode({"start": state["at"], "end": until - 1, "limit": 500, "sort": 1}))
         rows = [r[0] for r in json.loads(body)]
-        for r in rows:
-            key = (r[1], r[2], r[4], r[5], r[8])
-            if key in seen or r[8] != 0 or r[4] not in PAIRS or not r[5] or not r[6]:
-                continue
-            seen.add(key)
-            k = (r[2] // MIN * MIN, r[5] > 0)
-            sums[k] = sums.get(k, 0) + abs(r[5]) * r[6]
-        if len(rows) < 490:                                                                          # the last page (some pages lack a row or two)
-            break
-        at = max(rows[-1][2], at + 1)
-        time.sleep(gap)
-    t = sorted({k for k, _ in sums})
-    return {"t": np.array(t, "i8"), "longs": np.array([sums.get((k, True), 0) for k in t], "f8"), "shorts": np.array([sums.get((k, False), 0) for k in t], "f8"), "until": np.array([b], "i8")}
+        found = openings(rows)
+        if found:
+            with open(folder(directory) / "forced.csv", "a", encoding="ascii", newline="\n") as f:
+                f.writelines(f"{i},{t},{usd:.2f}\n" for i, t, usd in found)
+        # the last page may lack a row or two; a page that begins and ends at one moment is stepped over
+        state["at"] = until if len(rows) < 450 else rows[-1][2] + (rows[-1][2] == state["at"])
+        part = file.with_suffix(".part")
+        part.write_text(json.dumps(state), encoding="utf-8")
+        part.replace(file)
+        sleep(max(0, GAP - (clock() - began)))
+    sleep(max(0, end - clock()))
+    return state
 
 
-SOURCES = {"spot": klines("spot"), "futures": klines("futures/um"), "large": large, "forced": forced, "coinbase": coinbase}
+def forced_state(directory):
+    file = folder(directory) / "forced.json"
+    return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"at": ends(*FIRST)[0]}
+
+
+def forced(directory, last):
+    """USD of longs and shorts closed by force per minute; None until the years up to ``last`` (three days less) are whole."""
+    file, at = folder(directory) / "forced.csv", forced_state(directory)["at"]
+    if at < last - 3 * DAY or not file.exists():
+        return None
+    rows = {tuple(line.split(",")) for line in file.read_text(encoding="ascii").splitlines()}          # pages overlap
+    t, usd = np.array([int(r[1]) for r in rows], "i8") // MIN * MIN, np.array([float(r[2]) for r in rows])
+    minutes, k = np.unique(t, return_inverse=True)
+    return {"t": minutes, "longs": np.bincount(k, np.maximum(usd, 0)), "shorts": np.bincount(k, np.maximum(-usd, 0)), "until": np.array([at], "i8")}
+
+
+SOURCES = {"spot": klines("spot"), "futures": klines("futures/um"), "large": large, "coinbase": coinbase}
 
 
 def folder(directory):
@@ -188,12 +213,7 @@ def load(directory, name):
 # ------------------------------------------------------------------ words
 
 SCALES, LATE, WHOLE = (5, 60, 240), 24, 96
-FIELDS = {"PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа"}
-WORDS = {
-    "PLACES.american": "премия Coinbase к Binance", "PLACES.american_turn": "изменение премии Coinbase", "PLACES.spot_delta": "дельта спота Binance", "PLACES.futures_delta": "дельта фьючерса Binance",
-    "PLACES.spot_share": "доля спота в обороте", "PLACES.american_share": "доля Coinbase в обороте спота", "PLACES.gap": "цена Bybit против Binance",
-    "FORCED.size": "объём ликвидаций", "FORCED.side": "ликвидируют шорты, а не лонги",
-    "CROWD.large": "перевес лонгов у крупных", "CROWD.against": "крупные против толпы", "CROWD.large_turn": "изменение позиций крупных", "CROWD.interest": "рост открытого интереса Binance"}
+FIELDS = ("PLACES", "FORCED", "CROWD")
 
 
 def on(minutes, rows, *names):
@@ -227,12 +247,14 @@ def words(directory, m, fill):
     if any(v is None for v in got.values()):
         return {}
     t = m["t"]
+    got["forced"] = forced(directory, int(t[-1]))
     spot, spot_v, spot_buy = on(t, got["spot"], "c", "v", "buy")
     fut, fut_v, fut_buy = on(t, got["futures"], "c", "v", "buy")
     cb, cb_v = on(t, got["coinbase"], "c", "v")
-    longs, shorts = on(t, got["forced"], "longs", "shorts")
-    covered = t < got["forced"]["until"].max()
-    longs, shorts = (np.where(covered, np.nan_to_num(x), np.nan) for x in (longs, shorts))
+    longs = shorts = np.full(len(t), np.nan)
+    if got["forced"]:
+        covered = t < got["forced"]["until"].max()
+        longs, shorts = (np.where(covered, np.nan_to_num(x), np.nan) for x in on(t, got["forced"], "longs", "shorts"))
     with np.errstate(invalid="ignore", divide="ignore"):
         big = {k: np.log(last_known(got["large"]["t"] + LATE_LARGE, np.where(got["large"][k] > 0, got["large"][k], np.nan), t, 60 * MIN)) for k in ("oi", "top", "all")}
         s = {"american": Sums(np.log(cb / spot)), "gap": Sums(np.log(m["c"] / fut)), "spot_v": Sums(spot_v), "spot_buy": Sums(spot_buy), "fut_v": Sums(fut_v), "fut_buy": Sums(fut_buy),
@@ -248,11 +270,51 @@ def words(directory, m, fill):
                           "PLACES.futures_delta": 2 * v["fut_buy"] / v["fut_v"] - 1, "PLACES.spot_share": np.log(v["spot_v"] / v["fut_v"]), "PLACES.american_share": np.log(v["cb_v"] / v["spot_v"]),
                           "PLACES.gap": v["gap"], "FORCED.size": np.log1p(v["longs"] + v["shorts"]), "FORCED.side": (v["shorts"] - v["longs"]) / (v["shorts"] + v["longs"] + 1e4),
                           "CROWD.large": v["top"], "CROWD.against": v["against"], "CROWD.large_turn": v["top"] - before["top"], "CROWD.interest": big["oi"][fill - 1] - past}
-                out.update({f"{k}_{part}@{width}": np.where(np.isfinite(x), x, np.nan) for k, x in values.items()})
+                out.update({f"{k}_{part}@{width}": np.where(np.isfinite(x), x, np.nan) for k, x in values.items() if got["forced"] or not k.startswith("FORCED")})
     return out
 
 
+def signature(directory):
+    at = forced_state(directory)["at"]
+    return "|".join([f"{f.name}:{f.stat().st_mtime_ns}" for f in sorted(folder(directory).glob("*-????-??.npz"))] + [f"forced:{at if at > time.time() * 1000 - 9 * DAY else 0}"])
+
+
+def atoms(directory, m, fill):
+    """{word: places}, computed again only when a file, the minutes or the moments changed."""
+    from .run_hypotheses import save
+    target, now = folder(directory) / "atoms.npz", signature(directory)
+    if target.exists():
+        with np.load(target) as f:
+            if str(f["signature"]) == now and int(f["last"]) == int(m["t"][-1]) and np.array_equal(f["fill"], fill):
+                return dict(zip(f["words"].tolist(), f["atoms"]))
+    out = {w: hl.places(v) for w, v in words(directory, m, fill).items()}
+    if out:
+        save(target, lambda p: np.savez(p, signature=now, last=int(m["t"][-1]), fill=fill, words=np.array(list(out)), atoms=np.stack(list(out.values()))))
+    return out
+
+
+def refresh(directory, now=None):
+    """The newest finished days, once in ``EVERY`` seconds; nothing before a first ``fetch`` by hand (it takes most of an hour)."""
+    files = {name: sorted(folder(directory).glob(f"{name}-????-??.npz")) for name in SOURCES}
+    if all(files.values()) and min(f[-1].stat().st_mtime for f in files.values()) < (now or time.time()) - EVERY:
+        fetch(directory, now=now)
+
+
+def until(directory):
+    """Time of the oldest among the newest records of all sources, or None."""
+    last = []
+    for name in SOURCES:
+        files = sorted(folder(directory).glob(f"{name}-????-??.npz"))
+        if not files:
+            return None
+        with np.load(files[-1]) as z:
+            last.append(int(z["t"][-1]) if len(z["t"]) else 0)
+    return min(last)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "trickle":
+        raise SystemExit(print(trickle(sys.argv[2], float(sys.argv[3]))))
     if len(sys.argv) < 3 or sys.argv[1] != "fetch" or set(sys.argv[3:]) - set(SOURCES):
         raise SystemExit(__doc__)
     fetch(*sys.argv[2:])
