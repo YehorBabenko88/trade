@@ -183,7 +183,8 @@ def hyperliquid(directory, state, until, get=ask, sleep=time.sleep, log=print):
         addresses.parent.mkdir(exist_ok=True)
         addresses.write_text(json.dumps(accounts(get(BOARD)["leaderboardRows"])), encoding="utf-8")
     done = 0
-    for address, about in json.loads(addresses.read_text(encoding="utf-8")).items():
+    who = json.loads(addresses.read_text(encoding="utf-8"))
+    for address, about in sorted(who.items(), key=lambda x: tag("H", x[0])):      # both groups in turn, so that an unfinished collection is a fair sample
         key, now = tag("H", address), int(time.time())
         t = state["traders"].get(key, {})
         if now - t.get("asked", 0) < AGAIN or t.get("machine"):
