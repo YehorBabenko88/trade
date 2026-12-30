@@ -25,7 +25,7 @@ def test_a_paper_gives_fields_links_and_wishes(tmp_path):
     state = kn.refresh(tmp_path, get, now=1e9, sleep=lambda s: calls.append(s), log=lambda *a, **k: None)
     assert [c for c in calls if isinstance(c, str)] == list(kn.CATEGORIES) and calls.count(kn.GAP) == len(kn.CATEGORIES) - 1
     assert state["papers"]["2612.00001"]["fields"] == ["ROUGH", "TOPOLOGY", "TRANSPORT"] and state["papers"]["2612.00001"]["title"] == "Persistent homology of rough paths"
-    assert kn.links(state) == [("ROUGH", "TOPOLOGY", 3), ("ROUGH", "TRANSPORT", 3), ("TOPOLOGY", "TRANSPORT", 3)]
+    assert kn.links(state) == [("ROUGH", "TOPOLOGY", 3), ("ROUGH", "TRANSPORT", 3), ("SHEAF", "TROPICAL", 1), ("TOPOLOGY", "TRANSPORT", 3)]
     assert kn.wanted(state)[0]["field"] == "Теория пучков и категорий"
     assert [p["id"] for p in kn.about(state, ("ROUGH", "TOPOLOGY", "MARKET"))] == ["2612.00001"]
     n = len(calls)

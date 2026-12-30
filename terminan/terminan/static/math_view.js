@@ -27,6 +27,13 @@ export function edges(links, most = 90) {
   return [...only.map(l => ({...l, color: IDLE, width: Math.min(3, .6 + Math.log2(1 + l.papers) / 2), dash: '2 4'})),
     ...tested.slice(0, most).map(l => ({...l, color: l.best_t > 0 ? GOOD : BAD, width: Math.min(5, .8 + l.tested * .5), dash: null}))];
 }
+const EXAM = {works: 'не даёт годного числа', steady: 'меняется от малого шума', sense: 'не отличает ни один известный закон от случайности', new: 'повторяет то, что уже есть', passed: 'приняты экзаменом'};
+/** Rows of the translators the engine has put together by itself, and one line about its exams. */
+export function translators(a) {
+  const x = a?.exams || {}, all = Object.values(x).reduce((s, v) => s + v, 0);
+  return {rows: (a?.made || []).map(m => [m.field, m.words, m.says, m.tested, new Date(m.made_ms).toLocaleDateString('ru-RU')]),
+    line: all ? `Экзаменов: ${count(all)}. ` + Object.keys(EXAM).filter(k => x[k]).map(k => `${EXAM[k]} — ${count(x[k])}`).join('; ') + '.' : 'Экзаменов ещё не было.'};
+}
 /** Hypotheses nearest to being confirmed: the least chance of luck in the check. */
 export const nearest = (best, most = 10) => [...best].sort((a, b) => (a.p ?? 1) - (b.p ?? 1)).slice(0, most);
 export function verdicts(journals) {
@@ -77,7 +84,7 @@ function drawMap(e) {
     const only = on => drawn.forEach(([l, line]) => line.setAttribute('stroke-opacity', !on ? .6 : l.a === f.id || l.b === f.id ? 1 : .05));
     for (const k of ['mouseenter', 'focus']) g.addEventListener(k, () => only(true));
     for (const k of ['mouseleave', 'blur']) g.addEventListener(k, () => only(false));
-    tip(g, `${f.name}\nвеличин: ${f.words}\nв проверенных гипотезах: ${f.tested}\nупоминается в новых статьях: ${f.papers}`); box.append(g);
+    tip(g, `${f.name}${f.made ? '\nпереводчик собран движком' : ''}\nвеличин: ${f.words}\nв проверенных гипотезах: ${f.tested}\nупоминается в новых статьях: ${f.papers}`); box.append(g);
   }
   $('mv-map').replaceChildren(box);
 }
@@ -112,7 +119,10 @@ function render(d) {
       {text: r.words, cls: 'words'}, n(count(r.trades)), n(bp(r.net_bps), r.net_bps), n(chance(r.p)), n(chance(r.needed_p)), n(bp(r.sealed_bps), r.sealed_bps), r.verdict])));
     $('mv-papers').replaceChildren(...(e.knowledge.recent.length ? e.knowledge.recent.slice(0, 25).map(p => { const li = el('li'), a = el('a', p.title); a.href = 'https://arxiv.org/abs/' + encodeURI(p.id); a.target = '_blank'; a.rel = 'noopener noreferrer';
       li.append(a, el('div', `${p.date} · ${p.fields.join(' + ')}`, 'sv-muted')); return li; }) : [el('li', 'Пока нет.', 'sv-muted')]));
-    $('mv-wanted').replaceChildren(table(['Область', 'Статей', 'Из них о рынках'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets))])));
+    $('mv-wanted').replaceChildren(table(['Область', 'Статей', 'Из них о рынках', 'Собрано величин'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets)), n(w.made ? count(w.made) : 'пока нет')])));
+    const made = translators(e.adapters);
+    $('mv-exams').textContent = made.line;
+    $('mv-made').replaceChildren(table(['Область', 'Как история переводится', 'Что показывает величина', 'В проверенных гипотезах', 'Собран'], made.rows.map(([field, words, says, tested, day]) => [field, {text: words, cls: 'words'}, {text: says, cls: 'words'}, n(count(tested)), day])));
   }
   const box = $('mv-learning'); box.replaceChildren();
   if (d.learning.length) box.append(table(['Модель, которая учится на сделках всех стратегий', 'Сделок до 2026', 'Средняя', 'Возможный разброс', 'Сделок в 2026', '2026 год', 'Вывод'], d.learning.map(r => { const w = r.walk_forward || {}, h = r.holdout || {};

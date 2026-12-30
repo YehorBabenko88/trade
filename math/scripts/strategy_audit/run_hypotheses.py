@@ -38,7 +38,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, run_neural as rn, run_situations as rs, stats
+from . import adapter_maker, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, run_neural as rn, run_situations as rs, stats
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -404,7 +404,12 @@ def unpack(rows):
 def open_world(directory, wait=pace):
     m = translate(directory)
     with np.load(folder(directory) / "atoms.npz") as f:
-        world = World(m, f["fill"], dict(zip(f["words"].tolist(), f["atoms"])), wait)
+        fill, words = f["fill"], dict(zip(f["words"].tolist(), f["atoms"]))
+    file = folder(directory) / "archive.json"
+    archives = json.loads(file.read_text(encoding="utf-8")).values() if file.exists() else ()
+    spoken = [r["formula"] for x in rounds_done(directory) for r in x["records"]] + [text for rows in archives for text, _ in rows]
+    words.update(adapter_maker.atoms(directory, m, fill, SCALES, adapter_maker.used_words(spoken)))
+    world = World(m, fill, words, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
     return world
 
@@ -462,7 +467,7 @@ def rounds(directory, count=1, world=None):
 
 # ------------------------------------------------------------------ journal
 
-def map_of(world, done, records, state):
+def map_of(directory, world, done, records, state):
     """What the engine is and has done, for Terminan's page «Матдвижок»: fields, links, rounds, papers."""
     link = {}
     for r in records:
@@ -476,20 +481,24 @@ def map_of(world, done, records, state):
         link.setdefault((a, b), {"a": a, "b": b, "tested": 0, "papers": 0, "best_t": None})["papers"] = n
     count = {}
     for x in state["papers"].values():
-        for f in x["fields"]:
+        for f in knowledge.fields(x):
             count[f] = count.get(f, 0) + 1
+    made = adapter_maker.load(directory)
+    speak = [w.split("@")[0] for r in records for w in hl.leaves(hl.read(r["formula"]))]
     tested = [f for r in records for f in hl.fields(hl.read(r["formula"]))]
     newest = sorted(((x["date"], k) for k, x in state["papers"].items() if len(x["fields"]) >= 2), reverse=True)
     first = [k for _, k in newest if state["papers"][k]["market"]][:20]
     rest = [k for _, k in newest if k not in first][:20]
     return {"strategy": "ENGINE", "verdict": "карта движка", "made_ms": int(time.time() * 1000), "minutes_until": int(world.m["t"][-1]),
-            "fields": [{"id": f, "name": hl.FIELD_WORDS[f], "words": len(w), "papers": count.get(f, 0), "tested": tested.count(f)} for f, w in sorted(world.lang.fields.items())],
+            "fields": [{"id": f, "name": hl.FIELD_WORDS[f], "words": len(w), "papers": count.get(f, 0), "tested": tested.count(f), "made": f in knowledge.WANTED_IDS.values()} for f, w in sorted(world.lang.fields.items())],
             "links": sorted(link.values(), key=lambda x: (-x["tested"], -x["papers"]))[:400],
             "rounds": [{"round": x["round"], "tried": x["search"]["tried"], "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "tested": len(x["records"]),
                         "confirmed": sum(r["confirmed"] for r in x["records"]), "best_p": min((r["walk_forward"]["p"] for r in x["records"]), default=None), "needed_p": x["needed_p"]} for x in done],
+            "adapters": {"exams": made["exams"], "made": [{"word": a["word"], "field": hl.FIELD_WORDS[a["field"]], "words": hl.OUTPUT_WORDS[a["word"]], "says": a["says"], "made_ms": a["made_ms"],
+                                                            "tested": speak.count(a["word"])} for a in reversed(made["adapters"])]},
             "nearest": [{"name": r["strategy"], "words": r["words"], "verdict": r["verdict"], "trades": r["walk_forward"].get("trades"), "net_bps": r["walk_forward"].get("net_bps"), "p": r["walk_forward"]["p"],
                          "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps")} for r in sorted(records, key=lambda r: r["walk_forward"]["p"])[:12]],
-            "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": knowledge.wanted(state)[:19],
+            "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": [{**w, "made": sum(a["field"] == knowledge.WANTED_IDS[w["field"]] for a in made["adapters"])} for w in knowledge.wanted(state) if w["field"] in knowledge.WANTED_IDS],
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
 
 
@@ -538,7 +547,7 @@ def publish(directory, world=None, symbol="BTCUSDT"):
                                                    "checks": ["past_only", "fill_is_next_open", "result_adds_up"]}
         store.write(rows())
         store.explain(reasons())
-        store.settings([map_of(world, done, records, state), *records], configs)
+        store.settings([map_of(directory, world, done, records, state), *records], configs)
 
 
 def learn_again(directory):

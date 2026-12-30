@@ -8,8 +8,8 @@ SOURCE. The public API of arXiv (made for programs): the newest papers of ``CATE
 WHAT IS READ. Titles and abstracts are text, never instructions: they are compared with the fixed phrases of ``PHRASES``
 and nothing else is done with them. A paper that speaks of two fields is a LINK between them; ``hypothesis_language.bridge``
 builds a part of each round's new sentences over such links. Papers about markets weigh ``MARKETS`` times as much.
-``WANTED`` are fields that have no adapter yet: how often they appear says which one to write next. A program cannot
-write an adapter by itself: a new space needs a formula, a test on a known object and a word (docs/HYPOTHESES.md, 6).
+``WANTED`` are fields without a hand-written adapter: how often they appear, and with which tools, tells ``adapter_maker``
+what to put together next.
 
 WHAT IT CANNOT DO. A link says that a joint formula is worth a TRY. The search, the single test on 2024-2025, its
 threshold and the control are the same for every sentence, wherever it came from.
@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from itertools import combinations
 from pathlib import Path
+
+from .adapter_parts import PARTS
 
 API, AGENT, GAP, EVERY = "https://export.arxiv.org/api/query", "math-knowledge-reader/1.0", 4, 24 * 3600
 CATEGORIES = ("q-fin.ST", "q-fin.TR", "q-fin.MF", "q-fin.CP", "q-fin.RM", "math.PR", "math.DS", "math.DG", "math.AT", "math.AG", "math.NT", "math.RT", "math.CO", "math.OC", "math.ST",
@@ -53,8 +55,11 @@ WANTED = {
     "Перколяция и критические явления": "percolation|criticality|phase transition|renormali[sz]ation", "Гауссовские процессы и ядра": "gaussian process|reproducing kernel|kernel method",
     "Теория игр": "game theor|nash equilibri", "Энтропийные неравенства и концентрация": "concentration inequalit|log[- ]sobolev", "Стохастические уравнения в частных производных": "spde|stochastic partial",
     "Клеточные автоматы и сложность": "cellular automat|kolmogorov complexity|algorithmic information", "Геометрия Финслера и метрическая геометрия": "finsler|gromov|alexandrov space"}
+WANTED_IDS = dict(zip(WANTED, ("SYMPLECTIC", "SHEAF", "MALLIAVIN", "MEANFIELD", "BSDE", "QUANTUM", "PADIC", "LIE", "SOLITON", "STOPPING", "CAUSAL", "TENSOR", "CRITICAL", "KERNEL", "GAME",
+                               "CONCENTRATION", "SPDE", "COMPLEXITY", "METRIC")))        # their names once ``adapter_maker`` has made a translator
 _FIELDS = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in PHRASES.items()}
 _WANTED = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in WANTED.items()}
+_TOOLS = {k: re.compile(r"\b(?:" + p.phrase + ")", re.I) for k, p in PARTS.items() if p.phrase}
 ATOM = "{http://www.w3.org/2005/Atom}"
 IDENT = re.compile(r"^https?://arxiv\.org/abs/([a-z-]+(?:\.[A-Z]{2})?/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$")
 
@@ -89,6 +94,7 @@ def parse(body):
 def read_paper(ident, title, abstract, date, categories):
     words = f"{title}. {abstract}"
     return ident, {"title": title, "date": date, "categories": categories, "fields": [k for k, r in _FIELDS.items() if r.search(words)], "wanted": [k for k, r in _WANTED.items() if r.search(words)],
+                   "tools": [k for k, r in _TOOLS.items() if r.search(words)],
                    "market": any(c.startswith("q-fin") for c in categories)}
 
 
@@ -126,19 +132,28 @@ def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print):
     return state
 
 
+def fields(paper):
+    return [*paper["fields"], *(WANTED_IDS[w] for w in paper["wanted"] if w in WANTED_IDS)]
+
+
+def tools(state, field):
+    """{part of ``adapter_parts``: papers about the field that mention it}."""
+    return Counter(t for p in state["papers"].values() if field in fields(p) for t in p.get("tools", ()))
+
+
 def links(state):
     """[(field, field, weight)]: how many papers join the two."""
     count = Counter()
     for p in state["papers"].values():
-        for pair in combinations(sorted(p["fields"]), 2):
+        for pair in combinations(sorted(fields(p)), 2):
             count[pair] += MARKETS if p["market"] else 1
     return [(a, b, n) for (a, b), n in sorted(count.items())]
 
 
-def about(state, fields, most=3):
+def about(state, names, most=3):
     """The newest papers that join these fields (at least two of them; markets first)."""
-    fields = set(fields)
-    some = [(len(fields & set(p["fields"])), p["market"], p["date"], k) for k, p in state["papers"].items()]
+    joined = set(names)
+    some = [(len(joined & set(fields(p))), p["market"], p["date"], k) for k, p in state["papers"].items()]
     return [{"id": k, "title": state["papers"][k]["title"], "date": d} for n, _, d, k in sorted(some, reverse=True)[:most] if n >= 2]
 
 

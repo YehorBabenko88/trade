@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layout, edges, nearest, verdicts, cards, link, chance, bp} from '../../terminan/static/math_view.js';
+import {layout, edges, nearest, verdicts, cards, translators, link, chance, bp} from '../../terminan/static/math_view.js';
 
 const engine = {fields: [{id: 'A', name: 'а'}, {id: 'B', name: 'б'}, {id: 'C', name: 'в'}], links: [{a: 'A', b: 'B', tested: 2, papers: 1, best_t: -1}, {a: 'A', b: 'C', tested: 1, papers: 0, best_t: 2}, {a: 'B', b: 'C', tested: 0, papers: 9, best_t: null}],
   rounds: [{tried: 16000, tested: 10, confirmed: 0}, {tried: 16000, tested: 10, confirmed: 1}], knowledge: {papers: 5}};
@@ -17,6 +17,12 @@ test('verdicts are added up without inventing a proof', () => {
   const c = Object.fromEntries(cards({engine, journals: j}));
   assert.equal(c['Гипотез подтверждено'], '1'); assert.equal(c['Доказанных стратегий'], '1'); assert.equal(c['Стратегий с выводом'], '6');
   assert.equal(cards({engine: null, journals: []}).length, 2);
+});
+test('translators tell what they are and how many failed the exam', () => {
+  const t = translators({exams: {sense: 1200, passed: 30}, made: [{field: 'теория игр', words: 'цена и дельта → цена игры', says: 'выше, когда ровный рост', tested: 2, made_ms: 0}]});
+  assert.deepEqual(t.rows[0].slice(0, 4), ['теория игр', 'цена и дельта → цена игры', 'выше, когда ровный рост', 2]);
+  assert.match(t.line, /^Экзаменов: 1.230\. не отличает ни один известный закон от случайности — 1.200; приняты экзаменом — 30\.$/);
+  assert.deepEqual(translators(undefined), {rows: [], line: 'Экзаменов ещё не было.'});
 });
 test('links lead to the run of the verdict', () => {
   assert.match(link('BTCUSDT', 'math_hypotheses', 'HY_001_01'), /run=HY_001_01_BASE$/);
