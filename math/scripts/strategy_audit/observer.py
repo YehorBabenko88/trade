@@ -41,7 +41,7 @@ CHEAPEST, DEAREST = .0003, .0021                          # both sides together:
 MOVED = {"moving_exits", "learned_filter"}                # their stop is not where it was set at the entry
 BASKET = {"grid_baskets"}                                 # one row is one order of a grid: target and stop are those of the basket
 FEW = .005                                                # of the trades told by the second: the book is known in steps, a thrust between two of them is not seen
-SECONDS = {"second_scalper", "flow_scalp", "learned_filter"}
+SECONDS = {"second_scalper", "flow_scalp", "learned_filter", "book_tape_scalp"}
 
 
 def file_of(directory):
@@ -173,7 +173,9 @@ def of_data(con, directory, symbol, rng, old, get=klines):
 # ------------------------------------------------------------------ trades
 
 def journals(con, symbol):
-    return [r[:2] for r in con.execute("SELECT strategy_id,strategy_version FROM strategy_journal_state WHERE symbol=%s ORDER BY 1,2", (symbol,)).fetchall()]
+    """Every (strategy, version) that has a trade, those of the live system too."""
+    from .journal_export import _distinct
+    return sorted(r[:2] for r in _distinct(con, "strategy_id,strategy_version,symbol") if r[2] == symbol)
 
 
 COLUMNS = "variant,level_id,direction,entry_ts,entry_price,notional,take_profit,stop_loss,exit_ts,exit_price,exit_reason,gross_pnl,fees,net_pnl"
@@ -238,8 +240,8 @@ def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=N
     elif not any(inside(out, k) for k in (j, j + 1) if k < len(p.t)):            # an exit at a time is told by the minute that ended or by the one that begins
         bad.append("exit")
     if not moved and not basket:
-        # a target "one per cent after funding" goes on with the funding paid: where it was met counts
-        goal, stop = out if reason == "TP" else tp, sl if reason in ("SL", "LIQ") else None
+        # after the first half was taken the rest runs on without a target; a target "one per cent after funding" goes on with the funding paid: where it was met counts
+        goal, stop = out if reason == "TP" else None if half else tp, sl if reason in ("SL", "LIQ") else None
         if (tp is not None and s * (tp - px) < -TICK) or (stop is not None and s * (px - stop) < -TICK):
             bad.append("sides")
         if j - i > 2:
@@ -320,7 +322,7 @@ def of_links(con, directory, symbol, now=None):
     keys = [k for k in journals(con, symbol) if k[0] not in DERIVED and con.execute("SELECT 1 FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) LIMIT 1", (*k, symbol)).fetchone()]
     known = json.loads((home / "audit-learning.json").read_text(encoding="utf-8")) if (home / "audit-learning.json").exists() else {"names": []}
     unread = [f"{a} {b}" for a, b in keys if [a, b] not in known["names"]]
-    fresh = [k for k in unread if con.execute("SELECT updated_at>now()-interval '2 days' FROM strategy_journal_state WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s)", (*k.split(" "), symbol)).fetchone()[0]]
+    fresh = [k for k in unread if (con.execute("SELECT updated_at>now()-interval '2 days' FROM strategy_journal_state WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s)", (*k.split(" "), symbol)).fetchone() or [False])[0]]
     yield check("LINKS", "learning", "Обучение видит каждый журнал сделок", len(keys), len(unread) - len(fresh), ("ждут следующего обучения: " + ", ".join(fresh)) if fresh else ", ".join(unread))
     for key, file, hours, text in (("learned", "audit-learning.json", 60, "Обучение проведено недавно"), ("minutes", "minutes.npz", 24 * 9, "Копия минут для расчётов не старше девяти дней")):
         h = age(home / file)

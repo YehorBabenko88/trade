@@ -45,6 +45,7 @@ PHRASES = {
     "GRAPH": "visibility graph|graph laplacian|network topology|complex network|graph theor", "RECUR": "recurrence plot|recurrence quantification|poincar[eé] recurrence|recurrence time",
     "WAVE": "wavelet|multiresolution|scattering transform", "COPULA": "copula|tail dependence", "CHANGE": "change[- ]point|structural break|regime[- ]switch|cusum",
     "DIFFUSION": "stochastic differential|ornstein|langevin|fokker|diffusion process|mean[- ]revert", "TROPICAL": "tropical|max[- ]plus|min[- ]plus|idempotent semiring",
+    "LADDER": "volume profile|footprint chart|order flow imbalance|price level volume|volume at price|trade imbalance",
     "PLACES": "price discovery|cross[- ]exchange|cross[- ]market|lead[- ]lag|market fragmentation", "FORCED": "liquidation|margin call|forced selling|fire sale|deleverag",
     "CROWD": "herding|crowding|trader position|retail (?:trader|investor)|sentiment",
     "MARKET": "order book|order flow|market microstructure|price impact|limit order", "TABLE": "funding rate|open interest|technical (?:indicator|analysis)|cryptocurrenc|bitcoin"}
