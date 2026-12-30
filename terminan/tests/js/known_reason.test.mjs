@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {METHODS, parse, reason, setting, shape, settingRows, summary} from '../../terminan/static/known_reason.js';
+import '../../terminan/static/strategy_reason.js';
+
+const R = globalThis.TerminanStrategyReason, T = 1.7e12, H = 36e5;
+
+test('every method of the audit has words, and no other', () => {
+  const read = f => readFileSync(new URL(`../../../math/scripts/strategy_audit/${f}.py`, import.meta.url), 'utf8');
+  const source = read('known') + read('known_classic'), names = new Set();
+  for (const m of source.matchAll(/@method\("([A-Z0-9_]+)", family="([A-Z]+)"\)/g)) names.add(`${m[2]}_${m[1]}`);
+  for (const m of source.matchAll(/METHODS\["([A-Z0-9_]+)"\]/g)) names.add(m[1]);
+  for (const m of source.matchAll(/"(FIB_[A-Z0-9_]+)": /g)) names.add(m[1]);
+  for (const n of ['GARTLEY', 'BAT', 'BUTTERFLY', 'CRAB']) names.add('HARMONIC_' + n);
+  assert.deepEqual([...names].sort(), Object.keys(METHODS).sort());
+});
+
+test('names, settings and reasons', () => {
+  assert.equal(parse('KNOWN_1H_NOTHING_WF'), null);
+  assert.equal(R.title('KNOWN_1H_FIB_618_WF'), 'Фибоначчи 0,618 · 1ч · параметры по прошлому');
+  assert.equal(setting('pullback/atr/flip'), 'вход на откате в половину ATR, стоп 2 ATR, выход по обратному сигналу');
+  const d = {signal_ms: T + 40 * H, side: 1, points: [[T, 100], [T + 10 * H, 110], [T + 20 * H, 103.82]], entry: 'now', values: {}, checks: ['result_adds_up']};
+  const r = R.reason('KNOWN_1H_FIB_618_WF', d);
+  assert.match(r.setup, /0,618.*Лонг, свечи 1ч.*100 .* → 110/); assert.deepEqual(r.checkNames, ['результат сходится']);
+  assert.equal(R.zone('KNOWN_1H_FIB_618_WF', d), null);
+  assert.equal(R.shape('SMC_1H_OB_WF', d), null);
+  const text = summary(parse('KNOWN_1D_TREND_PSAR_WF'), {verdict: 'мало данных', whole_history: {trades: 31, net_bps: -5}}).join(' ');
+  assert.match(text, /слишком мало.*2026 год: сделок нет/);
+  assert.equal(settingRows(null, [{config: 'now/own/2r', trades: 3, net_bps: 1, win_rate: null}])[1][0][3], '—');
+});
+
+test('levels, circles, fan and figures are drawn where the rules put them', () => {
+  const d = {signal_ms: T + 30 * H, points: [[T, 100], [T + 10 * H, 110]]}, main = run => R.shape(run, d).lines.filter(l => l.main).at(-1);
+  assert.ok(Math.abs(main('KNOWN_1H_FIB_618_WF').points[0][1] - 103.82) < 1e-9);
+  const arc = main('KNOWN_1H_FIB_CIRCLE_618_WF');
+  assert.equal(arc.text, '0,618');
+  for (const [t, y] of arc.points) assert.ok(Math.abs(Math.hypot((t - T - 10 * H) / (10 * H), (110 - y) / 10) - .618) < 1e-9);
+  const fan = main('KNOWN_1H_FIB_FAN_382_WF').points;
+  assert.ok(Math.abs(fan[0][1] + (fan[1][1] - fan[0][1]) / 3 - 106.18) < 1e-9);                      // under the end of the leg the ray is at 0.382
+  const ext = R.shape('KNOWN_1H_FIB_EXT_1618_WF', {...d, points: [...d.points, [T + 15 * H, 105]]}).lines.at(-1);
+  assert.ok(ext.main && Math.abs(ext.points[0][1] - 121.18) < 1e-9);
+  assert.equal(R.shape('KNOWN_1H_DAY_ASIA_WF', {...d, points: [[T, 110], [T, 100]]}).lines.length, 2);
+  assert.equal(R.shape('KNOWN_1H_FRACTAL_BREAK_WF', {...d, points: [[T, 110]]}).lines[0].points[1][0], d.signal_ms);
+  assert.equal(R.shape('KNOWN_1H_TREND_MACD_WF', {...d, points: []}), null);
+});

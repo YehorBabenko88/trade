@@ -393,6 +393,7 @@ STATIC_FILES = {
     "/static/scalper_reason.js": ("static/scalper_reason.js", _JS, "no-cache"),
     "/static/research_reason.js": ("static/research_reason.js", _JS, "no-cache"),
     "/static/smart_reason.js": ("static/smart_reason.js", _JS, "no-cache"),
+    "/static/known_reason.js": ("static/known_reason.js", _JS, "no-cache"),
     "/static/smart_money.js": ("static/smart_money.js", _JS, "no-cache"),
     "/static/math_view.js": ("static/math_view.js", _JS, "no-cache"),
     "/static/learned_reason.js": ("static/learned_reason.js", _JS, "no-cache"),

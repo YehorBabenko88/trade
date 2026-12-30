@@ -112,7 +112,7 @@
     let hi = -Infinity, lo = Infinity;
     for (const r of view) { hi = Math.max(hi, N(r.h)); lo = Math.min(lo, N(r.l)); }
     const t = S.selected && S.markers.get(S.selected);
-    if (t) for (const p of [t.take_profit, t.stop_loss, t.entry_price, t.exit_price, t.smc_zone?.low, t.smc_zone?.high]) if (fin(p)) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
+    if (t) for (const p of [t.take_profit, t.stop_loss, t.entry_price, t.exit_price, t.smc_zone?.low, t.smc_zone?.high, ...(t.shape?.lines || []).filter(l => l.main).flatMap(l => l.points.map(p => p[1]))]) if (fin(p)) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
     if (!Number.isFinite(hi)) { hi = 1; lo = 0; }
     const span = Math.max(hi - lo, Math.abs(hi) * 1e-6, 1e-9); hi += span * 0.06; lo -= span * 0.06;
     const ph = g.h - g.pad.t - g.pad.b, y = p => g.pad.t + (hi - p) / (hi - lo) * ph;
@@ -263,6 +263,17 @@
       label(x, `${word} ${signed(v, 2)} %`, X + 5, Y + (v > 0 === (t.side === 'LONG') ? -7 : 13));
     }
   }
+  /** The construction the selected trade was read from: legs, levels, circles; the line that gave the signal is bright. */
+  function drawShape(x, g, y, shape) {
+    x.save(); x.beginPath(); x.rect(g.pad.l, g.pad.t, g.w - g.pad.l - g.pad.r, g.h - g.pad.t - g.pad.b); x.clip();
+    for (const l of shape.lines) {
+      x.strokeStyle = x.fillStyle = l.main ? '#d5c6ff' : '#ab8fff80'; x.lineWidth = l.main ? 1.5 : 1;
+      x.beginPath(); l.points.forEach(([t, p], k) => x[k ? 'lineTo' : 'moveTo'](g.xTime(t), y(p))); x.stroke();
+      const [t, p] = l.points.at(-1);
+      if (l.text) x.fillText(l.text, g.xTime(t) + 3, y(p) - 3);
+    }
+    x.restore();
+  }
   function drawTrades(x, g, y, tStart, tEnd) {
     const right = g.w - g.pad.r;
     for (const t of S.markers.values()) {
@@ -283,6 +294,7 @@
             x.fillStyle='#d5c6ff';x.fillText(zone.kind,xz+4,y(zone.high)+10);
           }
         }
+        if (t.shape) drawShape(x, g, y, t.shape);
         x.lineWidth = 1.5;
         if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; label(x, 'TP ' + t.take_profit, xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
         if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; label(x, 'SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
@@ -620,6 +632,7 @@
     }
     const zone = R.zone(S.run, S.details.get(key));
     if (zone && !t.smc_zone) { t.smc_zone = zone; draw(); }
+    if (!t.shape && (t.shape = R.shape(S.run, S.details.get(key)))) draw();
     return R.reason(S.run, S.details.get(key));
   }
   /** Fills ``box``: what happened, the rule with its values, the checks; every other indicator is folded away. */
@@ -766,7 +779,7 @@
   async function entryStats() {
     const box = $('sv-entry-stats'), run = S.run;
     const known = R?.parse(run);
-    const own = known?.research || known?.learned || known?.smart;
+    const own = known?.research || known?.learned || known?.smart || known?.known;
     $('sv-configs').hidden = !own && !known?.scalp; $('sv-entry').hidden = !known || !!own;
     if (own) return allSettings(known, run);
     if (known?.scalp) allSettings(known, run);

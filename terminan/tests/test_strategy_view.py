@@ -284,7 +284,7 @@ class Routes(unittest.TestCase):
             self.assertEqual((status, d["trading_authorized"], d["engine"]["strategy"]), (200, False, "ENGINE"))
             self.assertEqual(([r["strategy"] for r in d["learning"]], d["journals"][0]["strategy"]), (["PORTFOLIO_ONE"], "smart_money"))
         page = (Path(sv.__file__).parent / "math_view.html").read_text(encoding="utf-8")
-        for path in ("/static/math_view.js", "/static/smart_money.js", "/static/smart_reason.js"):
+        for path in ("/static/math_view.js", "/static/smart_money.js", "/static/smart_reason.js", "/static/known_reason.js"):
             self.assertIn(path, STATIC_FILES)
         self.assertIn("trading_authorized=false", page)
 

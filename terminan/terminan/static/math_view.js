@@ -9,7 +9,7 @@ export const bp = v => fin(v) ? (v > 0 ? '+' : '') + num(v / 100, 2) + ' %' : '�
 const pc = v => fin(v) ? (v > 0 ? '+' : '') + num(v, 1) + ' %' : '—';
 export const chance = p => p == null ? '—' : p < 1e-4 ? '< 0,01 %' : num(p * 100, p < .01 ? 3 : 1) + ' %';
 const FAMILY = {level_situations: 'Ситуации у уровней', grid_baskets: 'Сетки и усреднение', neural_walk: 'Нейросети', math_hypotheses: 'Гипотезы матдвижка', moving_exits: 'Подвижные стоп и цель',
-  learned_filter: 'Обучение на всех сделках', second_scalper: 'Скальпинг', smart_money: 'Смарт-мани и гэпы'};
+  learned_filter: 'Обучение на всех сделках', second_scalper: 'Скальпинг', smart_money: 'Смарт-мани и гэпы', known_methods: 'Известные методы: дельта, OI, Фибоначчи, индикаторы'};
 const ROLE = {second_scalper: ['_WF', '_BASE'], grid_baskets: ['_BEST'], math_hypotheses: ['_BASE'], moving_exits: [''], learned_filter: ['']};
 export const familyName = id => FAMILY[id] || id;
 /** The chart page of a strategy, with the run that its verdict speaks about. */
