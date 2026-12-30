@@ -320,7 +320,11 @@ def _worst(x, low, a, b, width):
 
 
 class Market:
-    """The minutes and their mirror image: a short is a long of the negative prices."""
+    """The minutes and their mirror image: a short is a long of the negative prices.
+
+    ``configs`` are the exits compared; ``beside`` those shown on the same signals (another module may bring others)."""
+    configs, default, label = CONFIGS, DEFAULT, staticmethod(config_name)
+    beside = tuple(CONFIGS.index((.0115, d, hold)) for d, hold in itertools.product(STOPS, HOLDS))
 
     def __init__(self, m):
         self.m, n = m, len(m["t"]) // WIDTH
@@ -335,9 +339,10 @@ class Market:
         self.days = np.arange(self.day[0], self.day[-1] + 1)
         self.last = np.searchsorted(self.day, self.days, side="right") - 1       # last row of each day
 
-    def exits(self, q, configs=CONFIGS):
+    def exits(self, q, configs=None):
         """(exit row, reason, exit price) arrays of (signals, configs). The stop is looked at first within a minute;
         a minute that opens beyond it fills at its open. A resting entry can lose, never win, in its own minute."""
+        configs = self.configs if configs is None else configs
         m, n = self.m, len(self.m["t"])
         i, s, px = q["fill"], q["side"], q["px"]
         t = m["t"]
@@ -403,24 +408,24 @@ class Market:
 
 def usual(market, step=10):
     """Mean net result of entries at ANY minute (every tenth), by month, side and configuration, market entries."""
-    m = market.m
+    m, configs = market.m, market.configs
     i = np.arange(1440, len(m["t"]) - 1, step)
     i = i[engine.unbroken(m["t"], i)]
     month = m["t"][i].astype("datetime64[ms]").astype("datetime64[M]").astype("i8")
     first = month[0]
-    plain = tuple(c for c in CONFIGS if c[0] != "NEXT")
-    out = np.full((int(month[-1] - first) + 1, 2, len(CONFIGS)), np.nan)
+    plain = tuple(c for c in configs if c[0] != "NEXT")
+    out = np.full((int(month[-1] - first) + 1, 2, len(configs)), np.nan)
     for side in (1, -1):
         q = {"fill": i, "side": np.full(len(i), side), "px": m["o"][i], "rests": False}
         j, why, price = market.exits(q, plain)
         for c, config in enumerate(plain):
             net = market.result(q, j[:, c], why[:, c], price[:, c])[1]
             total = np.bincount(month - first, net) / np.maximum(np.bincount(month - first), 1)
-            out[:, (side < 0) * 1, CONFIGS.index(config)] = total
+            out[:, (side < 0) * 1, configs.index(config)] = total
     # the next level is on average about 2.5 % away: it is compared with the 2 % target
-    for c, (goal, d, hold) in enumerate(CONFIGS):
+    for c, (goal, d, hold) in enumerate(configs):
         if goal == "NEXT":
-            out[:, :, c] = out[:, :, CONFIGS.index((.02, d, hold))]
+            out[:, :, c] = out[:, :, configs.index((.02, d, hold))]
     return first, out
 
 
@@ -492,22 +497,22 @@ def alone(i, j):
 def one(market, name, q, table, trials):
     """The record of a strategy, the kept trades {role: (signals, configuration)} and the row of every configuration."""
     first, normal = table
-    m, n = market.m, len(q["fill"])
+    m, n, configs = market.m, len(q["fill"]), market.configs
     j, why, price = market.exits(q)
-    gross, net, paid = (np.empty((n, len(CONFIGS))) for _ in range(3))
-    for c in range(len(CONFIGS)):
+    gross, net, paid = (np.empty((n, len(configs))) for _ in range(3))
+    for c in range(len(configs)):
         gross[:, c], net[:, c], paid[:, c] = market.result(q, j[:, c], why[:, c], price[:, c])
-    worst = np.empty((n, len(CONFIGS)))
+    worst = np.empty((n, len(configs)))
     for side in (1, -1):
         k = np.flatnonzero(q["side"] == side)
-        for c in range(len(CONFIGS)):
+        for c in range(len(configs)):
             low = _worst(market.dn[side], market.dnb[side], q["fill"][k], j[k, c].astype("i8"), WIDTH)
             floor = np.where(why[k, c] == engine.SL, price[k, c] * side, low)
             worst[k, c] = np.minimum(np.maximum(low, floor) / q["px"][k] - side, 0)
     entered = m["t"][q["fill"]]
     month = entered.astype("datetime64[ms]").astype("datetime64[M]").astype("i8") - first
     common = normal[month, (q["side"] < 0) * 1]                                    # (signals, configurations)
-    daily = np.stack([market.daily(q, j[:, c], net[:, c]) for c in range(len(CONFIGS))])
+    daily = np.stack([market.daily(q, j[:, c], net[:, c]) for c in range(len(configs))])
     when = market.days * data.DAY
     sealed, end = evaluate.ms(evaluate.HOLDOUT), int(m["t"][-1]) + 1
     old = np.flatnonzero(entered < sealed)
@@ -525,22 +530,21 @@ def one(market, name, q, table, trials):
 
     record = {"strategy": name, "signals": n, "signals_before_2026": len(old)}
     every = np.arange(n)
-    c = DEFAULT
-    record["default"] = dict(describe(market, q, every, cols(every, c), common[:, c]), config=config_name(c))
+    c = market.default
+    record["default"] = dict(describe(market, q, every, cols(every, c), common[:, c]), config=market.label(c))
     k = alone(q["fill"], j[:, c])
     record["default_one_at_a_time"] = describe(market, q, k, cols(k, c), common[k, c])
     record["same_signals"] = {}                                 # what the stop and the time limit change, nothing else
-    for d, hold in itertools.product(STOPS, HOLDS):
-        v = CONFIGS.index((.0115, d, hold))
+    for v in market.beside:
         x = describe(market, q, every, cols(every, v), common[:, v])
-        record["same_signals"][config_name(v)] = {f: x[f] for f in ("net_bps", "net_ci", "win_rate", "worst_pct", "max_drawdown_trades", "most_open", "edge_bps")}
+        record["same_signals"][market.label(v)] = {f: x[f] for f in ("net_bps", "net_ci", "win_rate", "worst_pct", "max_drawdown_trades", "most_open", "edge_bps")}
     kept, folds, parts, series = {"BASE": (every, c)}, [], [], []
     for lo, hi in evaluate.periods(end):
         v = best(lo)
         if v is None:
             continue
         k = np.flatnonzero((entered >= lo) & (entered < hi))
-        folds.append({"from": str(np.datetime64(lo, "ms").astype("datetime64[D]")), "config": config_name(v), "trades": len(k), "net_bps": bps(net[k, v].mean()) if len(k) else None})
+        folds.append({"from": str(np.datetime64(lo, "ms").astype("datetime64[D]")), "config": market.label(v), "trades": len(k), "net_bps": bps(net[k, v].mean()) if len(k) else None})
         parts.append((k, np.full(len(k), v)))
     if parts:
         k, v = (np.concatenate(x) for x in zip(*parts))
@@ -557,13 +561,13 @@ def one(market, name, q, table, trials):
         v = best(sealed)
         k = np.flatnonzero(entered >= sealed)
         kept["2026"] = k, v
-        record["holdout"] = dict(describe(market, q, k, cols(k, v), common[k, v], sealed, end), config=config_name(v))
+        record["holdout"] = dict(describe(market, q, k, cols(k, v), common[k, v], sealed, end), config=market.label(v))
     record["verdict"] = judge(record)
     b = np.searchsorted(when, sealed)
-    rows = [{"config": config_name(v), "trades": len(old), "net_bps": bps(daily[v, :b].sum() / max(len(old), 1)), "win_rate": round(float((net[old, v] > 0).mean()), 4) if len(old) else None,
+    rows = [{"config": market.label(v), "trades": len(old), "net_bps": bps(daily[v, :b].sum() / max(len(old), 1)), "win_rate": round(float((net[old, v] > 0).mean()), 4) if len(old) else None,
              "t": round(float(daily[v, :b].mean() / daily[v, :b].std() * math.sqrt(b)), 3) if daily[v, :b].std() > 0 else None,
              "worst_pct": round(float(worst[old, v].min()) * 100, 2) if len(old) else None, "edge_bps": bps((net[old, v] - common[old, v]).mean()) if len(old) else None,
-             "sealed_bps": bps(daily[v, b:].sum() / max(n - len(old), 1))} for v in range(len(CONFIGS))]
+             "sealed_bps": bps(daily[v, b:].sum() / max(n - len(old), 1))} for v in range(len(configs))]
     # one trade per signal of a role: exits, results
     save = {}
     for role, (k, v) in kept.items():
