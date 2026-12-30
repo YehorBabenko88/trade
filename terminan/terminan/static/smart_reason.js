@@ -43,9 +43,9 @@ export function reason(p, d) {
 export const zone = (p, d) => d?.zone ? {kind: levelName(p), low: d.zone[0], high: d.zone[1], known_ms: d.born_ms} : null;
 
 export function summary(p, r) {
-  const out = [`Вывод: ${r.verdict}.`], b = r.default || r.whole_history || {}, w = r.walk_forward || {}, h = r.holdout || {}, g = r.closing;
+  const out = [`Вывод: ${r.verdict}.`], b = r.whole_history || {}, w = r.walk_forward || {}, h = r.holdout || {}, g = r.closing;
   const of = x => `${bp(x.net_bps)} на сделку, сделок ${count(x.trades)}`;
-  if (b.trades) out.push(`Заданные параметры, до 2026: ${of(b)}.`);
+  if (b.trades) out.push(`Заданные параметры, вся история: ${of(b)}.`);
   if (w.trades) out.push(`Параметры по прошлому: ${bp(w.net_bps)} на сделку (возможный разброс ${bp(w.net_ci?.[0])} … ${bp(w.net_ci?.[1])}), сделок ${count(w.trades)}.`);
   out.push(h.trades ? `2026 год: ${of(h)}.` : '2026 год: сделок нет.');
   if (g) out.push(`Закрываются ли гэпы: ${num(g.closed * 100, 1)} % закрылись за время сделки; на такое же расстояние в другую сторону цена доходила в ${num(g.other_side * 100, 1)} % случаев. Гэпов ${count(g.gaps)}, средний размер ${num(g.size_bps / 100, 2)} %.`);

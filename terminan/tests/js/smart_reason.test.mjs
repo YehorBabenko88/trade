@@ -22,7 +22,8 @@ test('an entry, its zone and its record in words', () => {
   assert.deepEqual(R.zone('SMC_1H_OB_WF', d), {kind: 'OB 1ч', low: 40000, high: 40100, known_ms: 1.69e12});
   assert.equal(R.zone('HY_001_01_BASE', d), null);
   assert.equal(setting('confirm/pool'), 'вход после подтверждающей свечи, цель у стопов за противоположной вершиной');
-  const p = R.parse('GAP_1H_FILL_BASE'), text = R.summary(p, {verdict: 'убыточна', walk_forward: {trades: 5, net_bps: -10, net_ci: [-20, 1]}, holdout: {trades: 0}, closing: {gaps: 100, closed: .7, other_side: .69, size_bps: 20}}).join(' ');
+  const p = R.parse('GAP_1H_FILL_BASE'), text = R.summary(p, {verdict: 'убыточна', default: 'touch/full', whole_history: {trades: 1234, net_bps: -12}, walk_forward: {trades: 5, net_bps: -10, net_ci: [-20, 1]}, holdout: {trades: 0}, closing: {gaps: 100, closed: .7, other_side: .69, size_bps: 20}}).join(' ');
+  assert.match(text, /вся история: -0,120 % на сделку, сделок 1.234/);
   assert.match(text, /70,0 % закрылись.*69,0 %/);
   assert.equal(R.settingRows(p, [{config: 'touch/half', trades: 3, net_bps: 1, win_rate: .5, sealed_bps: null}])[1][0][0], 'вход сразу, цель: половина гэпа');
 });
