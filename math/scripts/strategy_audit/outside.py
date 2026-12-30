@@ -150,8 +150,10 @@ def trickle(directory, seconds, now=None, get=get, sleep=time.sleep, clock=time.
         if found:
             with open(folder(directory) / "forced.csv", "a", encoding="ascii", newline="\n") as f:
                 f.writelines(f"{i},{t},{usd:.2f}\n" for i, t, usd in found)
-        # the last page may lack a row or two; a page that begins and ends at one moment is stepped over
-        state["at"] = until if len(rows) < 450 else rows[-1][2] + (rows[-1][2] == state["at"])
+        # A page may be short in the middle of the years, so a short one ends nothing. One that brings nothing later than its own
+        # beginning is stepped over: by a moment, by a day when it is empty.
+        last = max((r[2] for r in rows), default=None)
+        state["at"] = min(until, state["at"] + DAY if last is None else max(last, state["at"] + 1))
         part = file.with_suffix(".part")
         part.write_text(json.dumps(state), encoding="utf-8")
         part.replace(file)

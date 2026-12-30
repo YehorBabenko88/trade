@@ -39,19 +39,21 @@ def test_liquidations_trickle_in_and_go_on_where_they_stopped(tmp_path, monkeypa
     a = ou.ends(*ou.FIRST)[0]
     r = lambda i, t, sym, amount, match: [["pos", i, a + t, None, sym, amount, 100.0, None, match, 1, None, None]]     # noqa: E731
     first = [r(1, 5, "tBTCUSD", 2.0, 0), r(1, 5, "tBTCUSD", 2.0, 1), r(2, 9, "tETHUSD", 5.0, 0)] + [r(9, 10 + k, "tXRPUSD", 1.0, 0) for k in range(496)] + [r(3, MIN, "tBTCF0:USTF0", -3.0, 0)]
-    pages, asked, clock = [first, [first[-1], r(4, 2 * MIN, "tBTCUST", 1.0, 0)]], [], [0.0]
+    # the second page is short although years follow it: only an exchange with nothing left ends the reading
+    every, sizes, asked, clock = first + [r(4, 2 * MIN, "tBTCUST", 1.0, 0), r(5, 3 * ou.DAY, "tBTCUSD", 4.0, 0)], [500, 2], [], [0.0]
 
     def get(url):
         asked.append(int(url.split("start=")[1].split("&")[0]))
-        return json.dumps(pages[len(asked) - 1]).encode()
+        return json.dumps([x for x in every if x[0][2] >= asked[-1]][:sizes[len(asked) - 1] if len(asked) <= 2 else 500]).encode()
     go = lambda: ou.trickle(tmp_path, 30, now=(a + 5 * ou.DAY) / 1000, get=get, sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])      # noqa: E731
     assert go()["at"] == a + MIN and clock[0] == 30 and len(asked) == 1                                      # one page in half a minute
     assert ou.forced(tmp_path, a + 9 * ou.DAY) is None
-    assert go()["at"] == a + 5 * ou.DAY and asked == [a, a + MIN]
-    go()
-    assert len(asked) == 2                                                                                   # nothing left: it only sleeps
+    assert go()["at"] == a + 2 * MIN and asked == [a, a + MIN] and ou.forced(tmp_path, a + 5 * ou.DAY) is None
+    for _ in range(9):
+        state = go()
+    assert state["at"] == a + 5 * ou.DAY and asked[2:] == [a + 2 * MIN, a + 3 * ou.DAY, a + 3 * ou.DAY + 1, a + 4 * ou.DAY + 1]
     got = ou.forced(tmp_path, a + 5 * ou.DAY)
-    assert got["t"].tolist() == [a, a + MIN, a + 2 * MIN] and got["longs"].tolist() == [200, 0, 100] and got["shorts"].tolist() == [0, 300, 0]
+    assert got["t"].tolist() == [a, a + MIN, a + 2 * MIN, a + 3 * ou.DAY] and got["longs"].tolist() == [200, 0, 100, 400] and got["shorts"].tolist() == [0, 300, 0, 0]
 
 
 def test_words_do_not_know_the_future_and_say_what_they_mean(monkeypatch):
