@@ -2,9 +2,17 @@
 
 Simulated returns are labels, never entry features or live qualification.
 The initial cutoff preserves the archive audit's sealed 2026 period.
+
+The journal holds more than ten million closed trades. Copying each of them one
+by one would take weeks and a model of the newest samples would see one strategy
+only. Every (strategy, version, symbol) therefore gives the SAME number of its
+closed trades, drawn by a hash of the trade's key: the draw is spread evenly over
+its variants and years and is repeated only when that journal changed. The model
+of ALL trades is ``math/scripts/strategy_audit/run_learning.py``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -15,6 +23,7 @@ SOURCES = ('STRATEGY_JOURNAL', 'RESEARCH_EXPERIMENT')
 TARGET = 'simulated_net_return_bps'
 PURPOSE = 'SIMULATION_RESEARCH'
 MAX_PACKET = 20_000
+DRAW_TIMEOUT = 300                     # seconds: one ordered pass over the trades of one strategy
 
 SCHEMA = [
 "ALTER TABLE ml_event_samples ADD COLUMN source text NOT NULL DEFAULT 'LIVE_GRID'",
@@ -80,6 +89,57 @@ POLICY_SCHEMA = [
  FOR EACH ROW EXECUTE FUNCTION simulation_learning_policy_changed()""",
 ]
 
+SAMPLING_SCHEMA = [
+"DROP TRIGGER IF EXISTS strategy_journal_learning ON strategy_journal_trades",
+"DROP FUNCTION IF EXISTS simulation_journal_feedback()",
+"""CREATE TABLE simulation_learning_journal(
+ strategy_id text NOT NULL, strategy_version text NOT NULL, symbol text NOT NULL,
+ mark text NOT NULL, samples integer NOT NULL, sampled_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(strategy_id,strategy_version,symbol))""",
+"ALTER TABLE simulation_learning_policy ADD COLUMN samples_per_strategy integer NOT NULL DEFAULT 2500 CHECK(samples_per_strategy BETWEEN 1 AND 20000)",
+"UPDATE simulation_learning_policy SET max_training_samples=100000",
+"UPDATE simulation_learning_outbox SET status='SUPERSEDED',payload=NULL,completed_at=now() WHERE source='STRATEGY_JOURNAL' AND status='PENDING'",
+"UPDATE ml_event_samples SET quality_status='SUPERSEDED' WHERE source='STRATEGY_JOURNAL' AND quality_status='GOOD'",
+"""CREATE OR REPLACE FUNCTION simulation_learning_policy_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF NEW.train_before IS DISTINCT FROM OLD.train_before THEN
+   DELETE FROM simulation_learning_journal;
+ END IF;
+ RETURN NEW;
+ END $$""",
+]
+
+# Every strategy of the journal by its index, without reading its trades.
+JOURNALS = """WITH RECURSIVE k AS (
+ (SELECT strategy_id,strategy_version,symbol FROM strategy_journal_trades
+  ORDER BY strategy_id,strategy_version,symbol LIMIT 1)
+ UNION ALL
+ SELECT n.* FROM k, LATERAL (SELECT t.strategy_id,t.strategy_version,t.symbol FROM strategy_journal_trades t
+  WHERE (t.strategy_id,t.strategy_version,t.symbol)>(k.strategy_id,k.strategy_version,k.symbol)
+  ORDER BY t.strategy_id,t.strategy_version,t.symbol LIMIT 1) n)
+ SELECT k.*,s.first_ts,s.through,s.updated_at,j.mark FROM k
+ LEFT JOIN strategy_journal_state s USING(strategy_id,strategy_version,symbol)
+ LEFT JOIN simulation_learning_journal j USING(strategy_id,strategy_version,symbol)"""
+
+DRAW = """SELECT t.*,simulation_journal_key(t.symbol,t.variant,t.entry_ts,t.level_id,t.strategy_id,t.strategy_version) AS key,
+ d.detail->'values' AS known FROM (SELECT * FROM strategy_journal_trades
+ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND entry_ts<$4 AND exit_ts<$4
+ AND net_pnl IS NOT NULL AND exit_reason IS DISTINCT FROM 'END'
+ ORDER BY hashtextextended(variant||':'||level_id||':'||extract(epoch FROM entry_ts),0),variant,level_id,entry_ts LIMIT $5) t
+ LEFT JOIN strategy_signal_details d ON d.symbol=t.symbol AND d.strategy_id=t.strategy_id
+ AND d.strategy_version=t.strategy_version AND d.signal_id=t.level_id"""
+
+
+def journal_mark(row, cutoff, walked, now=None):
+    """Changes exactly when the trades before the cutoff may have changed.
+
+    A walked journal only appends, a published one changes with its publication.
+    A journal that is still filled from the archive is drawn again every week."""
+    state=f"{cutoff.isoformat()}|{row['first_ts']}"
+    if row['updated_at'] is None or (walked and row['through']<cutoff):
+        return state+'|week '+'-'.join(map(str,(now or datetime.now(timezone.utc)).isocalendar()[:2]))
+    return state if walked else state+f"|{row['updated_at']}"
+
 
 def _doc(v):
     return json.loads(v) if isinstance(v, str) else v
@@ -102,10 +162,11 @@ def _sample(symbol, side, entry, end, price, notional, net, cutoff, extra=None, 
             return None
         if not all(math.isfinite(x) for x in (price, notional, net)):
             return None
+        side = str(side).lower()                     # the journal stores LONG / SHORT
         direction = 1 if side in ('long', 'buy') else -1 if side in ('short', 'sell') else 0
         if not direction:
             return None
-        features = {'direction': direction, 'entry_price': price}
+        features = {'direction': direction}
         for key, value in (extra or {}).items():
             if value is not None and type(value) in (int, float) and math.isfinite(value):
                 features[key] = value
@@ -121,7 +182,16 @@ def _sample(symbol, side, entry, end, price, notional, net, cutoff, extra=None, 
 def journal_sample(row, cutoff):
     if row.get('exit_reason') == 'END':
         return None  # censored mark-to-market positions are not closed outcomes
-    extras = {k: row.get(k) for k in ('level_price','vol_24h','trend_7d','take_profit','stop_loss')}
+    # Distances, not prices: a price would tell the model the year instead of the situation.
+    extras = {k: row.get(k) for k in ('vol_24h','trend_7d')}
+    try:
+        for name in ('level_price','take_profit','stop_loss'):
+            if row.get(name) is not None:
+                extras[name+'_distance_bps'] = (float(row[name])/float(row['entry_price'])-1)*10_000
+    except (KeyError,TypeError,ValueError,ZeroDivisionError):
+        return None
+    for name, value in (_doc(row.get('known')) or {}).items():
+        extras['entry:'+str(name)[:100]] = value
     if row.get('strategy_id'):
         extras['strategy:'+str(row['strategy_id'])[:100]]=1
     return _sample(row.get('symbol'),row.get('direction'),row.get('entry_ts'),row.get('exit_ts'),
@@ -162,44 +232,53 @@ class SimulationLearning:
         self.last_run = 0.0
         self.state = {'state':'NOT_RUN'}
 
-    async def _backfill(self):
+    async def _sample_journal(self, policy):
+        """Draws the trades of ONE journal that changed; the others wait for the next passes."""
+        from .strategy_journal import WALKED
+        cutoff=policy['train_before']
+        for row in await self.pool.fetch(JOURNALS):
+            key=(row['strategy_id'],row['strategy_version'],row['symbol'])
+            mark=journal_mark(row,cutoff,key[:2] in WALKED)
+            if mark!=row['mark']:
+                break
+        else:
+            return 0,0
+        entity=json.dumps(key);revision=hashlib.sha256(mark.encode()).hexdigest()
         async with self.pool.acquire() as con:
             async with con.transaction():
-                await con.execute("SET LOCAL TIME ZONE 'UTC'")
-                p = await con.fetchrow("SELECT * FROM simulation_learning_policy WHERE name='default' FOR UPDATE")
-                if p['backfill_done']:
-                    return
-                after = _doc(p['backfill_after']) or [None,None,None,None,None,None]
-                after[2] = _time(after[2]) if after[2] else None
-                rows = await con.fetch("""SELECT t.*,to_jsonb(t)::text AS payload,
-                    simulation_journal_key(symbol,variant,entry_ts,level_id,strategy_id,strategy_version) AS key
-                    FROM strategy_journal_trades t WHERE $1::text IS NULL OR
-                    (symbol,variant,entry_ts,level_id,strategy_id,strategy_version)>
-                    ($1::text,$2::text,$3::timestamptz,$4::bigint,$5::text,$6::text)
-                    ORDER BY symbol,variant,entry_ts,level_id,strategy_id,strategy_version LIMIT $7 FOR SHARE OF t""",
-                    *after,self.batch_size)
+                rows=await con.fetch(DRAW,*key,cutoff,policy['samples_per_strategy'],timeout=DRAW_TIMEOUT)
+                samples=[]
                 for r in rows:
-                    if r['exit_ts'] is not None and r['exit_ts'] < p['train_before'] and r['net_pnl'] is not None:
-                        await con.execute("""INSERT INTO simulation_learning_outbox(source,source_key,revision,payload)
-                            SELECT 'STRATEGY_JOURNAL',$1,md5($2),$2::jsonb
-                            WHERE NOT EXISTS(SELECT 1 FROM simulation_learning_outbox
-                                WHERE source='STRATEGY_JOURNAL' AND source_key=$1)
-                            ON CONFLICT DO NOTHING""",r['key'],r['payload'])
-                if rows:
-                    r=rows[-1]
-                    after=[r['symbol'],r['variant'],r['entry_ts'].isoformat(),r['level_id'],r['strategy_id'],r['strategy_version']]
-                await con.execute("""UPDATE simulation_learning_policy SET backfill_after=$1::jsonb,backfill_done=$2
-                    WHERE name='default'""",json.dumps(after,default=str),len(rows)<self.batch_size)
+                    sample=journal_sample(dict(r),cutoff)
+                    if sample is None:
+                        continue
+                    provenance={'source_key':r['key'],'revision':revision,'train_before':cutoff.isoformat(),
+                                'research_only':True,'trading_authorized':False}
+                    samples.append((sample['symbol'],sample['feature_ts'],sample['event_ts'],json.dumps(sample['features']),
+                        json.dumps(sample['target']),sample['split_group'],sample['label_end_ts'],r['key'],
+                        revision,json.dumps(provenance),entity))
+                await con.execute("""UPDATE ml_event_samples SET quality_status='SUPERSEDED'
+                    WHERE source='STRATEGY_JOURNAL' AND source_entity=$1 AND quality_status='GOOD'""",entity)
+                await con.executemany("""INSERT INTO ml_event_samples(symbol,sample_type,feature_ts,event_ts,features,target,
+                    target_ready,quality_status,split_group,label_end_ts,source,source_key,source_revision,provenance,source_entity)
+                    VALUES($1,'SIMULATION_OUTCOME',$2,$3,$4::jsonb,$5::jsonb,true,'GOOD',$6,$7,'STRATEGY_JOURNAL',$8,$9,$10::jsonb,$11)
+                    ON CONFLICT(source,source_key,source_revision) WHERE source_key IS NOT NULL
+                    DO UPDATE SET quality_status='GOOD',features=EXCLUDED.features,target=EXCLUDED.target,
+                    label_end_ts=EXCLUDED.label_end_ts""",samples,timeout=DRAW_TIMEOUT)
+                await con.execute("""INSERT INTO simulation_learning_journal(strategy_id,strategy_version,symbol,mark,samples)
+                    VALUES($1,$2,$3,$4,$5) ON CONFLICT(strategy_id,strategy_version,symbol)
+                    DO UPDATE SET mark=EXCLUDED.mark,samples=EXCLUDED.samples,sampled_at=now()""",*key,mark,len(samples))
+        return len(samples),len(rows)-len(samples)
 
     async def run_once(self):
         from .ml_concurrency import acquire_service_lease
-        if not await acquire_service_lease(self.pool,'simulation-learning',self.owner,120,{}):
+        if not await acquire_service_lease(self.pool,'simulation-learning',self.owner,DRAW_TIMEOUT+60,{}):
             return {'state':'OBSERVING','inserted':0,'training_job':False}
         policy = await self.pool.fetchrow("SELECT * FROM simulation_learning_policy WHERE name='default'")
         if not policy or not policy['enabled']:
             return {'state':'DISABLED','inserted':0,'training_job':False}
-        await self._backfill()
-        inserted,rejected,left = 0,0,self.batch_size
+        drawn,dropped = await self._sample_journal(policy)
+        inserted,rejected,left = drawn,dropped,self.batch_size
         async with self.pool.acquire() as con:
             async with con.transaction():
                 packets = await con.fetch("""SELECT * FROM simulation_learning_outbox WHERE status='PENDING'

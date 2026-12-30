@@ -28,3 +28,26 @@ def test_research_rejects_features_from_after_entry_and_sealed_outcomes():
     assert research_sample(trade, cutoff)
     assert research_sample(dict(trade, signal_t=t+1), cutoff) is None
     assert research_sample(dict(trade, exit_t=int(cutoff.timestamp()*1000)), cutoff) is None
+
+
+def test_journal_directions_distances_and_entry_indicators():
+    import json
+    t = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    row = dict(symbol='BTCUSDT', direction='SHORT', entry_ts=t, exit_ts=t+timedelta(hours=1), entry_price=100, notional=100,
+               net_pnl=-2, exit_reason='SL', level_price=101, take_profit=98, stop_loss=101,
+               known=json.dumps({'delta_15m': .2, 'imbalance': None}))
+    f = journal_sample(row, datetime(2026, 1, 1, tzinfo=timezone.utc))['features']
+    assert f['direction'] == -1 and f['entry:delta_15m'] == .2 and 'entry:imbalance' not in f
+    assert round(f['take_profit_distance_bps']) == -200 and round(f['stop_loss_distance_bps']) == 100
+    assert not {'entry_price', 'level_price', 'take_profit', 'stop_loss'} & set(f)
+
+
+def test_a_mark_changes_only_when_earlier_trades_may_have_changed():
+    from grid.simulation_learning import journal_mark
+    cut = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    row = dict(first_ts=cut-timedelta(days=900), through=cut+timedelta(days=5), updated_at=cut+timedelta(days=5))
+    later = dict(row, through=cut+timedelta(days=6), updated_at=cut+timedelta(days=6))
+    assert journal_mark(row, cut, True) == journal_mark(later, cut, True)          # a walked journal only appends
+    assert journal_mark(row, cut, False) != journal_mark(later, cut, False)        # a published one was published again
+    early = dict(row, through=cut-timedelta(days=9))
+    assert journal_mark(early, cut, True, cut) != journal_mark(early, cut, True, cut+timedelta(days=8))

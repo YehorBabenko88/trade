@@ -9,6 +9,13 @@ from test_research_experiments_postgres import Grid, _experiment, _run
 pytestmark = pytest.mark.skipif(not os.environ.get("POSTGRES_DSN"), reason="native PostgreSQL required")
 
 
+async def published(g):
+    """What every publication does: its row of the journal's state changes."""
+    await g.pool.execute("""INSERT INTO strategy_journal_state(strategy_id,strategy_version,symbol,first_ts,through,minutes,status)
+        VALUES('test','1','BTCUSDT','2025-01-01','2026-02-01',1,'CURRENT') ON CONFLICT(strategy_id,strategy_version,symbol)
+        DO UPDATE SET updated_at=clock_timestamp()""")
+
+
 def test_closed_simulations_feed_training_once_without_holdout_or_live_mixing(tmp_path):
     async def scenario():
         from grid import research_experiments as rx
@@ -85,6 +92,7 @@ def test_closed_simulations_feed_training_once_without_holdout_or_live_mixing(tm
                 SELECT strategy_id,strategy_version,symbol,'MORE',level_id+1000,timeframe,
                 level_type,level_price,level_start,direction,entry_ts,entry_price,notional,exit_ts,net_pnl
                 FROM strategy_journal_trades WHERE variant='BASE' ORDER BY entry_ts LIMIT 6""")
+            await published(g)
             assert not (await learner.run_once())['training_job']
             assert await g.pool.fetchval("SELECT count(*) FROM dataset_snapshots WHERE purpose='SIMULATION_RESEARCH'")==1
             await g.pool.execute("UPDATE ml_jobs SET status='done' WHERE job_type='train'")
@@ -95,35 +103,53 @@ def test_closed_simulations_feed_training_once_without_holdout_or_live_mixing(tm
     _run(scenario())
 
 
-def test_feedback_corrections_invalidate_old_labels_and_resume_after_restart(tmp_path):
+def test_corrections_and_deletions_replace_old_labels_and_a_restart_repeats_nothing(tmp_path):
     async def scenario():
         from grid.simulation_learning import SimulationLearning
-        async with Grid(tmp_path,max_size=1) as g:
+        good="SELECT count(*) FROM ml_event_samples WHERE quality_status='GOOD'"
+        async with Grid(tmp_path,max_size=2) as g:
             await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
                 variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
                 notional,exit_ts,net_pnl) VALUES('test','1','BTCUSDT','A',1,'1h','LEVEL',99,
-                '2025-01-01','long','2025-01-02',100,100,'2025-01-03',1)""")
-            first=SimulationLearning(g.pool,batch_size=1)
-            assert (await first.run_once())['inserted']==1
-            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=NULL,exit_ts=NULL WHERE strategy_id='test'")
+                '2025-01-01','LONG','2025-01-02',100,100,'2025-01-03',1)""")
+            await published(g)
+            assert (await SimulationLearning(g.pool).run_once())['inserted']==1
             await g.pool.execute("UPDATE service_leases SET lease_until=now()-interval '1 second' WHERE service_key='simulation-learning'")
-            resumed=SimulationLearning(g.pool,batch_size=1)
-            await resumed.run_once()
-            assert await g.pool.fetchval("SELECT count(*) FROM ml_event_samples WHERE quality_status='GOOD'")==0
-            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=-2,exit_ts='2025-01-03' WHERE strategy_id='test'")
-            assert (await resumed.run_once())['inserted']==1
+            resumed=SimulationLearning(g.pool)
             assert (await resumed.run_once())['inserted']==0
-            assert await g.pool.fetchval("SELECT count(*) FROM ml_event_samples WHERE quality_status='GOOD'")==1
-            # Returning to an earlier payload is a new revision, not an old
-            # already-consumed receipt. Identical repeated writes remain inert.
-            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=1 WHERE strategy_id='test'")
+            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=-2")
+            await published(g)
             assert (await resumed.run_once())['inserted']==1
+            assert await g.pool.fetchval(good)==1
             target=json.loads(await g.pool.fetchval("SELECT target FROM ml_event_samples WHERE quality_status='GOOD'"))
-            assert target['simulated_net_return_bps']==100
-            receipts=await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox")
-            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=1 WHERE strategy_id='test'")
-            assert (await resumed.run_once())['inserted']==0
-            assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox")==receipts
+            assert target['simulated_net_return_bps']==-200
+            await g.pool.execute("UPDATE strategy_journal_trades SET net_pnl=NULL,exit_ts=NULL")
+            await published(g)
+            await resumed.run_once()
+            assert await g.pool.fetchval(good)==0
+    _run(scenario())
+
+
+def test_every_strategy_gives_the_same_number_of_trades_from_all_its_years(tmp_path):
+    async def scenario():
+        from grid.simulation_learning import SimulationLearning
+        async with Grid(tmp_path) as g:
+            await g.pool.execute("UPDATE simulation_learning_policy SET samples_per_strategy=100,min_new_samples=100000")
+            for name,n in (('big',3000),('small',40),('even',100)):
+                await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
+                    variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
+                    notional,exit_ts,net_pnl,exit_reason) SELECT $1,'1','BTCUSDT','V'||i%3,i,'1h','LEVEL',99,'2020-01-01','SHORT',
+                    '2021-01-01'::timestamptz+i*1800*interval '1 day'/$2,100,100,'2021-01-01'::timestamptz+(i*1800/$2+1)*interval '1 day',1,
+                    'TP' FROM generate_series(0,$2::int-1) i""",name,n)
+            await g.pool.execute("""INSERT INTO strategy_signal_details(strategy_id,strategy_version,symbol,signal_id,detail)
+                SELECT 'small','1','BTCUSDT',i,'{"values":{"delta_15m":0.25}}' FROM generate_series(0,39) i""")
+            learner=SimulationLearning(g.pool)
+            assert [(await learner.run_once())['inserted'] for _ in range(4)]==[100,100,40,0]
+            rows=await g.pool.fetch("""SELECT features,event_ts FROM ml_event_samples WHERE quality_status='GOOD'""")
+            big=[r for r in rows if 'strategy:big' in json.loads(r['features'])]
+            assert len(big)==100 and {r['event_ts'].year for r in big}=={2021,2022,2023,2024,2025}
+            small=[json.loads(r['features']) for r in rows if 'strategy:small' in json.loads(r['features'])]
+            assert len(small)==40 and all(f['entry:delta_15m']==.25 and f['direction']==-1 for f in small)
     _run(scenario())
 
 
@@ -135,21 +161,23 @@ def test_policy_cutoff_change_revisits_journal_and_excludes_newly_sealed_labels(
             # Recreate an already-installed v86 database, then upgrade twice.
             await g.pool.execute("""DROP TRIGGER simulation_learning_policy_backfill ON simulation_learning_policy;
                 DROP FUNCTION simulation_learning_policy_changed();
-                DELETE FROM schema_migrations WHERE version=87""")
+                DROP TABLE simulation_learning_journal;
+                ALTER TABLE simulation_learning_policy DROP COLUMN samples_per_strategy;
+                DELETE FROM schema_migrations WHERE version>=87""")
             await apply_migrations(g.pool)
             await apply_migrations(g.pool)
             learner=SimulationLearning(g.pool)
             await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-01-01'")
             await learner.run_once()
-            assert await g.pool.fetchval("SELECT backfill_done FROM simulation_learning_policy")
             for i in range(6):
                 await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
                     variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
                     notional,exit_ts,net_pnl) VALUES('test','1','BTCUSDT','A',$1,'1h','LEVEL',99,
                     '2025-02-01','long','2025-02-02',100,100,'2025-02-03',1)""",i)
-            assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_outbox")==0
+            await published(g)
+            assert (await learner.run_once())['inserted']==0
             await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-03-01'")
-            assert not await g.pool.fetchval("SELECT backfill_done FROM simulation_learning_policy")
+            assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_journal")==0
             assert (await learner.run_once())['inserted']==6
             await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-01-01',min_new_samples=6")
             assert not (await learner.run_once())['training_job']
