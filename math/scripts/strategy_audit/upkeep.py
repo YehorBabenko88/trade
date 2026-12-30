@@ -6,6 +6,7 @@
 ``history``   every ``HISTORY`` days: the export of the minutes and of the hourly footprint, on which all calculations stand
 ``observer``  once a day: ``observer.look``
 ``traders``   once a day, ten minutes: public positions of other traders (``traders``)
+``copying``   once a week: ``run_traders.assess`` again; only the days after a trader was first seen are an honest test, and they accumulate
 
 Each step is a process of its own at low priority, one after another. A step that fails is told to the board and tried again after
 ``AGAIN`` hours; it does not keep the others from their turn. ``upkeep.json`` remembers when each was done.
@@ -32,7 +33,8 @@ def steps(directory):
     return {"history": (HISTORY * DAY, [("data", "export", d), ("footprint_bars", "export", d, "1H")]),
             "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
             "observer": (DAY, [("observer", "look", d)]),
-            "traders": (DAY, [("traders", "collect", d, "10")])}
+            "traders": (DAY, [("traders", "collect", d, "10")]),
+            "copying": (7 * DAY, [("run_traders", "assess", d)])}
 
 
 def state_of(directory):
