@@ -20,6 +20,13 @@ FRACTAL    scaling of the path: Hurst exponent, width between the small and the 
 CURVE      the path in (price, delta, volume): straightness, turning, torsion;
 SPHERE     directions of the state: the angle between the last quarter and before;
 HAWKES     self-exciting events: clustering, more events up than down lately;
+TAILS      the law of the moves: asymmetry, weight of the tails, the worst tenth against the best tenth;
+SPECTRUM   sums over the additive characters of the cyclic group (Fourier): entropy of the spectrum, share of the slow
+           half, where the strongest wave goes next;
+ZEROS      the zeros of the path around its line: do neighbouring gaps repel each other like eigenvalues of a random
+           matrix (mean ratio .53) or not at all (.39), and how many there are;
+ZETA       the operator of transitions between falling, still and rising bars: traces of its first two powers (the numbers of
+           closed walks of a dynamical zeta function) and whether rises or falls rather repeat;
 MARKET     no geometry: means of the last eighth and of the window.
 """
 from __future__ import annotations
@@ -50,6 +57,10 @@ SPACES = {
     "CURVE": ((MOVE, DELTA, VOLUME), ("straight", "turning", "torsion")),
     "SPHERE": ((MOVE, RANGE, VOLUME, DELTA, SIZE), ("angle",)),
     "HAWKES": ((MOVE,), ("branching", "up_down")),
+    "TAILS": ((MOVE,), ("skewness", "kurtosis", "shortfall")),
+    "SPECTRUM": ((MOVE,), ("entropy", "slow", "next")),
+    "ZEROS": ((MOVE,), ("repulsion", "count")),
+    "ZETA": ((MOVE,), ("stays", "returns", "up_repeats")),
 }
 MARKET = tuple((c, late) for c in range(9) for late in (True, False))
 TINY = 1e-9
@@ -305,6 +316,70 @@ def hawkes(move, block=8):
     return np.array([1 - 1 / math.sqrt(max(spread, 1.0)), now])
 
 
+@njit(cache=True)
+def tails(move):
+    z, n = standard(move), max(1, len(move) // 10)
+    y = np.sort(z)
+    return np.array([(z ** 3).mean(), (z ** 4).mean() - 3 if move.std() > TINY else 0.0, y[:n].mean() + y[-n:].mean()])
+
+
+@njit(cache=True)
+def spectrum(move):
+    z, n = standard(move), len(move)
+    half = n // 2
+    power = np.zeros(half)
+    best, ahead = 0.0, 0.0
+    for k in range(1, half + 1):
+        a = b = 0.0
+        for i in range(n):
+            a += z[i] * math.cos(2 * math.pi * k * i / n)
+            b += z[i] * math.sin(2 * math.pi * k * i / n)
+        power[k - 1] = a * a + b * b
+        if k < half and power[k - 1] > best:
+            best = power[k - 1]
+            ahead = 2 / n * a                                    # the wave has a whole number of periods: bar n is bar 0
+    total = power.sum()
+    if total < TINY:
+        return np.array([1.0, .5, 0.0])
+    q = power / total
+    entropy = 0.0
+    for v in q:
+        if v > 0:
+            entropy -= v * math.log(v)
+    return np.array([entropy / math.log(half), q[:half // 2].sum(), ahead])
+
+
+@njit(cache=True)
+def zeros(path):
+    n = len(path)
+    line = path - (path[0] + (path[-1] - path[0]) * np.arange(n) / (n - 1))
+    line = line - line.mean()
+    at = np.empty(n)
+    count = 0
+    for i in range(n - 1):
+        if line[i] * line[i + 1] < 0:
+            at[count] = i + line[i] / (line[i] - line[i + 1])
+            count += 1
+    ratio, pairs = 0.0, 0
+    for i in range(count - 2):
+        a, b = at[i + 1] - at[i], at[i + 2] - at[i + 1]
+        ratio += min(a, b) / max(a, b)
+        pairs += 1
+    return np.array([ratio / pairs if pairs else 2 * math.log(2) - 1, count / n])
+
+
+@njit(cache=True)
+def zeta(move):
+    p = np.full((3, 3), .5)
+    for i in range(len(move) - 1):
+        a = int(move[i] > .5) - int(move[i] < -.5) + 1
+        b = int(move[i + 1] > .5) - int(move[i + 1] < -.5) + 1
+        p[a, b] += 1
+    for a in range(3):
+        p[a] /= p[a].sum()
+    return np.array([np.trace(p), np.trace(p @ p), p[2, 2] - p[0, 0]])
+
+
 def outputs():
     """[(space, output, columns it needs)] in the order of ``read``."""
     out = [(s, o, need) for s, (need, names) in SPACES.items() for o in names]
@@ -332,7 +407,7 @@ def read(x):
     oi, eaten = x[:, OI].copy(), x[:, EATEN].copy()
     three = np.empty((len(x), 3))
     three[:, 0], three[:, 1], three[:, 2] = move, delta, volume_
-    out = np.empty(38)
+    out = np.empty(49)
     out[0:4] = riemann(tape, late)
     out[4], out[5] = fisher(move[-late:], move[:-late]), fisher(delta[-late:], delta[:-late])
     out[6], out[7], out[8] = levy(move, delta), levy(move, volume_), levy(delta, volume_)
@@ -348,6 +423,10 @@ def read(x):
     out[32:35] = curve(three)
     out[35] = sphere(five, late)
     out[36:38] = hawkes(move)
+    out[38:41] = tails(move)
+    out[41:44] = spectrum(move)
+    out[44:46] = zeros(from_zero)
+    out[46:49] = zeta(move)
     return out
 
 

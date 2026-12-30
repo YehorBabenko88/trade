@@ -92,7 +92,8 @@ def translate(directory):
     last = int(m["t"][-1])
     if target.exists():
         with np.load(target) as f:
-            if int(f["last"]) == last:
+            there = {w.split("@")[0] for w in f["words"].tolist()}
+            if int(f["last"]) == last and all(f"{space}.{name}" in there for space, name, _ in hs.outputs()):      # a new space: translate again
                 return m
     began = time.time()
     fill = names = None

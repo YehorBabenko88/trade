@@ -49,6 +49,23 @@ def test_points_of_an_ellipse_lie_on_their_conic():
     assert hs.conic(np.linspace(.2, 3, 50), 1 / np.linspace(.2, 3, 50))[2] > 0
 
 
+def test_tails_characters_zeros_and_traces():
+    x = G.normal(size=4000)
+    skew, kurt, short = hs.tails(np.exp(x / 2))
+    assert skew > 1 and kurt > 1 and short > .5 and hs.tails(-np.exp(x / 2))[0] == pytest.approx(-skew)
+    n = np.arange(96)
+    wave = np.sin(2 * math.pi * 5 * n / 96 + .7)
+    entropy, slow, ahead = hs.spectrum(wave)
+    assert entropy < 1e-6 and slow == pytest.approx(1) and ahead == pytest.approx(math.sin(.7) / wave.std(), rel=1e-6)
+    assert hs.spectrum(G.normal(size=96))[0] > .8 and hs.spectrum(np.zeros(96))[0] == 1
+    # a pure wave repels its zeros completely; zeros of a random walk come in clusters
+    assert hs.zeros(np.sin(2 * math.pi * np.arange(97) / 16 + .3))[0] > .85
+    assert np.mean([hs.zeros(np.cumsum(G.normal(size=97)))[0] for _ in range(200)]) < .5
+    turn = np.tile([1., -1.], 48)
+    assert hs.zeta(turn)[0] < .5 < 1.5 < hs.zeta(turn)[1]        # never stays, always returns after two steps
+    assert hs.zeta(np.r_[np.ones(60), -np.ones(4), np.ones(30)])[2] > 0
+
+
 def test_valleys_winding_operator_and_transport():
     assert sorted(hs.valleys(np.array([0., 3, 1, 5, 2, 9]))) == [2, 3]
     t = np.arange(97)
