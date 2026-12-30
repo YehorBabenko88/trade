@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -77,6 +78,16 @@ class GridArchiveSourceTests(unittest.TestCase):
                     self.assertEqual(head,cohort['sources'][path.group(1)]['commit'],workflow)
 
     def test_early_source_refusal_is_not_reported_as_an_origin_change(self):
+        if not (sys.flags.isolated and sys.dont_write_bytecode):
+            code=("import sys,unittest; sys.path.insert(0,sys.argv[1]); "
+                  "suite=unittest.defaultTestLoader.loadTestsFromName(sys.argv[2]); "
+                  "result=unittest.TextTestRunner(verbosity=2).run(suite); "
+                  "raise SystemExit(0 if result.testsRun==1 and result.wasSuccessful() and not result.skipped else 1)")
+            case='tests.test_grid_archive_sources.GridArchiveSourceTests.test_early_source_refusal_is_not_reported_as_an_origin_change'
+            child=subprocess.run([sys.executable,'-I','-S','-B','-c',code,str(ROOT),case],
+                                 cwd=ROOT,capture_output=True,text=True,timeout=60,check=False)
+            self.assertEqual(child.returncode,0,child.stdout+child.stderr)
+            return
         class RefusedFence:
             before=None
             def __init__(self,*args,**kwargs):
