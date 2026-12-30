@@ -26,6 +26,7 @@
     focus: false, runs: [], details: new Map(), clusters: null,
   };
   const R = window.TerminanStrategyReason;
+  const smartMoney = window.TerminanSmartMoney?.create();
   const candlePatterns = window.TerminanCandlePatterns?.create({redraw: () => draw(), fetchJSON: u => getJSON(u)});
 
   // ------------------------------------------------------------ helpers
@@ -144,6 +145,9 @@
     if ($('sv-candle-patterns').checked) candlePatterns?.draw(x, {symbol: S.symbol, tf: S.tf, tfMs: tfMs(), rows: S.rows, start: a, end: b + 1, dx: g.dx,
       xAt: g.xAt, y, left: g.pad.l, right: g.w - g.pad.r, top: g.pad.t, bottom: g.h - g.pad.b});
     else candlePatterns?.clear();
+    if ($('sv-smart').checked) smartMoney?.draw(x, {symbol: S.symbol, tf: S.tf, tfMs: tfMs(), rows: S.rows, start: a, end: b + 1, dx: g.dx,
+      xAt: g.xAt, y, left: g.pad.l, right: g.w - g.pad.r, top: g.pad.t, bottom: g.h - g.pad.b});
+    else smartMoney?.clear();
     drawLayersAbove(x, g, y, tStart, tEnd);
     drawTrades(x, g, y, tStart, tEnd);
     x.restore();
@@ -614,6 +618,8 @@
       if (S.details.size > 500) S.details.clear();
       S.details.set(key, d.detail);
     }
+    const zone = R.zone(S.run, S.details.get(key));
+    if (zone && !t.smc_zone) { t.smc_zone = zone; draw(); }
     return R.reason(S.run, S.details.get(key));
   }
   /** Fills ``box``: what happened, the rule with its values, the checks; every other indicator is folded away. */
@@ -760,8 +766,9 @@
   async function entryStats() {
     const box = $('sv-entry-stats'), run = S.run;
     const known = R?.parse(run);
-    $('sv-configs').hidden = !known?.research && !known?.scalp && !known?.learned; $('sv-entry').hidden = !known || !!known.research || !!known.learned;
-    if (known?.research || known?.learned) return allSettings(known, run);
+    const own = known?.research || known?.learned || known?.smart;
+    $('sv-configs').hidden = !own && !known?.scalp; $('sv-entry').hidden = !known || !!own;
+    if (own) return allSettings(known, run);
     if (known?.scalp) allSettings(known, run);
     if ($('sv-entry').hidden) return;
     try {
@@ -931,7 +938,7 @@
     });
     $('sv-latest').addEventListener('click', () => loadAround(null));
     $('sv-all').addEventListener('change', () => { S.focus = !$('sv-all').checked; draw(); });
-    $('sv-candle-patterns').addEventListener('change', draw);
+    for (const id of ['sv-candle-patterns', 'sv-smart']) $(id).addEventListener('change', draw);
     $('sv-clusters').addEventListener('change', () => {
       const on = $('sv-clusters').checked; $('sv-clustermsg').textContent = '';
       const width = $('sv-chart').clientWidth;
@@ -969,7 +976,7 @@
   }
   function hover(e) {
     const h = hit(e), tip = $('sv-tip'), box = $('sv-chart').getBoundingClientRect();
-    let text = h ? null : candlePatterns?.hit(e.clientX - box.left, e.clientY - box.top);
+    let text = h ? null : candlePatterns?.hit(e.clientX - box.left, e.clientY - box.top) || smartMoney?.hit(e.clientX - box.left, e.clientY - box.top);
     if (!h && !text) { tip.hidden = true; return; }
     if (!h) { /* a candle pattern: its lines are ready */ }
     else if (h.id) {
