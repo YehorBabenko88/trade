@@ -41,19 +41,29 @@ jobs:
       - name: Exact owner Grid source, no execution
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: YehorBabenko88/bybit-cluster-grid
+          repository: YehorBabenko88/r41-custody-archive
           ref: 53b842df817d37b006809d73f9b6195348d32cc2
           path: uni/grid-source
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived Grid source
+        shell: bash
+        run: |
+          test "$(git -C grid-source rev-parse HEAD)" = 53b842df817d37b006809d73f9b6195348d32cc2
+          test "$(git -C grid-source rev-parse HEAD^{tree})" = 19a12a6b76f89ee6c170051bc34f50290295f406
       - name: Exact owner Storage source, no execution
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: YehorBabenko88/unified-system
+          repository: YehorBabenko88/r41-custody-archive
           ref: 01d7cf17f47a6bfa930a36808a4b0065c5f0f053
           path: uni/storage-source
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C storage-source rev-parse HEAD)" = 01d7cf17f47a6bfa930a36808a4b0065c5f0f053
+          test "$(git -C storage-source rev-parse HEAD^{tree})" = 599f39e91ea83fb1233b3bd5fb407755626b9468
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.10'

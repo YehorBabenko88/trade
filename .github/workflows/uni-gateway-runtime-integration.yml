@@ -60,9 +60,12 @@ jobs:
               subprocess.run([git,'--no-replace-objects','-C',str(target),*args],check=True,timeout=120)
           run('init')
           run('config','core.autocrlf','false')
-          run('remote','add','origin','https://github.com/YehorBabenko88/bybit-cluster-grid.git')
+          run('remote','add','origin','https://github.com/YehorBabenko88/r41-custody-archive.git')
           run('fetch','--depth=1','origin','f19f7feee0f63da34a20607a8cae59191180aa7c')
           run('checkout','--detach','f19f7feee0f63da34a20607a8cae59191180aa7c')
+          for expression,expected in [('HEAD','f19f7feee0f63da34a20607a8cae59191180aa7c'),('HEAD^{tree}','dbe8322c0b7233835594c4d0cf29cc9a25949bac')]:
+              actual=subprocess.check_output([git,'--no-replace-objects','-C',str(target),'rev-parse',expression],text=True,timeout=30).strip()
+              assert actual==expected,'ARCHIVED_GRID_SOURCE_PIN_REJECTED'
       - name: Exact unique READ and dependency regressions with primary object guards
         env:
           GRID_GATEWAY_SOURCE_ROOT: ${{ runner.temp }}/grid-gateway-f19

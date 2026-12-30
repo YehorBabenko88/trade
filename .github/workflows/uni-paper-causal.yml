@@ -44,11 +44,16 @@ jobs:
           GIT_CONFIG_KEY_1: core.eol
           GIT_CONFIG_VALUE_1: lf
         with:
-          repository: YehorBabenko88/bybit-cluster-grid
+          repository: YehorBabenko88/r41-custody-archive
           ref: e1ea525273aa2181e7357ca84a774ac2fb30ced0
           path: uni/.source/market_data
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived Grid source
+        shell: bash
+        run: |
+          test "$(git -C .source/market_data rev-parse HEAD)" = e1ea525273aa2181e7357ca84a774ac2fb30ced0
+          test "$(git -C .source/market_data rev-parse HEAD^{tree})" = 79d6e0cda4343e8797ead152def6ade91ec84127
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         env:
           GIT_CONFIG_COUNT: '2'
@@ -57,11 +62,16 @@ jobs:
           GIT_CONFIG_KEY_1: core.eol
           GIT_CONFIG_VALUE_1: lf
         with:
-          repository: YehorBabenko88/math
+          repository: YehorBabenko88/r41-custody-archive
           ref: a5868944bf1bae813403a32b22d329c1da6f8238
           path: uni/.source/math
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C .source/math rev-parse HEAD)" = a5868944bf1bae813403a32b22d329c1da6f8238
+          test "$(git -C .source/math rev-parse HEAD^{tree})" = a7bde29a8ae5ae4e9587c7b7ddac2821dffc65dc
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         env:
           GIT_CONFIG_COUNT: '2'
@@ -70,11 +80,16 @@ jobs:
           GIT_CONFIG_KEY_1: core.eol
           GIT_CONFIG_VALUE_1: lf
         with:
-          repository: YehorBabenko88/Terminan
+          repository: YehorBabenko88/r41-custody-archive
           ref: 75a906d36574bfdc19acd966e79a6c168dc71ad4
           path: uni/.source/terminan
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C .source/terminan rev-parse HEAD)" = 75a906d36574bfdc19acd966e79a6c168dc71ad4
+          test "$(git -C .source/terminan rev-parse HEAD^{tree})" = 65da122388e0140cddb5b87cae9ccf0023c5227b
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}
@@ -83,6 +98,8 @@ jobs:
         run: |
           import subprocess,sys
           subprocess.run([sys.executable,'-I','-S','-B','-m','unittest','discover','-s','tests','-p','test_ci_paper_causal.py','-v'],check=True)
+      - name: Archive transport rejects changed commits, trees and origins
+        run: python -I -S -B -m unittest discover -s tests -p test_grid_archive_sources.py -v
       - name: Exact four sources, raw-built installed SDKs, twenty-one actual offline roles
         shell: python
         env:

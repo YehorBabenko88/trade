@@ -91,7 +91,7 @@ jobs:
         run: |
           import hashlib, os, pathlib, urllib.request
           assert os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-          url='https://raw.githubusercontent.com/YehorBabenko88/bybit-cluster-grid/fa7323d9e1973a85856e93f4e9bf6ac41d3098a5/installer/PinnedVendorDownload.psm1'
+          url='https://raw.githubusercontent.com/YehorBabenko88/r41-custody-archive/fa7323d9e1973a85856e93f4e9bf6ac41d3098a5/installer/PinnedVendorDownload.psm1'
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*args): raise ValueError('CI_HELPER_REDIRECT_REJECTED')
           opener=urllib.request.build_opener(NoRedirect())

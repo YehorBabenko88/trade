@@ -13,8 +13,39 @@ def require_external_output(output,roots):
 
 def require_source_origin(fence,repository):
  origin=fence.git('remote','get-url','origin').decode().strip()
- if origin not in ('https://github.com/'+repository,'https://github.com/'+repository+'.git','git@github.com:'+repository+'.git'):raise ValueError('SOURCE_REPOSITORY_ORIGIN_REJECTED')
+ canonical=('https://github.com/'+repository,'https://github.com/'+repository+'.git','git@github.com:'+repository+'.git')
+ if origin not in canonical:
+  # Explicit custody transport, never an arbitrary origin alias. Report the
+  # actual archive URL and retain the original owner's exact commit AND tree.
+  archive='https://github.com/YehorBabenko88/r41-custody-archive'
+  if repository not in OWNER_ARCHIVE_TREES or origin not in (archive,archive+'.git'):
+   raise ValueError('SOURCE_REPOSITORY_ORIGIN_REJECTED')
+  head=fence.git('rev-parse','HEAD').decode().strip()
+  tree=fence.git('rev-parse','HEAD^{tree}').decode().strip()
+  if OWNER_ARCHIVE_TREES[repository].get(head)!=tree:raise ValueError('ARCHIVED_OWNER_SOURCE_PIN_REJECTED')
  return origin
+
+GRID_ARCHIVE_TREES={
+ '67969e4aa99f2a07b8273379ea9b3a0bfa3d1311':'8eccfdec4f1047e9ba6b5ad2586d4a3867fcc6e6',
+ 'a44ce268c39170dfd377b25c75aa3648fcf3476e':'897af62a263e05ba80ac7e8a1a4f2cd6eb2929bf',
+ 'e1ea525273aa2181e7357ca84a774ac2fb30ced0':'79d6e0cda4343e8797ead152def6ade91ec84127',
+ '58cfe0f51bc05bb0ee2ed09368a9b64679358c63':'18d10d013ca111af63668842f3a22c646a7f1da5',
+ 'ecc2c5d95997bfb68dd2242bca4146184e0485f3':'721490f32afde3d4d8e2b26b42d65c7ef37a5960',
+ 'f19f7feee0f63da34a20607a8cae59191180aa7c':'dbe8322c0b7233835594c4d0cf29cc9a25949bac',
+ '53b842df817d37b006809d73f9b6195348d32cc2':'19a12a6b76f89ee6c170051bc34f50290295f406',
+ 'fa7323d9e1973a85856e93f4e9bf6ac41d3098a5':'8658d5a3d9ea9d4b01f666318e2727a11a407907',
+}
+OWNER_ARCHIVE_TREES={
+ 'YehorBabenko88/bybit-cluster-grid':GRID_ARCHIVE_TREES,
+ 'YehorBabenko88/math':{
+  'a5868944bf1bae813403a32b22d329c1da6f8238':'a7bde29a8ae5ae4e9587c7b7ddac2821dffc65dc'},
+ 'YehorBabenko88/Terminan':{
+  '75a906d36574bfdc19acd966e79a6c168dc71ad4':'65da122388e0140cddb5b87cae9ccf0023c5227b',
+  'd7df874f0d9b2561749e686d4419f8e1538c84d0':'9de0d6e081f2fd594de794e55805a8833561a4be',
+  '81793290113a457ee8c038600639c3b8cbe78020':'bfd17eb140603273763ae60be377e1821b0c033a'},
+ 'YehorBabenko88/unified-system':{
+  '01d7cf17f47a6bfa930a36808a4b0065c5f0f053':'599f39e91ea83fb1233b3bd5fb407755626b9468'},
+}
 
 CANONICAL_PROFILE=dict(os_id='ubuntu',os_version_id='24.04',machine='x86_64',python=(3,13))
 

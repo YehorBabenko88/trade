@@ -26,6 +26,14 @@ subtests и целостности установленного wheel сохра
 CI дополнительно проверяет tree `8eccfdec4f1047e9ba6b5ad2586d4a3867fcc6e6`.
 Секрет для чтения публичного архива не нужен.
 
+Остальные CI-загрузки старых Grid, Math, Terminan и Storage также переведены на этот архив без замены
+закреплённых commits. Для checkout сверяются HEAD и tree; для installer helper
+сохранён прежний SHA-256 байтов. Строгий origin-gate допускает архив только для
+перечисленных owner commits с точными деревьями и записывает фактический URL.
+В активных four-owner cohorts enclosing source теперь правильно указан как
+`YehorBabenko88/trade` (папка `uni/`). Исторические original-source копии и
+границы квалификации сохранены; архив не создаёт operational admission.
+
 ## Что действительно поступает в обучение
 
 Миграция 86 связывает существующие компоненты, без второго ML-движка:
@@ -102,6 +110,8 @@ JSONB и временные метки нормализуются одинако
 - Terminan: **278 tests, OK, 1 skipped**.
 - Реальный Chrome: **35 passed**; cluster rebuild max 22.9 мс при лимите 30 мс.
 - Чистый установленный архивный Grid → Terminan → Math HTTP: **4 tests, OK**.
+- Проверка origin/commit/tree архива, causal gates, запрета донорских источников
+  и существующих Git source fences: **41 tests, OK**.
 
 Результаты hosted CI проверяются отдельно на опубликованном commit.
 Локальный стенд не является проверкой физического failover нескольких узлов.

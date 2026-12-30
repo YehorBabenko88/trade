@@ -39,19 +39,29 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         env: *checkout_lf
         with:
-          repository: YehorBabenko88/Terminan
+          repository: YehorBabenko88/r41-custody-archive
           ref: 75a906d36574bfdc19acd966e79a6c168dc71ad4
           path: uni/sources/terminan
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C sources/terminan rev-parse HEAD)" = 75a906d36574bfdc19acd966e79a6c168dc71ad4
+          test "$(git -C sources/terminan rev-parse HEAD^{tree})" = 65da122388e0140cddb5b87cae9ccf0023c5227b
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         env: *checkout_lf
         with:
-          repository: YehorBabenko88/math
+          repository: YehorBabenko88/r41-custody-archive
           ref: a5868944bf1bae813403a32b22d329c1da6f8238
           path: uni/sources/math
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C sources/math rev-parse HEAD)" = a5868944bf1bae813403a32b22d329c1da6f8238
+          test "$(git -C sources/math rev-parse HEAD^{tree})" = a7bde29a8ae5ae4e9587c7b7ddac2821dffc65dc
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}

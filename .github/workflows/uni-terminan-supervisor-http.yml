@@ -17,10 +17,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: YehorBabenko88/Terminan
+          repository: YehorBabenko88/r41-custody-archive
           ref: 81793290113a457ee8c038600639c3b8cbe78020
           path: uni/upstream/Terminan
           persist-credentials: false
+      - name: Verify the exact archived owner source
+        shell: bash
+        run: |
+          test "$(git -C upstream/Terminan rev-parse HEAD)" = 81793290113a457ee8c038600639c3b8cbe78020
+          test "$(git -C upstream/Terminan rev-parse HEAD^{tree})" = bfd17eb140603273763ae60be377e1821b0c033a
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

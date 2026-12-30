@@ -39,10 +39,15 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: YehorBabenko88/bybit-cluster-grid
+          repository: YehorBabenko88/r41-custody-archive
           ref: 58cfe0f51bc05bb0ee2ed09368a9b64679358c63
           path: uni/.deps/grid
           persist-credentials: false
+      - name: Verify the exact archived Grid source
+        shell: bash
+        run: |
+          test "$(git -C .deps/grid rev-parse HEAD)" = 58cfe0f51bc05bb0ee2ed09368a9b64679358c63
+          test "$(git -C .deps/grid rev-parse HEAD^{tree})" = 18d10d013ca111af63668842f3a22c646a7f1da5
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.10'
