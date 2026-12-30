@@ -111,7 +111,10 @@
         getJSON('/api/strategy-journal/stats' + q({variant})).catch(() => null)]);
       if (mine !== epoch || selected !== selection) return;
       if (visible) window.TerminanTerminal.journal({symbol: symbol(), strategy, variant, trades: visible.trades});
-      box.replaceChildren(el('h3', variant), ...strategyStats(stats), el('h3', 'Последние входы и выходы'),
+      const replay = el('a', '▷ Воспроизвести эту стратегию на графике ↗');
+      replay.href = '/strategies?' + new URLSearchParams({symbol:symbol(),source:'journal:'+strategy,run:variant,replay:'1'});
+      replay.target='_blank'; replay.rel='noopener';
+      box.replaceChildren(el('h3', variant), replay, ...strategyStats(stats), el('h3', 'Последние входы и выходы'),
         el('p', 'На графике: треугольник — вход, квадрат — выход; зелёный — прибыль, красный — убыток, синий — позиция открыта.' +
           (visible && visible.truncated ? ' Показаны последние 1000 сделок видимого периода.' : ''), 'muted'),
         table(['Вход UTC', 'Сторона', 'Уровень', 'Цена уровня', 'Вход', 'TP', 'SL', 'Выход UTC', 'Выход', 'Причина', 'Итог, б.п.', 'Итог, $'],
