@@ -89,7 +89,9 @@ def positions(fills, coin="BTC"):
 
 
 def lead_position(p):
-    """A closed position as OKX publishes it."""
+    """A closed position as OKX publishes it; None while a part of it is still open or a number is missing."""
+    if not all(p.get(k) for k in ("openTime", "closeTime", "openAvgPx", "closeAvgPx", "lever", "margin", "pnlRatio")) or float(p["closeAvgPx"]) <= 0 or float(p["lever"]) <= 0:
+        return None
     side = {"long": 1, "short": -1}.get(p["posSide"]) or (1 if float(p["subPos"]) > 0 else -1)
     entry, leave, lever = float(p["openAvgPx"]), float(p["closeAvgPx"]), float(p["lever"])
     return [side, int(p["openTime"]), int(p["closeTime"]), entry, leave, round(float(p["margin"]) * lever, 2), 0, None, round(float(p["pnlRatio"]) / lever * 1e4, 2), lever]
@@ -164,7 +166,7 @@ def okx(directory, state, until, get=ask, sleep=time.sleep, log=print):
         found, after = [], ""
         for _ in range(20):
             rows = get(f"{OKX}public-subpositions-history?instType=SWAP&uniqueCode={code}&limit=100{after}").get("data") or []
-            found += [lead_position(p) for p in rows if p["instId"] == "BTC-USDT-SWAP" and float(p["closeAvgPx"] or 0) > 0 and float(p["lever"] or 0) > 0]
+            found += [q for q in (lead_position(p) for p in rows if p["instId"] == "BTC-USDT-SWAP") if q]
             sleep(.5)
             if len(rows) < 100:
                 break

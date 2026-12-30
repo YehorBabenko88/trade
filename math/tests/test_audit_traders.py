@@ -24,6 +24,7 @@ def test_a_lead_position_is_read_without_its_leverage():
     p = T.lead_position({"posSide": "short", "subPos": "-5", "openAvgPx": "100", "closeAvgPx": "99", "lever": "2E+1", "openTime": "5", "closeTime": "9", "margin": "10", "pnlRatio": "0.18"})
     assert p[:6] == [-1, 5, 9, 100, 99, 200] and p[8] == 90 and p[9] == 20
     assert T.lead_position({"posSide": "net", "subPos": "-5", "openAvgPx": "1", "closeAvgPx": "1", "lever": "1", "openTime": "5", "closeTime": "9", "margin": "1", "pnlRatio": "0"})[0] == -1
+    assert T.lead_position({"posSide": "net", "subPos": "5", "openAvgPx": "1", "closeAvgPx": "1", "lever": "1", "openTime": "5", "closeTime": "", "margin": "1", "pnlRatio": "0"}) is None
 
 
 def test_accounts_are_drawn_from_winners_and_others_the_same_way_each_time():
