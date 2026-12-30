@@ -363,7 +363,7 @@ def publish(directory, symbol="BTCUSDT"):
                 gross, reason = gross if math.isfinite(gross) else net, journal_export.REASONS[reason]
                 if name.endswith("_MOVING"):
                     q = place[a, b, v, source, enter]
-                    gross, leave, reason = float(moving["gross"][q, M.DEFAULT]), int(m["t"][moving["leave"][q, M.DEFAULT]]), M.WHY[int(moving["why"][q, M.DEFAULT])]
+                    gross, leave, reason = float(moving["gross"][q, M.DEFAULT]), max(enter, int(m["t"][moving["leave"][q, M.DEFAULT]])), M.WHY[int(moving["why"][q, M.DEFAULT])]
                     d = float(moving["unit"][q]) * M.UNITS[M.SETTINGS[M.DEFAULT][1]]
                     goal, stop = px * (1 + side * 2 * d), px * (1 - side * d)
                 yield (name, one, "1m", "LEARNED", px, at(enter), "LONG" if side > 0 else "SHORT", at(enter), px, NOTIONAL, goal, stop, at(leave), px * (1 + side * gross), reason,

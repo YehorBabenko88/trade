@@ -106,7 +106,7 @@ def test_the_default_window_of_a_long_history_fits_a_campaign_and_ends_before_th
     import asyncio
     from datetime import datetime, timezone
     from grid import market_hypothesis_adapter as adapter, research_campaigns as rc
-    from grid.compute_jobs import MAX_ROWS
+    from grid.research_experiments import MAX_WINDOW_MINUTES
     seal=datetime(2026,1,1,tzinfo=timezone.utc)
     ms=lambda *a:int(datetime(*a,tzinfo=timezone.utc).timestamp()*1000)
     async def bounds(pool,symbols):
@@ -119,5 +119,5 @@ def test_the_default_window_of_a_long_history_fits_a_campaign_and_ends_before_th
         plan=asyncio.run(adapter.prepare_plan(Pool(),{'symbols':['BTCUSDT'],'timeframes':[tf],'folds':4}))
         rows=(plan['end_ms']-plan['start_ms'])//60_000+1
         assert plan['end_ms']==ms(2026,1,1)-60_000 and plan['start_ms']>ms(2020,3,25)
-        assert rows<=MAX_ROWS and rows*60_000//step*.8/5<=rc.MAX_FOLD_BARS
+        assert rows<=MAX_WINDOW_MINUTES and rows*60_000//step*.8/5<=rc.MAX_FOLD_BARS
         assert asyncio.run(adapter.prepare_plan(Pool(),{'symbols':['BTCUSDT'],'timeframes':[tf],'folds':4}))==plan

@@ -29,10 +29,11 @@ async def prepare_plan(pool,raw):
     Repeated launches use the same cohort; newly stored complete bars permit a
     new batch. Incomplete higher-timeframe bars do not create duplicate batches.
     Without an end the cohort ends where learning ends (later results may teach
-    nothing); without a start it is the longest one a campaign may have.
+    nothing); without a start it is the longest one a campaign may have and
+    CONTROL can still read for every fold (years of minutes exceed its timeout).
     """
-    from .compute_jobs import MAX_ROWS
     from .research_campaigns import MAX_BARS,MAX_FOLD_BARS,history_bounds
+    from .research_experiments import MAX_WINDOW_MINUTES
     from .research_orchestrator import OrchestratorRefused,TIMEFRAME_MS
     plan=make_plan(raw)
     if plan['start_ms'] is None or plan['end_ms'] is None:
@@ -46,7 +47,7 @@ async def prepare_plan(pool,raw):
         if plan['start_ms'] is None:
             sealed=float(plan['protocol'].get('holdout_fraction',0.2))
             bars=min(MAX_BARS,int(MAX_FOLD_BARS*(plan['folds']+1)/(1-sealed)))-1
-            span=min(bars*min(TIMEFRAME_MS[t] for t in plan['timeframes']),(MAX_ROWS-1)*60000)
+            span=min(bars*min(TIMEFRAME_MS[t] for t in plan['timeframes']),(MAX_WINDOW_MINUTES-1)*60000)
             plan['start_ms']=max(bounds[0],plan['end_ms']-span)
     step=max(TIMEFRAME_MS[t] for t in plan['timeframes'])
     plan['start_ms']=-(-plan['start_ms']//step)*step
