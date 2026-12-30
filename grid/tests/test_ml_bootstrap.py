@@ -135,7 +135,9 @@ def test_recreated_ml_environment_always_reinstalls_dependencies():
 
 def test_ml_journal_is_atomically_replaced():
     script=Path("installer/bootstrap-ml.ps1").read_text(encoding="utf-8")
-    assert '[System.IO.File]::Move($tmp,$Journal,$true)' in script
+    # both calls exist in Windows PowerShell 5.1 too; the overwriting Move does not
+    assert '[System.IO.File]::Replace($tmp,$Journal,[NullString]::Value)' in script
+    assert '[System.IO.File]::Move($tmp,$Journal)' in script
     assert 'ValueFromPipeline=$true' in script
     assert 'Set-Content -Encoding UTF8 $Journal' not in script
 

@@ -42,10 +42,20 @@ def test_results_that_were_not_over_do_not_change_a_forecast():
     table, y, enter, leave, _ = world()
     f, *_ = teach(table, y, enter, leave)
     later = y.copy()
-    later[leave >= FOLDS[0] - 7 * DAY] = 1.0
+    later[enter + L.HORIZON >= FOLDS[0] - 7 * DAY] = 1.0                         # closed or not: the month was not over
     g, *_ = teach(table, later, enter, leave)
     now = (enter >= FOLDS[0]) & (enter < FOLDS[1])
     assert (f[now] == g[now]).all() and (f[enter >= FOLDS[1]] != g[enter >= FOLDS[1]]).any()
+
+
+def test_a_trade_without_a_stop_counts_at_the_market_after_a_month():
+    minute = 60_000
+    m = {"t": np.arange(0, 60 * DAY, minute), "c": np.full(60 * 1440, 80.0)}
+    j = {"entry_ms": np.array([0, 0]), "exit_ms": np.array([60 * DAY, DAY]), "side": np.array([1, 1]), "price": np.array([100.0, 100.0]),
+         "gross": np.array([.05, .02]), "net": np.array([.04, .01]), "reason": np.array([4, 0])}
+    leave, gross, net, reason = L.at_horizon(m, j)
+    assert leave.tolist() == [L.HORIZON, DAY] and reason.tolist() == [2, 0]
+    assert gross == pytest.approx([-.2, .02]) and net == pytest.approx([-.205, .01])
 
 
 def test_one_offer_of_a_moment_and_one_position_at_a_time():

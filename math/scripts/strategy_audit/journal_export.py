@@ -2,7 +2,8 @@
 
     python -m strategy_audit.journal_export <directory>        (journal/<strategy>-<version>.npz)
 
-A file is written again only when that journal changed. ``END`` trades (still open when their data ended) are left out.
+A file is written again only when that journal changed. ``END`` trades (still open when their data ended) are kept with that
+reason: a strategy without a stop closes its winners and keeps its losers.
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from . import data
 # Made from other strategies' trades: they must not feed themselves.
 DERIVED = ("moving_exits", "learned_filter")
 COLUMNS = ("variant", "id", "entry_ms", "exit_ms", "side", "price", "gross", "net", "reason", "tp", "sl")
-REASONS = ("TP", "SL", "TIME", "other")
+REASONS = ("TP", "SL", "TIME", "OTHER", "END")
+FORMAT = "2"                          # a file of another format is written again
 KEYS = """WITH RECURSIVE k AS ((SELECT {c} FROM strategy_journal_trades {w} ORDER BY {c} LIMIT 1) UNION ALL
  SELECT n.* FROM k, LATERAL (SELECT {t} FROM strategy_journal_trades t {w2} ({t})>({k}) ORDER BY {t} LIMIT 1) n) SELECT * FROM k"""
 
@@ -47,7 +49,7 @@ def export(directory, symbol="BTCUSDT"):
         for strategy, version, sym in _distinct(con, "strategy_id,strategy_version,symbol"):
             if sym != symbol or strategy in DERIVED:
                 continue
-            now, file = mark(con, strategy, version, symbol), home / f"{strategy}-{version}.npz"
+            now, file = f"{FORMAT}|{mark(con, strategy, version, symbol)}", home / f"{strategy}-{version}.npz"
             if file.exists():
                 with np.load(file) as z:
                     if str(z["mark"]) == now:
@@ -56,10 +58,9 @@ def export(directory, symbol="BTCUSDT"):
             names = sorted(v for v, in _distinct(con, "variant", where, (strategy, version, symbol)))
             sql = f"""COPY (SELECT v.k::float8,t.level_id::float8,(extract(epoch FROM t.entry_ts)*1000)::float8,(extract(epoch FROM t.exit_ts)*1000)::float8,
              (CASE WHEN upper(t.direction)='LONG' THEN 1 ELSE -1 END)::float8,t.entry_price,coalesce(t.gross_pnl/t.notional,'NaN')::float8,(t.net_pnl/t.notional)::float8,
-             (CASE t.exit_reason WHEN 'TP' THEN 0 WHEN 'SL' THEN 1 WHEN 'TIME' THEN 2 ELSE 3 END)::float8,coalesce(t.take_profit,'NaN')::float8,coalesce(t.stop_loss,'NaN')::float8
+             (CASE t.exit_reason WHEN 'TP' THEN 0 WHEN 'SL' THEN 1 WHEN 'TIME' THEN 2 WHEN 'END' THEN 4 ELSE 3 END)::float8,coalesce(t.take_profit,'NaN')::float8,coalesce(t.stop_loss,'NaN')::float8
              FROM strategy_journal_trades t JOIN unnest(%s::text[]) WITH ORDINALITY v(variant,k) USING(variant)
-             WHERE t.strategy_id=%s AND t.strategy_version=%s AND t.symbol=%s AND t.exit_ts IS NOT NULL AND t.net_pnl IS NOT NULL AND t.notional>0
-             AND t.exit_reason IS DISTINCT FROM 'END') TO STDOUT (FORMAT binary)"""
+             WHERE t.strategy_id=%s AND t.strategy_version=%s AND t.symbol=%s AND t.exit_ts IS NOT NULL AND t.net_pnl IS NOT NULL AND t.notional>0) TO STDOUT (FORMAT binary)"""
             with con.cursor().copy(sql, (names, strategy, version, symbol)) as copy:
                 x = data.parse_copy(b"".join(bytes(b) for b in copy), len(COLUMNS))
             x = x[np.lexsort((x[:, 0], x[:, 1], x[:, 2]))]

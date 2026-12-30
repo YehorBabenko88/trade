@@ -20,6 +20,27 @@ def test_closed_losses_and_wins_use_only_entry_features():
         assert journal_sample(dict(row, **changed), cutoff) is None
 
 
+def test_a_loser_that_never_closed_teaches_its_loss_at_the_horizon():
+    t = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    row = dict(symbol='BTCUSDT', direction='LONG', entry_ts=t, exit_ts=cutoff+timedelta(days=300), entry_price=100, notional=100,
+               gross_pnl=5, net_pnl=4, exit_reason='END', horizon_close=80)
+    sample = journal_sample(row, cutoff)
+    assert -2004 < sample['target']['simulated_net_return_bps'] < -2002              # -20 % and a month's share of the costs
+    assert sample['label_end_ts'] == t+timedelta(days=30)
+    assert journal_sample(dict(row, horizon_close=None), cutoff) is None
+    assert journal_sample(dict(row, entry_ts=cutoff-timedelta(days=9)), cutoff) is None
+
+
+def test_the_exit_level_of_a_grid_order_is_no_input():
+    t = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    row = dict(strategy_id='grid_baskets', symbol='BTCUSDT', direction='LONG', entry_ts=t, exit_ts=t+timedelta(hours=1), entry_price=100,
+               notional=100, net_pnl=-5, exit_reason='SL', stop_loss=95, take_profit=None, level_price=101)
+    f = journal_sample(row, datetime(2026, 1, 1, tzinfo=timezone.utc))['features']
+    assert 'stop_loss_distance_bps' not in f and 'level_price_distance_bps' in f
+    assert 'stop_loss_distance_bps' in journal_sample(dict(row, strategy_id='other'), datetime(2026, 1, 1, tzinfo=timezone.utc))['features']
+
+
 def test_research_rejects_features_from_after_entry_and_sealed_outcomes():
     cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
     t = int(datetime(2025,1,1,tzinfo=timezone.utc).timestamp()*1000)

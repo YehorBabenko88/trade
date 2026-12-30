@@ -81,7 +81,11 @@ class TabularBoostBackend:
                 raise ValueError("prediction error is nonfinite")
         except (TypeError,OverflowError) as exc:
             raise ValueError("prediction values invalid") from exc
-        return {"mse":mse,"rmse":mse**.5,"samples":len(y)}
+        # An error alone does not tell whether anything was learned: how the forecast moves with the outcome does.
+        mp,my=math.fsum(pred)/len(y),math.fsum(y)/len(y)
+        spread=math.fsum((a-mp)**2 for a in pred)*math.fsum((b-my)**2 for b in y)
+        corr=math.fsum((a-mp)*(b-my) for a,b in zip(pred,y))/spread**.5 if spread>0 and math.isfinite(spread) else None
+        return {"mse":mse,"rmse":mse**.5,"samples":len(y),"correlation":corr}
 
     async def serialize(self,bundle):
         return pickle.dumps(bundle,protocol=pickle.HIGHEST_PROTOCOL)

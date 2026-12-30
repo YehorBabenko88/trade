@@ -33,7 +33,9 @@ function Write-MLJournal {
   $tmp=Join-Path $RuntimeRoot ("ml-bootstrap."+[guid]::NewGuid().ToString("N")+".tmp")
   try {
     [System.IO.File]::WriteAllText($tmp,$json,[System.Text.UTF8Encoding]::new($false))
-    [System.IO.File]::Move($tmp,$Journal,$true)
+    # Windows PowerShell 5.1 has no overwriting File.Move; Replace is as atomic.
+    if([System.IO.File]::Exists($Journal)){[System.IO.File]::Replace($tmp,$Journal,[NullString]::Value)}
+    else{[System.IO.File]::Move($tmp,$Journal)}
   } finally {
     if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}
   }

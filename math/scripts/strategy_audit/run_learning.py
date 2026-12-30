@@ -11,10 +11,12 @@ A strategy counts as a whole: its weight is the same whether it made ten thousan
 INPUTS. What was known before the minute of the entry: tape, order book, clusters, candles, derivatives (``run_untouched.Known``, signed
 to the trade), the words of the mathematical adapters on hourly bars (``hypothesis_spaces``; the last half hour that was
 complete), which strategy it is, its side and the distances to its take-profit and stop. No price, no date.
-TARGET. The trade's own net result (``REAL``). ``MOVING``: the result of the same entry with the moving stop and take-profit
+TARGET. The trade's own net result (``REAL``), at the latest 30 days after the entry at the market price: a strategy without a stop
+closes its winners and keeps its losers, and a trade counts, for teaching as for judging, only when those 30 days are over, however
+early it closed. (The first run lacked this and knew which exit a grid order had; it was stopped, never published.) ``MOVING``: the result of the same entry with the moving stop and take-profit
 (``run_moving``, the default). ``SHUFFLED``: the results of a strategy exchanged between its weeks: what this method "learns" from luck.
 MODEL. Gradient boosting (LightGBM: 200 trees of 63 leaves). For each half year from July 2021 it is taught anew on trades that were
-closed a week before; the model for 2026 on everything before 2026. 2026 is sealed: reported once, chooses nothing.
+over a week before; the model for 2026 on everything before 2026. 2026 is sealed: reported once, chooses nothing.
 RULE. An entry is taken when the forecast is above zero. Of several offers of one strategy in the same minute and direction the
 one with the highest forecast is taken once. ``PORTFOLIO_EVERY``: the best offer of all strategies in a minute and direction;
 ``PORTFOLIO_ONE``: the same with one position at a time. Other bounds (5, 10, 20 bp) are reported as settings, not chosen from.
@@ -40,6 +42,8 @@ STRATEGY = ("learned_filter", "1.0")
 SEALED = evaluate.ms(evaluate.HOLDOUT)
 FOLDS = [evaluate.ms(f"{y}-{m}-01") for y in range(2021, 2026) for m in ("01", "07")][1:] + [SEALED]
 WEEK = 7 * data.DAY
+HORIZON = 30 * data.DAY
+EXITS_KNOWN_AFTERWARDS = ("grid_baskets",)   # the journal has the exit level of an order only after the exit
 BOUNDS = (0, 5, 10, 20)
 KINDS = ("REAL", "MOVING", "SHUFFLED")
 TREES, THREADS, CHUNK = 200, 4, 200_000
@@ -77,6 +81,17 @@ def known(directory, m, fill, side):
     return names, np.concatenate(parts)
 
 
+def at_horizon(m, j):
+    """Exit, results and reason of the trades; those longer than the horizon valued at the market, with their costs up to then."""
+    end = j["entry_ms"] + HORIZON
+    long = j["exit_ms"] > end
+    k = np.searchsorted(m["t"], end) - 1
+    gross = j["side"] * (m["c"][k] / j["price"] - 1)
+    paid = (j["gross"] - j["net"]) * HORIZON / np.maximum(j["exit_ms"] - j["entry_ms"], 1)
+    return (np.where(long, end, j["exit_ms"]), np.where(long, gross, j["gross"]), np.where(long, gross - paid, j["net"]),
+            np.where(long, journal_export.REASONS.index("TIME"), j["reason"]))
+
+
 def rows_of(directory, m):
     """All trades: strategy, variant, minute row, side, entry and exit time, results; and the distinct (minute, side) they share."""
     journal = journal_export.load(directory)
@@ -94,8 +109,10 @@ def rows_of(directory, m):
         if q is not None and len(q) == len(fill):
             moving, until = np.where(q >= 0, ladder[np.maximum(q, 0)], np.nan), np.where(q >= 0, over[np.maximum(q, 0)], until)
         away = lambda v: np.clip(np.abs(v / j["price"] - 1) * 1e4, 0, 5000)      # noqa: E731,B023
-        out.append(np.column_stack([np.full(len(fill), len(names)), j["variant"], fill, j["side"], j["entry_ms"], j["exit_ms"], j["net"], moving, away(j["tp"]), away(j["sl"]),
-                                    j["id"], j["price"], j["gross"], j["reason"], until])[ok])
+        tp, sl = (np.full(len(fill), np.nan),) * 2 if a in EXITS_KNOWN_AFTERWARDS else (away(j["tp"]), away(j["sl"]))
+        leave, gross, net, reason = at_horizon(m, j)
+        out.append(np.column_stack([np.full(len(fill), len(names)), j["variant"], fill, j["side"], j["entry_ms"], leave, net, moving, tp, sl,
+                                    j["id"], j["price"], gross, reason, until])[ok])
         names.append((a, b))
         variants.append(j["variants"].tolist())
     x = np.concatenate(out)
@@ -130,7 +147,7 @@ def exchanged(y, strategy, rng):
 
 
 def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS):
-    """Forecasts for every row from the first fold on, from models that saw only trades closed a week before."""
+    """Forecasts for every row from the first fold on, from models that saw only trades whose horizon was over a week before."""
     import lightgbm as lgb
 
     class Rows(lgb.Sequence):
@@ -145,12 +162,13 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
         def __len__(self):
             return len(table)
     good = np.isfinite(y)
-    lo, hi = np.quantile(y[good & (leave < folds[0] - WEEK)], (.005, .995))
+    over = np.maximum(leave, enter + HORIZON)                                    # early exits alone would be the winners
+    lo, hi = np.quantile(y[good & (over < folds[0] - WEEK)], (.005, .995))
     target = np.where(good, np.clip(y, lo, hi), 0.0) * 100
     whole = lgb.Dataset(Rows(), label=target, weight=weight, feature_name=names, categorical_feature=["strategy"], params=params, free_raw_data=False).construct()
     out, report, gain, last = np.full(len(y), np.nan, "f4"), [], np.zeros(len(names)), None
     for a, b in zip(folds, [*folds[1:], 2 ** 62]):
-        train = np.flatnonzero(good & (leave < a - WEEK))
+        train = np.flatnonzero(good & (over < a - WEEK))
         now = np.flatnonzero((enter >= a) & (enter < b))
         if len(train) < 5000 or not len(now):
             continue
@@ -207,7 +225,7 @@ def describe(net, enter, leave):
 def record(name, rows, offers, y, enter, leave, trials, extra):
     """``rows``: taken trades; ``offers``: everything there was to choose from."""
     old, was = enter[rows] < SEALED, enter[offers] < SEALED
-    done = old & (leave[rows] < SEALED)
+    done = np.maximum(leave[rows], enter[rows] + HORIZON) < SEALED
     rec = {"strategy": name, "default": "forecast>0", **extra, "without_model": {"trades": int(was.sum()), "net_bps": bp(y[offers[was]].mean()) if was.any() else None,
            "sealed_trades": int((~was).sum()), "sealed_bps": bp(y[offers[~was]].mean()) if (~was).any() else None}}
     rec["whole_history"] = rec["walk_forward"] = describe(y[rows[done]], enter[rows[done]], leave[rows[done]])
@@ -342,7 +360,7 @@ def publish(directory, symbol="BTCUSDT"):
                                 "forecast_bps": round(forecast * 1e4, 1), "because": {found["inputs"][int(k)]: number(z, 4) for k, z in zip(why, values)}, "values": {}, "checks": ["past_only", "closed_before_taught"]}
                     continue
                 goal, stop = (px * (1 + side * tp / 1e4) if math.isfinite(tp) else None), (px * (1 - side * sl / 1e4) if math.isfinite(sl) else None)
-                gross, reason = gross if math.isfinite(gross) else net, ("TP", "SL", "TIME", "OTHER")[reason]
+                gross, reason = gross if math.isfinite(gross) else net, journal_export.REASONS[reason]
                 if name.endswith("_MOVING"):
                     q = place[a, b, v, source, enter]
                     gross, leave, reason = float(moving["gross"][q, M.DEFAULT]), int(m["t"][moving["leave"][q, M.DEFAULT]]), M.WHY[int(moving["why"][q, M.DEFAULT])]

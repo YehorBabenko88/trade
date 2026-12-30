@@ -6,7 +6,7 @@ The initial cutoff preserves the archive audit's sealed 2026 period.
 The journal holds more than ten million closed trades. Copying each of them one
 by one would take weeks and a model of the newest samples would see one strategy
 only. Every (strategy, version, symbol) therefore gives the SAME number of its
-closed trades, drawn by a hash of the trade's key: the draw is spread evenly over
+trades, drawn by a hash of the trade's key: the draw is spread evenly over
 its variants and years and is repeated only when that journal changed. The model
 of ALL trades is ``math/scripts/strategy_audit/run_learning.py``.
 """
@@ -17,7 +17,7 @@ import json
 import math
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SOURCES = ('STRATEGY_JOURNAL', 'RESEARCH_EXPERIMENT')
 TARGET = 'simulated_net_return_bps'
@@ -121,13 +121,21 @@ JOURNALS = """WITH RECURSIVE k AS (
  LEFT JOIN strategy_journal_state s USING(strategy_id,strategy_version,symbol)
  LEFT JOIN simulation_learning_journal j USING(strategy_id,strategy_version,symbol)"""
 
+# A strategy without a stop closes its winners and keeps its losers: learning from closed trades only would teach that it
+# never loses. Every trade is therefore judged at its exit or after this time at the market, and is drawn when that is over.
+HORIZON = timedelta(days=30)
+# These journals write the exit level of an order after the exit: which one is there tells the result.
+EXITS_KNOWN_AFTERWARDS = ('grid_baskets',)
+
 DRAW = """SELECT t.*,simulation_journal_key(t.symbol,t.variant,t.entry_ts,t.level_id,t.strategy_id,t.strategy_version) AS key,
- d.detail->'values' AS known FROM (SELECT * FROM strategy_journal_trades
- WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND entry_ts<$4 AND exit_ts<$4
- AND net_pnl IS NOT NULL AND exit_reason IS DISTINCT FROM 'END'
+ d.detail->'values' AS known,c.close AS horizon_close FROM (SELECT * FROM strategy_journal_trades
+ WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3 AND entry_ts<$4::timestamptz-interval '30 days'
+ AND exit_ts IS NOT NULL AND net_pnl IS NOT NULL
  ORDER BY hashtextextended(variant||':'||level_id||':'||extract(epoch FROM entry_ts),0),variant,level_id,entry_ts LIMIT $5) t
  LEFT JOIN strategy_signal_details d ON d.symbol=t.symbol AND d.strategy_id=t.strategy_id
- AND d.strategy_version=t.strategy_version AND d.signal_id=t.level_id"""
+ AND d.strategy_version=t.strategy_version AND d.signal_id=t.level_id
+ LEFT JOIN LATERAL (SELECT close FROM candles_1m WHERE symbol=t.symbol AND ts<t.entry_ts+interval '30 days'
+ AND ts>=t.entry_ts+interval '29 days' ORDER BY ts DESC LIMIT 1) c ON t.exit_ts>t.entry_ts+interval '30 days'"""
 
 
 def journal_mark(row, cutoff, walked, now=None):
@@ -179,13 +187,31 @@ def _sample(symbol, side, entry, end, price, notional, net, cutoff, extra=None, 
         return None
 
 
+def _at_horizon(row, until):
+    """The trade valued at the market when the horizon is over, with the share of its costs up to then."""
+    entry,notional=float(row['entry_price']),float(row['notional'])
+    way={'long':1,'short':-1}[str(row['direction']).lower()]
+    costs=float(row['gross_pnl'])-float(row['net_pnl'])
+    held=HORIZON/(_time(row['exit_ts'])-_time(row['entry_ts']))
+    gross=way*(float(row['horizon_close'])/entry-1)*notional
+    return {**row,'exit_ts':until,'net_pnl':gross-costs*held}
+
+
 def journal_sample(row, cutoff):
-    if row.get('exit_reason') == 'END':
-        return None  # censored mark-to-market positions are not closed outcomes
+    try:
+        until=_time(row['entry_ts'])+HORIZON
+        if _time(row['exit_ts'])>until:
+            row=_at_horizon(row,until)
+        elif row.get('exit_reason') == 'END':
+            return None  # the data ended before the outcome or the horizon
+    except (KeyError,ValueError,TypeError,ZeroDivisionError):
+        return None
     # Distances, not prices: a price would tell the model the year instead of the situation.
     extras = {k: row.get(k) for k in ('vol_24h','trend_7d')}
     try:
         for name in ('level_price','take_profit','stop_loss'):
+            if name!='level_price' and row.get('strategy_id') in EXITS_KNOWN_AFTERWARDS:
+                continue
             if row.get(name) is not None:
                 extras[name+'_distance_bps'] = (float(row[name])/float(row['entry_price'])-1)*10_000
     except (KeyError,TypeError,ValueError,ZeroDivisionError):
@@ -194,7 +220,8 @@ def journal_sample(row, cutoff):
         extras['entry:'+str(name)[:100]] = value
     if row.get('strategy_id'):
         extras['strategy:'+str(row['strategy_id'])[:100]]=1
-    return _sample(row.get('symbol'),row.get('direction'),row.get('entry_ts'),row.get('exit_ts'),
+    # The outcome counts from the end of the horizon on, however early it was: near a border the early ones are the winners.
+    return _sample(row.get('symbol'),row.get('direction'),row.get('entry_ts'),until,
                    row.get('entry_price'),row.get('notional'),row.get('net_pnl'),cutoff,extras)
 
 
@@ -371,7 +398,7 @@ class SimulationLearning:
         else:
             return False
         created=await _enqueue_once(self.pool,'train',{'dataset_id':str(dataset),'backend':'lightgbm',
-            'threads':1,'ram_limit_mb':512,'timeout_seconds':900,'research_only':True,
+            'threads':1,'ram_limit_mb':2048,'timeout_seconds':900,'research_only':True,
             'hyperparameters':{'target_key':TARGET,'n_estimators':50,'max_depth':4}},f'train:{dataset}')
         await self.pool.execute("UPDATE simulation_learning_policy SET last_sample_id=GREATEST(last_sample_id,$1),last_training_at=now() WHERE name='default'",high)
         return bool(created)

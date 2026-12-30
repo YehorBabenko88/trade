@@ -233,10 +233,11 @@ def verify_seconds(directory, x, rows, z):
             behind = np.full(len(path), -d) if mode in ("FIXED", "LADDER") else np.where(best >= d, best - d / 2, -d) if mode == "TIGHT" else best - d
             early = (path[:-1] <= np.maximum.accumulate(np.maximum(behind, -d))[:-1] - 1e-9).any()
             price = px * (1 + s * g)
-            lowest, highest = min(w["bid_lo"][a:b + 2].min(), w["bid_in"][a:b + 2].min()) if w["ok"][a:b + 2].all() else 0, max(w["ask_hi"][a:b + 2].max(), w["hi"][a:b + 2].max())
+            traded = np.where(w["lo"] > 0, w["lo"], np.inf)                          # a resting order is filled by trades, not by the quote
+            lowest, highest = min(w["bid_lo"][a:b + 2].min(), w["bid_in"][a:b + 2].min(), traded[a:b + 2].min()) if w["ok"][a:b + 2].all() else 0, max(w["ask_hi"][a:b + 2].max(), w["hi"][a:b + 2].max())
             maker = why == M.TP and (mode != "MELT" or s * (far[b] / px - 1) > g - 1e-9 and s * ((w["bid_in"] if s > 0 else w["ask_in"])[b] / px - 1) < g - 1e-9)
             net = g - R.TAKER - R.SLIP - (R.MAKER if maker else R.TAKER + R.SLIP)
-            good[r] = (abs(px - x["price"][q]) < 1e-6, not early, lowest - 1e-6 <= price <= highest + 1e-6, abs(net - x["pool"].net[q, k]) < 2e-6 or mode == "MELT")
+            good[r] = (abs(px - x["price"][q]) < 1e-6, not early, lowest - px * 1e-7 <= price <= highest + px * 1e-7, abs(net - x["pool"].net[q, k]) < 2e-6 or mode == "MELT")
     return good
 
 

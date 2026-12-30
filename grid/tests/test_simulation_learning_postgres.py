@@ -25,7 +25,7 @@ def test_closed_simulations_feed_training_once_without_holdout_or_live_mixing(tm
             await g.pool.execute("UPDATE simulation_learning_policy SET min_new_samples=64,min_training_interval_seconds=0")
             start = datetime(2025, 1, 1, tzinfo=timezone.utc)
             for i in range(72):
-                t = start + timedelta(hours=i)
+                t = start + timedelta(days=4*i)
                 await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,
                     symbol,variant,level_id,timeframe,level_type,level_price,level_start,direction,
                     entry_ts,entry_price,notional,exit_ts,net_pnl)
@@ -153,6 +153,23 @@ def test_every_strategy_gives_the_same_number_of_trades_from_all_its_years(tmp_p
     _run(scenario())
 
 
+def test_open_losers_are_drawn_with_the_market_price_of_the_horizon(tmp_path):
+    async def scenario():
+        from grid.simulation_learning import SimulationLearning
+        async with Grid(tmp_path) as g:
+            await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
+                variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
+                notional,exit_ts,gross_pnl,fees,net_pnl,exit_reason) VALUES
+                ('test','1','BTCUSDT','A',1,'1h','LEVEL',99,'2024-01-01','LONG','2024-01-02',100,100,'2026-12-01',0,0,0,'END'),
+                ('test','1','BTCUSDT','A',2,'1h','LEVEL',99,'2024-01-01','LONG','2025-12-20',100,100,'2025-12-21',9,0,9,'TP')""")
+            await g.pool.execute("""INSERT INTO candles_1m(symbol,ts,close) VALUES
+                ('BTCUSDT','2024-01-31 23:58',70),('BTCUSDT','2024-01-31 23:59',75),('BTCUSDT','2024-02-01 00:00',10)""")
+            assert (await SimulationLearning(g.pool).run_once())['inserted']==1
+            row=await g.pool.fetchrow("SELECT target,label_end_ts-event_ts AS held FROM ml_event_samples")
+            assert json.loads(row['target'])['simulated_net_return_bps']==-2500 and row['held']==timedelta(days=30)
+    _run(scenario())
+
+
 def test_policy_cutoff_change_revisits_journal_and_excludes_newly_sealed_labels(tmp_path):
     async def scenario():
         from grid.simulation_learning import SimulationLearning
@@ -176,7 +193,7 @@ def test_policy_cutoff_change_revisits_journal_and_excludes_newly_sealed_labels(
                     '2025-02-01','long','2025-02-02',100,100,'2025-02-03',1)""",i)
             await published(g)
             assert (await learner.run_once())['inserted']==0
-            await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-03-01'")
+            await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-04-01'")
             assert await g.pool.fetchval("SELECT count(*) FROM simulation_learning_journal")==0
             assert (await learner.run_once())['inserted']==6
             await g.pool.execute("UPDATE simulation_learning_policy SET train_before='2025-01-01',min_new_samples=6")
