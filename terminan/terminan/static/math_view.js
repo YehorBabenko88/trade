@@ -29,6 +29,9 @@ export function edges(links, most = 90) {
     ...tested.slice(0, most).map(l => ({...l, color: l.best_t > 0 ? GOOD : BAD, width: Math.min(5, .8 + l.tested * .5), dash: null}))];
 }
 const EXAM = {works: 'не даёт годного числа', steady: 'меняется от малого шума', sense: 'не отличает ни один известный закон от случайности', new: 'повторяет то, что уже есть', passed: 'приняты экзаменом'};
+const NEED = {FIX: 'сбой', DATA: 'данные', IDEA: 'идея', CODE: 'код', WAIT: 'время'};
+/** What the engine asks for, in the order in which it was sorted. */
+export const wishes = list => (list || []).map(n => [NEED[n.kind] || n.kind, n.text, n.why, n.who, new Date(n.first_ms).toLocaleDateString('ru-RU')]);
 /** Rows of the translators the engine has put together by itself, and one line about its exams. */
 export function translators(a) {
   const x = a?.exams || {}, all = Object.values(x).reduce((s, v) => s + v, 0);
@@ -117,8 +120,9 @@ function render(d) {
   $('mv-cards').replaceChildren(...cards(d).map(([k, v]) => { const c = el('div', null, 'sv-card'); c.append(el('span', k), el('b', v)); return c; }));
   if (e) {
     drawMap(e); if (e.rounds.length) drawRounds(e.rounds);
-    $('mv-best').replaceChildren(table(['Гипотеза', 'Что проверялось', 'Сделок', 'Проверка', 'Случайность', 'Нужно ниже', '2026 год', 'Вывод'], nearest(e.nearest || []).map(r => [{text: r.name, href: link(d.symbol, 'math_hypotheses', r.name)},
-      {text: r.words, cls: 'words'}, n(count(r.trades)), n(bp(r.net_bps), r.net_bps), n(chance(r.p)), n(chance(r.needed_p)), n(bp(r.sealed_bps), r.sealed_bps), r.verdict])));
+    $('mv-best').replaceChildren(table(['Гипотеза', 'Что проверялось', 'Сделок', 'Проверка', 'Случайность', 'Нужно ниже', '2026 год', 'Видно с других углов', 'Вывод'], nearest(e.nearest || []).map(r => [{text: r.name, href: link(d.symbol, 'math_hypotheses', r.name)},
+      {text: r.words, cls: 'words'}, n(count(r.trades)), n(bp(r.net_bps), r.net_bps), n(chance(r.p)), n(chance(r.needed_p)), n(bp(r.sealed_bps), r.sealed_bps), n(r.views ? `${r.views_keep} из ${r.views}` : '—'), r.verdict])));
+    $('mv-needs').replaceChildren(table(['Что нужно', 'Нужда', 'Почему', 'Кто просит', 'С какого дня'], wishes(e.needs).map(([kind, text, why, who, day]) => [kind, {text, cls: 'words'}, {text: why, cls: 'words'}, who, day])));
     $('mv-papers').replaceChildren(...(e.knowledge.recent.length ? e.knowledge.recent.slice(0, 25).map(p => { const li = el('li'), a = el('a', p.title); a.href = 'https://arxiv.org/abs/' + encodeURI(p.id); a.target = '_blank'; a.rel = 'noopener noreferrer';
       li.append(a, el('div', `${p.date} · ${p.fields.join(' + ')}`, 'sv-muted')); return li; }) : [el('li', 'Пока нет.', 'sv-muted')]));
     $('mv-wanted').replaceChildren(table(['Область', 'Статей', 'Из них о рынках', 'Собрано величин'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets)), n(w.made ? count(w.made) : 'пока нет')])));

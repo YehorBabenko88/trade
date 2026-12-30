@@ -38,7 +38,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, run_neural as rn, run_situations as rs, stats
+from . import adapter_maker, angles, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, run_neural as rn, run_situations as rs, stats
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -87,15 +87,42 @@ def raw_words(m, book, fill, table=None, step=2000, wait=pace):
     return out
 
 
+DEAD = ("TABLE.wall_front", "TABLE.wall_back")                       # "there is a largest order": always true, so it says nothing
+
+
+def densities(m, rows, book, fill):
+    """The largest resting order above (front) and below (back) just before ``fill``: its size over the mean depth of the last hour, and its age."""
+    k = np.searchsorted(m["t"], rows["t"].astype("i8") // data.MIN * data.MIN)
+    ok = k < len(m["t"])
+    ok[ok] &= m["t"][k[ok]] == rows["t"][ok].astype("i8") // data.MIN * data.MIN
+    out = {}
+    for name, side in (("front", "ask"), ("back", "bid")):
+        size, age = np.full((2, len(m["t"])), np.nan)
+        size[k[ok]], age[k[ok]] = rows[f"wall_{side}_usd"][ok], rows[f"wall_{side}_age_s"][ok]
+        n = book.have60[fill]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            usual = np.where(n >= 30, book.sum[f"near_{side}_avg", 60][fill] / n, np.nan)
+            out[f"TABLE.density_{name}"] = np.where(usual > 0, size[fill - 1] / usual, np.nan)
+        out[f"TABLE.density_age_{name}"] = np.where(np.isfinite(usual), age[fill - 1], np.nan)
+    return out
+
+
 def translate(directory):
     m = data.load(directory)
     target = folder(directory) / "atoms.npz"
-    last = int(m["t"][-1])
+    last, old = int(m["t"][-1]), None
     if target.exists():
         with np.load(target) as f:
             there = {w.split("@")[0] for w in f["words"].tolist()}
             if int(f["last"]) == last and all(f"{space}.{name}" in there for space, name, _ in hs.outputs()):      # a new space: translate again
-                return m
+                if "TABLE.density_front" in there:
+                    return m
+                at, old = f["fill"], {w: x for w, x in zip(f["words"].tolist(), f["atoms"]) if w not in DEAD}
+        if old:                                                     # the same minutes, only the densities are new
+            rows = books.load(directory)
+            old.update((w, hl.places(v)) for w, v in densities(m, rows, lv.Book(m, rows), at).items())
+            save(target, lambda p: np.savez(p, last=last, fill=at, words=np.array(list(old)), atoms=np.stack(list(old.values()))))
+            return m
     began = time.time()
     fill = names = None
     file = Path(directory) / "neural-inputs.npz"
@@ -105,7 +132,9 @@ def translate(directory):
     if fill is None:
         known, bars = rn.known_of(m, directory)
         fill, x, names, _ = rn.inputs(m, known, rn.ut.targets(m, bars))
-    raw = raw_words(m, lv.Book(m, books.load(directory)), fill, dict(zip(names, x.T)))
+    rows = books.load(directory)
+    book = lv.Book(m, rows)
+    raw = {w: v for w, v in raw_words(m, book, fill, dict(zip(names, x.T))).items() if w not in DEAD} | densities(m, rows, book, fill)
     atoms = []
     for v in raw.values():
         pace()
@@ -227,6 +256,18 @@ def judge(world, s):
     if best:
         best["fitness"] = best["t"] - PRICE_OF_SIZE * hl.size(s)
     return best
+
+
+def as_told(world, s, how):
+    """t in the search period of another sentence traded by the rule of this one; None when it is not alive there."""
+    x = world.lang.value(s)[:world.search]
+    b = bounds(x)
+    if b is None:
+        return None
+    out = np.zeros((len(HOLDS), 3, 2, 5))
+    _score(x, *b[how["tail"]], world.net[:, :, :world.search], world.week[:world.search], -1, out)
+    t, n = out[HOLDS.index(how["hold"]), SHAPES.index(how["shape"]), (1 - how["way"]) // 2][:2]
+    return float(t) if n >= LEAST_TRADES else None
 
 
 WAYS = len(HOLDS) * len(SHAPES) * 2 * len(TAILS)
@@ -467,6 +508,15 @@ def rounds(directory, count=1, world=None):
 
 # ------------------------------------------------------------------ journal
 
+def seen_from(world, r):
+    """How many views from other fields keep the law of a hypothesis in the search period. Only shown: in the first 100 it did not foretell the test."""
+    s, how = restore(r)
+    if not hasattr(world, "likeness"):
+        world.likeness = angles.Likeness(world)
+    seen = angles.views(world, world.likeness, s, how)
+    return {"views": len(seen), "views_keep": sum(t >= how["t"] / 2 for _, t in seen)}
+
+
 def map_of(directory, world, done, records, state):
     """What the engine is and has done, for Terminan's page «Матдвижок»: fields, links, rounds, papers."""
     link = {}
@@ -483,7 +533,8 @@ def map_of(directory, world, done, records, state):
     for x in state["papers"].values():
         for f in knowledge.fields(x):
             count[f] = count.get(f, 0) + 1
-    made = adapter_maker.load(directory)
+    made, closest = adapter_maker.load(directory), sorted(records, key=lambda r: r["walk_forward"]["p"])[:12]
+    seen = {r["strategy"]: seen_from(world, r) for r in closest}
     speak = [w.split("@")[0] for r in records for w in hl.leaves(hl.read(r["formula"]))]
     tested = [f for r in records for f in hl.fields(hl.read(r["formula"]))]
     newest = sorted(((x["date"], k) for k, x in state["papers"].items() if len(x["fields"]) >= 2), reverse=True)
@@ -497,7 +548,8 @@ def map_of(directory, world, done, records, state):
             "adapters": {"exams": made["exams"], "made": [{"word": a["word"], "field": hl.FIELD_WORDS[a["field"]], "words": hl.OUTPUT_WORDS[a["word"]], "says": a["says"], "made_ms": a["made_ms"],
                                                             "tested": speak.count(a["word"])} for a in reversed(made["adapters"])]},
             "nearest": [{"name": r["strategy"], "words": r["words"], "verdict": r["verdict"], "trades": r["walk_forward"].get("trades"), "net_bps": r["walk_forward"].get("net_bps"), "p": r["walk_forward"]["p"],
-                         "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps")} for r in sorted(records, key=lambda r: r["walk_forward"]["p"])[:12]],
+                         "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps"), **seen[r["strategy"]]} for r in closest],
+            "needs": needs.listed(needs.collect(directory, world, records, state)),
             "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": [{**w, "made": sum(a["field"] == knowledge.WANTED_IDS[w["field"]] for a in made["adapters"])} for w in knowledge.wanted(state) if w["field"] in knowledge.WANTED_IDS],
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
 
@@ -575,6 +627,10 @@ def work(directory):
             learn_again(directory)
         except Exception as exc:                                    # a full disk or a restarting database: say so, try again later
             print(datetime.now(timezone.utc).isoformat(timespec="seconds"), "ERROR", repr(exc)[:500], file=sys.stderr, flush=True)
+            try:
+                needs.fail(directory, "служба гипотез", exc)
+            except OSError:
+                pass
             time.sleep(600)
 
 

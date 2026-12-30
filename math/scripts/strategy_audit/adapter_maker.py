@@ -320,6 +320,8 @@ def atoms(directory, m, fill, scales, used=(), log=print):
             state = make(directory, fill, market, used, log=log)
         except Exception as exc:                                    # the engine goes on with the words it has
             log("translators: ERROR", repr(exc)[:300], flush=True)
+            from . import needs
+            needs.fail(directory, "сборка переводчиков", exc)
         out = {w: there[w] for w in wanted(state) if w in there}
         for width in scales:
             due = {w: text for w, (text, minutes) in wanted(state).items() if minutes == width and w not in out}
