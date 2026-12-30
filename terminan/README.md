@@ -57,6 +57,11 @@ state, compute jobs with their result metrics, and the operator controls.
 
 ## Strategies on the chart (`/strategies`)
 
+The **Воспроизвести стратегию** button animates one selected run from the
+beginning of its available history: play/pause, speed, candle steps, UTC seek,
+timeline and synchronised footprint clusters, with explanations on the chart.
+See [strategy replay](../docs/STRATEGY-REPLAY.md) for data limits and API.
+
 A separate window (link «Стратегии на графике ↗» in the terminal header and in
 the «Стратегии на истории» tab) that shows where a simulated strategy entered
 and left, on the instrument's candles over the whole stored history:

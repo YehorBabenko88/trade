@@ -302,6 +302,9 @@ class Handler(BaseHTTPRequestHandler):
                         start_ms=_int_param(q,'start_ms'),end_ms=_int_param(q,'end_ms'),limit=_int_param(q,'limit',200))
                 elif url.path == '/api/strategy-view/sources':result=strategy_view.sources()
                 elif url.path == '/api/strategy-view/runs':result=strategy_view.runs(symbol,q.get('source',[''])[0])
+                elif url.path == '/api/strategy-view/replay':
+                    result=strategy_view.replay(symbol,q.get('source',[''])[0],q.get('run',[''])[0],
+                        q.get('timeframe',['1h'])[0],_int_param(q,'start_ms'),_int_param(q,'end_ms'))
                 elif url.path == '/api/strategy-view/trades':
                     result=strategy_view.trades(symbol,q.get('source',[''])[0],q.get('run',[''])[0],_int_param(q,'start_ms'),
                         _int_param(q,'end_ms'),with_stats=q.get('stats',['1'])[0]!='0')
@@ -402,6 +405,8 @@ STATIC_FILES = {
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
     "/static/strategy_journal.js": ("static/strategy_journal.js", _JS, "no-cache"),
     "/static/strategy_view.js": ("static/strategy_view.js", _JS, "no-cache"),
+    "/static/strategy_replay.js": ("static/strategy_replay.js", _JS, "no-cache"),
+    "/static/strategy_playback.js": ("static/strategy_playback.js", _JS, "no-cache"),
     "/static/rule_runs.js": ("static/rule_runs.js", _JS, "no-cache"),
     "/static/strategy_view.css": ("static/strategy_view.css", "text/css; charset=utf-8", "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),

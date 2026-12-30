@@ -362,7 +362,7 @@ def _window(start_ms, end_ms):
     return start_ms, end_ms
 
 
-def _journal_pages(symbol, strategy, variant, start_ms, end_ms, budget):
+def _journal_pages(symbol, strategy, variant, start_ms, end_ms, budget, *, overlap=False):
     """Trades entered in [start_ms, end_ms), newest first, page by page back in time.
 
     Grid answers newest first, at most ``JOURNAL_PAGE`` per call; the next page
@@ -374,7 +374,7 @@ def _journal_pages(symbol, strategy, variant, start_ms, end_ms, budget):
     try:
         while len(out) < budget:
             page = data.strategy_journal(symbol, "trades", strategy=strategy, variant=variant, start_ms=start_ms,
-                                         end_ms=hi, limit=JOURNAL_PAGE)
+                                         end_ms=hi, limit=JOURNAL_PAGE, **({"overlap": "true"} if overlap else {}))
             if page.get("simulation") is not True or page.get("trading_authorized") is not False:
                 raise data.GridUnavailable("journal page without simulation flags")
             rows = page.get("trades")
@@ -402,6 +402,8 @@ def _journal_pages(symbol, strategy, variant, start_ms, end_ms, budget):
         if not out:
             raise
         reason = "DEADLINE"
+    if len(out) > budget:
+        reason = reason or "MAX_TRADES"
     return out[:budget], reason
 
 
@@ -463,7 +465,8 @@ def _selection(symbol, source, run, start_ms, end_ms):
         if not runs:
             raise Refused("unknown run")
         trades = [t for t in simulation_trades(runs[0]) if start_ms <= t["entry_ms"] < end_ms]
-        return trades, None, {"note": "Grid отдаёт не больше 5000 сделок на 20 последних прогонов"}
+        limited = body.get("truncated") is True or sum(len(r.get("trades") or []) for r in body.get("runs") or [] if type(r) is dict) >= 5000
+        return trades, "SOURCE_HISTORY_LIMIT" if limited else None, {"note": "Grid отдаёт не больше 5000 сделок на 20 последних прогонов"}
     if source["kind"] == "rules":
         rows = []
         hi = end_ms
@@ -530,6 +533,46 @@ def trades(symbol, source, run="", start_ms=None, end_ms=None, with_stats=True):
         return out
 
     return data.cached("strategy-view", STATS_TTL_SECONDS, compute, symbol, source, run, start_ms, end_ms, with_stats)
+
+
+REPLAY_TF = {"1m": 60000, "3m": 180000, "5m": 300000, "15m": 900000, "30m": 1800000,
+             "1h": 3600000, "2h": 7200000, "4h": 14400000, "6h": 21600000,
+             "12h": 43200000, "1d": 86400000}
+
+
+def replay(symbol, source, run, timeframe, start_ms, end_ms):
+    """One complete bounded replay window, including positions open before it.
+
+    Final trade records are projected at the browser clock. This is a historical
+    visualisation, not a simulator or tick reconstruction. Refuse partial frames.
+    """
+    data.validate(symbol)
+    src = _source(source)
+    step = REPLAY_TF.get(timeframe)
+    if not run or not RUN.fullmatch(run) or step is None:
+        raise Refused("replay requires one run and a supported timeframe")
+    start_ms, end_ms = _window(start_ms, end_ms)
+    if end_ms-start_ms > 128*step or start_ms % step or end_ms % step:
+        raise Refused("replay window must be aligned and at most 128 candles")
+    if data.grid_endpoint() is None:
+        raise data.GridUnavailable("Grid not configured")
+    with data.guarded(STATS_DEADLINE_SECONDS):
+        if src["kind"] == "journal":
+            rows, reason = _journal_pages(symbol, source.split(":",1)[1], run, start_ms, end_ms,
+                                          MAX_SENT_TRADES, overlap=True)
+        else:
+            # These existing sources have bounded per-run histories. Include
+            # earlier entries so seek can restore positions still open here.
+            rows, reason, _ = _selection(symbol, src, run, 0, end_ms)
+            rows = [t for t in rows if t.get("exit_ms") is None or t["exit_ms"] >= start_ms]
+        if len(rows) > MAX_SENT_TRADES:
+            reason = "MAX_TRADES"
+        bars = data.candles(symbol, timeframe, limit=129, poc=False, end_ms=end_ms-step)
+    return {"schema":"terminan.strategy-replay.v1", "symbol":symbol, "source":source,"run":run,
+            "timeframe":timeframe,"start_ms":start_ms,"end_ms":end_ms,
+            "complete":reason is None,"reason":reason,"trading_authorized":False,
+            "candles":[r for r in bars if type(r.get("t")) is int and start_ms <= r["t"] < end_ms] if reason is None else [],
+            "trades":rows if reason is None else []}
 
 
 def runs(symbol, source):

@@ -593,7 +593,8 @@ def build_router(get_pool, read_auth):
 
     @router.get("/trades")
     async def trades(symbol: str, variant: str, start_ms: int | None = None, end_ms: int | None = None,
-                     limit: int = 200, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):
+                     limit: int = 200, strategy: str = STRATEGY[0], x_grid_token: str = Header(default=""),
+                     overlap: bool = False):
         """Positions opened or closed in the visible period, newest entry first."""
         read_auth(x_grid_token)
         key, base = identity(strategy, symbol)
@@ -603,9 +604,9 @@ def build_router(get_pool, read_auth):
             raise HTTPException(400, "invalid window") from None
         limit = max(1, min(int(limit), MAX_TRADES))
         rows = await get_pool().fetch("""SELECT * FROM strategy_journal_trades WHERE symbol=$1 AND variant=$2
-          AND entry_ts<$4 AND (entry_ts>=$3 OR (exit_ts>=$3 AND exit_ts<$4))
+          AND entry_ts<$4 AND (entry_ts>=$3 OR (exit_ts>=$3 AND exit_ts<$4) OR ($8 AND (exit_ts IS NULL OR exit_ts>=$3)))
           AND strategy_id=$5 AND strategy_version=$6
-          ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *key, limit + 1)
+          ORDER BY entry_ts DESC,level_id DESC LIMIT $7""", symbol, variant, lo, hi, *key, limit + 1, overlap, timeout=5)
         return {**base, "variant": variant, "truncated": len(rows) > limit,
                 "trades": [trade_view(r) for r in rows[:limit]]}
 

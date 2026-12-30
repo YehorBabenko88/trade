@@ -48,6 +48,17 @@ async function openPage(browser, errors, requests) {
       assert.equal(q.get('run'), 'FIXTURE_V1');
       return route.fulfill({json: DOC.response});
     }
+    if (url.pathname === '/api/strategy-view/replay') {
+      const start=Number(q.get('start_ms')),end=Number(q.get('end_ms')),step=TF[q.get('timeframe')];
+      return route.fulfill({json:{schema:'terminan.strategy-replay.v1',symbol:'BTCUSDT',source:'journal:legacy_grid',run:'FIXTURE_V1',
+        timeframe:q.get('timeframe'),start_ms:start,end_ms:end,complete:true,trading_authorized:false,
+        candles:candles(q.get('timeframe'),end-step).filter(c=>c.t>=start),
+        trades:DOC.response.trades.filter(t=>t.entry_ms<end && (t.exit_ms==null || t.exit_ms>=start))}});
+    }
+    if (url.pathname === '/api/footprint-candles') {
+      return route.fulfill({json:{state:'OK',cell_step:q.get('step'),candles:candles(q.get('timeframe'),Number(q.get('end_ms'))-1)
+        .map(c=>({t:c.t,levels:[[c.c,'3','1']]}))}});
+    }
     if (url.pathname === '/api/strategy-journal/patterns') return route.fulfill({json: {report: {tested: 12, discovered: 2, confirmed: 1, patterns: [
       {variant: 'FIXTURE_V1', conditions: {hour_utc: 'mid'}, discovery: {net_bps: 12.5, trades: 40}, validation: {net_bps: 8.25, trades: 20}, discovered: true, confirmed: true}]}}});
     if (url.pathname === '/api/research/orchestrations') return route.fulfill({json: {configured: true, trading_authorized: false, orchestrations: [
@@ -69,6 +80,68 @@ async function openPage(browser, errors, requests) {
 const state = page => page.evaluate(() => {
   const S = window.StrategyView.state, r = window.StrategyView.viewRange();
   return {selected: S.selected, tf: S.tf, drawn: {...S.drawn}, start: r && r.start, end: r && r.end, rows: S.rows.length};
+});
+
+test('one strategy replays sequentially, rewinds, changes speed and synchronises clusters', async () => {
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH}), errors=[],requests=[];
+  try{
+    const page=await openPage(browser,errors,requests);
+    await page.click('#sv-replay-open');
+    await page.waitForFunction(()=>window.StrategyPlayback?.replay.state.active && !window.StrategyPlayback.replay.state.busy);
+    assert.equal(await page.locator('#sv-replay').isVisible(),true);
+    assert.equal(await page.locator('.sv-bottom').isVisible(),false);
+    const first=Math.min(...DOC.response.trades.map(t=>t.entry_ms)),step=TF['1h'];
+    let s=await page.evaluate(()=>({cut:StrategyPlayback.replay.state.cut,entries:StrategyView.state.drawn.entries,exits:StrategyView.state.drawn.exits}));
+    assert.equal(s.cut,first);assert.equal(s.exits,0);
+    await page.click('#sv-replay-step');
+    await page.waitForFunction(t=>StrategyPlayback.replay.state.cut===t,first+step);
+    const trade=DOC.response.trades.find(t=>t.entry_ms===first);
+    await page.evaluate(t=>StrategyPlayback.replay.seek(t),trade.exit_ms-step);
+    assert.equal(await page.evaluate(()=>StrategyView.state.drawn.exits),0);
+    assert.doesNotMatch(await page.locator('#sv-replay-story').innerText(),/после издержек/);
+    await page.evaluate(t=>StrategyPlayback.replay.seek(t),trade.exit_ms);
+    assert.equal(await page.evaluate(()=>StrategyView.state.drawn.exits),1);
+    assert.match(await page.locator('#sv-replay-story').innerText(),/после издержек/);
+    await page.click('#sv-replay-first');
+    await page.waitForFunction(t=>StrategyPlayback.replay.state.cut===t,first);
+    assert.equal(await page.evaluate(()=>StrategyView.state.drawn.exits),0);
+    await page.selectOption('#sv-replay-speed','8');
+    await page.click('#sv-replay-play');
+    await page.waitForFunction(t=>StrategyPlayback.replay.state.cut>t,first);
+    await page.click('#sv-replay-play');
+    assert.equal(await page.evaluate(()=>StrategyPlayback.replay.state.playing),false);
+    const cut=await page.evaluate(()=>StrategyPlayback.replay.state.cut);
+    await page.selectOption('#sv-replay-mode','clusters');
+    await page.waitForFunction(t=>!StrategyPlayback.replay.state.busy && StrategyPlayback.replay.state.cut===t && StrategyView.state.clusters?.by.size>0,cut);
+    assert.equal(await page.evaluate(()=>StrategyView.state.clusters.tf),'1h');
+    assert.ok(await page.evaluate(()=>StrategyView.state.drawn.clusters)>0);
+    if(process.env.STRATEGY_REPLAY_SCREENSHOT){await page.evaluate(t=>StrategyPlayback.replay.seek(t),first+32*step);await page.screenshot({path:process.env.STRATEGY_REPLAY_SCREENSHOT});}
+    await page.click('#sv-replay-close');
+    assert.equal(await page.locator('.sv-bottom').isVisible(),true);
+    assert.equal(await page.evaluate(()=>StrategyView.state.replay),null);
+    assert.deepEqual(errors,[]);
+    assert.ok(requests.filter(u=>u.includes('/api/strategy-view/replay?')).every(u=>new URL('http://x'+u).searchParams.get('run')==='FIXTURE_V1'));
+  }finally{await browser.close();}
+});
+
+test('direct animation link starts one run, HTTP failures pause and closing discards delayed frames', async () => {
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH}),errors=[],requests=[];
+  try{
+    const page=await openPage(browser,errors,requests);
+    await page.goto(page.url()+'&replay=1');
+    await page.waitForFunction(()=>window.StrategyPlayback?.replay.state.active && !StrategyPlayback.replay.state.busy);
+    assert.equal(await page.evaluate(()=>StrategyPlayback.replay.state.playing),false);
+    await page.route('**/api/strategy-view/replay?**',r=>r.fulfill({status:503,json:{error:'unavailable'}}));
+    await page.evaluate(()=>StrategyPlayback.replay.seek(StrategyPlayback.replay.state.end));
+    assert.match(await page.locator('#sv-replay-status').innerText(),/HTTP 503/);
+    assert.equal(await page.evaluate(()=>StrategyPlayback.replay.state.playing),false);
+    await page.route('**/api/strategy-view/replay?**',async r=>{await new Promise(resolve=>setTimeout(resolve,300));try{await r.fulfill({json:{complete:true}});}catch{/* an aborted request */}});
+    await page.evaluate(()=>{StrategyPlayback.replay.seek(StrategyPlayback.replay.state.end);StrategyPlayback.stop();});
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#sv-replay').isVisible(),false);
+    assert.equal(await page.evaluate(()=>StrategyView.state.replay),null);
+    assert.deepEqual(errors.filter(e=>e!=='Failed to load resource: the server responded with a status of 503 (Service Unavailable)'),[]);
+  }finally{await browser.close();}
 });
 
 test('strategy trades are drawn on the candles, a row moves the chart, the statistics match', async () => {

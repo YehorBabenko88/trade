@@ -30,6 +30,7 @@ jobs:
         working-directory: math
         run: >-
           python -I -m pytest -q tests/test_audit_neural.py tests/test_audit_hypotheses.py
+          tests/test_audit_upkeep.py
           tests/test_audit_import_boundary.py tests/backtest/research/test_exit_policy.py
           tests/backtest/research/test_same_bar_execution.py tests/backtest/research/test_scale_execution.py
           tests/test_http_body_completion.py

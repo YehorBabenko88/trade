@@ -588,6 +588,12 @@ export function createCurtain(host) {
     placeSplit(box);
     V.frame = null;
     if (!box || !st.rows.length) return finish(t0, false);
+    // Chart rows can be replaced by an HTTP response before its coalesced
+    // canvas paint. Never place the new live column on the previous geometry.
+    if (box.rowCount != null && (box.rowCount !== st.rows.length || box.lastTime !== st.rows.at(-1)?.t)) {
+      V.live = null;
+      return finish(t0, true);
+    }
     const d = dataFor(st);
     const geo = geometry(st, d); geo.d = d; geo.settings = V.settings;
     if (V.width > 0.5 || V.settings.open) ensureData(st, d, geo);

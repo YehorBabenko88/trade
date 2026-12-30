@@ -204,6 +204,32 @@ def test_published_audit_trades_are_served(env):
     loop.run_until_complete(go())
 
 
+def test_replay_overlap_restores_old_open_and_later_exiting_positions(env):
+    loop,pool=env
+    async def go():
+        # All entries precede the replay window. One is closed before it,
+        # one closes after it, and one remains open. Another variant is private
+        # to its own replay and must never leak into this one.
+        for i,exit_minute,variant in [(1,5,'REPLAY'),(2,30,'REPLAY'),(3,None,'REPLAY'),(4,None,'OTHER')]:
+            await pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,variant,
+              level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,notional,
+              take_profit,stop_loss,exit_ts,exit_price,exit_reason,gross_pnl,fees,net_pnl)
+              VALUES('strategy_audit','1.0','BTCUSDT',$1,$2,'1m','AUDIT',100,$3,'LONG',$3,100,100,
+              102,99,$4,$5,$6,$7,$8,$9)""",variant,i,T0,
+              T0+timedelta(minutes=exit_minute) if exit_minute is not None else None,
+              102 if exit_minute is not None else None,'TP' if exit_minute is not None else None,
+              2 if exit_minute is not None else None,.1 if exit_minute is not None else None,
+              1.9 if exit_minute is not None else None)
+        ask=next(r.endpoint for r in build_router(lambda:pool,lambda t:None).routes if r.path.endswith('/trades'))
+        lo=int((T0+timedelta(minutes=10)).timestamp()*1000)
+        hi=int((T0+timedelta(minutes=20)).timestamp()*1000)
+        assert (await ask('BTCUSDT','REPLAY',lo,hi,200,'strategy_audit',''))['trades']==[]
+        d=await ask('BTCUSDT','REPLAY',lo,hi,200,'strategy_audit','',overlap=True)
+        assert {t['level_id'] for t in d['trades']}=={2,3}
+        assert not d['truncated'] and not d['trading_authorized']
+    loop.run_until_complete(go())
+
+
 def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
     from grid import strategy_journal
     reads, minutes = [], [5]

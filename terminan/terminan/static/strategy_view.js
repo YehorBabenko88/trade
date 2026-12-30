@@ -186,7 +186,7 @@
     if (!CLUSTER_TFS.has(S.tf)) { say('Кластеры есть на таймфреймах до 4h'); return false; }
     if (g.dx < 14) { say('Кластеры: приблизьте график'); return false; }
     const from = S.rows[a].t, to = S.rows[b].t + tfMs(), key = [S.symbol, S.tf, from, to].join('|'), C = S.clusters;
-    if (!C || C.key !== key) loadClusters(key, to, Math.min(200, Math.round((to - from) / tfMs())), hi - lo);
+    if (!S.replay && (!C || C.key !== key)) loadClusters(key, to, Math.min(200, Math.round((to - from) / tfMs())), hi - lo);
     if (!C || C.tf !== S.tf || C.symbol !== S.symbol) return false;
     say(C.message);
     if (!C.by.size) return false;
@@ -211,7 +211,7 @@
       let step = niceStep(range / 45), v;
       for (let i = 0; i < 4; i++) {
         v = await getJSON('/api/footprint-candles?' + qs({symbol, timeframe: tf, limit, end_ms: to, step: String(Number(step.toPrecision(3)))}));
-        if (S.clusters.key !== key) return;
+        if (S.replay || S.clusters?.key !== key) return;
         if (v.state !== 'GRID_REFUSED') break;
         step *= 4;
       }
@@ -224,7 +224,7 @@
       }
       S.clusters = {key, symbol, tf, by, step: Number(v.cell_step) || step, message: by.size ? 'Кластеры: зелёный — покупки, красный — продажи, жёлтая черта — POC свечи'
         : 'Кластеров здесь нет' + (TF_MS[tf] < 3e5 ? ': минутные хранятся месяц, для старых сделок выберите 5m' : '')};
-    } catch (e) { if (S.clusters.key === key) S.clusters = {key, symbol, tf, by: new Map(), step: 1, message: 'Кластеры недоступны: ' + e.message}; }
+    } catch (e) { if (!S.replay && S.clusters?.key === key) S.clusters = {key, symbol, tf, by: new Map(), step: 1, message: 'Кластеры недоступны: ' + e.message}; }
     draw();
   }
 
@@ -234,6 +234,7 @@
   }
   /** Best and worst price of a trade on its way, from the loaded candles; never beyond its own exit orders. */
   function excursion(t) {
+    if (S.replay) return null; // OHLC cannot resolve the path after an intrabar entry.
     if (!fin(t.entry_price)) return null;
     const s = t.side === 'LONG' ? 1 : -1, end = t.exit_ms ?? Infinity;
     let best = null, worst = null;
@@ -286,7 +287,7 @@
       const win = fin(t.net_pct) ? t.net_pct > 0 : null;
       const color = win == null ? '#8ab4f8' : win ? '#4fd1b5' : '#ef5f6f', sel = t.id === S.selected;
       if (sel) {
-        const xe = xb == null ? right : xb;
+        const xe = xb == null ? (S.replay ? Math.min(right,g.xTime(S.replay.cut)) : right) : xb;
         const zone=t.smc_zone;
         if(zone && fin(zone.low) && fin(zone.high) && fin(zone.known_ms)){
           const xz=Math.max(g.pad.l,g.xTime(zone.known_ms)), end=Math.min(right,xe);
@@ -370,6 +371,14 @@
     const c = $('sv-equity'), w = c.clientWidth, h = c.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
     const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+    if (S.replay) {
+      x.font = '11px ui-monospace,monospace'; x.fillStyle = '#7d8fa1';
+      const closed = [...S.markers.values()].filter(t => t.exit_ms != null && fin(t.net_pnl));
+      const count = [...S.markers.values()].filter(t => t.exit_ms != null).length;
+      x.fillText(`Повтор · закрыто в загруженном окне: ${count} · `+(count>closed.length ? 'результат USDT не сохранён для части сделок' : `результат ${signed(closed.reduce((v,t)=>v+t.net_pnl,0))} USDT`),12,24);
+      x.fillText('Общая статистика доступна после завершения повтора. Итоги будущих сделок скрыты.',12,45);
+      return;
+    }
     const st = S.sel && S.sel.stats, wh = S.sel && S.sel.whole_history;
     // Without a period the curve is Grid's own over every trade of the variant (strategy-journal/stats).
     const grid = wh && Array.isArray(wh.equity) && wh.equity.length && S.fromMs == null && S.toMs == null;
@@ -413,6 +422,7 @@
     S.rows = [...map.values()].sort((a, b) => a.t - b.t);
   }
   async function loadAround(ms) {
+    if (S.replay) return;
     const mine = ++S.epoch;
     S.loading = true; draw();
     try {
@@ -456,6 +466,7 @@
   }
   let moveTimer = 0;
   function afterMove() {
+    if (S.replay) return;
     if (S.right - S.count + 1 < 30) loadOlder();
     if (S.right > S.rows.length - 10) loadNewer();
     clearTimeout(moveTimer);
@@ -468,6 +479,7 @@
     for (const t of list) if (t && typeof t.id === 'string' && fin(t.entry_ms)) S.markers.set(t.id, t);
   }
   async function loadMarkers() {
+    if (S.replay) return;
     // Journal selections keep at most 2000 newest trades; older visible ranges are read page by page.
     const r = viewRange(), sel = S.sel;
     if (!r || !sel || !S.source.startsWith('journal:') || !sel.trades.length) return;
@@ -479,12 +491,13 @@
     try {
       const d = await getJSON('/api/strategy-view/trades?' + qs({symbol: S.symbol, source: S.source, run: S.run, stats: 0,
         start_ms: Math.max(r.start, S.fromMs || 0), end_ms: Math.min(r.end, oldest + 1, S.toMs || Infinity)}));
-      if (S.sel !== sel) return;
+      if (S.sel !== sel || S.replay) return;
       for (const t of d.trades || []) if (typeof t.id === 'string') S.markers.set(t.id, t);
       draw();
     } catch (e) { S.markerKey = ''; }
   }
   async function loadLayers() {
+    if (S.replay) return;
     const wanted = [...document.querySelectorAll('[data-layer]')].filter(b => b.checked).map(b => b.dataset.layer);
     const r = viewRange();
     if (!wanted.length || !r) { S.layerKey = ''; S.layers = null; $('sv-layermsg').textContent = ''; draw(); return; }
@@ -493,7 +506,7 @@
     S.layerKey = key;
     try {
       const d = await getJSON('/api/strategy-view/layers?' + qs({symbol: S.symbol, start_ms: start, end_ms: r.end, layers: wanted.join(',')}));
-      if (S.layerKey !== key) return;
+      if (S.replay || S.layerKey !== key) return;
       S.layers = d;
       const notes = Object.entries(d.layers || {}).map(([k, v]) => {
         const name = {levels: 'уровни', reactions: 'реакции', signals: 'сигналы', walls: 'плотности', patterns: 'паттерны'}[k] || k;
@@ -638,6 +651,7 @@
   }
   /** Fills ``box``: what happened, the rule with its values, the checks; every other indicator is folded away. */
   async function showReason(t, box, full) {
+    if (S.replay) { box.replaceChildren(); return; }
     box.replaceChildren(); box.dataset.trade = t ? t.id : '';
     if (!t) return;
     let r = null, failed = null;
@@ -669,6 +683,7 @@
   }
 
   async function previewTrade(row, t) {
+    if (S.replay) return;
     const existing = $('sv-table').querySelector('.sv-trade-preview');
     const closing = existing?.previousElementSibling === row;
     existing?.remove();
@@ -755,16 +770,18 @@
       table(['Источник без отдельных сделок', 'Маршрут', 'Почему не на графике'], d.not_drawable.map(x => [x.source, x.route, x.reason])));
   }
   async function loadRuns() {
-    const sel = $('sv-run'), keep = S.run;
+    const sel = $('sv-run'), keep = S.run, source = S.source, symbol = S.symbol;
     sel.replaceChildren(el('option', 'загрузка…'));
     try {
       const d = await getJSON('/api/strategy-view/runs?' + qs({symbol: S.symbol, source: S.source}));
+      if (source !== S.source || symbol !== S.symbol) return;
+      S.historyBounds=d.whole_history || null;
       const runs = d.runs || [];
       S.runs = runs.map(r => ({...r, words: R?.title(r.id) || r.label}));
       $('sv-run-filter').hidden = runs.length < 30; $('sv-run-filter').value = '';
       showRuns(keep);
       if (!runs.length) sel.replaceChildren(el('option', d.configured === false ? 'Grid не настроен' : 'нет вариантов'));
-    } catch (e) { sel.replaceChildren(el('option', 'недоступно: ' + e.message)); S.run = ''; }
+    } catch (e) { if (source === S.source && symbol === S.symbol) { sel.replaceChildren(el('option', 'недоступно: ' + e.message)); S.run = ''; } }
   }
   /** The runs that contain every word of the filter; the chosen one stays when it is among them. */
   function showRuns(keep) {
@@ -810,14 +827,18 @@
         ...(rows.length ? [el('p', `Проверено наборов параметров: ${rows.length}. Лучший по прошлому не обязан быть лучшим дальше.`, 'sv-muted'), table(head, rows, {num: head.map((_, i) => i > 0)})] : []));
     } catch (e) { box.textContent = 'Параметры недоступны: ' + e.message; }
   }
+  let selectionEpoch = 0;
   async function loadSelection() {
+    const mine=++selectionEpoch;
     selectedPeriod();
     S.symbol = $('sv-symbol').value.trim().toUpperCase() || 'BTCUSDT';
     history.replaceState(null, '', '?' + qs({symbol: S.symbol, source: S.source, run: S.run, from: $('sv-from').value, to: $('sv-to').value}));
     if (!S.run) { $('sv-honesty').textContent = 'Нет варианта для выбранного источника.'; return; }
     $('sv-honesty').textContent = 'Загрузка сделок и статистики…';
+    const identity=[S.symbol,S.source,S.run,S.fromMs,S.toMs].join('|');
     try {
       const d = await getJSON('/api/strategy-view/trades?' + qs({symbol: S.symbol, source: S.source, run: S.run, start_ms: S.fromMs, end_ms: S.toMs}), 40000);
+      if (mine!==selectionEpoch || S.replay || identity!==[S.symbol,S.source,S.run,S.fromMs,S.toMs].join('|')) return;
       S.sel = d; S.selected = null; S.markerKey = ''; focusOn(false);
       setTrades(d.trades || []);
       honesty(d); cards(d.stats || {}); renderTable(); detail(null);
@@ -825,6 +846,7 @@
       const newest = (d.trades || [])[0];
       if (newest) { select(newest.id, true); } else loadAround(S.toMs);
     } catch (e) {
+      if (mine!==selectionEpoch || S.replay || identity!==[S.symbol,S.source,S.run,S.fromMs,S.toMs].join('|')) return;
       $('sv-honesty').textContent = 'Сделки недоступны: ' + e.message;
     }
   }
@@ -949,9 +971,10 @@
     }, {passive: false});
     new ResizeObserver(() => requestAnimationFrame(draw)).observe(c);
     $('sv-tf').addEventListener('change', () => {
+      if (S.replay) return;
       const r = viewRange(); S.tf = $('sv-tf').value; loadAround(r ? (r.start + r.end) / 2 : null);
     });
-    $('sv-latest').addEventListener('click', () => loadAround(null));
+    $('sv-latest').addEventListener('click', () => { if (!S.replay) loadAround(null); });
     $('sv-all').addEventListener('change', () => { S.focus = !$('sv-all').checked; draw(); });
     for (const id of ['sv-candle-patterns', 'sv-smart']) $(id).addEventListener('change', draw);
     $('sv-clusters').addEventListener('change', () => {
@@ -1028,6 +1051,7 @@
     overview(); research();
     if (S.run) {
       await loadSelection();
+      if (p.get('replay') === '1') window.dispatchEvent(new Event('terminan:strategy-ready'));
       const target = p.get('trade');
       if (target) {
         const [ms, tf, type, price] = target.split(':');
@@ -1040,6 +1064,33 @@
     } else loadAround(null);
   }
 
-  window.StrategyView = {get state() { return S; }, viewRange, select, draw};
+  let replayBackup = null;
+  function replayFrame(frame) {
+    if (!replayBackup) {
+      replayBackup = Object.fromEntries(['rows','rowsTf','markers','selected','right','count','clusters','layers','focus','tf'].map(k=>[k,S[k]]));
+      replayBackup.clusterChecked=$('sv-clusters').checked;
+      S.epoch++; clearTimeout(moveTimer); S.loading=false;
+      $('sv-popup').hidden=true; $('sv-tip').hidden=true;
+      $('sv-table').closest('.sv-bottom').hidden=true;
+      $('sv-cards').parentElement.hidden=true;
+    }
+    S.replay=frame; S.rows=cleanRows(frame.rows); S.rowsTf=S.tf; setTrades(frame.trades);
+    S.layers=null; S.focus=false;
+    S.count=$('sv-replay-mode').value==='clusters' ? Math.max(20,Math.floor($('sv-chart').clientWidth/26)) : 70;
+    S.right=S.rows.length-1+S.count*.15;
+    const event=frame.events.at(-1), latest=frame.trades.slice().sort((a,b)=>a.entry_ms-b.entry_ms).at(-1);
+    S.selected=event?.trade.id || latest?.id || null;
+    S.clusters=frame.frame?.clusters || null;
+    draw();
+  }
+  function endReplay() {
+    S.replay=null; S.epoch++;
+    if(replayBackup){$('sv-clusters').checked=replayBackup.clusterChecked;delete replayBackup.clusterChecked;Object.assign(S,replayBackup);$('sv-tf').value=S.tf;replayBackup=null;}
+    $('sv-table').closest('.sv-bottom').hidden=false;
+    $('sv-cards').parentElement.hidden=false;
+    renderTable();detail(S.markers.get(S.selected));draw();
+    if(!S.rows.length)loadAround(S.markers.get(S.selected)?.entry_ms??null);
+  }
+  window.StrategyView = {get state() { return S; }, viewRange, select, draw, replayFrame, endReplay};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

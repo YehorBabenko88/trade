@@ -2,7 +2,10 @@
 import subprocess
 
 import numpy as np
-from strategy_audit import footprint_words as W, hypothesis_language as hl, upkeep
+import pytest
+
+pytest.importorskip("numba")
+from strategy_audit import footprint_words as W, hypothesis_language as hl, upkeep  # noqa: E402
 
 HOUR = 3_600_000
 

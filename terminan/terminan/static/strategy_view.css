@@ -52,3 +52,10 @@ table.sv-grid{width:100%;border-collapse:collapse;font-size:11px;font-variant-nu
 .sv-reason{white-space:normal;font-size:12px;line-height:1.45;max-width:760px}.sv-reason:not(:empty){margin-top:6px}.sv-reason h3{margin:4px 0 2px;font-size:12px;color:#fff}.sv-reason p{margin:3px 0}.sv-reason ul{list-style:none;margin:3px 0;padding:0}
 .sv-reason summary{cursor:pointer;color:var(--accent)}.sv-popup{max-height:calc(100% - 40px);overflow:auto}.sv-popup .sv-reason{clear:both}
 #sv-run{max-width:520px}.sv-entry-stats{max-height:320px;overflow:auto}.sv-entry-stats .pos{color:var(--accent)}.sv-entry-stats .neg{color:var(--sell)}[hidden]{display:none!important}
+.sv-replay{padding:10px 12px;margin:2px 0 10px;border:1px solid #27675d;border-radius:8px;background:linear-gradient(115deg,#112a2c,#101d30);box-shadow:0 6px 24px #0003}
+.sv-replay-head,.sv-replay-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sv-replay-head{margin-bottom:8px}.sv-replay-head strong{color:#9af7df;letter-spacing:.04em;max-width:75%;overflow-wrap:anywhere}
+.sv-replay-controls label{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11px}.sv-replay button{min-height:30px}.sv-replay input[type=range]{width:100%;margin:12px 0 3px;padding:0;accent-color:var(--accent);cursor:pointer}#sv-replay-status{font:11px var(--mono);margin:5px 0 8px}
+.sv-replay-story{position:absolute;z-index:3;left:12px;bottom:40px;width:min(470px,calc(100% - 95px));max-height:155px;overflow:auto;padding:10px 12px;background:#0b1824ed;border:1px solid #2e5b65;border-left:3px solid var(--accent);border-radius:7px;box-shadow:0 6px 20px #0006;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.sv-replay-story strong{color:#a7e8dc}.sv-replay-story p{margin:4px 0}.sv-replay-story ul{padding-left:16px;margin:4px 0}
+.sv-main.sv-replaying{grid-template-columns:minmax(0,1fr)}#sv-replay-events{color:var(--muted);font:11px/1.6 var(--mono);max-height:160px;overflow:auto}#sv-replay-events summary{cursor:pointer;color:var(--accent)}
+@media(max-width:600px){.sv-replay-controls{gap:6px}.sv-replay-story{max-height:110px;font-size:11px}.sv-replay-head strong{max-width:100%}}

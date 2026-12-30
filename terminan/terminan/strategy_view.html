@@ -11,10 +11,19 @@
 <label>С <input id="sv-from" type="date"></label><label>по <input id="sv-to" type="date"></label>
 <span class="sv-presets" role="group" aria-label="Период"><button type="button" data-days="0">Вся история</button><button type="button" data-days="365">Год</button><button type="button" data-days="90">90 д</button><button type="button" data-days="30">30 д</button></span>
 <button id="sv-load" type="button" class="sv-primary">Показать</button>
+<button id="sv-replay-open" type="button" class="sv-primary">▷ Воспроизвести стратегию</button>
 </section>
 <p id="sv-honesty" class="sv-honesty" role="status">Выберите источник и вариант.</p>
 <main class="sv-main">
 <section class="sv-chartpane" aria-label="График">
+<section id="sv-replay" class="sv-replay" aria-label="Воспроизведение стратегии" hidden>
+<div class="sv-replay-head"><strong id="sv-replay-title">ПОВТОР СТРАТЕГИИ</strong><span class="sv-spacer"></span><button id="sv-replay-close" type="button">Завершить повтор ×</button></div>
+<div class="sv-replay-controls"><button id="sv-replay-first" type="button" title="В начало">↤</button><button id="sv-replay-back" type="button" title="Назад на свечу">−1</button><button id="sv-replay-play" class="sv-primary" type="button">▶ Пуск</button><button id="sv-replay-step" type="button" title="Вперёд на свечу">+1</button><button id="sv-replay-event" type="button">К следующей сделке</button>
+<label>Скорость <select id="sv-replay-speed"><option value="0.25">0,25 свечи/с</option><option value="1">1 свеча/с</option><option value="2" selected>2 свечи/с</option><option value="4">4 свечи/с</option><option value="8">8 свечей/с</option><option value="16">16 свечей/с</option><option value="32">32 свечи/с</option></select></label>
+<label>Вид <select id="sv-replay-mode"><option value="candles">Свечи</option><option value="clusters">Кластеры + свечи</option></select></label><label>Перейти к UTC <input id="sv-replay-date" type="datetime-local" step="60"></label><button id="sv-replay-seek" type="button">Перейти</button></div>
+<input id="sv-replay-range" type="range" min="0" max="10000" value="0" aria-label="Позиция в истории стратегии">
+<p id="sv-replay-status" role="status"></p><p class="sv-muted">Шаг — закрытие свечи. События внутри неё упорядочены по сохранённому времени, движение по тикам не восстанавливается. TP/SL в журнале итоговые: историю переноса заявок источник не сохраняет.</p>
+</section>
 <div class="sv-toolbar"><select id="sv-tf" aria-label="Таймфрейм"><option>1m</option><option>3m</option><option>5m</option><option>15m</option><option>30m</option><option selected>1h</option><option>2h</option><option>4h</option><option>6h</option><option>12h</option><option>1d</option></select>
 <span class="sv-layers" role="group" aria-label="Слои"><label><input type="checkbox" data-layer="levels"> Уровни</label><label><input type="checkbox" data-layer="reactions"> Реакции у уровней</label><label><input type="checkbox" data-layer="signals"> Сигналы микро-агентов</label><label><input type="checkbox" data-layer="walls"> Плотности</label><label><input type="checkbox" data-layer="patterns"> Паттерны стакана и ленты</label><label><input type="checkbox" id="sv-candle-patterns"> Свечные паттерны</label><label title="Ордер-блоки, гэпы (FVG), сломы структуры BOS и CHoCH, снятие стопов — по закрытым свечам этого таймфрейма. Только показ, не сигнал"><input type="checkbox" id="sv-smart"> Смарт-мани</label><label><input type="checkbox" id="sv-clusters"> Кластеры</label><label title="Снимите, чтобы на графике осталась только выбранная сделка"><input type="checkbox" id="sv-all" checked> Все сделки</label></span>
 <button id="sv-prev" type="button" title="Предыдущая сделка">◀ сделка</button><button id="sv-next" type="button" title="Следующая сделка">сделка ▶</button><button id="sv-latest" type="button" title="К последней свече">⇥</button></div>
@@ -45,5 +54,6 @@
 <script type="module" src="/static/candle_patterns.js"></script>
 <script type="module" src="/static/smart_money.js"></script>
 <script type="module" src="/static/strategy_reason.js"></script>
+<script type="module" src="/static/strategy_playback.js"></script>
 <script src="/static/strategy_view.js" defer></script>
 </html>

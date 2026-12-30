@@ -559,7 +559,7 @@ function drawChart() {
   const tied = CURTAIN && CURTAIN.priceFrame(ph); if (tied) { hi = tied.hi; lo = tied.lo; }
   const y = p => 6 + (hi - p) / (hi - lo) * (ph - 12), py = Y => hi - (Y - 6) / (ph - 12) * (hi - lo);
   const xAt = i => (i - start + 0.5) * dx;
-  S.chartBox = {pw, ph, start, end, dx, y, py, xAt, hi, lo};
+  S.chartBox = {pw, ph, start, end, dx, y, py, xAt, hi, lo, rowCount: rows.length, lastTime: rows.at(-1)?.t};
   const dp = Math.max(0, ...view.slice(-20).map(r => decimals(r.c)));
   if(S.tf==='1d' && $('show-wide-days')?.checked){
     x.fillStyle='#be86eb22';
