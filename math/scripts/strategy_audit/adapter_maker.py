@@ -17,7 +17,7 @@ THE EXAM decides which programs become words. It never sees a price that came af
 Of the programs of a field that pass, those least like what is there are taken. All that a pass means is that the number
 says something definite about a window. Whether that is worth money only the search and the test can tell, as for all words.
 
-LIMITS. ``FIRST`` words for each new field, then ``MORE`` a day; at most ``CAP``. Beyond it words that no hypothesis and
+LIMITS. ``TRIES`` exams for a field, up to three times as many while too few have passed. ``FIRST`` words for each new field, then ``MORE`` a day; at most ``CAP``. Beyond it words that no hypothesis and
 no sentence of the archive uses make room. A word is never changed; its number is never given to another one.
 """
 from __future__ import annotations
@@ -204,16 +204,18 @@ class Market:
         return self.rows[width][np.maximum(at, 0)].astype("f8"), at[:, 0] >= 0
 
 
-def value(market, text, fill, width, step=2000, wait=pace):
-    """The number of a program at every moment; NaN where one of its streams is mostly missing, as for all other words."""
-    out, need = np.full(len(fill), np.nan), list(columns_of(text))
+def values(market, programs, fill, width, step=2000, wait=pace):
+    """(programs, moments): their numbers; NaN where one of the streams is mostly missing, as for all other words."""
+    out, needs = np.full((len(programs), len(fill)), np.nan), [list(columns_of(text)) for text in programs]
     for a in range(0, len(fill), step):
         wait()
         x, inside = market.windows(fill[a:a + step], width)
-        ok = inside & ((x[:, :, need] != 0).mean(1) >= .8).all(1)
-        if ok.any():
-            with np.errstate(all="ignore"):
-                out[a:a + step][ok] = ap.run(text, x[ok])
+        there = (x != 0).mean(1) >= .8
+        for k, text in enumerate(programs):
+            ok = inside & there[:, needs[k]].all(1)
+            if ok.any():
+                with np.errstate(all="ignore"):
+                    out[k, a:a + step][ok] = ap.run(text, x[ok])
     return out
 
 
@@ -231,7 +233,7 @@ def order(state, papers, rng):
     return [(ids[k], 1) for k in rng.choice(len(ids), MORE, False, weight / weight.sum())]
 
 
-def candidates(field, papers, asked, rng, every, count=TRIES):
+def candidates(field, papers, asked, rng, every, count):
     """Programs of a field that were never asked; parts that papers about it mention come up more often; every length of chain has the same chance."""
     mentioned = knowledge.tools(papers, field)
     some = [p for p in every.get(field, []) if p not in asked]
@@ -267,7 +269,9 @@ def make(directory, fill, market, used=(), now=None, log=print):
     made, asked = [], set(state["asked"])
     for field, count in order(state, papers, rng):
         passed = []
-        for text in candidates(field, papers, asked, rng, every):
+        for k, text in enumerate(candidates(field, papers, asked, rng, every, 3 * TRIES)):
+            if k >= TRIES and len(passed) >= count:
+                break
             pace()
             got = exam.ask(text)
             asked.add(text)
@@ -307,18 +311,19 @@ def atoms(directory, m, fill, scales, used=(), log=print):
             if int(f["last"]) == last and np.array_equal(f["fill"], fill):
                 there = dict(zip(f["words"].tolist(), f["atoms"]))
     state = load(directory)
-    due = time.time() - state["tried"] >= EVERY
+    late = time.time() - state["tried"] >= EVERY
     wanted = lambda s: {f"{a['word']}@{w}": (a["program"], w) for a in s["adapters"] for w in scales}                    # noqa: E731
-    if due or any(w not in there for w in wanted(state)):
+    if late or any(w not in there for w in wanted(state)):
         market = Market(directory, m, scales)
         market.t = m["t"]
         try:
             state = make(directory, fill, market, used, log=log)
         except Exception as exc:                                    # the engine goes on with the words it has
             log("translators: ERROR", repr(exc)[:300], flush=True)
-        out = {}
-        for word, (text, width) in wanted(state).items():
-            out[word] = there[word] if word in there else hl.places(value(market, text, fill, width))
+        out = {w: there[w] for w in wanted(state) if w in there}
+        for width in scales:
+            due = {w: text for w, (text, minutes) in wanted(state).items() if minutes == width and w not in out}
+            out.update(zip(due, map(hl.places, values(market, list(due.values()), fill, width))))
         if out:
             save(target, lambda p: np.savez(p, last=last, fill=fill, words=np.array(list(out)), atoms=np.stack(list(out.values()))))
         there = out

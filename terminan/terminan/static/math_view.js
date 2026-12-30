@@ -16,11 +16,12 @@ export const familyName = id => FAMILY[id] || id;
 export const link = (symbol, strategy, name) => '/strategies?' + new URLSearchParams({symbol, source: 'journal:' + strategy, run: name + (ROLE[strategy] || ['_WF'])[0]});
 
 /** Places of the fields on a circle, the most connected apart from each other as little as the given order allows. */
-export function layout(fields, size = 640, margin = 128) {
+export function layout(fields, size = 760, margin = 200) {
   const r = size / 2 - margin, places = new Map();
   fields.forEach((f, i) => { const a = 2 * Math.PI * i / fields.length - Math.PI / 2; places.set(f.id, {x: size / 2 + r * Math.cos(a), y: size / 2 + r * Math.sin(a), a}); });
   return places;
 }
+export const short = (name, most = 30) => name.length <= most ? name : name.slice(0, most - 1).trimEnd() + '…';
 /** Lines of the map: tested pairs (the most tested first), then the pairs only papers join. */
 export function edges(links, most = 90) {
   const tested = links.filter(l => l.tested > 0), only = links.filter(l => !l.tested).sort((a, b) => b.papers - a.papers).slice(0, Math.max(0, most - tested.length));
@@ -70,7 +71,7 @@ function tip(node, text) {
 }
 
 function drawMap(e) {
-  const size = 640, places = layout(e.fields, size), box = svg('svg', {viewBox: `0 96 ${size} ${size - 192}`, role: 'img', 'aria-label': 'Области математики и связи между ними'}), drawn = [], name = Object.fromEntries(e.fields.map(f => [f.id, f.name]));
+  const size = 760, places = layout(e.fields, size), box = svg('svg', {viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Области математики и связи между ними'}), drawn = [], name = Object.fromEntries(e.fields.map(f => [f.id, f.name]));
   for (const l of edges(e.links)) {
     const a = places.get(l.a), b = places.get(l.b); if (!a || !b) continue;
     const m = size / 2, line = svg('path', {d: `M${a.x} ${a.y}Q${(a.x + b.x + m) / 3} ${(a.y + b.y + m) / 3} ${b.x} ${b.y}`, fill: 'none', stroke: l.color, 'stroke-width': l.width, 'stroke-dasharray': l.dash, 'stroke-opacity': .6});
@@ -78,9 +79,10 @@ function drawMap(e) {
     box.append(line); drawn.push([l, line]);
   }
   for (const f of e.fields) {
-    const p = places.get(f.id), g = svg('g', {class: 'mv-node', tabindex: 0}), right = Math.cos(p.a) > .01, mid = Math.abs(Math.cos(p.a)) <= .01, r = 5 + Math.min(9, Math.sqrt(f.tested) * 1.5);
+    const p = places.get(f.id), g = svg('g', {class: 'mv-node', tabindex: 0}), right = Math.cos(p.a) > -.01, r = 5 + Math.min(9, Math.sqrt(f.tested) * 1.5);
     g.append(svg('circle', {cx: p.x, cy: p.y, r, fill: f.tested ? '#3987e5' : '#132030', stroke: f.tested ? '#0d141d' : '#55677a', 'stroke-width': 2}));
-    g.append(svg('text', {x: p.x + (mid ? 0 : right ? r + 5 : -r - 5), y: p.y + (mid ? (p.y < size / 2 ? -r - 6 : r + 14) : 4), 'text-anchor': mid ? 'middle' : right ? 'start' : 'end'}, f.name));
+    const turn = p.a * 180 / Math.PI + (right ? 0 : 180);                      // names go outwards, so many fields do not cover each other
+    g.append(svg('text', {x: right ? r + 5 : -r - 5, y: 4, transform: `translate(${p.x} ${p.y}) rotate(${turn})`, 'text-anchor': right ? 'start' : 'end'}, short(f.name)));
     const only = on => drawn.forEach(([l, line]) => line.setAttribute('stroke-opacity', !on ? .6 : l.a === f.id || l.b === f.id ? 1 : .05));
     for (const k of ['mouseenter', 'focus']) g.addEventListener(k, () => only(true));
     for (const k of ['mouseleave', 'blur']) g.addEventListener(k, () => only(false));

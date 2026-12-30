@@ -135,16 +135,16 @@ def test_a_word_does_not_know_the_future_and_misses_what_is_missing():
     rows = np.concatenate(list(am.chance(5, 4))).astype("f4")
     market.rows = {5: rows}
     fill = np.arange(400, 480, 20)
-    before = am.value(market, "price_delta|causes", fill, 5, wait=lambda: None)
+    before = am.values(market, ["price_delta|causes"], fill, 5, wait=lambda: None)[0]
     assert np.isnan(before[:4]).tolist() == [True] * 4                                                       # 96 windows of 5 minutes reach back 475 minutes
     fill = np.array([476, 478])
-    before = am.value(market, "price_delta|causes", fill, 5, wait=lambda: None)
+    before = am.values(market, ["price_delta|causes"], fill, 5, wait=lambda: None)[0]
     changed = rows.copy()
     changed[479:] = 99
     market.rows = {5: changed}
-    assert np.isfinite(before).all() and am.value(market, "price_delta|causes", fill, 5, wait=lambda: None) == pytest.approx(before)
+    assert np.isfinite(before).all() and am.values(market, ["price_delta|causes"], fill, 5, wait=lambda: None)[0] == pytest.approx(before)
     changed[:, hs.DELTA] = 0
-    assert np.isnan(am.value(market, "price_delta|causes", fill, 5, wait=lambda: None)).all()
+    assert np.isnan(am.values(market, ["price_delta|causes"], fill, 5, wait=lambda: None)[0]).all()
 
 
 def test_a_failure_leaves_the_engine_with_its_words(tmp_path, monkeypatch):
