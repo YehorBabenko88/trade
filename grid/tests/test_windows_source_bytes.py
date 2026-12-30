@@ -1,6 +1,6 @@
 """Real autocrlf checkout must preserve raw-qualified PostgreSQL examples."""
 import os,pathlib,subprocess,sys,tempfile
-sys.path.insert(0,os.environ.get('UNIFIED_SOURCE_ROOT',str(pathlib.Path(__file__).resolve().parents[2]/'unified-system')))
+sys.path.insert(0,os.environ.get('UNIFIED_SOURCE_ROOT',str(pathlib.Path(__file__).resolve().parents[2]/'uni')))
 from integration.source_guard import SourceFence
 
 

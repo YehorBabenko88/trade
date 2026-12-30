@@ -4,10 +4,9 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def central_policy_source(monkeypatch):
- # Required explicit cross-repo source dependency; no fake policy or silent skip.
+ # The real central policy, never a fake one; a missing source fails below.
  import os,sys,types
- source=os.environ.get('UNIFIED_SOURCE_ROOT')
- if not source:pytest.fail('UNIFIED_SOURCE_ROOT required for real central policy integration')
+ source=os.environ.get('UNIFIED_SOURCE_ROOT') or Path(__file__).resolve().parents[2]/'uni'   # the repository's own copy
  parent=types.ModuleType('unified_system');parent.__path__=[str(Path(source)/'unified_system')]
  monkeypatch.setitem(sys.modules,'unified_system',parent)
  for name in ('data_first_policy','service_bootstrap','data_first_workspace'):

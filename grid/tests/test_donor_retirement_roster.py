@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-sys.path.insert(0, os.environ.get('UNIFIED_SOURCE_ROOT', str(pathlib.Path(__file__).resolve().parents[2] / 'unified-system')))
+sys.path.insert(0, os.environ.get('UNIFIED_SOURCE_ROOT', str(pathlib.Path(__file__).resolve().parents[2] / 'uni')))
 
 from grid import update_manager as um
 
