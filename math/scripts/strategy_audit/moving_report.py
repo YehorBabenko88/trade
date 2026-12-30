@@ -242,6 +242,8 @@ def verify_seconds(directory, x, rows, z):
 
 def title(source, version, name, role):
     text = re.sub(r"[^A-Z0-9]+", "_", f"{SHORT.get(source, source[:4].upper())}{version[0]}_{name}_{role}".upper())
+    if len(text) > 40:                                                           # Terminan's limit for a name
+        text = f"{text[:35]}_{hashlib.blake2b(text.encode(), digest_size=2).hexdigest().upper()}"
     return text
 
 

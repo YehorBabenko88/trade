@@ -760,8 +760,8 @@
   async function entryStats() {
     const box = $('sv-entry-stats'), run = S.run;
     const known = R?.parse(run);
-    $('sv-configs').hidden = !known?.research && !known?.scalp; $('sv-entry').hidden = !known || !!known.research;
-    if (known?.research) return allSettings(known, run);
+    $('sv-configs').hidden = !known?.research && !known?.scalp && !known?.learned; $('sv-entry').hidden = !known || !!known.research || !!known.learned;
+    if (known?.research || known?.learned) return allSettings(known, run);
     if (known?.scalp) allSettings(known, run);
     if ($('sv-entry').hidden) return;
     try {
