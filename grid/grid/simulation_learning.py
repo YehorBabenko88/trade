@@ -126,6 +126,8 @@ JOURNALS = """WITH RECURSIVE k AS (
 HORIZON = timedelta(days=30)
 # These journals write the exit level of an order after the exit: which one is there tells the result.
 EXITS_KNOWN_AFTERWARDS = ('grid_baskets',)
+# Made of other strategies' trades, chosen by their results: learning from them would feed on itself.
+DERIVED = ('moving_exits','learned_filter')
 
 DRAW = """SELECT t.*,simulation_journal_key(t.symbol,t.variant,t.entry_ts,t.level_id,t.strategy_id,t.strategy_version) AS key,
  d.detail->'values' AS known,c.close AS horizon_close FROM (SELECT * FROM strategy_journal_trades
@@ -264,6 +266,8 @@ class SimulationLearning:
         from .strategy_journal import WALKED
         cutoff=policy['train_before']
         for row in await self.pool.fetch(JOURNALS):
+            if row['strategy_id'] in DERIVED:
+                continue
             key=(row['strategy_id'],row['strategy_version'],row['symbol'])
             mark=journal_mark(row,cutoff,key[:2] in WALKED)
             if mark!=row['mark']:

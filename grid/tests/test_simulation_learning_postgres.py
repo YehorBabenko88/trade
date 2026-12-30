@@ -149,7 +149,7 @@ def test_every_strategy_gives_the_same_number_of_trades_from_all_its_years(tmp_p
         from grid.simulation_learning import SimulationLearning
         async with Grid(tmp_path) as g:
             await g.pool.execute("UPDATE simulation_learning_policy SET samples_per_strategy=100,min_new_samples=100000")
-            for name,n in (('big',3000),('small',40),('even',100)):
+            for name,n in (('big',3000),('small',40),('even',100),('learned_filter',50)):
                 await g.pool.execute("""INSERT INTO strategy_journal_trades(strategy_id,strategy_version,symbol,
                     variant,level_id,timeframe,level_type,level_price,level_start,direction,entry_ts,entry_price,
                     notional,exit_ts,net_pnl,exit_reason) SELECT $1,'1','BTCUSDT','V'||i%3,i,'1h','LEVEL',99,'2020-01-01','SHORT',
