@@ -15,8 +15,10 @@ Scalping is decided within seconds, so minute rows cannot test it. Row ``s`` of 
   ``base + k`` (``floor(ln(price) * 1e4)``), so a level keeps its number while the price moves. Coded in one byte,
   see ``decode``.
 
-``ok`` is false where the book is unknown: before the first snapshot, after a gap in the messages, while one side is
-empty or the book is crossed. Nothing may be decided or filled there.
+``ok`` is false where the book is unknown: before the first snapshot, in a pause of the messages, while one side is
+empty or the book is crossed. Nothing may be decided or filled there. After a pause the book is known again when the number of the
+next update (``u``) follows the last one: nothing was missed. Otherwise it stays unknown until a snapshot. (Until 2026-12-30 it always did,
+which lost the rest of 25 days after pauses of seconds; on four of them the book kept through the pause equals the next snapshot in all levels.)
 """
 from __future__ import annotations
 
@@ -46,7 +48,7 @@ CHUNK = 1 << 24
 QUOTES = ("bid", "ask", "bid_lo", "bid_hi", "ask_lo", "ask_hi", "bid_in", "ask_in", "wall_bid", "wall_bid_px", "wall_ask", "wall_ask_px")
 TAPE = ("buy", "sell", "n_buy", "n_sell", "hi", "lo", "last", "big")
 # positions in the parser's integer state
-LAST, VALID, BB, BA, CUR, INNER, ROWS, GAPS, CROSSED = range(9)
+LAST, VALID, BB, BA, CUR, INNER, ROWS, GAPS, CROSSED, UPDATE = range(10)
 
 
 def decode(code):
@@ -167,9 +169,15 @@ def _messages(b, size, day, q, depth, base, ok, st, book, off):
             st[LAST] = ts
             continue
         _advance(ts, day, q, depth, base, ok, st, book, off)
+        k = end - 1
+        while k > j and not (b[k] == 58 and b[k - 1] == 34 and b[k - 2] == 117 and b[k - 3] == 34):
+            k -= 1                                                               # "u":
+        update = int(_number(b, k + 1, 1)[0]) if k > j else 0
         if st[LAST] and ts - st[LAST] > GAP_MS and not snapshot:
-            st[VALID] = 0
+            if update == 0 or update != st[UPDATE] + 1:
+                st[VALID] = 0
             st[GAPS] += 1
+        st[UPDATE] = update
         st[LAST] = ts
         st[ROWS] += 1
         if snapshot:
@@ -261,8 +269,12 @@ def _trades(b, size, day, tape, st):
                 if whole > st[0] or st[1] == 0 or st[2]:
                     tape[6, s] = price
             else:
+                if st[2] and 0 <= st[3] < SECONDS:                               # its first line was the last trade
+                    tape[6, st[3]] = st[4] / TICKS
                 st[2] = 0
                 tape[6, s] = price if tape[6, s] == 0 else tape[6, s]
+            if st[1] == 0:
+                st[3], st[4] = s, int(round(price * TICKS))
             st[0], st[1] = whole, 1
             if volume > abs(tape[7, s]):
                 tape[7, s] = volume if buy else -volume
@@ -303,7 +315,7 @@ def _feed(stream, parse):
 
 def day_rows(book_file, tape_file, day_ms):
     """The arrays of one day; the checksums of both archives are verified by reading them to the end."""
-    tape, order = np.zeros((len(TAPE), SECONDS)), np.zeros(3, "i8")
+    tape, order = np.zeros((len(TAPE), SECONDS)), np.zeros(5, "i8")
     order[2] = 1
     with gzip.open(tape_file, "rb") as f:
         if not f.readline().startswith(b"timestamp,symbol,side,size,price"):
@@ -317,7 +329,7 @@ def day_rows(book_file, tape_file, day_ms):
     book = np.zeros((2, int(high * 1.1 * TICKS) - off), "f4")
     q = np.zeros((len(QUOTES), SECONDS))
     depth, base, ok = np.zeros((SECONDS, 2 * BINS), "u1"), np.zeros(SECONDS, "i4"), np.zeros(SECONDS, "?")
-    st = np.zeros(9, "i8")
+    st = np.zeros(10, "i8")
     st[BB], st[BA], st[CUR] = -1, book.shape[1], -3601
     with zipfile.ZipFile(book_file) as z:
         name, = z.namelist()

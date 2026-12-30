@@ -17,7 +17,7 @@ DAY = 1_700_006_400_000 // 86_400_000 * 86_400_000
 def reference(lines, tape, seconds):
     """Rows by the definition in the module's text: dictionaries, one message after another, one second at a time."""
     messages = [json.loads(x) for x in lines]
-    rows, books, valid, last, k = [], [{}, {}], False, None, 0
+    rows, books, valid, last, k, update = [], [{}, {}], False, None, 0, None
 
     def best():
         if not valid or not books[0] or not books[1]:
@@ -31,7 +31,8 @@ def reference(lines, tape, seconds):
             k += 1
             if last is not None and d["ts"] < last:
                 continue
-            if last is not None and d["ts"] - last > S.GAP_MS and d["type"] != "snapshot":
+            missed, update = d["data"]["u"] != (update or 0) + 1, d["data"]["u"]
+            if last is not None and d["ts"] - last > S.GAP_MS and d["type"] != "snapshot" and missed:
                 valid = False
             last = d["ts"]
             if d["type"] == "snapshot":
@@ -87,10 +88,10 @@ def compare(x, rows):
 @pytest.mark.parametrize("seed,backwards", [(1, False), (2, True), (3, False)])
 def test_rows_equal_a_plain_replay(tmp_path, seed, backwards):
     rng, seconds = random.Random(seed), 90
-    mid, lines, ts, levels = 27_000.0, [], DAY - 1500, [{}, {}]
+    mid, lines, ts, levels, number, kept = 27_000.0, [], DAY - 1500, [{}, {}], 1000, 0
 
     def message(kind, b, a):
-        lines.append(json.dumps({"topic": "orderbook.500.BTCUSDT", "type": kind, "ts": ts, "data": {"s": "BTCUSDT", "b": b, "a": a, "u": 5, "seq": 7},
+        lines.append(json.dumps({"topic": "orderbook.500.BTCUSDT", "type": kind, "ts": ts, "data": {"s": "BTCUSDT", "b": b, "a": a, "u": number, "seq": 7},
                                  "cts": ts - 1}, separators=(",", ":")))
     text = lambda p: f"{p:.2f}"                                                  # noqa: E731
     while ts < DAY + seconds * 1000:
@@ -110,7 +111,11 @@ def test_rows_equal_a_plain_replay(tmp_path, seed, backwards):
                     levels[side][p] = q
                     change[side].append([text(p), str(q)])
             message("delta", *change)
-        ts += rng.choice((20, 100, 100, 180, 700, 1900)) if rng.random() > .02 else 7000
+        pause = rng.random() <= .02
+        ts += 7000 if pause else rng.choice((20, 100, 100, 180, 700, 1900))
+        missed = pause and rng.random() < .5                                     # after half of the pauses an update is missing
+        number += 2 if missed else 1
+        kept += pause and not missed
     tape = sorted((round(rng.uniform(0, seconds), 4), rng.choice(("Buy", "Sell")), round(rng.expovariate(2) + .001, 3), round(27_000 + rng.gauss(0, 9), 1))
                   for _ in range(300))
     with zipfile.ZipFile(tmp_path / "b.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -122,6 +127,7 @@ def test_rows_equal_a_plain_replay(tmp_path, seed, backwards):
     x = S.day_rows(tmp_path / "b.zip", tmp_path / "t.gz", DAY)
     rows = reference(lines, tape, seconds)
     assert 30 < sum(r is not None for r in rows) < seconds                       # the gaps are part of the test
+    assert kept or seed == 1                                                    # and pauses the book survives
     compare(x, rows)
     assert not x["ok"][seconds + 10:].any()
 

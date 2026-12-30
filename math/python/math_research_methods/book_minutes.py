@@ -13,7 +13,8 @@ these rows are kept. A row has two parts:
 
 The book is kept as the archive's own strings and only converted when sampled:
 applying a message is one ``dict.update``. After a gap of more than ``GAP_MS``
-nothing is sampled until the next snapshot, as in ``density_bounce``.
+nothing is sampled until the next snapshot, unless the number of the update
+(``u``) follows the last one: then nothing was missed and the book is right.
 """
 from __future__ import annotations
 
@@ -81,7 +82,7 @@ def minute_rows(lines, day_ms):
     raw = ({}, {})
     tracker, walls = BookTracker(), _Walls()
     out, extra = [], []
-    last = sampled = None
+    last = sampled = update = None
     valid = False
 
     def look(minute_end):
@@ -128,7 +129,8 @@ def minute_rows(lines, day_ms):
             elif sampled != ts // SAMPLE_MS:
                 look(False)
                 sampled = ts // SAMPLE_MS
-        if last is not None and ts - last > GAP_MS and kind != "snapshot":
+        before, update = update, x.get("u")
+        if last is not None and ts - last > GAP_MS and kind != "snapshot" and (before is None or update != before + 1):
             valid = False
             tracker.walls, tracker.prev = [None, None], [None, None]
             walls.reset()

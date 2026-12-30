@@ -10,9 +10,9 @@ from .test_book_stream import DAY, synthetic_day
 MIN = 60_000
 
 
-def line(ts, bids, asks, kind="delta"):
+def line(ts, bids, asks, kind="delta", u=1):
     return json.dumps({"topic": "orderbook.500.BTCUSDT", "type": kind, "ts": ts,
-                       "data": {"s": "BTCUSDT", "b": bids, "a": asks, "u": 1, "seq": 1}}).encode() + b"\n"
+                       "data": {"s": "BTCUSDT", "b": bids, "a": asks, "u": u, "seq": 1}}).encode() + b"\n"
 
 
 def as_dicts(rows):
@@ -85,3 +85,10 @@ def test_a_day_is_read_from_its_zip(tmp_path):
     assert bm.archive_minutes(path, DAY) == bm.minute_rows(lines, DAY)
     with pytest.raises(ValueError):
         bm.minute_rows([], DAY)
+
+
+def test_a_pause_without_a_missed_update_keeps_the_book():
+    lines = [line(DAY + 1, BIDS, ASKS, "snapshot", u=10)] + [line(DAY + s * 1000, [], [], u=10 + s) for s in range(1, 30)]
+    later = lambda first: [line(DAY + 5 * MIN + s * 1000, [["99999", "9"]], [], u=first + s) for s in range(100)]          # noqa: E731
+    assert [r[0] for r in bm.minute_rows(lines + later(40), DAY)] == [bm.minute_rows(lines, DAY)[0][0], DAY + 5 * MIN + 59_000, DAY + 5 * MIN + 99_000]
+    assert len(bm.minute_rows(lines + later(41), DAY)) == 1
