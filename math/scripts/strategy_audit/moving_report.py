@@ -317,7 +317,7 @@ def publish(directory, symbol="BTCUSDT"):
     says = {r["strategy"]: r for r in found["records"]}
     with np.load(Path(directory) / "moving-trades.npz") as f:
         trades = {k: f[k] for k in f.files}
-    with Store(M.STRATEGY, symbol, data.load(directory)) as store:
+    with Store(M.STRATEGY, symbol, data.load(directory), replace=True) as store:
         def rows(explain):
             for name, x in trades.items():
                 r = says[name]

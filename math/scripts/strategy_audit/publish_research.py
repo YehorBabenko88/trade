@@ -43,9 +43,9 @@ def number(v, digits=5):
 class Store:
     """One transaction for one strategy: everything or nothing."""
 
-    def __init__(self, strategy, symbol, m):
+    def __init__(self, strategy, symbol, m, replace=False):
         import psycopg
-        self.key, self.m = (*strategy, symbol), m
+        self.key, self.m, self.replace = (*strategy, symbol), m, replace         # replace: the same rules on more data
         self.con = psycopg.connect(os.environ["POSTGRES_DSN"])
         self.trades = self.details = 0
 
@@ -79,6 +79,8 @@ class Store:
 
     def __exit__(self, kind, *_):
         if kind is None:
+            for table in ("strategy_journal_trades", "strategy_signal_details") if self.replace else ():
+                self.cur.execute(f"DELETE FROM {table} WHERE strategy_id=%s AND strategy_version=%s AND symbol=%s", self.key)
             self.cur.execute(f"INSERT INTO strategy_journal_trades({TRADES}) SELECT * FROM j ON CONFLICT DO NOTHING")
             self.cur.execute(f"INSERT INTO strategy_signal_details({DETAILS}) SELECT * FROM d ON CONFLICT DO NOTHING")
             n = len(self.m["t"])

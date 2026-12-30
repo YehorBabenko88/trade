@@ -1,0 +1,61 @@
+"""The model of all trades: it finds a planted law, never sees results that were not over, and takes one offer at a time."""
+import numpy as np
+import pytest
+
+pytest.importorskip("lightgbm")
+from strategy_audit import run_learning as L                                    # noqa: E402
+
+DAY = 86_400_000
+FOLDS = [100 * DAY, 200 * DAY]
+
+
+def world(n=24_000, seed=1):
+    rng = np.random.default_rng(seed)
+    enter = np.sort(rng.integers(0, 300 * DAY, n))
+    features, at = rng.normal(size=(n // 2, 3)).astype("f4"), rng.integers(0, n // 2, n)
+    strategy = rng.integers(0, 2, n)
+    y = rng.normal(0, .004, n) - .001 + np.where(features[at, 0] > .5, .004, 0)
+    table = L.Table(features, at, np.column_stack([strategy, np.ones(n), np.full(n, 50), np.full(n, 50)]).astype("f4"))
+    return table, y, enter, enter + 3_600_000, strategy
+
+
+NAMES = ["a", "b", "c", *L.OWN]
+SMALL = L.PARAMS | {"min_data_in_leaf": 100, "num_leaves": 15, "num_threads": 2}
+
+
+def teach(table, y, enter, leave):
+    return L.teach(table, y, enter, leave, np.ones(len(y)), NAMES, log=lambda *a, **k: None, folds=FOLDS, trees=40, params=SMALL)
+
+
+def test_a_planted_law_is_found_and_luck_is_not():
+    table, y, enter, leave, strategy = world()
+    f, report, gain, _ = teach(table, y, enter, leave)
+    assert np.isnan(f[enter < FOLDS[0]]).all() and np.isfinite(f[enter >= FOLDS[0]]).all()
+    assert all(r["taken_net_bps"] > 20 and r["all_net_bps"] < 10 for r in report) and np.argmax(gain) == 0
+    luck = L.exchanged(y, strategy, np.random.default_rng(1))
+    assert sorted(luck) == pytest.approx(sorted(y))
+    _, bad, _, _ = teach(table, luck, enter, leave)
+    assert abs(bad[0]["rank_correlation"]) < .05 < report[0]["rank_correlation"]
+
+
+def test_results_that_were_not_over_do_not_change_a_forecast():
+    table, y, enter, leave, _ = world()
+    f, *_ = teach(table, y, enter, leave)
+    later = y.copy()
+    later[leave >= FOLDS[0] - 7 * DAY] = 1.0
+    g, *_ = teach(table, later, enter, leave)
+    now = (enter >= FOLDS[0]) & (enter < FOLDS[1])
+    assert (f[now] == g[now]).all() and (f[enter >= FOLDS[1]] != g[enter >= FOLDS[1]]).any()
+
+
+def test_one_offer_of_a_moment_and_one_position_at_a_time():
+    moment, forecast = np.array([1, 1, 2, 3, 3]), np.array([.1, .3, .2, .5, .4])
+    q = L.best_offers(np.arange(5), forecast, moment)
+    assert q.tolist() == [1, 2, 3]
+    assert L.alone(np.array([0, 5, 11]), np.array([10, 20, 12])).tolist() == [True, False, True]
+
+
+def test_the_table_repeats_the_shared_inputs():
+    table, *_ = world(100)
+    x = table.take(np.array([3, 7]))
+    assert x.shape == (2, 7) and (x[1, :3] == table.features[table.at[7]]).all()
