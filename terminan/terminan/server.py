@@ -277,8 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(url.path)
         if url.path == "/favicon.ico":        # browsers always ask; there is none
             self.send_response(204); return self.end_headers()
-        if url.path in ("/", "/monitor", "/strategies"):
-            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html"}[url.path]
+        if url.path in ("/", "/monitor", "/strategies", "/math"):
+            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html", "/math": "math_view.html"}[url.path]
             body = files("terminan").joinpath(page).read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
         elif url.path.startswith("/api/"):
@@ -311,6 +311,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=strategy_view.entry_stats(symbol,q.get('source',[''])[0],q.get('run',[''])[0])
                 elif url.path == '/api/strategy-view/configs':
                     result=strategy_view.configs(symbol,q.get('source',[''])[0],q.get('name',[''])[0])
+                elif url.path == '/api/math-view':result=strategy_view.engine(symbol)
                 elif url.path == '/api/strategy-view/layers':
                     result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
@@ -393,6 +394,7 @@ STATIC_FILES = {
     "/static/research_reason.js": ("static/research_reason.js", _JS, "no-cache"),
     "/static/smart_reason.js": ("static/smart_reason.js", _JS, "no-cache"),
     "/static/smart_money.js": ("static/smart_money.js", _JS, "no-cache"),
+    "/static/math_view.js": ("static/math_view.js", _JS, "no-cache"),
     "/static/learned_reason.js": ("static/learned_reason.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),

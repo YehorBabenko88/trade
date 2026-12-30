@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {layout, edges, nearest, verdicts, cards, link, chance, bp} from '../../terminan/static/math_view.js';
+
+const engine = {fields: [{id: 'A', name: 'а'}, {id: 'B', name: 'б'}, {id: 'C', name: 'в'}], links: [{a: 'A', b: 'B', tested: 2, papers: 1, best_t: -1}, {a: 'A', b: 'C', tested: 1, papers: 0, best_t: 2}, {a: 'B', b: 'C', tested: 0, papers: 9, best_t: null}],
+  rounds: [{tried: 16000, tested: 10, confirmed: 0}, {tried: 16000, tested: 10, confirmed: 1}], knowledge: {papers: 5}};
+test('fields stand apart and links keep what was tested', () => {
+  const p = [...layout(engine.fields).values()];
+  assert.ok(p.every((a, i) => p.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 50)));
+  const e = edges(engine.links);
+  assert.deepEqual(e.map(x => [x.a + x.b, x.color]), [['BC', '#55677a'], ['AB', '#ef5f6f'], ['AC', '#199e70']]);
+  assert.equal(edges(engine.links, 2).length, 2);
+});
+test('verdicts are added up without inventing a proof', () => {
+  const j = [{strategy: 'smart_money', total: 4, unit: 'net_bps', best: [], verdicts: {'убыточна': 2, 'преимущество не доказано': 1, 'мало данных': 1}}, {strategy: 'learned_filter', total: 2, best: [], verdicts: {'контроль': 1, 'преимущество доказано': 1}}];
+  assert.deepEqual(verdicts(j).map(x => x.proven), [0, 1]);
+  const c = Object.fromEntries(cards({engine, journals: j}));
+  assert.equal(c['Гипотез подтверждено'], '1'); assert.equal(c['Доказанных стратегий'], '1'); assert.equal(c['Стратегий с выводом'], '6');
+  assert.equal(cards({engine: null, journals: []}).length, 2);
+});
+test('links lead to the run of the verdict', () => {
+  assert.match(link('BTCUSDT', 'math_hypotheses', 'HY_001_01'), /run=HY_001_01_BASE$/);
+  assert.match(link('BTCUSDT', 'smart_money', 'SMC_1H_BOS'), /source=journal%3Asmart_money&run=SMC_1H_BOS_WF$/);
+  assert.match(link('BTCUSDT', 'learned_filter', 'PORTFOLIO_ONE'), /run=PORTFOLIO_ONE$/);
+  assert.deepEqual(nearest([{p: .5}, {p: .01}, {p: null}]).map(x => x.p), [.01, .5, null]);
+  assert.equal(chance(.00005), '< 0,01 %'); assert.equal(bp(-12), '-0,12 %');
+});

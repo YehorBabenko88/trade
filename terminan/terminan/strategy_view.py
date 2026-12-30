@@ -606,6 +606,21 @@ def configs(symbol, source, name):
             "rows": [r for r in found.get("rows") or [] if type(r) is dict and isinstance(r.get("config"), str)]}
 
 
+def engine(symbol):
+    """The page «Матаппарат»: the engine's own map, its hypotheses, the learning model, the verdicts of all strategies."""
+    data.validate(symbol)
+    base = {"schema": SCHEMA, "symbol": symbol, "trading_authorized": False, "execution_authority": False, "configured": data.grid_endpoint() is not None,
+            "engine": None, "journals": [], "models": [], "learning": []}
+    if not base["configured"]:
+        return base
+    found = data.strategy_journal(symbol, "records")
+    if found.get("trading_authorized") is not False:
+        raise data.GridUnavailable("records without trading_authorized=false")
+    record = lambda strategy, name: data.strategy_journal(symbol, "configs", strategy=strategy, name=name).get("record")    # noqa: E731
+    return {**base, "engine": record("math_hypotheses", "ENGINE"), "journals": found.get("journals") or [], "models": found.get("models") or [],
+            "learning": [r for r in (record("learned_filter", n) for n in ("PORTFOLIO_ONE", "PORTFOLIO_ONE_MOVING")) if type(r) is dict]}
+
+
 LAYER_NAMES = ("levels", "reactions", "signals", "walls", "patterns")
 
 

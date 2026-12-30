@@ -463,6 +463,41 @@ def trade_view(r):
             "net_bps": None if r["net_pnl"] is None else 1e4 * r["net_pnl"] / r["notional"]}
 
 
+RECORDS_SQL = """SELECT strategy_id,name,metrics->>'verdict' verdict,metrics->>'words' words,metrics->'walk_forward' walk,metrics->'holdout' sealed
+  FROM strategy_config_stats WHERE symbol=$1 AND config='*' AND name<>'ENGINE' AND (strategy_id,strategy_version) IN (SELECT * FROM unnest($2::text[],$3::text[]))"""
+BEST = 5
+
+
+def records_view(rows):
+    """Per strategy family: how many have which verdict and the best by the LOW end of the likely range before 2026."""
+    out = {}
+    for r in rows:
+        walk, sealed = ((json.loads(x) if isinstance(x, str) else x) or {} for x in (r["walk"], r["sealed"]))
+        yearly = walk.get("year_ci") is not None                    # grids and baskets: % a year instead of a trade
+        kind, ci = ("year_pct", "year_ci") if yearly else ("net_bps", "net_ci")
+        value = walk.get("valued_bps", walk.get(kind)) if not yearly else walk.get(kind)
+        journal = out.setdefault(r["strategy_id"], {"strategy": r["strategy_id"], "unit": kind, "total": 0, "verdicts": {}, "best": []})
+        journal["total"] += 1
+        journal["verdicts"][r["verdict"]] = journal["verdicts"].get(r["verdict"], 0) + 1
+        low, high = (walk.get(ci) or [None, None])[:2]
+        if low is not None and r["verdict"] != "мало данных":
+            journal["unit"] = kind
+            journal["best"].append({"name": r["name"], "words": r["words"], "verdict": r["verdict"], "trades": walk.get("trades"), "value": value, "low": low, "high": high,
+                                    "sealed_trades": sealed.get("trades"), "sealed": sealed.get(kind)})
+    for journal in out.values():
+        journal["best"] = sorted(journal["best"], key=lambda x: -x["low"])[:BEST]
+    return sorted(out.values(), key=lambda x: x["strategy"])
+
+
+def models_view(rows):
+    out = []
+    for r in rows:
+        m, h = ((json.loads(x) if isinstance(x, str) else x) or {} for x in (r["metrics"], r["hyperparameters"]))
+        out.append({"family": r["model_family"], "status": r["status"], "created_ms": _ms(r["created_at"]), "target": h.get("target_key"), "samples": m.get("training_samples"),
+                    "correlations": [f.get("correlation") for f in m.get("fold_metrics") or [] if isinstance(f, dict)][:20], "passed": r["passed"]})
+    return out
+
+
 def build_router(get_pool, read_auth):
     router = APIRouter(prefix="/market/v1/strategy-journal")
     cache, running = {}, {}
@@ -604,6 +639,17 @@ def build_router(get_pool, read_auth):
           AND strategy_version=$3 AND name=$4 ORDER BY config LIMIT 1000""", symbol, *key, name)
         read = {r["config"]: json.loads(r["metrics"]) if isinstance(r["metrics"], str) else r["metrics"] for r in rows}
         return {**base, "name": name, "record": read.pop("*", None), "rows": [{"config": k, **v} for k, v in read.items()]}
+
+    @router.get("/records")
+    async def records(symbol: str, x_grid_token: str = Header(default="")):
+        """Verdicts of every researched strategy together, and the models trained on the journals."""
+        read_auth(x_grid_token)
+        _, base = identity(STRATEGY[0], symbol)
+        rows = await get_pool().fetch(RECORDS_SQL, symbol, list(VERSIONS), list(VERSIONS.values()))
+        models = await get_pool().fetch("""SELECT r.model_family,r.status,r.created_at,r.hyperparameters,e.metrics,e.passed FROM model_registry r
+          LEFT JOIN LATERAL (SELECT metrics,passed FROM model_evaluations WHERE model_id=r.id ORDER BY created_at DESC LIMIT 1) e ON true
+          ORDER BY r.created_at DESC LIMIT 20""")
+        return {**{k: v for k, v in base.items() if not k.startswith("strategy_")}, "journals": records_view(rows), "models": models_view(models)}
 
     @router.get("/patterns")
     async def patterns(symbol: str, strategy: str = STRATEGY[0], x_grid_token: str = Header(default="")):

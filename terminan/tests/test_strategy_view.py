@@ -266,6 +266,28 @@ class Routes(unittest.TestCase):
         query = dict(q for q in fake.queries if q[0] == "strategy-journal/trades")
         self.assertEqual(query["strategy-journal/trades"]["limit"], ["1000"])
 
+    def test_the_maths_page_and_its_records(self):
+        fake = FakeGrid()
+        base = fake.body
+        head = {"schema": "grid.strategy-journal.v1", "simulation": True, "trading_authorized": False}
+
+        def body(path, query):
+            if path == "strategy-journal/records":
+                return {**head, "journals": [{"strategy": "smart_money", "best": []}], "models": []}
+            if path == "strategy-journal/configs":
+                name = query["name"][0]
+                return {**head, "record": None if name.endswith("MOVING") else {"strategy": name}, "rows": []}
+            return base(path, query)
+        fake.body = body
+        with fake.serve(token="read-secret"), terminan_server() as get:
+            status, _, d = get("/api/math-view?symbol=BTCUSDT")
+            self.assertEqual((status, d["trading_authorized"], d["engine"]["strategy"]), (200, False, "ENGINE"))
+            self.assertEqual(([r["strategy"] for r in d["learning"]], d["journals"][0]["strategy"]), (["PORTFOLIO_ONE"], "smart_money"))
+        page = (Path(sv.__file__).parent / "math_view.html").read_text(encoding="utf-8")
+        for path in ("/static/math_view.js", "/static/smart_money.js", "/static/smart_reason.js"):
+            self.assertIn(path, STATIC_FILES)
+        self.assertIn("trading_authorized=false", page)
+
     def test_page_is_served(self):
         import http.client
         from contextlib import closing

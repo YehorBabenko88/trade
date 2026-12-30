@@ -1,0 +1,29 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminan · Матаппарат · СИМУЛЯЦИЯ</title>
+<link rel="stylesheet" href="/static/strategy_view.css">
+<style>
+.mv-main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:1px;background:var(--line)}.mv-main>section{background:var(--panel);padding:8px 12px 12px;min-width:0}
+.mv-wide{grid-column:1/-1}.mv-main p{max-width:110ch}.mv-main svg{width:100%;height:auto;display:block}.mv-main svg text{fill:var(--text);font:11px "Segoe UI",system-ui,sans-serif}.mv-main svg .dim{fill:var(--muted);font-size:10px}
+.mv-key{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:11px}.mv-key i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+.mv-main .sv-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.mv-main .sv-tablewrap{max-height:420px}.mv-main .sv-grid td.words{white-space:normal;min-width:260px}.mv-main .sv-grid tbody tr{cursor:default}
+.mv-node{cursor:pointer}.mv-node:focus-visible circle{stroke:#fff;stroke-width:2}.mv-papers{margin:0;padding:0;list-style:none}.mv-papers li{padding:4px 0;border-bottom:1px solid var(--line)}
+#mv-tip{position:fixed;z-index:9;pointer-events:none;background:#0b131df2;border:1px solid var(--line2);border-radius:4px;padding:5px 8px;font:11px/1.45 var(--mono);white-space:pre-line;max-width:380px}
+@media(max-width:1000px){.mv-main{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header class="sv-bar"><a class="sv-brand" href="/">TERMINAN</a><span class="sv-sim" title="Все сделки здесь — симуляция на сохранённых данных. Реальных ордеров нет.">СИМУЛЯЦИЯ</span>
+<h1>Матаппарат</h1><span class="sv-spacer"></span>
+<nav><a href="/">Терминал</a><a href="/strategies">Стратегии на графике</a><a href="/monitor">Мониторинг</a><strong class="sv-noorders">NO ORDERS · trading_authorized=false</strong></nav></header>
+<p id="mv-status" class="sv-honesty" role="status">Загрузка…</p>
+<main class="mv-main">
+<section class="mv-wide"><div id="mv-cards" class="sv-cards"></div></section>
+<section><h2>Карта областей</h2><p class="sv-muted">Каждый круг — область математики, которой движок описывает рынок. Наведите на круг, чтобы увидеть только его связи.</p>
+<div class="mv-key"><span><i style="background:#199e70"></i>гипотеза: в проверке плюс</span><span><i style="background:#ef5f6f"></i>гипотеза: в проверке минус</span><span><i style="background:#55677a"></i>связь из новых статей, ещё не проверена</span></div><div id="mv-map"></div></section>
+<section><h2>Раунды поиска</h2><p class="sv-muted">Сила лучшей находки каждого раунда и то же на перемешанных ответах, где закона заведомо нет. Поиск имеет смысл, пока первая линия выше второй; доказательством служит только проверка.</p>
+<div class="mv-key"><span><i style="background:#199e70"></i>поиск</span><span><i style="background:#9085e9"></i>контроль без закона</span></div><div id="mv-rounds"></div><div id="mv-round-table"></div></section>
+<section class="mv-wide"><h2>Ближе всего к подтверждению</h2><p class="sv-muted">Проверка — 2024–2025 годы, которых движок при поиске не видел. Нажмите на номер, чтобы увидеть сделки на графике.</p><div id="mv-best" class="sv-tablewrap"></div></section>
+<section><h2>Новые статьи, соединяющие области</h2><p class="sv-muted">Раз в сутки с arXiv. Статья ничего не доказывает: она лишь подсказывает, какие области пробовать вместе.</p><ul id="mv-papers" class="mv-papers"></ul></section>
+<section><h2>Каких областей движку не хватает</h2><p class="sv-muted">Темы новых статей, для которых переводчика рыночных данных ещё нет.</p><div id="mv-wanted"></div></section>
+<section class="mv-wide"><h2>Обучение</h2><div id="mv-learning"></div></section>
+<section class="mv-wide"><h2>Выводы по всем стратегиям</h2><p class="sv-muted">По каждому семейству — сколько стратегий получили какой вывод и пять лучших по нижней границе возможного результата до 2026 года. Доказанной считается та, у которой граница выше нуля и пройдены остальные проверки.</p><div id="mv-verdicts" class="sv-tablewrap"></div></section>
+</main><div id="mv-tip" role="tooltip" hidden></div>
+<script type="module" src="/static/math_view.js"></script></html>

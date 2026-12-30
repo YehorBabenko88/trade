@@ -1,5 +1,6 @@
 """The trade journal walks the stored history once, resumes exactly and waits for missing minutes."""
 import asyncio
+import json
 import math
 import os
 import random
@@ -293,3 +294,28 @@ def test_a_new_publication_on_the_same_minutes_is_noticed(monkeypatch):
                     await asyncio.sleep(.01)
         assert reads.count("math_hypotheses") == 2 and reads.count(STRATEGY[0]) == 1
     asyncio.run(go())
+
+
+def test_records_of_all_strategies_and_models(env):
+    loop, pool = env
+
+    async def go():
+        wf = {"trades": 9, "net_bps": 5, "net_ci": [-1, 11]}
+        rows = [("smart_money", "1.0", "SMC_1H_OB", "*", {"verdict": "убыточна", "walk_forward": wf, "holdout": {"trades": 2, "net_bps": -3}}),
+                ("smart_money", "1.0", "SMC_1H_OB", "touch/2r", {"trades": 1}),
+                ("smart_money", "1.0", "SMC_4H_OB", "*", {"verdict": "мало данных", "walk_forward": {"net_ci": [50, 60]}}),
+                ("smart_money", "0.9", "OLD", "*", {"verdict": "убыточна"}),
+                ("grid_baskets", "1.0", "GRID_L", "*", {"verdict": "преимущество не доказано", "walk_forward": {"year_pct": 4, "year_ci": [1, 7]}, "holdout": {"year_pct": -2}}),
+                ("math_hypotheses", "1.0", "ENGINE", "*", {"verdict": "карта движка"})]
+        for sid, version, name, config, metrics in rows:
+            await pool.execute("INSERT INTO strategy_config_stats(strategy_id,strategy_version,symbol,name,config,metrics) VALUES($1,$2,'BTCUSDT',$3,$4,$5::jsonb)",
+                               sid, version, name, config, json.dumps(metrics))
+        ends = {r.path.rsplit("strategy-journal", 1)[1]: r.endpoint for r in build_router(lambda: pool, lambda t: None).routes}
+        d = await ends["/records"]("BTCUSDT", "")
+        assert d["trading_authorized"] is False and d["models"] == [] and "strategy_id" not in d
+        grid, smart = d["journals"]
+        assert (grid["unit"], grid["best"][0]["value"], grid["best"][0]["sealed"]) == ("year_pct", 4, -2)
+        assert smart["total"] == 2 and smart["verdicts"] == {"убыточна": 1, "мало данных": 1}
+        assert [(b["name"], b["low"], b["sealed"]) for b in smart["best"]] == [("SMC_1H_OB", -1, -3)]
+        assert (await ends["/configs"]("BTCUSDT", "ENGINE", "math_hypotheses", ""))["record"]["verdict"] == "карта движка"
+    loop.run_until_complete(go())

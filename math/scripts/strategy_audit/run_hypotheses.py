@@ -487,6 +487,8 @@ def map_of(world, done, records, state):
             "links": sorted(link.values(), key=lambda x: (-x["tested"], -x["papers"]))[:400],
             "rounds": [{"round": x["round"], "tried": x["search"]["tried"], "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "tested": len(x["records"]),
                         "confirmed": sum(r["confirmed"] for r in x["records"]), "best_p": min((r["walk_forward"]["p"] for r in x["records"]), default=None), "needed_p": x["needed_p"]} for x in done],
+            "nearest": [{"name": r["strategy"], "words": r["words"], "verdict": r["verdict"], "trades": r["walk_forward"].get("trades"), "net_bps": r["walk_forward"].get("net_bps"), "p": r["walk_forward"]["p"],
+                         "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps")} for r in sorted(records, key=lambda r: r["walk_forward"]["p"])[:12]],
             "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": knowledge.wanted(state)[:19],
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
 

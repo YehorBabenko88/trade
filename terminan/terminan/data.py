@@ -42,6 +42,7 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal/detail": "grid.strategy-journal.v1",
     "strategy-journal/entry-stats": "grid.strategy-journal.v1",
     "strategy-journal/configs": "grid.strategy-journal.v1",
+    "strategy-journal/records": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
     "chart-layers": "grid.chart-layers.v1",
 }
