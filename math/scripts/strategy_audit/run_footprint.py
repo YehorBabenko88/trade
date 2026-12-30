@@ -177,7 +177,7 @@ def verify(world, z, tr, last, setting, sample=SAMPLE):
         s, p = int(z["side"][q]), float(z["price"][q])
         bad["signal_before_fill"] += not world.up.t1[z["i"][q]] <= m["t"][i]
         bad["fill_price"] += not ((m["l"][i] < p if s > 0 else m["h"][i] > p) if z["rests"] else p == m["o"][i])
-        j, why, out, net = managed.reread(m, i, p, z["rests"], s, float(z["sl"][q]), p * (1 + s * tr.tp_dist[k]), int(tr.hold[k]), int(z["cut"][q]) if way in ("check", "all") else -1,
+        j, why, out, net = managed.reread(m, i, p, z["rests"], s, float(z["sl"][q]), round(p * (1 + s * tr.tp_dist[k]), 1), int(tr.hold[k]), int(z["cut"][q]) if way in ("check", "all") else -1,
                                           way in ("even", "all"), way in ("trail", "all"))
         bad["exit_matches_prices"] += not (j == tr.exit[k] and why == tr.reason[k] and abs((out / p - 1) * s - tr.gross[k]) < 1e-9)
         bad["result_adds_up"] += abs(net - tr.net[k]) > 1e-9

@@ -13,7 +13,8 @@
   const TF_MS = {'1m': 6e4, '3m': 18e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5,
     '2h': 72e5, '4h': 144e5, '6h': 216e5, '12h': 432e5, '1d': 864e5};
   const DAY = 864e5, PAGE = 300, LAYER_WINDOW = 92 * DAY;
-  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', MOMENTUM: 'импульс не пошёл', FADE: 'импульс погас', OTHER: 'другое', OPEN: 'открыта', END: 'не закрыта: оценка по последней цене'};
+  const REASON = {TP: 'тейк-профит', SL: 'стоп-лосс', TIMEOUT: 'по времени', MOMENTUM: 'импульс не пошёл', FADE: 'импульс погас', OTHER: 'другое', OPEN: 'открыта', END: 'не закрыта: оценка по последней цене',
+    LIQ: 'ликвидация', TRAIL: 'подвинутый стоп', CUT: 'бар не подтвердил', FLOW: 'поток повернул'};
   const EVENT = {REJECTION: 'R', FALSE_BREAK: 'F', ACCEPTED_BREAK: 'B', RETEST_HOLD: 'H', APPROACH: 'a', FIRST_CROSS: 'x'};
   const TF_COLOR = {'1D': '#f2a84b', '1d': '#f2a84b', '4H': '#c38bff', '4h': '#c38bff', '1H': '#75a9f5', '1h': '#75a9f5'};
   const AGENT_COLOR = {oi: '#f2d14b', delta: '#4fd1b5', book_velocity: '#8fd3ff', large_order: '#ff9bd2', volume: '#c0c0c0'};
@@ -535,7 +536,7 @@
       ['Макс. просадка, ' + u, num(st.max_drawdown)], ['Sharpe (дн., год.)', num(st.sharpe_daily_annualized)],
       ['Sharpe на сделку', num(st.sharpe_per_trade, 3)], ['Средняя, % на сделку', signed(st.avg_pct, 3), cls(st.avg_pct)],
       ['Ср. удержание', dur(st.avg_holding_ms)], ['Медиана удержания', dur(st.median_holding_ms)],
-      ['Выход TP', share('TP')], ['Выход SL', share('SL')], ['По времени', share('TIMEOUT')], ['Нет импульса', share('MOMENTUM')], ['Импульс погас', share('FADE')], ['Другое', share('OTHER')],
+      ['Выход TP', share('TP')], ['Выход SL', share('SL')], ...[['LIQ', 'Ликвидация'], ['TRAIL', 'Подвинутый стоп'], ['CUT', 'Нет подтверждения'], ['FLOW', 'Поток против']].filter(([k]) => ex[k]).map(([k, w]) => [w, share(k)]), ['По времени', share('TIMEOUT')], ['Нет импульса', share('MOMENTUM')], ['Импульс погас', share('FADE')], ['Другое', share('OTHER')],
       ['Комиссии, ' + u, st.fees == null ? '—' : num(st.fees)],
       ['TP < ' + (tp.target_pct || 1) + ' % чистыми', tp.known ? tp.below_target + ' из ' + tp.known : 'нет TP', tp.below_target ? 'warn' : 'pos'],
     ];

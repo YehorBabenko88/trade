@@ -214,6 +214,7 @@ def publish(directory, symbol="BTCUSDT"):
     m = data.load(directory)
     sig = rs.signals(m, rs.sources(m, rc.load(directory)[1]))
     why_of = {**WHY, LIQUIDATED: "LIQ"}
+    own = lambda name: "LQ_" + name[3:]                                          # noqa: E731  the journal of ``run_situations`` has the LS_ names
     with np.load(Path(directory) / "liquidation-trades.npz") as z, Store(STRATEGY, symbol, m, replace=True) as store:
         for key, q in sig.items():
             name = rs.title(*key)
@@ -230,13 +231,13 @@ def publish(directory, symbol="BTCUSDT"):
                         px, s = float(q["px"][k]), int(q["side"][k])
                         tp = (q["goal"][k] if np.isfinite(q["goal"][k]) else px * (1 + s * .04)) if goal == "NEXT" else px * (1 + s * goal)
                         dead = px * (1 - s * (1 / lev - MAINTENANCE))
-                        yield (f"{name}_{'BASE' if role == 'BASE' else 'WF'}", int(ids[k]), tf.lower() or "-", kind, float(q["level"][k]), datetime.fromtimestamp(int(q["born"][k]) / 1000, timezone.utc),
+                        yield (f"{own(name)}_{'BASE' if role == 'BASE' else 'WF'}", int(ids[k]), tf.lower() or "-", kind, float(q["level"][k]), datetime.fromtimestamp(int(q["born"][k]) / 1000, timezone.utc),
                                "LONG" if s > 0 else "SHORT", store.at(q["fill"][k]), px, NOTIONAL, float(tp), round(float(dead), 1), store.at(j), price, why_of[int(why)],
                                NOTIONAL * gross, NOTIONAL * (gross - net), NOTIONAL * net)
             store.write(rows())
             store.explain((int(ids[k]), {"level": number(q["level"][k], 8), "born_ms": int(q["born"][k]), "signal_ms": int(m["t"][q["fill"][k]]), "signal_price": number(m["c"][q["fill"][k] - 1], 8),
                                          "side": int(q["side"][k]), "values": {}, "checks": list(CHECKS)}) for k in range(len(ids)))
-        store.settings(found["records"], found["configs"])
+        store.settings([dict(r, strategy=own(r["strategy"])) for r in found["records"]], {own(k): v for k, v in found["configs"].items()})
 
 
 if __name__ == "__main__":

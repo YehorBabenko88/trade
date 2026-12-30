@@ -17,7 +17,8 @@ import numpy as np
 from . import data
 
 # Made from other strategies' trades: they must not feed themselves.
-DERIVED = ("moving_exits", "learned_filter")
+# ``level_liquidation`` has the entries of ``level_situations``: with it they would count twice.
+DERIVED = ("moving_exits", "learned_filter", "level_liquidation")
 COLUMNS = ("variant", "id", "entry_ms", "exit_ms", "side", "price", "gross", "net", "reason", "tp", "sl")
 REASONS = ("TP", "SL", "TIME", "OTHER", "END")
 FORMAT = "2"                          # a file of another format is written again
