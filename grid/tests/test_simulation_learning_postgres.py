@@ -100,6 +100,20 @@ def test_closed_simulations_feed_training_once_without_holdout_or_live_mixing(tm
             assert not (await learner.run_once())['training_job']
             await g.pool.execute("UPDATE simulation_learning_policy SET min_training_interval_seconds=0")
             assert (await learner.run_once())['training_job']
+            # The worker's own way: claim over the transport, upload, finalize; then a gate reads the stored metrics.
+            import uuid
+            from grid import ml_transport as wire
+            from grid.ml_evaluation_pipeline import apply_evaluation_gate
+            await g.pool.execute("""UPDATE ml_jobs SET status='assigned',lease_owner='n1',lease_until=now()+interval '2 minutes'
+                WHERE job_type='train' AND status='queued'""")
+            job=await wire.claim(g.pool,'n1')
+            lease=(uuid.UUID(job['id']),'n1',job['lease_generation'])
+            assert (await wire.dataset_page(g.pool,*lease))['sample_count']>75
+            saved=await wire.publish_artifact(g.pool,g.store,*lease,b'model',__import__('hashlib').sha256(b'model').hexdigest())
+            done=await wire.finalize_model(g.pool,*lease,uuid.UUID(saved['artifact_id']),{'mae':1.0})
+            model=await g.pool.fetchrow('SELECT status,hyperparameters FROM model_registry WHERE id=$1',uuid.UUID(done['model_id']))
+            assert model['status']=='CANDIDATE' and json.loads(model['hyperparameters'])['target_key']=='simulated_net_return_bps'
+            assert await apply_evaluation_gate(g.pool,uuid.UUID(done['model_id']),'TRAIN',{}) is False
     _run(scenario())
 
 

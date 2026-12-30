@@ -1,6 +1,7 @@
 import json,uuid
 from .trading_evaluation import evaluate_trades,stability_summary
 from .ml_robustness import robustness_suite
+from .compute_jobs import payload_dict
 
 async def record_oos_evaluation(pool,model_id,dataset_id,trades,evaluator_version="1"):
     report=evaluate_trades(trades); stability=stability_summary(report)
@@ -28,7 +29,7 @@ async def apply_evaluation_gate(pool,model_id,stage,requirements):
     row=await pool.fetchrow("""SELECT id,metrics FROM model_evaluations
       WHERE model_id=$1 AND stage=$2 ORDER BY created_at DESC LIMIT 1""",model_id,stage)
     if not row:raise ValueError("evaluation missing")
-    m=dict(row["metrics"]);base=(m.get("segments") or m.get("scenarios",{}).get("base") or {}).get("overall",{})
+    m=payload_dict(row["metrics"]);base=(m.get("segments") or m.get("scenarios",{}).get("base") or {}).get("overall",{})
     stability=m.get("stability",{})
     if stage=="ROBUSTNESS" and "base" in stability: stability=stability["base"]
     passed=(base.get("trades",0)>=int(requirements.get("min_trades",100))

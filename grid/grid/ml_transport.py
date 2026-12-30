@@ -103,7 +103,7 @@ async def finalize_model(pool,job_id,node_id,generation,artifact_id,metrics=None
       AND lease_generation=$3 AND status='running' AND job_type='train' AND lease_until>=now() FOR UPDATE""",
       job_id,node_id,int(generation))
     if not row:return False
-    p=dict(row["payload"] or {})
+    p=payload_dict(row["payload"])
     did=p.get("dataset_id")
     ds=await pool.fetchrow("SELECT feature_version FROM dataset_snapshots WHERE id=$1 AND status='READY'",did)
     if not ds:raise ValueError("dataset is not READY")

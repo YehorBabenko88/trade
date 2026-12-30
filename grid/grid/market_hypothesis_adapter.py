@@ -28,16 +28,26 @@ async def prepare_plan(pool,raw):
 
     Repeated launches use the same cohort; newly stored complete bars permit a
     new batch. Incomplete higher-timeframe bars do not create duplicate batches.
+    Without an end the cohort ends where learning ends (later results may teach
+    nothing); without a start it is the longest one a campaign may have.
     """
-    from .research_campaigns import history_bounds
+    from .compute_jobs import MAX_ROWS
+    from .research_campaigns import MAX_BARS,MAX_FOLD_BARS,history_bounds
     from .research_orchestrator import OrchestratorRefused,TIMEFRAME_MS
     plan=make_plan(raw)
     if plan['start_ms'] is None or plan['end_ms'] is None:
         bounds=await history_bounds(pool,plan['symbols'])
         if bounds is None:
             raise OrchestratorRefused('NO_HISTORY','no common stored 1m history')
-        plan['start_ms']=bounds[0] if plan['start_ms'] is None else plan['start_ms']
-        plan['end_ms']=bounds[1] if plan['end_ms'] is None else plan['end_ms']
+        if plan['end_ms'] is None:
+            before=await pool.fetchval("SELECT train_before FROM simulation_learning_policy WHERE name='default'")
+            limit=int(before.timestamp()*1000)-60000 if before else bounds[1]
+            plan['end_ms']=min(bounds[1],limit) if limit>max(bounds[0],plan['start_ms'] or 0) else bounds[1]
+        if plan['start_ms'] is None:
+            sealed=float(plan['protocol'].get('holdout_fraction',0.2))
+            bars=min(MAX_BARS,int(MAX_FOLD_BARS*(plan['folds']+1)/(1-sealed)))-1
+            span=min(bars*min(TIMEFRAME_MS[t] for t in plan['timeframes']),(MAX_ROWS-1)*60000)
+            plan['start_ms']=max(bounds[0],plan['end_ms']-span)
     step=max(TIMEFRAME_MS[t] for t in plan['timeframes'])
     plan['start_ms']=-(-plan['start_ms']//step)*step
     plan['end_ms']=(plan['end_ms']+60000)//step*step-60000

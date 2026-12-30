@@ -11,7 +11,7 @@ async def reconcile_lifecycle(pool):
         if r.get('purpose')=='SIMULATION_RESEARCH':
             criteria=r.get('criteria') or {}
             if isinstance(criteria,str):criteria=json.loads(criteria)
-            payload.update(backend=criteria['backend'],threads=1,ram_limit_mb=512,timeout_seconds=900,research_only=True,
+            payload.update(backend=criteria['backend'],threads=1,ram_limit_mb=2048,timeout_seconds=900,research_only=True,
                            hyperparameters={'target_key':criteria['target_key'],'n_estimators':50,'max_depth':4})
         if await _enqueue_once(pool,"train",payload,f"train:{r['id']}"):
             created.append(("train",str(r["id"])))

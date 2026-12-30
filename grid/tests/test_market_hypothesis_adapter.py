@@ -4,6 +4,11 @@ import pytest
 from grid import research_orchestrator as ro
 
 
+class NoPolicy:
+    async def fetchval(self,sql):
+        return None
+
+
 def test_pilot_plan_is_bounded_and_only_authorizes_research_submission():
     from grid.market_hypothesis_adapter import make_plan
     p=make_plan({'symbols':['BTCUSDT']})
@@ -66,16 +71,16 @@ def test_cohort_identity_waits_for_complete_bars_and_refuses_missing_history(mon
     monkeypatch.setattr(campaigns,'history_bounds',bounds)
     async def scenario():
         raw={'symbols':['BTCUSDT']}
-        first=await prepare_plan(None,raw)
+        first=await prepare_plan(NoPolicy(),raw)
         boundary[1]+=60000
-        assert await prepare_plan(None,raw)==first
+        assert await prepare_plan(NoPolicy(),raw)==first
         boundary[1]+=240000
-        next_plan=await prepare_plan(None,raw)
+        next_plan=await prepare_plan(NoPolicy(),raw)
         assert next_plan['end_ms']==first['end_ms']+300000
         assert ro.plan_seed(next_plan)!=ro.plan_seed(first)
         boundary.clear()
         with pytest.raises(ro.OrchestratorRefused,match='NO_HISTORY'):
-            await prepare_plan(None,raw)
+            await prepare_plan(NoPolicy(),raw)
     asyncio.run(scenario())
 
 
@@ -95,3 +100,24 @@ def test_training_does_not_double_weight_identical_campaign_and_experiment_outco
     assert out==[campaign,different] and len(rows)==3
     live=[dict(base,source='LIVE_GRID'),dict(base,source='LIVE_GRID')]
     assert training_observations(live)==live
+
+
+def test_the_default_window_of_a_long_history_fits_a_campaign_and_ends_before_the_seal(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+    from grid import market_hypothesis_adapter as adapter, research_campaigns as rc
+    from grid.compute_jobs import MAX_ROWS
+    seal=datetime(2026,1,1,tzinfo=timezone.utc)
+    ms=lambda *a:int(datetime(*a,tzinfo=timezone.utc).timestamp()*1000)
+    async def bounds(pool,symbols):
+        return ms(2020,3,25),ms(2026,12,30)
+    class Pool:
+        async def fetchval(self,sql):
+            return seal
+    monkeypatch.setattr(rc,'history_bounds',bounds)
+    for tf,step in (('5m',300_000),('1h',3_600_000)):
+        plan=asyncio.run(adapter.prepare_plan(Pool(),{'symbols':['BTCUSDT'],'timeframes':[tf],'folds':4}))
+        rows=(plan['end_ms']-plan['start_ms'])//60_000+1
+        assert plan['end_ms']==ms(2026,1,1)-60_000 and plan['start_ms']>ms(2020,3,25)
+        assert rows<=MAX_ROWS and rows*60_000//step*.8/5<=rc.MAX_FOLD_BARS
+        assert asyncio.run(adapter.prepare_plan(Pool(),{'symbols':['BTCUSDT'],'timeframes':[tf],'folds':4}))==plan
