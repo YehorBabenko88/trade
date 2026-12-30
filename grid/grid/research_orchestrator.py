@@ -13,7 +13,7 @@ reveals and paper-forward are ``research_experiments`` / ``strategy_forward``.
 
 Steps (``STEPS``), identical in both engines:
 
-    resolve_window -> propose (8 specialization nodes) -> llm_propose ->
+    resolve_window -> propose (specialization nodes) -> llm_propose ->
     review_pre (statistical reviewer: leakage canary, link contribution vs the
     simple baseline, Lean hook) -> estimate (N x symbols x timeframes x folds,
     CPU from measured campaigns, budget truncation) -> await_submit (operator)
@@ -59,12 +59,13 @@ VERSION = "grid.research.orchestrator.v1"
 ENGINES = ("plain", "langgraph")
 ENGINE_ENV = "GRID_RESEARCH_ORCHESTRATOR"
 NODES = ("time_series", "volatility", "regimes", "spectral", "geometry", "cross_market", "microstructure",
-         "composition", "orderbook", "levels", "derivatives")
+         "composition", "orderbook", "levels", "derivatives", "market_adapter")
 REVIEWERS = ("statistical_reviewer", "execution_reviewer")
 NODE_FAMILIES = {"time_series": ["time_series"], "volatility": ["volatility"], "regimes": ["regime"],
                  "spectral": ["spectral"], "geometry": ["geometry", "dynamics", "algebraic_geometry"],
                  "cross_market": ["cross_market"], "microstructure": ["microstructure"], "composition": None,
-                 "orderbook": ["orderbook"], "levels": ["levels"], "derivatives": ["derivatives"]}
+                 "orderbook": ["orderbook"], "levels": ["levels"], "derivatives": ["derivatives"],
+                 "market_adapter": ["spectral", "distribution", "time_series"]}
 BAR_SOURCES = ["PriceSeries", "ReturnSeries", "OHLCSeries", "VolumeSeries"]
 # Sources a node's chains may read. ``LevelSet`` is built from the bars (Math
 # ``levels_source``); book, trade tape and derivatives make the spec require
@@ -205,7 +206,8 @@ def stable_uuid(*parts):
 def normalize_plan(raw):
     """Validated, defaulted plan document (raises OrchestratorRefused)."""
     allowed = {"name", "symbols", "peer_symbol", "timeframes", "folds", "start_ms", "end_ms", "nodes",
-               "chains_per_node", "max_depth", "llm", "budget", "protocol", "cores", "cost_model", "screen"}
+               "chains_per_node", "max_depth", "llm", "budget", "protocol", "cores", "cost_model", "screen",
+               "auto_submit", "adapter_version"}
     if type(raw) is not dict:
         raise OrchestratorRefused("BAD_PLAN", "object required")
     unknown = set(raw) - allowed
@@ -238,6 +240,15 @@ def normalize_plan(raw):
     llm = raw.get("llm", False)
     if type(llm) is not bool:
         raise OrchestratorRefused("BAD_LLM")
+    auto_submit=raw.get('auto_submit',False)
+    if type(auto_submit) is not bool or auto_submit and (nodes!=['market_adapter'] or llm):
+        raise OrchestratorRefused('BAD_AUTOMATION','automatic research submission is confined to the market pilot')
+    if 'market_adapter' in nodes:
+        from .market_hypothesis_adapter import VERSION as adapter_version
+        if raw.get('adapter_version',adapter_version)!=adapter_version:
+            raise OrchestratorRefused('BAD_ADAPTER_VERSION')
+    elif 'adapter_version' in raw:
+        raise OrchestratorRefused('BAD_ADAPTER_VERSION')
     budget = dict(DEFAULT_BUDGET)
     braw = raw.get("budget", {})
     if type(braw) is not dict or set(braw) - set(DEFAULT_BUDGET):
@@ -265,10 +276,15 @@ def normalize_plan(raw):
     screen = raw.get("screen", {})
     if type(screen) is not dict or set(screen) - {"leakage_ic", "max_bars"}:
         raise OrchestratorRefused("BAD_SCREEN", "leakage_ic, max_bars")
-    return {"name": name, "symbols": list(symbols), "peer_symbol": peer, "timeframes": list(tfs), "folds": folds,
+    out={"name": name, "symbols": list(symbols), "peer_symbol": peer, "timeframes": list(tfs), "folds": folds,
             "start_ms": raw.get("start_ms"), "end_ms": raw.get("end_ms"), "nodes": list(nodes),
             "chains_per_node": per, "max_depth": depth, "llm": llm, "budget": budget, "protocol": dict(protocol),
             "cores": cores, "cost_model": cost, "screen": dict(screen)}
+    if 'market_adapter' in nodes:
+        out['adapter_version']=adapter_version
+    if auto_submit:
+        out['auto_submit']=True
+    return out
 
 
 def plan_estimate(hypotheses, symbols, timeframes, folds, cpu_per_eval, cores):
@@ -537,6 +553,9 @@ def rank_key(seed, node, chain):
 
 async def propose_node(ctx, state, node):
     """One specialization node: typed chains of its family -> StrategySpecs."""
+    if node=='market_adapter':
+        from .market_hypothesis_adapter import propose
+        return await propose(ctx,state)
     plan = ctx.plan
     sources = NODE_SOURCES.get(node, BAR_SOURCES)
     if node == "cross_market" and not plan["peer_symbol"]:
@@ -783,7 +802,7 @@ async def screen_history(ctx, state, symbol):
     return ctx.cache[key]
 
 
-def pre_review(plan, spec_doc, screen, lookback, window, missing_data=()):
+def pre_review(plan, spec_doc, screen, lookback, window, missing_data=(), *, defer_multifeature=False):
     """Statistical reviewer, before any campaign. Returns (passed, reasons, score, checks).
 
     ``missing_data``: refusals from :func:`data_refusals` (no stored data of a
@@ -794,6 +813,14 @@ def pre_review(plan, spec_doc, screen, lookback, window, missing_data=()):
         reasons.append("LEAKAGE_SCREEN_WINDOW: the screen overlaps an out-of-sample fold")
     checks = {"lookback_bars": lookback, "screen_window": window["screen"]}
     score = None
+    if defer_multifeature and len(spec_doc['features'])>1:
+        # A univariate screen of momentum cannot score the interaction with a
+        # distribution filter. Admit for bounded evaluation only; the existing
+        # FULL StrategySpec campaign performs OOS statistics and drop-condition
+        # ablations before any candidate/holdout decision.
+        checks['screen']='DEFERRED_FULL_STRATEGY_TO_CAMPAIGN'
+        checks['evaluation_only']=True
+        return not reasons,reasons,None,checks
     if spec_doc["data"]["requires"].get("trades"):
         # The screen has no trade tape (Math's contribution screen reads candles,
         # a peer and books). Admitted unscreened, ranked after screened chains;
@@ -839,7 +866,9 @@ async def step_review_pre(ctx, state):
         doc = _json(r["spec"])
         feats = doc["features"]
         chain = feats[0].get("chain")
-        bounded, lookback = chain_lookbacks(ctx, chain) if chain else (True, 0)
+        feature_bounds=[chain_lookbacks(ctx,f['chain']) for f in feats if f.get('chain')]
+        bounded=all(b for b,_ in feature_bounds)
+        lookback=max((lb for _,lb in feature_bounds),default=0)
         screen = None
         missing = []
         for sym in doc["data"]["symbols"] or plan["symbols"]:
@@ -849,7 +878,8 @@ async def step_review_pre(ctx, state):
                 ctx.cache[key] = await window_data(ctx.pool, sym, w["start_ms"], w["end_ms"])
             missing += [f"{sym}:{m}" for m in data_refusals(doc["data"]["requires"], ctx.cache[key])]
         extra_data = any(doc["data"]["requires"].get(k) for k in ("trades", "book", "funding", "footprint"))
-        if chain and not extra_data and not missing:
+        adapter=r['node']=='market_adapter' and r['source']=='node'
+        if chain and not extra_data and not missing and not adapter:
             req = {"schema": "math.methods.contribution.v1", "history": await screen_history(ctx, state, symbol),
                    "chain": chain, "timeframe": doc["data"]["timeframe"], "folds": 4,
                    "max_bars": max(SCREEN_MIN_BARS, min(4096, int(plan["screen"].get("max_bars", SCREEN_MAX_BARS))))}
@@ -861,7 +891,8 @@ async def step_review_pre(ctx, state):
                 screen = await asyncio.to_thread(ctx.math.research_chain_contribution, req)
             except ValueError as exc:
                 screen = {"status": "REFUSED:" + str(exc)[:80]}
-        passed, reasons, score, checks = pre_review(plan, doc, screen, lookback, state["window"], missing)
+        passed, reasons, score, checks = pre_review(plan, doc, screen, lookback, state["window"], missing,
+                                                  defer_multifeature=adapter)
         lean = None
         formal = _json(r["formal_property"])
         if formal and lean_used < plan["budget"]["max_lean_checks"]:
@@ -944,7 +975,18 @@ async def approval(pool, oid, action, target="*"):
 async def step_await_submit(ctx, state):
     # The operator sees the estimate (even an empty one) before anything is submitted.
     if await approval(ctx.pool, ctx.oid, "submit") is None:
-        return "wait", "AWAITING_SUBMIT_APPROVAL", state
+        if not ctx.plan.get('auto_submit'):
+            return "wait", "AWAITING_SUBMIT_APPROVAL", state
+        async def authorize(con):
+            row=await con.fetchrow('SELECT estimate,created_by FROM research_orchestrations WHERE orchestration_id=$1',ctx.oid)
+            if row['estimate'] is None:
+                raise OrchestratorRefused('NO_ESTIMATE')
+            payload={'authorization':'operator_requested_market_pilot','adapter_version':ctx.plan['adapter_version'],
+                     'budget':ctx.plan['budget'],'estimate_sha256':sha(_json(row['estimate']))}
+            await con.execute("""INSERT INTO research_orchestrator_approvals(orchestration_id,action,target,
+                approved_by,payload) VALUES($1,'submit','*',$2,$3::jsonb) ON CONFLICT DO NOTHING""",
+                ctx.oid,(row['created_by']+':adapter-policy')[:64],_dumps(payload))
+        await ctx.write(authorize)
     return "done", None, state
 
 
@@ -1581,6 +1623,7 @@ async def view(pool, oid):
                            "spec_sha256": p["spec_sha256"], "status": p["status"], "refusal": p["refusal"],
                            "score": p["score"], "verdict": p["verdict"],
                            "pre_review_reasons": (_json(p["pre_review"]) or {}).get("reasons"),
+                           "pre_review_checks": (_json(p["pre_review"]) or {}).get("checks"),
                            "lean": (_json(p["lean"]) or {}).get("status"),
                            "campaign_id": str(p["campaign_id"]) if p["campaign_id"] else None,
                            "experiment_id": p["experiment_id"], "experiment_status": p["exp_status"],
@@ -1693,6 +1736,25 @@ def build_router(get_pool, read_auth, operator_auth):
             raise refused(exc) from None
         progress = await maybe_advance(oid)
         return await respond(oid, {"created": created, "progress": progress})
+
+    @router.get('/adapters/market')
+    async def adapter_catalog(x_grid_token: str=Header(default='')):
+        read_auth(x_grid_token)
+        from .market_hypothesis_adapter import VERSION,FAMILIES,learning_policy
+        return {'adapter_version':VERSION,'families':[{'name':f,'method':m} for f,m in FAMILIES],
+                'sources':['ReturnSeries'],'max_hypotheses':8,'automatic_holdout_reveal':False,
+                'learning_policy':await learning_policy(get_pool()),**AUTHORITY}
+
+    @router.post('/adapters/market')
+    async def adapter_launch(payload: dict | None=Body(default=None),x_grid_token: str=Header(default='')):
+        operator_auth(x_grid_token)
+        from .market_hypothesis_adapter import prepare_plan,learning_policy
+        try:
+            oid,created=await create_orchestration(get_pool(),await prepare_plan(get_pool(),payload),'operator')
+        except OrchestratorRefused as exc:
+            raise refused(exc) from None
+        return await respond(oid,{'created':created,'progress':await maybe_advance(oid),
+                                  'learning_policy':await learning_policy(get_pool())})
 
     @router.post("/orchestrations/{oid}/approve-submit")
     async def approve_submit(oid: str, x_grid_token: str = Header(default="")):

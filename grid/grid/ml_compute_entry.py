@@ -5,7 +5,7 @@ from .ml_artifact_store import LocalArtifactStore
 from .ml_boost_backend import TabularBoostBackend
 from .ml_training_worker import TrainingWorker
 from .ml_splits import walk_forward
-from .ml_dataset_builder import normalize_training_row
+from .ml_dataset_builder import normalize_training_row,training_observations
 from .compute_jobs import payload_dict
 from pathlib import Path
 
@@ -44,6 +44,8 @@ async def train_bundle(bundle_path,artifact_path,result_path):
     if backend_name not in ("xgboost","lightgbm"):raise ValueError("unsupported ML backend")
     hp=dict(payload.get("hyperparameters") or {})
     rows=[normalize_training_row(r) for r in dataset.get("samples") or []]
+    source_samples=len(rows)
+    rows=training_observations(rows)
     if not rows:raise ValueError("dataset has no samples")
     threads=max(1,min(int(payload.get("threads",1)),int(os.cpu_count() or 1)))
     backend=TabularBoostBackend(backend_name,threads=threads,seed=int(payload.get("seed",1729)))
@@ -58,7 +60,8 @@ async def train_bundle(bundle_path,artifact_path,result_path):
     # deployable artifact on the complete immutable dataset.
     model=backend.fit(rows,hp)
     artifact=await backend.serialize(model)
-    metrics={"validation":"walk_forward","folds":len(folds),"fold_metrics":fold_metrics}
+    metrics={"validation":"walk_forward","folds":len(folds),"fold_metrics":fold_metrics,
+             "source_samples":source_samples,"training_samples":len(rows)}
     Path(artifact_path).write_bytes(artifact)
     Path(result_path).write_text(json.dumps({"metrics":metrics},separators=(",",":")),encoding="utf-8")
     return {"metrics":metrics}

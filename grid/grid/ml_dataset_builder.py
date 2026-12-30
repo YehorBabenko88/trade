@@ -17,6 +17,29 @@ def normalize_training_row(row):
         out[key]=value
     return out
 
+
+def training_observations(rows):
+    """One weight per identical Math outcome, retaining immutable receipts.
+
+    A campaign and its follow-up experiment can reproduce the SAME outcome.
+    Their DB records and snapshot hashes remain distinct audit evidence. They
+    are not independent training observations. Live rows and journal revisions
+    retain their existing semantics; different strategies/targets remain distinct.
+    """
+    seen=set();out=[]
+    fields=('source','symbol','feature_ts','event_ts','label_end_ts','split_group',
+            'features','instrument_features','target')
+    for row in rows:
+        if row.get('source')=='RESEARCH_EXPERIMENT' and (row.get('provenance') or {}).get('research_only') is True:
+            raw=json.dumps({k:row.get(k) for k in fields},sort_keys=True,default=str,
+                           separators=(',',':'),allow_nan=False)
+            key=hashlib.sha256(raw.encode()).digest()
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(row)
+    return out
+
 class DatasetBuilder:
     """Build immutable manifests without materializing the full dataset in RAM."""
     def __init__(self,pool,feature_version="1",batch_size=500):

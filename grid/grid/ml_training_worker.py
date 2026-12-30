@@ -1,7 +1,7 @@
 import json,uuid,hashlib
 from datetime import datetime,timezone,timedelta
 from .ml_splits import walk_forward
-from .ml_dataset_builder import normalize_training_row
+from .ml_dataset_builder import normalize_training_row,training_observations
 
 
 class StaleTrainingLease(RuntimeError):
@@ -78,6 +78,8 @@ class TrainingWorker:
             hashes.append(h); rows.append(normalize_training_row(document))
         aggregate=hashlib.sha256("\n".join(hashes).encode()).hexdigest()
         if aggregate!=ds["dataset_hash"]: raise ValueError("dataset aggregate hash mismatch")
+        source_samples=len(rows)
+        rows=training_observations(rows)
         folds=walk_forward(rows)
         if not folds: raise ValueError("not enough samples for walk-forward training")
         fold_metrics=[]
@@ -95,6 +97,7 @@ class TrainingWorker:
             "model_family":model_family,"dataset_id":str(dataset_id),
             "code_version":self.code_version,"feature_version":ds["feature_version"],
             "lease_generation":lease_generation,
+            "source_samples":source_samples,"training_samples":len(rows),
         })
         mid=uuid.uuid4()
         await self._publish_candidate(
@@ -106,4 +109,5 @@ class TrainingWorker:
         if isinstance(serialized,(bytes,bytearray,memoryview)):
             await self._make_artifact_reusable(artifact)
         return {"model_id":str(mid),"artifact_id":str(artifact),
-                "fold_metrics":fold_metrics,"folds":len(folds)}
+                "fold_metrics":fold_metrics,"folds":len(folds),
+                "source_samples":source_samples,"training_samples":len(rows)}

@@ -173,11 +173,11 @@ class Registry:
 
 
 def _declared():
-    from .nodes import (book, composition, cross, derivatives, geometry, levels, microstructure, regimes, spectral,
+    from .nodes import (book, composition, cross, derivatives, distribution, geometry, levels, microstructure, regimes, spectral,
                         timeseries, volatility)
     out = []
     for module in (timeseries, volatility, regimes, spectral, geometry, cross, microstructure, derivatives, levels,
-                   book):
+                   book, distribution):
         out.extend(module.METHODS)
     out.extend(composition.build())
     return out
