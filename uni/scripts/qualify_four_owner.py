@@ -288,7 +288,7 @@ def main(argv=None,*,suite='all',cohort_file='integration/four_owner/cohort.json
   if manifest.get('enforce_repository_origins') is True and not post_errors:
    try:
     report['source_origins_after']={name:require_source_origin(fence,manifest['sources'][name]['repository']) for name,fence in fences.items()}
-    if report['source_origins_after']!=report.get('source_origins_before'):post_errors.append(dict(owner='all',error_type='SOURCE_ORIGIN_CHANGED'))
+    if 'source_origins_before' in report and report['source_origins_after']!=report['source_origins_before']:post_errors.append(dict(owner='all',error_type='SOURCE_ORIGIN_CHANGED'))
    except BaseException as exc:post_errors.append(dict(owner='all',error_type=type(exc).__name__))
   report['source_after']=post
   if post_errors:report['qualification']='FAIL';report['source_post_errors']=post_errors

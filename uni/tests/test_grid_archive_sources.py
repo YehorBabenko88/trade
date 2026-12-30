@@ -3,7 +3,11 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import os
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('grid_archive_qualification',ROOT/'scripts/qualify_four_owner.py')
@@ -49,7 +53,6 @@ class GridArchiveSourceTests(unittest.TestCase):
                 self.assertIn(pins[head],guard)
                 seen.add(head)
         self.assertIn('a44ce268c39170dfd377b25c75aa3648fcf3476e',seen)
-        self.assertIn('e1ea525273aa2181e7357ca84a774ac2fb30ced0',seen)
 
     def test_enclosing_source_origin_is_the_actual_monorepo(self):
         for relative in ('integration/four_owner/cohort.json',
@@ -59,3 +62,45 @@ class GridArchiveSourceTests(unittest.TestCase):
             self.assertEqual(cohort['sources']['unified_system']['commit'],'ENCLOSING_HEAD')
             self.assertFalse(cohort['execution_authority'])
             self.assertFalse(cohort['trading_authorized'])
+
+    def test_four_owner_checkouts_match_their_declared_cohort(self):
+        configs={'uni-paper-causal.yml':'docs/qualification/offline-causal-20261120/cohort.json'}
+        for name in ('uni-owner-boundary.yml','uni-owner-source-suite.yml','uni-four-source-integration.yml'):
+            configs[name]='integration/four_owner/cohort.json'
+        for workflow,relative in configs.items():
+            cohort=json.loads((ROOT/relative).read_text(encoding='utf8'))
+            text=(ROOT.parent/'.github/workflows'/workflow).read_text(encoding='utf8')
+            for block in re.split(r'(?=^      - )',text,flags=re.M):
+                path=re.search(r'^          path: uni/\.source/(market_data|math|terminan)$',block,re.M)
+                if path:
+                    head=re.search(r'^          ref: ([0-9a-f]{40})$',block,re.M).group(1)
+                    self.assertEqual(head,cohort['sources'][path.group(1)]['commit'],workflow)
+
+    def test_early_source_refusal_is_not_reported_as_an_origin_change(self):
+        class RefusedFence:
+            before=None
+            def __init__(self,*args,**kwargs):
+                pass
+            def check(self):
+                raise ValueError('INITIAL_SOURCE_REFUSED')
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            root=base/'root'
+            root.mkdir()
+            cohort=(ROOT/'docs/qualification/offline-causal-20261120/cohort.json').read_bytes()
+            (root/'cohort.json').write_bytes(cohort)
+            out=base/'evidence'
+            paths=list(sys.path)
+            cache=sys.pycache_prefix
+            try:
+                sys.path.insert(0,str(ROOT))
+                with patch.object(qualification,'ROOT',root),patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}),patch('integration.source_guard.SourceFence',RefusedFence),patch.object(qualification,'require_source_origin',return_value='same-origin'):
+                    with self.assertRaisesRegex(ValueError,'INITIAL_SOURCE_REFUSED'):
+                        qualification.main(['--root-head','a'*40,'--market-data',str(base/'data'),
+                            '--math',str(base/'math'),'--terminan',str(base/'term'),'--out',str(out)],cohort_file='cohort.json')
+                report=json.loads((out/'evidence.json').read_bytes())
+                self.assertNotIn('source_post_errors',report)
+                self.assertEqual(report['qualification'],'FAIL')
+            finally:
+                sys.path[:]=paths
+                sys.pycache_prefix=cache

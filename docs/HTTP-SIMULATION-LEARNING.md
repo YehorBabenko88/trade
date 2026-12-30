@@ -33,6 +33,10 @@ CI дополнительно проверяет tree `8eccfdec4f1047e9ba6b5ad25
 В активных four-owner cohorts enclosing source теперь правильно указан как
 `YehorBabenko88/trade` (папка `uni/`). Исторические original-source копии и
 границы квалификации сохранены; архив не создаёт operational admission.
+В causal workflow исправлено существовавшее расхождение: checkout `e1ea…`
+не соответствовал утверждённому cohort `a44c…`. Теперь checkout и проверка дерева
+согласованы с cohort; сам cohort commit не менялся. Ранний отказ source-fence
+больше не маскируется вторичным `SOURCE_ORIGIN_CHANGED` без исходного замера.
 
 ## Что действительно поступает в обучение
 
@@ -111,7 +115,7 @@ JSONB и временные метки нормализуются одинако
 - Реальный Chrome: **35 passed**; cluster rebuild max 22.9 мс при лимите 30 мс.
 - Чистый установленный архивный Grid → Terminan → Math HTTP: **4 tests, OK**.
 - Проверка origin/commit/tree архива, causal gates, запрета донорских источников
-  и существующих Git source fences: **41 tests, OK**.
+  и существующих Git source fences: **43 tests, OK**.
 
 Результаты hosted CI проверяются отдельно на опубликованном commit.
 Локальный стенд не является проверкой физического failover нескольких узлов.

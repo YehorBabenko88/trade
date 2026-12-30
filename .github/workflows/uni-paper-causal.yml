@@ -45,15 +45,15 @@ jobs:
           GIT_CONFIG_VALUE_1: lf
         with:
           repository: YehorBabenko88/r41-custody-archive
-          ref: e1ea525273aa2181e7357ca84a774ac2fb30ced0
+          ref: a44ce268c39170dfd377b25c75aa3648fcf3476e
           path: uni/.source/market_data
           persist-credentials: false
           fetch-depth: 0
       - name: Verify the exact archived Grid source
         shell: bash
         run: |
-          test "$(git -C .source/market_data rev-parse HEAD)" = e1ea525273aa2181e7357ca84a774ac2fb30ced0
-          test "$(git -C .source/market_data rev-parse HEAD^{tree})" = 79d6e0cda4343e8797ead152def6ade91ec84127
+          test "$(git -C .source/market_data rev-parse HEAD)" = a44ce268c39170dfd377b25c75aa3648fcf3476e
+          test "$(git -C .source/market_data rev-parse HEAD^{tree})" = 897af62a263e05ba80ac7e8a1a4f2cd6eb2929bf
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         env:
           GIT_CONFIG_COUNT: '2'
