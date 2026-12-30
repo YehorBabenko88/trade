@@ -54,11 +54,11 @@ def net_of(t, funding, fees="base"):
 
 
 def funding_of(t, m):
-    """The exchange's rate at the settlements a position was open at (eight hours apart, holds are an hour at most)."""
+    """The exchange's rate at the settlements a position was open at (eight hours apart, holds are an hour at most), on what was filled: a grid may hold a third."""
     at = np.flatnonzero(np.isfinite(m["funding"]))
     when, rate = m["t"][at] / 1000, m["funding"][at]
     a, b = np.searchsorted(when, t[:, T["entry_s"]], "right"), np.searchsorted(when, t[:, T["exit_s"]], "right")
-    return np.where(b > a, rate[np.minimum(a, len(rate) - 1)], 0.0) * t[:, T["side"]]
+    return np.where(b > a, rate[np.minimum(a, len(rate) - 1)], 0.0) * t[:, T["side"]] * (t[:, T["taker"]] + t[:, T["maker"]]) / 2
 
 
 @R.njit(cache=True)

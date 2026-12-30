@@ -127,6 +127,14 @@ def test_every_trade_survives_the_second_reading_and_a_changed_one_does_not(made
         assert not bad[:, P.CHECKS.index(check)].any(), field
 
 
+def test_funding_is_paid_on_the_filled_part_only():
+    t = np.zeros((4, len(P.T)))
+    t[:, P.T["entry_s"]], t[:, P.T["exit_s"]], t[:, P.T["side"]] = 100, [200, 200, 200, 110], [1, 1, -1, 1]
+    t[:, P.T["taker"]], t[:, P.T["maker"]] = [2, 1 / 3, 1, 2], [0, 1 / 3, 1, 0]
+    m = dict(t=np.array([0, 150_000]), funding=np.array([np.nan, .003]))
+    assert np.allclose(P.funding_of(t, m), [.003, .001, -.003, 0])
+
+
 def test_settings_keep_2026_apart():
     t = np.zeros((3, len(R.TRADE)))
     t[:, P.T["entry_s"]] = [P.evaluate.ms("2025-06-01") / 1000, P.evaluate.ms("2025-07-01") / 1000, P.evaluate.ms("2026-02-01") / 1000]
