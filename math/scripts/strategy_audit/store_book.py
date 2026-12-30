@@ -42,10 +42,12 @@ def main(directory, symbol="BTCUSDT"):
         done = dict(con.execute("SELECT (ts AT TIME ZONE 'UTC')::date,count(*) FROM orderbook_history_1m WHERE symbol=%s GROUP BY 1", (symbol,)).fetchall())
         files = [f for f in sorted((Path(directory) / "book-minutes").glob("????-??-??.npz")) if done.get(dt.date.fromisoformat(f.stem)) != minutes(f)]
         for k, f in enumerate(files, 1):
-            with con.transaction(), con.cursor().copy(
-                    f"COPY orderbook_history_1m(symbol,ts,{','.join(columns)}) FROM STDIN") as copy:
-                for r in rows(f, columns):
-                    copy.write_row((symbol, *r))
+            day = dt.datetime.fromisoformat(f.stem).replace(tzinfo=dt.timezone.utc)
+            with con.transaction():
+                con.execute("DELETE FROM orderbook_history_1m WHERE symbol=%s AND ts>=%s AND ts<%s", (symbol, day, day + dt.timedelta(1)))
+                with con.cursor().copy(f"COPY orderbook_history_1m(symbol,ts,{','.join(columns)}) FROM STDIN") as copy:
+                    for r in rows(f, columns):
+                        copy.write_row((symbol, *r))
             if k % 100 == 0 or k == len(files):
                 print(f"{k}/{len(files)} days, last {f.stem}", flush=True)
 

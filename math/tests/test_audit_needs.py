@@ -75,3 +75,9 @@ def test_densities_are_sizes_and_ages_known_before_the_entry():
     got = rh.densities(m, rows, book, np.array([100, 150]))
     assert got["TABLE.density_front"][0] == pytest.approx(9.9) and got["TABLE.density_age_front"][0] == 99 and got["TABLE.density_back"][0] == pytest.approx(.5)
     assert all(np.isnan(v[1]) for v in got.values()) and all(hl.words(w) for w in got)
+
+
+def test_what_the_observer_found_becomes_a_wish():
+    seen = {"made_ms": NOW * 1000 - 5 * needs.DAY, "checks": [{"group": "DATA", "key": "book", "text": "Стакан", "counted": 9, "bad": 2, "ok": False, "why": "x"}, {"group": "LINKS", "key": "a", "text": "б", "counted": 1, "bad": 0, "ok": True, "why": ""}]}
+    got = list(needs.of_observer(seen, NOW * 1000))
+    assert [g[0] for g in got] == ["observer:book:DATA", "observer:old"] and got[0][1] == "FIX" and list(needs.of_observer({}, 0)) == []

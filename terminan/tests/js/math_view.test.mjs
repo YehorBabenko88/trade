@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layout, edges, nearest, verdicts, cards, translators, wishes, short, link, chance, bp} from '../../terminan/static/math_view.js';
+import {layout, edges, nearest, verdicts, cards, translators, looks, wishes, short, link, chance, bp} from '../../terminan/static/math_view.js';
 
 const engine = {fields: [{id: 'A', name: 'а'}, {id: 'B', name: 'б'}, {id: 'C', name: 'в'}], links: [{a: 'A', b: 'B', tested: 2, papers: 1, best_t: -1}, {a: 'A', b: 'C', tested: 1, papers: 0, best_t: 2}, {a: 'B', b: 'C', tested: 0, papers: 9, best_t: null}],
   rounds: [{tried: 16000, tested: 10, confirmed: 0}, {tried: 16000, tested: 10, confirmed: 1}], knowledge: {papers: 5}};
@@ -19,6 +19,10 @@ test('verdicts are added up without inventing a proof', () => {
   assert.equal(cards({engine: null, journals: []}).length, 2);
 });
 test('long names are cut on the map only', () => { assert.equal(short('теория игр'), 'теория игр'); assert.equal(short('а'.repeat(40)).length, 30); });
+test('the observer shows what fails first', () => {
+  const x = looks({made_ms: 0, checks: [{group: 'DATA', text: 'а', counted: 5, bad: 0, ok: true, why: ''}, {group: 'TRADES', text: 'б', counted: 9, bad: 2, ok: false, why: 'в'}]});
+  assert.deepEqual(x.rows, [['сделки', 'б', 9, 2, 'не сходится', 'в'], ['данные', 'а', 5, 0, 'в порядке', '']]); assert.match(x.line, /проверок 2, не сходится 1/); assert.equal(looks(undefined).rows.length, 0);
+});
 test('wishes keep their order', () => { assert.deepEqual(wishes([{kind: 'DATA', text: 'т', why: 'п', who: 'к', first_ms: 0}])[0].slice(0, 4), ['данные', 'т', 'п', 'к']); assert.deepEqual(wishes(undefined), []); });
 test('translators tell what they are and how many failed the exam', () => {
   const t = translators({exams: {sense: 1200, passed: 30}, made: [{field: 'теория игр', words: 'цена и дельта → цена игры', says: 'выше, когда ровный рост', tested: 2, made_ms: 0}]});

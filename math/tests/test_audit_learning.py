@@ -15,7 +15,7 @@ def world(n=24_000, seed=1):
     features, at = rng.normal(size=(n // 2, 3)).astype("f4"), rng.integers(0, n // 2, n)
     strategy = rng.integers(0, 2, n)
     y = rng.normal(0, .004, n) - .001 + np.where(features[at, 0] > .5, .004, 0)
-    table = L.Table(features, at, np.column_stack([strategy, np.ones(n), np.full(n, 50), np.full(n, 50)]).astype("f4"))
+    table = L.Table(features, at, np.column_stack([strategy, np.ones(n), np.full((n, len(L.OWN) - 2), 50)]).astype("f4"))
     return table, y, enter, enter + 3_600_000, strategy
 
 
@@ -50,12 +50,29 @@ def test_results_that_were_not_over_do_not_change_a_forecast():
 
 def test_a_trade_without_a_stop_counts_at_the_market_after_a_month():
     minute = 60_000
-    m = {"t": np.arange(0, 60 * DAY, minute), "c": np.full(60 * 1440, 80.0)}
+    m = {"t": np.arange(0, 60 * DAY, minute), "c": np.full(60 * 1440, 80.0), "o": np.full(60 * 1440, 100.0), "funding": np.full(60 * 1440, np.nan)}
+    m["funding"][[10 * 1440, 40 * 1440]] = .001, .003                            # the second is paid after the horizon
     j = {"entry_ms": np.array([0, 0]), "exit_ms": np.array([60 * DAY, DAY]), "side": np.array([1, 1]), "price": np.array([100.0, 100.0]),
          "gross": np.array([.05, .02]), "net": np.array([.04, .01]), "reason": np.array([4, 0])}
     leave, gross, net, reason = L.at_horizon(m, j)
     assert leave.tolist() == [L.HORIZON, DAY] and reason.tolist() == [2, 0]
-    assert gross == pytest.approx([-.2, .02]) and net == pytest.approx([-.205, .01])
+    assert gross == pytest.approx([-.2, .02]) and net == pytest.approx([-.2 - .01 + .003, .01])
+    assert L.at_horizon(m, j, funded=False)[2] == pytest.approx([-.21, .01])
+
+
+def test_the_past_of_a_setting_ends_before_the_entry():
+    enter, group = np.array([0, 10, 20, 30, 30]) * DAY, np.array([1, 1, 1, 1, 2])
+    over, y = enter + 12 * DAY, np.array([.01, .02, np.nan, .04, .05])
+    mean, many = L.past(group, enter, over, y)
+    assert many.tolist() == [0, 0, 1, 2, 0] and mean == pytest.approx([0, 0, .01 / 51, .03 / 52, 0])
+    y[3:] = 9                                                                    # its own result and later ones change nothing
+    assert (L.past(group, enter, over, y)[0] == mean).all()
+    late = np.array([0, 400]) * DAY
+    assert L.past(np.array([1, 1]), late, late + DAY, np.array([.01, .01]))[1].tolist() == [0, 0]
+
+
+def test_hints_are_what_luck_did_not_give():
+    assert L.hints(["a", "b", "c", "strategy"], np.array([5., 3, 0, 2]), np.array([1., 5, 2, 2])) == {"a": .4}
 
 
 def test_one_offer_of_a_moment_and_one_position_at_a_time():
@@ -68,4 +85,4 @@ def test_one_offer_of_a_moment_and_one_position_at_a_time():
 def test_the_table_repeats_the_shared_inputs():
     table, *_ = world(100)
     x = table.take(np.array([3, 7]))
-    assert x.shape == (2, 7) and (x[1, :3] == table.features[table.at[7]]).all()
+    assert x.shape == (2, 3 + len(L.OWN)) and (x[1, :3] == table.features[table.at[7]]).all()

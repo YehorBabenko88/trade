@@ -408,7 +408,7 @@ NOTIONAL = 100.0
 
 
 def publish(directory, symbol="BTCUSDT"):
-    """Verified trades, one reason per signal used and the statistics by indicator. Stored trades are never changed: other rules need another version."""
+    """Verified trades, one reason per signal used and the statistics by indicator. They replace the stored ones: other rules need another version."""
     import os
     from datetime import datetime, timezone
 
@@ -425,6 +425,8 @@ def publish(directory, symbol="BTCUSDT"):
     details = "strategy_id,strategy_version,symbol,signal_id,detail"
     used, count = set(), 0
     with psycopg.connect(os.environ["POSTGRES_DSN"]) as con, con.cursor() as cur:
+        for table in ("strategy_journal_trades", "strategy_signal_details"):     # the same rules on corrected or longer data
+            cur.execute(f"DELETE FROM {table} WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s)", (*STRATEGY, symbol))
         cur.execute(f"CREATE TEMP TABLE j ON COMMIT DROP AS SELECT {columns} FROM strategy_journal_trades LIMIT 0")
         cur.execute(f"CREATE TEMP TABLE d ON COMMIT DROP AS SELECT {details} FROM strategy_signal_details LIMIT 0")
         with cur.copy(f"COPY j({columns}) FROM STDIN") as copy:

@@ -96,6 +96,7 @@ class Language:
     def __init__(self, atoms, scales):
         self.atoms, self.scales, self.memory = atoms, scales, {}
         self.fields, self.links = {}, []                             # links: (field, field, weight) that papers join (``knowledge``)
+        self.hints = {}                                              # {word: weight} on which the learning leaned (``run_learning.hints``)
         for word in atoms:
             self.fields.setdefault(field(word), []).append(word)
 
@@ -197,7 +198,7 @@ def read(text):
 
 
 FIELD_WORDS = {
-    "PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа",
+    "LADDER": "футпринт", "PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа",
     "RIEMANN": "риманова геометрия", "FISHER": "геометрия Фишера", "ROUGH": "сигнатуры путей", "ALGEBRA": "алгебраические кривые", "TOPOLOGY": "топология",
     "OPERATOR": "оператор Купмана", "INFORMATION": "теория информации", "TRANSPORT": "оптимальный транспорт", "MATRIX": "спектр матриц", "FRACTAL": "фракталы",
     "CURVE": "геометрия кривой", "SPHERE": "углы на сфере", "HAWKES": "самовозбуждение", "TAILS": "хвосты распределения", "SPECTRUM": "гармоники (характеры)",
@@ -242,6 +243,8 @@ PAIR_WORDS = {"MEET": "{} и {} согласны", "DIVERGE": "{} сильнее
               "REST": "{} без влияния: {}", "LEADS": "{} опережает: {}", "BIND": "связь за сутки: {} и {}"}
 
 for _word, _text in {
+        "LADDER.poc": "главный кластер у верха часа, а не у низа", "LADDER.dense": "скученность объёма в главном кластере", "LADDER.stacks": "имбалансы покупок против продаж",
+        "LADDER.edges": "продажи поглощены внизу, а не покупки вверху", "LADDER.shift": "главный кластер поднимается", "LADDER.finish": "незаконченный аукцион внизу, а не вверху",
         "PLACES.american": "премия Coinbase к Binance", "PLACES.american_turn": "изменение премии Coinbase", "PLACES.spot_delta": "дельта спота Binance",
         "PLACES.futures_delta": "дельта фьючерса Binance", "PLACES.spot_share": "доля спота в обороте", "PLACES.american_share": "доля Coinbase в обороте спота", "PLACES.gap": "цена Bybit против Binance",
         "FORCED.size": "объём ликвидаций", "FORCED.side": "ликвидируют шорты, а не лонги", "CROWD.large": "перевес лонгов у крупных", "CROWD.against": "крупные против толпы",
@@ -306,6 +309,16 @@ def bridge(rng, lang):
     word = lambda f: lang.fields[f][rng.integers(len(lang.fields[f]))]                               # noqa: E731
     s = (PAIRS[rng.integers(len(PAIRS))], word(a), word(b))
     return change(rng, lang, s) if rng.random() < .3 else s
+
+
+def hinted(rng, lang):
+    """A sentence with a word the learning from all trades leaned on; None when there is none."""
+    known = [w for w in lang.hints if w in lang.atoms]
+    if not known:
+        return None
+    weight = np.array([lang.hints[w] for w in known])
+    word = known[rng.choice(len(known), p=weight / weight.sum())]
+    return (PAIRS[rng.integers(len(PAIRS))], *((word, invent(rng, lang, 0)) if rng.random() < .5 else (invent(rng, lang, 0), word)))
 
 
 def places_in(s, at=()):

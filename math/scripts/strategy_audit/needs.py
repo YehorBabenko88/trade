@@ -22,11 +22,11 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, knowledge, outside
+from . import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, knowledge, observer, outside
 
 ORDER, SILENT, KEEP = ("FIX", "DATA", "IDEA", "CODE", "WAIT"), 60, 200
-DAY = 86_400_000
-OLD_DATA, TOPIC, TOPICS, NEAR = 3, 5, 8, 3
+DAY, OLD_LOOK = 86_400_000, 3
+OLD_DATA, TOPIC, TOPICS, NEAR = 8, 5, 8, 3
 PLAIN = set("""a an the of on in for to and or with by from at via under over into through between beyond without within using based their its is are be can do does when how what why which not new some all more
     one two non via as it that this these those we toward towards theorem theorems conjecture proof bounds bound framework approach method methods model models modeling modelling theory analysis
     study application applications evidence problem problems results note class classes number finite general novel properties property extension extensions dynamics case cases exact large small
@@ -132,6 +132,18 @@ def of_search(records):
                f"вероятность случайности: {w['p']:.2%}, новых сделок накоплено: {x['fresh'].get('trades') or 0}", 10)
 
 
+def of_observer(seen, now_ms):
+    if not seen:
+        return
+    names = {"DATA": "целостность данных", "TRADES": "симулятивные сделки", "STATISTICS": "статистика", "LINKS": "связи модулей"}
+    for c in seen["checks"]:
+        if not c["ok"]:
+            yield f"observer:{c['key']}:{c['group']}", "FIX", f"наблюдатель: {names[c['group']]}", f"{c['text']}: не сходится {c['bad']} из {c['counted']}.", c["why"][:300], 90
+    age = (now_ms - seen["made_ms"]) / DAY
+    if age > OLD_LOOK:
+        yield "observer:old", "FIX", "наблюдатель", "Наблюдатель давно не проверял данные и сделки.", f"дней: {age:.0f}", 80
+
+
 def of_failures(board, now_ms):
     count = Counter((f["who"], f["text"]) for f in board["failures"] if now_ms - f["at_ms"] < 7 * DAY)
     for (who, text), n in count.items():
@@ -142,7 +154,7 @@ def collect(directory, world, records, state, now=None):
     """The board as it is now: new wishes are added, those whose cause is gone are closed."""
     now_ms, board, made = int((now or time.time()) * 1000), load(directory), am.load(directory)
     seen = {}
-    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_search(records), of_translators(state, made), of_knowledge(state)):
+    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_observer(observer.load(directory), now_ms), of_search(records), of_translators(state, made), of_knowledge(state)):
         for key, kind, who, text, why, weight in source:
             seen[key] = {"kind": kind, "who": who, "text": text, "why": why, "weight": weight}
     for key, w in seen.items():

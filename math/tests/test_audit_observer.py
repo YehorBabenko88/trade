@@ -50,7 +50,7 @@ def test_a_price_worse_than_the_market_is_allowed_and_a_better_one_is_not():
 
 def test_funding_is_counted_by_itself():
     p = prices([10000] * 8, [0, 0, 0, .01, 0, 0, 0, 0])
-    assert "costs" in O.faults(p, trade(a=1, b=6, out=10000.)) and O.faults(p, trade(a=1, b=6, out=10000., fees=1.11)) == []
+    assert "costs" in O.faults(p, trade(a=1, b=6, out=10000.), funded=True) and O.faults(p, trade(a=1, b=6, out=10000.), funded=False) == [] and O.faults(p, trade(a=1, b=6, out=10000., fees=1.11)) == []
     assert O.faults(p, trade(a=1, b=6, side="SHORT", out=10000., fees=-.89)) == []
 
 
@@ -61,8 +61,8 @@ def test_a_liquidation_needs_its_price_and_loses_the_margin():
 
 
 def test_minutes_are_compared_with_the_exchange():
-    ours = {0: (1., 2000., 1000., 1500., 10.), 1: (1., 2000., 1000., 1500., 10.), 2: (1., 2000., 1000., 1500., 10.)}
-    assert O.same_minutes(ours, {0: ours[0], 1: (1., 2010., 1000., 1500., 10.)}) == [1, 2]
+    ours = {0: (1200., 2000., 1000., 1500., 10.), 1: (1200., 2000., 1000., 1500., 10.), 2: (1200., 2000., 1000., 1500., 10.)}
+    assert O.same_minutes(ours, {0: ours[0], 1: (1200., 2010., 1000., 1500., 10.)}) == [1, 2]
 
 
 def test_too_many_visits_wait_and_go_on(monkeypatch):
@@ -72,3 +72,9 @@ def test_too_many_visits_wait_and_go_on(monkeypatch):
     monkeypatch.setattr(O.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(answers.pop(0)).encode()))
     waits = []
     assert O.klines("X", 60_000, 120_000, waits.append) == {60_000: (1., 2., 1., 2., 5.)} and 10 in waits
+
+
+def test_a_half_taken_earlier_needs_a_price_that_was_there():
+    p = prices([10000, 10000, 10100, 10000, 10000, 10000])
+    r = lambda gross: trade(a=1, b=4, out=10000., gross=gross)          # noqa: E731
+    assert "result" in O.faults(p, r(.5)) and O.faults(p, r(.5), half=True) == [] and "result" in O.faults(p, r(1.5), half=True)

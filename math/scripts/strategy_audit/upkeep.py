@@ -1,0 +1,70 @@
+"""What the calculations live on, kept fresh without a hand: called by the service of the hypotheses between two rounds.
+
+    python -m strategy_audit.upkeep run <directory>        (whatever is due; POSTGRES_DSN)
+
+``book``      once a day: the minutes and seconds of the days whose archives have arrived since, and the table of the order book
+``history``   every ``HISTORY`` days: the export of the minutes and of the hourly footprint, on which all calculations stand
+``observer``  once a day: ``observer.look``
+``traders``   once a day, ten minutes: public positions of other traders (``traders``)
+
+Each step is a process of its own at low priority, one after another. A step that fails is told to the board and tried again after
+``AGAIN`` hours; it does not keep the others from their turn. ``upkeep.json`` remembers when each was done.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DAY, HISTORY, AGAIN = 86_400, 6, 4
+
+
+def archive_of(directory):
+    return Path(directory).resolve().parent / "archive"
+
+
+def steps(directory):
+    """{name: (seconds between two times, [(module, arguments)])}."""
+    d, archive = str(directory), archive_of(directory)
+    return {"history": (HISTORY * DAY, [("data", "export", d), ("footprint_bars", "export", d, "1H")]),
+            "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
+            "observer": (DAY, [("observer", "look", d)]),
+            "traders": (DAY, [("traders", "collect", d, "10")])}
+
+
+def state_of(directory):
+    f = Path(directory) / "upkeep.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def run(directory, now=time.time, call=subprocess.run, tell=None):
+    """Does what is due. Returns the names of the steps that were done."""
+    from . import needs
+    done = []
+    for name, (every, commands) in steps(directory).items():
+        state = state_of(directory)
+        last = state.get(name) or {}
+        if now() - last.get("done", 0) < every or now() - last.get("failed", 0) < AGAIN * 3600:
+            continue
+        try:
+            for module, *args in commands:
+                call([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True, timeout=3 * 3600)
+            state[name] = {"done": now()}
+            done.append(name)
+        except (subprocess.SubprocessError, OSError) as exc:
+            state[name] = {**last, "failed": now()}
+            print("upkeep:", name, repr(exc)[:300], file=sys.stderr, flush=True)
+            (tell or needs.fail)(directory, f"обслуживание: {name}", RuntimeError(type(exc).__name__))          # the command has local paths in it
+        part = Path(directory) / "upkeep.json.part"
+        part.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(part, Path(directory) / "upkeep.json")
+    return done
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "run":
+        raise SystemExit(__doc__)
+    print("done:", *run(sys.argv[2]))

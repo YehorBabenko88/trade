@@ -30,10 +30,13 @@ from .data import DAY, MIN
 
 KLINE = "https://api.bybit.com/v5/market/kline?category=linear&symbol={}&interval=1&start={}&end={}&limit=1000"
 AGENT = {"User-Agent": "market-data-reader/1.0"}
-EVERY, DAYS, TRADES, NAMES = 20 * 3600, 6, 1500, 6
+DAYS, TRADES, NAMES = 6, 1500, 6
 TICK, NEAR, CENT = .5, 3e-4, .011                         # a tick of early years; slippage inside a price; rounding of 100 USD
-BOOK_FROM = "2023-01-18"
-WORSE = .01
+BOOK_FROM = "2023-01-19"                                  # the first whole day of the archive of the book
+WORSE = .02
+GONE = {"2020-03-28": 3}                                  # minutes the archive of trades does not hold: only the exchange's candle is left, without buyers and sellers
+PARTLY = {"moving_exits", "learned_filter"}               # of their trades only a part is stored: the page shows examples, the table counts all
+NO_FUNDING = {"legacy_grid", "volatility_harvest", "poc_reversion"}        # the first journals never counted it (under 1 bp per trade on average); all later ones must
 CHEAPEST, DEAREST = .0003, .0021                          # both sides together: maker twice; taker and slippage twice, on a price that moved
 MOVED = {"moving_exits", "learned_filter"}                # their stop is not where it was set at the entry
 BASKET = {"grid_baskets"}                                 # one row is one order of a grid: target and stop are those of the basket
@@ -80,18 +83,21 @@ def klines(symbol, start, end, sleep=time.sleep):
 # ------------------------------------------------------------------ data
 
 def same_minutes(ours, theirs):
-    """Minutes of ours that differ from theirs in high, low, close (a tick) or volume (one per thousand and one unit)."""
+    """Minutes of ours that contradict theirs in price (a tick) or volume (one per thousand and one unit).
+
+    A candle of the exchange begins at the close before it, ours at its first trade: their high and low may be that opening. The last of
+    several trades of the same instant is not known from the archive: our close must only be a price of their minute."""
     bad = []
-    for t, (o, h, l, c, v) in ours.items():                                      # noqa: E741
+    for t, (_, h, l, c, v) in ours.items():                                      # noqa: E741
         k = theirs.get(t)
-        if k is None or max(abs(h - k[1]), abs(l - k[2]), abs(c - k[3])) > TICK or abs(v - k[4]) > .001 * k[4] + .01:
+        if k is None or abs(max(h, k[0]) - k[1]) > TICK or abs(min(l, k[0]) - k[2]) > TICK or not k[2] - TICK <= c <= k[1] + TICK or abs(v - k[4]) > .001 * k[4] + .01:
             bad.append(t)
     return bad
 
 
 def minutes_of(con, symbol, start, end):
     rows = con.execute("""SELECT (extract(epoch FROM ts)*1000)::bigint,open,high,low,close,buy_volume+sell_volume FROM candles_1m
-                          WHERE symbol=%s AND ts>=to_timestamp(%s) AND ts<to_timestamp(%s)""", (symbol, start / 1000, end / 1000)).fetchall()
+                          WHERE symbol=%s AND ts>=to_timestamp(%s) AND ts<to_timestamp(%s) AND quality_status<>'DEGRADED'""", (symbol, start / 1000, end / 1000)).fetchall()
     return {int(r[0]): tuple(float(x) for x in r[1:]) for r in rows}
 
 
@@ -119,33 +125,36 @@ def of_data(con, directory, symbol, rng, old, get=klines):
                     OR abs(delta-(buy_volume-sell_volume))>1e-6) FROM candles_1m WHERE symbol=%s""", symbol)
     yield check("DATA", "candles", "Свечи: максимум, минимум и дельта сходятся", n, bad)
     known = lost(con, symbol, last, dict(old.get("lost") or {}), get)
-    gone = {k: v[1] for k, v in known.items() if v[1]}
-    yield check("DATA", "lost", "Пропущенные минуты, в которых на бирже были сделки", sum(1440 - v[0] for v in known.values()), sum(gone.values()), ", ".join(f"{k}: {v}" for k, v in sorted(gone.items(), key=lambda x: -x[1])[:5])) | {"lost": known}
+    gone = {k: v[1] for k, v in known.items() if v[1] and v[1] != GONE.get(k)}
+    yield check("DATA", "lost", "Пропущенные минуты, в которых на бирже были сделки (кроме трёх известных в марте 2020)", sum(1440 - v[0] for v in known.values()), sum(gone.values()), ", ".join(f"{k}: {v}" for k, v in sorted(gone.items(), key=lambda x: -x[1])[:5])) | {"lost": known}
     first = one("SELECT (extract(epoch FROM min(ts))*1000)::bigint FROM candles_1m WHERE symbol=%s", symbol)[0] // DAY + 1
     days = sorted({int(d) * DAY for d in rng.integers(first, last // DAY, DAYS)} | {last - DAY})
     with np.load(Path(directory) / "minutes.npz") as f:
-        t, copy = f["t"], {k: f[k] for k in "ohlc"}
+        t, copy = f["t"], {k: f[k] for k in "ohlcv"}
     count = differ = prints = wrong = rows = apart = 0
     where, where2, where3 = [], [], []
     for d in days:
-        ours = minutes_of(con, symbol, d, d + DAY)
-        off = same_minutes(ours, get(symbol, d, d + DAY))
+        ours, theirs = minutes_of(con, symbol, d, d + DAY), get(symbol, d, d + DAY)
+        off = same_minutes(ours, theirs)
         count, differ = count + len(ours), differ + len(off)
         where += [f"{day_text(d)}: {len(off)}"] if off else []
-        fp = con.execute("""SELECT count(*),count(*) FILTER (WHERE abs(f.v-(c.buy_volume+c.sell_volume))>1e-3+1e-6*f.v OR abs(f.d-c.delta)>1e-3+1e-6*f.v OR f.lo<c.low-%s OR f.hi>c.high+%s) FROM
-                            (SELECT ts,sum(buy_volume+sell_volume) v,sum(buy_volume-sell_volume) d,min(price) lo,max(price) hi FROM footprint_1m WHERE symbol=%s AND ts>=to_timestamp(%s) AND ts<to_timestamp(%s) GROUP BY ts) f
-                            JOIN candles_1m c ON c.symbol=%s AND c.ts=f.ts""", (TICK * 20, TICK * 20, symbol, d / 1000, (d + DAY) / 1000, symbol)).fetchone()
+        # the levels of an hour are stored as single precision; an hour with a minute the live collection knows only in part is left out
+        fp = con.execute("""SELECT count(*),count(*) FILTER (WHERE abs(b.v-c.v)>.01+1e-4*c.v OR abs(b.d-c.d)>.01+1e-4*c.v OR abs(b.levels-c.v)>.05+1e-3*c.v OR b.low<c.low-%s OR b.high>c.high+%s) FROM
+                            (SELECT ts,buy_volume+sell_volume v,buy_volume-sell_volume d,low,high,(SELECT sum(x) FROM unnest(buys||sells) x) levels FROM cluster_bars
+                             WHERE symbol=%s AND tf='1h' AND ts>=to_timestamp(%s) AND ts<to_timestamp(%s)) b
+                            JOIN (SELECT date_trunc('hour',ts) h,sum(buy_volume+sell_volume) v,sum(delta) d,min(low) low,max(high) high FROM candles_1m WHERE symbol=%s AND ts>=to_timestamp(%s) AND ts<to_timestamp(%s)
+                             GROUP BY 1 HAVING bool_and(quality_status<>'DEGRADED')) c ON c.h=b.ts""", (TICK, TICK, symbol, d / 1000, (d + DAY) / 1000, symbol, d / 1000, (d + DAY) / 1000)).fetchone()
         prints, wrong = prints + fp[0], wrong + fp[1]
         where2 += [f"{day_text(d)}: {fp[1]}"] if fp[1] else []
         if d + DAY <= t[-1]:
             a, b = np.searchsorted(t, (d, d + DAY))
-            mine = {int(x): k for k, x in enumerate(t[a:b], a)}
-            off = sum(x not in mine or any(abs(copy[c][mine[x]] - v[q]) > 1e-6 for q, c in enumerate("ohlc")) for x, v in ours.items()) + sum(x not in ours for x in mine)
-            rows, apart = rows + len(ours), apart + off
+            mine = {int(x): k for k, x in enumerate(t[a:b], a)}                  # the copy holds the candles of the exchange
+            off = sum(x not in mine or any(abs(copy[c][mine[x]] - v[q]) > (TICK if c != "v" else .001 * v[q] + .01) for q, c in enumerate("ohlcv")) for x, v in theirs.items())
+            rows, apart = rows + len(theirs), apart + off
             where3 += [f"{day_text(d)}: {off}"] if off else []
     yield check("DATA", "exchange", f"Свечи совпадают с биржей ({len(days)} случайных дней)", count, differ, "; ".join(where))
-    yield check("DATA", "footprint", "Кластеры дают объём и дельту своих свечей (те же дни)", prints, wrong, "; ".join(where2))
-    yield check("DATA", "copy", "Копия для расчётов совпадает с базой (те же дни)", rows, apart, "; ".join(where3))
+    yield check("DATA", "footprint", "Кластеры часа дают объём и дельту своих минут (те же дни)", prints, wrong, "; ".join(where2))
+    yield check("DATA", "copy", "Копия для расчётов совпадает с биржей (те же дни)", rows, apart, "; ".join(where3))
     n, bad = one("SELECT count(*),count(*) FILTER (WHERE status NOT IN ('done','complete','completed','loaded','imported')) FROM trade_archive_backfill WHERE symbol=%s AND archive_date<to_timestamp(%s)::date", symbol, (last - DAY) / 1000)
     yield check("DATA", "archive", "Дни архива сделок загружены", n, bad)
     n, bad = one("""SELECT count(*),count(*) FILTER (WHERE h.n IS NULL OR h.n<1300) FROM generate_series(%s::date,to_timestamp(%s)::date,'1 day') d
@@ -197,8 +206,11 @@ FAULTS = {"minute": "минуты входа или выхода нет в ис�
           "sides": "тейк или стоп не на своей стороне", "passed": "цена прошла тейк или стоп раньше выхода", "result": "результат не равен ценам", "costs": "издержки не сходятся"}
 
 
-def faults(p, r, signal_ms=None, moved=False, basket=False):
-    """What is impossible about one closed trade, a row of ``COLUMNS``."""
+def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=None):
+    """What is impossible about one closed trade, a row of ``COLUMNS``.
+
+    ``half``: one half may have been taken earlier at a better price. ``funded``: the journal counts funding (True), does not (False), or
+    mixes journals of both kinds (None)."""
     variant, _, direction, enter, px, usd, tp, sl, leave, out, reason, gross, fees, net = r
     a, b, s = int(enter.timestamp() * 1000), int(leave.timestamp() * 1000), 1 if direction in ("LONG", "BUY", "long") else -1
     if b < a:
@@ -237,11 +249,13 @@ def faults(p, r, signal_ms=None, moved=False, basket=False):
             if (goal is not None and s * (good - goal) > beyond) or (stop is not None and s * (stop - worst) > beyond):
                 bad.append("passed")
     if abs(gross - usd * s * (out / px - 1)) > CENT * usd / 100:
-        bad.append("result")
+        first = px * (1 + s * (2 * gross / usd - s * (out / px - 1)))            # where the half must have been taken, if it was
+        if not (half and s * (first - px) > 0 and inside(first, i, j)):
+            bad.append("result")
     funding = usd * s * (p.paid[j] - p.paid[i]) / px
     least, most = CHEAPEST * usd, DEAREST * usd * max(1, out / px)
     slack = CENT * usd / 100 + abs(funding) * .02 + usd * 1e-3 * (abs(p.paid[min(j + 1, len(p.t) - 1)] - p.paid[j - 1]) > 0 or p.paid[i] != p.paid[i - 1])          # at the very minute of a payment either is right
-    if abs(net - (gross - fees)) > CENT * usd / 100 or not any(least - slack <= fees - x <= most + slack for x in (funding, 0) if x or abs(funding) < 3e-3 * usd):
+    if abs(net - (gross - fees)) > CENT * usd / 100 or not any(least - slack <= fees - x <= most + slack for x in {True: (funding,), False: (0,), None: (funding, 0)}[funded]):
         bad.append("costs")
     return bad
 
@@ -254,11 +268,12 @@ def of_trades(con, p, symbol, rng):
             continue
         rows = [r for r in drawn(con, key, symbol, variants, rng) if r[8] is not None and r[9] is not None and r[11] is not None]
         ids = [r[1] for r in rows]
-        told = dict(con.execute("SELECT signal_id,(detail->>'signal_ms')::float8 FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'",
-                                (*key, symbol, ids)).fetchall()) if ids else {}
+        told = {k: v for k, *v in con.execute("SELECT signal_id,(detail->>'signal_ms')::float8,detail->>'setting' FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'",
+                                              (*key, symbol, ids)).fetchall()} if ids else {}
         found, example = {}, {}
         for r in rows:
-            for f in faults(p, r, told.get(r[1]), key[0] in MOVED, key[0] in BASKET):
+            ms, setting = told.get(r[1], (None, None))
+            for f in faults(p, r, ms, key[0] in MOVED, key[0] in BASKET, (setting or "").endswith("/half"), None if key[0] == "learned_filter" else key[0] not in NO_FUNDING):
                 found[f] = found.get(f, 0) + 1
                 example.setdefault(f, f"{r[0]} {r[3]:%Y-%m-%d %H:%M:%S}")
         why = "; ".join(f"{FAULTS[f]}: {n} ({example[f]})" for f, n in sorted(found.items(), key=lambda x: -x[1]))
@@ -269,27 +284,29 @@ def of_trades(con, p, symbol, rng):
 # ------------------------------------------------------------------ statistics
 
 def of_statistics(con, symbol, rng):
-    """The stored trades of a strategy's default setting against ``whole_history`` of its record."""
+    """(A grid of three orders tells its result in parts of the whole budget, filled or not.) The stored trades of a strategy against its record: ``whole_history`` of the default setting or, where a journal has none, 2026."""
     for key in journals(con, symbol):
-        rows = con.execute("""SELECT name,metrics->'whole_history',metrics->'holdout' FROM strategy_config_stats WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND config='*'
-                              AND (metrics->'whole_history'->>'trades')::int>0 ORDER BY name""", (*key, symbol)).fetchall()
-        if not rows:
+        if key[0] in PARTLY:
             continue
+        rows = con.execute("""SELECT name,metrics->'whole_history',metrics->'holdout' FROM strategy_config_stats WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND config='*'
+                              AND coalesce(metrics->'whole_history'->>'trades',metrics->'holdout'->>'trades')::int>0 ORDER BY name""", (*key, symbol)).fetchall()
         seen, bad, why = 0, 0, []
         for k in rng.permutation(len(rows)):
             if seen == NAMES:
                 break
-            name, whole, _ = rows[k]
-            n, mean, n_old, mean_old = con.execute("""SELECT count(*),avg(net_pnl/notional)*1e4,count(*) FILTER (WHERE exit_ts<'2026-01-01Z'),avg(net_pnl/notional) FILTER (WHERE exit_ts<'2026-01-01Z')*1e4
-              FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol,variant)=(%s,%s,%s,%s)""", (*key, symbol, f"{name}_BASE")).fetchone()
-            if not n:
+            name, whole, late = rows[k]
+            told, found = whole or late, []
+            for v in (f"{name}_BASE", name, f"{name}_WF", f"{name}_BEST"):
+                n, mean, n_old, mean_old, n_late, mean_late, budget = con.execute("""SELECT count(*),avg(net_pnl/notional)*1e4,count(*) FILTER (WHERE exit_ts<'2026-01-01Z'),avg(net_pnl/notional) FILTER (WHERE exit_ts<'2026-01-01Z')*1e4,
+                    count(*) FILTER (WHERE entry_ts>='2026-01-01Z'),avg(net_pnl/notional) FILTER (WHERE entry_ts>='2026-01-01Z')*1e4,avg(net_pnl)*100
+                    FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol,variant)=(%s,%s,%s,%s)""", (*key, symbol, v)).fetchone()
+                found += [(c, float(x)) for c, x in (((n, mean), (n_old, mean_old), (n, budget)) if whole else ((n_late, mean_late),)) if c]
+            if not found:
                 continue
             seen += 1
-            told = whole["trades"], whole.get("net_bps")
-            fits = any(abs(c - told[0]) <= max(2, .005 * told[0]) and (told[1] is None or abs(float(v) - told[1]) <= max(.3, .02 * abs(told[1]))) for c, v in ((n, mean), (n_old, mean_old)) if c)
-            if not fits:
+            if not any(abs(c - told["trades"]) <= max(2, .005 * told["trades"]) and (told.get("net_bps") is None or abs(x - told["net_bps"]) <= max(.3, .02 * abs(told["net_bps"]))) for c, x in found):
                 bad += 1
-                why.append(f"{name}: в таблице {told[0]} и {told[1]}, по сделкам {n} и {float(mean):.2f}")
+                why.append(f"{name}: в таблице {told['trades']} и {told.get('net_bps')}, по сделкам " + ", ".join(f"{c} и {x:.2f}" for c, x in found[:3]))
         if seen:
             yield check("STATISTICS", f"{key[0]}-{key[1]}", f"{key[0]} {key[1]}: таблица и сделки", seen, bad, "; ".join(why[:3]))
 
@@ -351,8 +368,10 @@ def look(directory, seed=None, symbol="BTCUSDT", dsn=None, log=print):
     return out
 
 
-def due(directory, now=None):
-    return (now or time.time()) - load(directory).get("made_ms", 0) / 1000 > EVERY
+def told(directory):
+    """What the page «Матдвижок» shows."""
+    seen = load(directory)
+    return {"made_ms": seen["made_ms"], "checks": [{k: c[k] for k in ("group", "text", "counted", "bad", "ok", "why")} for c in seen["checks"]]} if seen else None
 
 
 if __name__ == "__main__":

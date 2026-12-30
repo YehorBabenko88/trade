@@ -33,6 +33,13 @@ const EXAM = {works: 'не даёт годного числа', steady: 'мен�
 const NEED = {FIX: 'сбой', DATA: 'данные', IDEA: 'идея', CODE: 'код', WAIT: 'время'};
 /** What the engine asks for, in the order in which it was sorted. */
 export const wishes = list => (list || []).map(n => [NEED[n.kind] || n.kind, n.text, n.why, n.who, new Date(n.first_ms).toLocaleDateString('ru-RU')]);
+const LOOKS = {DATA: 'данные', TRADES: 'сделки', STATISTICS: 'статистика', LINKS: 'связи'};
+/** What the observer saw: failed checks first, and one line about all of them. */
+export function looks(o) {
+  const all = o?.checks || [], bad = all.filter(c => !c.ok).length;
+  return {rows: [...all].sort((a, b) => a.ok - b.ok).map(c => [LOOKS[c.group] || c.group, c.text, c.counted, c.bad, c.ok ? 'в порядке' : 'не сходится', c.why || '']),
+    line: all.length ? `Проверено ${new Date(o.made_ms).toLocaleString('ru-RU')}: проверок ${all.length}, не сходится ${bad}.` : 'Наблюдатель ещё не работал.'};
+}
 /** Rows of the translators the engine has put together by itself, and one line about its exams. */
 export function translators(a) {
   const x = a?.exams || {}, all = Object.values(x).reduce((s, v) => s + v, 0);
@@ -124,6 +131,8 @@ function render(d) {
     $('mv-best').replaceChildren(table(['Гипотеза', 'Что проверялось', 'Сделок', 'Проверка', 'Случайность', 'Нужно ниже', '2026 год', 'Видно с других углов', 'Вывод'], nearest(e.nearest || []).map(r => [{text: r.name, href: link(d.symbol, 'math_hypotheses', r.name)},
       {text: r.words, cls: 'words'}, n(count(r.trades)), n(bp(r.net_bps), r.net_bps), n(chance(r.p)), n(chance(r.needed_p)), n(bp(r.sealed_bps), r.sealed_bps), n(r.views ? `${r.views_keep} из ${r.views}` : '—'), r.verdict])));
     $('mv-needs').replaceChildren(table(['Что нужно', 'Нужда', 'Почему', 'Кто просит', 'С какого дня'], wishes(e.needs).map(([kind, text, why, who, day]) => [kind, {text, cls: 'words'}, {text: why, cls: 'words'}, who, day])));
+    const seen = looks(e.observer); $('mv-look').textContent = seen.line;
+    $('mv-observer').replaceChildren(table(['Что', 'Проверка', 'Просмотрено', 'Не сходится', 'Итог', 'Подробности'], seen.rows.map(([kind, text, all, bad, end, why]) => [kind, {text, cls: 'words'}, n(count(all)), n(count(bad)), end, {text: why, cls: 'words'}])));
     $('mv-papers').replaceChildren(...(e.knowledge.recent.length ? e.knowledge.recent.slice(0, 25).map(p => { const li = el('li'), a = el('a', p.title); a.href = 'https://arxiv.org/abs/' + encodeURI(p.id); a.target = '_blank'; a.rel = 'noopener noreferrer';
       li.append(a, el('div', `${p.date} · ${p.fields.join(' + ')}`, 'sv-muted')); return li; }) : [el('li', 'Пока нет.', 'sv-muted')]));
     $('mv-wanted').replaceChildren(table(['Область', 'Статей', 'Из них о рынках', 'Собрано величин'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets)), n(w.made ? count(w.made) : 'пока нет')])));

@@ -11,6 +11,13 @@ A strategy counts as a whole: its weight is the same whether it made ten thousan
 INPUTS. What was known before the minute of the entry: tape, order book, clusters, candles, derivatives (``run_untouched.Known``, signed
 to the trade), the words of the mathematical adapters on hourly bars (``hypothesis_spaces``; the last half hour that was
 complete), which strategy it is, its side and the distances to its take-profit and stop. No price, no date.
+THE SETTING AND THE STATISTICS (added on 30 December 2026, before its first run). What the same setting of the strategy (its variant) and the strategy
+as a whole earned on average in the ``RECORD`` days before the entry, by trades whose 30 days were over by then, drawn towards zero as if by
+``DOUBT`` more trades without a result; and how many such trades of the setting there were. Always the results of the kind that is being taught.
+``PLAIN``: the same real results without these three inputs, so that one can see what they are worth. Their worth is the difference of the
+rank correlation over the folds before 2026; it is reported, and nothing is chosen by it.
+HINTS. What the models taught on trades before 2024 leaned on more than those taught on luck did (``SHUFFLED``) goes to the search of the
+hypothesis engine (``run_hypotheses``), which sees results to the end of 2023 as well.
 TARGET. The trade's own net result (``REAL``), at the latest 30 days after the entry at the market price: a strategy without a stop
 closes its winners and keeps its losers, and a trade counts, for teaching as for judging, only when those 30 days are over, however
 early it closed. (The first run lacked this and knew which exit a grid order had; it was stopped, never published.) ``MOVING``: the result of the same entry with the moving stop and take-profit
@@ -45,12 +52,16 @@ WEEK = 7 * data.DAY
 HORIZON = 30 * data.DAY
 EXITS_KNOWN_AFTERWARDS = ("grid_baskets",)   # the journal has the exit level of an order only after the exit
 BOUNDS = (0, 5, 10, 20)
-KINDS = ("REAL", "MOVING", "SHUFFLED")
+KINDS = ("REAL", "MOVING", "PLAIN", "SHUFFLED")
+RECORD, DOUBT = 180 * data.DAY, 50
+HINTS_UNTIL = evaluate.ms("2024-01-01")
 TREES, THREADS, CHUNK = 200, 4, 200_000
 PARAMS = {"objective": "regression", "num_leaves": 63, "learning_rate": .05, "min_data_in_leaf": 2000, "feature_fraction": .5, "bagging_fraction": .3, "bagging_freq": 1,
           "lambda_l2": 10.0, "max_bin": 63, "num_threads": THREADS, "verbosity": -1, "seed": 20261230, "deterministic": True, "force_row_wise": True}
 STORED = 5_000                       # trades per strategy on the page; the results use all
-OWN = ("strategy", "side", "take_profit_bp", "stop_bp")
+PAST = ("setting_past_bp", "setting_past_trades", "strategy_past_bp")
+OWN = ("strategy", "side", "take_profit_bp", "stop_bp", *PAST)
+WITHOUT_FUNDING = ("legacy_grid", "volatility_harvest", "poc_reversion")     # these journals never counted it
 
 
 # ------------------------------------------------------------------ inputs
@@ -81,15 +92,39 @@ def known(directory, m, fill, side):
     return names, np.concatenate(parts)
 
 
-def at_horizon(m, j):
-    """Exit, results and reason of the trades; those longer than the horizon valued at the market, with their costs up to then."""
+def at_horizon(m, j, funded=True):
+    """Exit, results and reason of the trades; those longer than the horizon valued at the market, with the fees and the funding up to then."""
     end = j["entry_ms"] + HORIZON
     long = j["exit_ms"] > end
-    k = np.searchsorted(m["t"], end) - 1
+    at = lambda t: np.clip(np.searchsorted(m["t"], t, side="right") - 1, 0, len(m["t"]) - 1)             # noqa: E731
+    k = at(end - 1)
     gross = j["side"] * (m["c"][k] / j["price"] - 1)
-    paid = (j["gross"] - j["net"]) * HORIZON / np.maximum(j["exit_ms"] - j["entry_ms"], 1)
+    paid = j["gross"] - j["net"]
+    if funded:                                                                   # what was paid after the horizon is not known at it
+        settled = np.cumsum(np.nan_to_num(m["funding"]) * m["o"])
+        paid = paid - j["side"] * (settled[at(j["exit_ms"])] - settled[k]) / j["price"]
     return (np.where(long, end, j["exit_ms"]), np.where(long, gross, j["gross"]), np.where(long, gross - paid, j["net"]),
             np.where(long, journal_export.REASONS.index("TIME"), j["reason"]))
+
+
+def past(group, enter, over, y):
+    """For every trade the mean result (drawn towards zero) and the number of the trades of its group that were over in the ``RECORD`` before it."""
+    mean, many = np.zeros(len(y)), np.zeros(len(y))
+    good = np.isfinite(y)
+    order = np.argsort(group, kind="stable")
+    for k in np.split(order, np.flatnonzero(np.diff(group[order])) + 1):
+        done = k[good[k]]
+        done = done[np.argsort(over[done], kind="stable")]
+        total, t = np.r_[0, np.cumsum(np.clip(y[done], -.05, .05))], over[done]
+        a, b = np.searchsorted(t, enter[k] - RECORD), np.searchsorted(t, enter[k])         # over strictly before the entry
+        mean[k], many[k] = (total[b] - total[a]) / (b - a + DOUBT), b - a
+    return mean, many
+
+
+def with_past(own, x, enter, over, y):
+    """The table's own columns with ``PAST`` for these results."""
+    setting, whole = past((x[:, 0] * 100_000 + x[:, 1]).astype("i8"), enter, over, y), past(x[:, 0].astype("i8"), enter, over, y)
+    return np.column_stack([own, setting[0] * 1e4, np.log1p(setting[1]), whole[0] * 1e4]).astype("f4")
 
 
 def rows_of(directory, m):
@@ -110,7 +145,7 @@ def rows_of(directory, m):
             moving, until = np.where(q >= 0, ladder[np.maximum(q, 0)], np.nan), np.where(q >= 0, over[np.maximum(q, 0)], until)
         away = lambda v: np.clip(np.abs(v / j["price"] - 1) * 1e4, 0, 5000)      # noqa: E731,B023
         tp, sl = (np.full(len(fill), np.nan),) * 2 if a in EXITS_KNOWN_AFTERWARDS else (away(j["tp"]), away(j["sl"]))
-        leave, gross, net, reason = at_horizon(m, j)
+        leave, gross, net, reason = at_horizon(m, j, a not in WITHOUT_FUNDING)
         out.append(np.column_stack([np.full(len(fill), len(names)), j["variant"], fill, j["side"], j["entry_ms"], leave, net, moving, tp, sl,
                                     j["id"], j["price"], gross, reason, until])[ok])
         names.append((a, b))
@@ -146,8 +181,10 @@ def exchanged(y, strategy, rng):
     return out
 
 
-def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS):
-    """Forecasts for every row from the first fold on, from models that saw only trades whose horizon was over a week before."""
+def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS, early=None):
+    """Forecasts for every row from the first fold on, from models that saw only trades whose horizon was over a week before.
+
+    ``early``: an array to which the gains of the models taught before ``HINTS_UNTIL`` are added."""
     import lightgbm as lgb
 
     class Rows(lgb.Sequence):
@@ -177,6 +214,8 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
             pace()
             out[now[k:k + CHUNK]] = last.predict(table.take(now[k:k + CHUNK]), num_threads=THREADS)
         gain += last.feature_importance("gain")
+        if early is not None and a <= HINTS_UNTIL:
+            early += last.feature_importance("gain")
         ok = now[good[now]]
         report.append({"from": str(np.datetime64(int(a), "ms"))[:10], "taught_on": len(train), "trades": len(ok), "rank_correlation": round(rank_correlation(out[ok], y[ok], weight[ok]), 4),
                        "taken_net_bps": bp(np.average(y[ok][out[ok] > 0], weights=weight[ok][out[ok] > 0])) if (out[ok] > 0).any() else None, "all_net_bps": bp(np.average(y[ok], weights=weight[ok])),
@@ -247,29 +286,35 @@ def learn(directory):
     features = np.concatenate([a, b], axis=1)
     del a, b
     strategy, enter, ends = x[:, 0].astype("i4"), x[:, 4].astype("i8"), {"REAL": x[:, 5].astype("i8"), "MOVING": x[:, 14].astype("i8")}
-    table = Table(features, at, np.column_stack([strategy, x[:, 3], x[:, 8], x[:, 9]]).astype("f4"))
+    own = np.column_stack([strategy, x[:, 3], x[:, 8], x[:, 9]]).astype("f4")
     columns = [*market, *maths, *OWN]
     count = np.bincount(strategy, enter < SEALED, len(names))
     weight = (1 / np.maximum(count, 5000))[strategy]                             # a handful of trades does not get the say of a whole strategy
     weight = weight / weight.mean()
     print(len(columns), "inputs", round(time.time() - began), "s", flush=True)
     y = {"REAL": x[:, 6], "MOVING": x[:, 7]}
+    y["PLAIN"] = y["REAL"]
     y["SHUFFLED"] = exchanged(x[:, 6], strategy, np.random.default_rng(7))
     moment = x[:, 2].astype("i8") * 2 + (x[:, 3] > 0)
     trials = evaluate.TRIALS + len(names) * 2 + 4
     out = {"trades": len(x), "strategies": len(names), "inputs": columns, "taught": {}, "records": [], "configs": {}, "made_ms": int(time.time() * 1000)}
-    stored, forecasts = {}, {}
+    stored, forecasts, tables, early = {}, {}, {}, {}
     for kind in KINDS:
         print(kind, flush=True)
         leave = ends["MOVING" if kind == "MOVING" else "REAL"]
-        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns)
+        table = Table(features, at, with_past(own, x, enter, np.maximum(leave, enter + HORIZON), y[kind]))
+        if kind == "PLAIN":
+            table.own[:, -len(PAST):] = np.nan
+        early[kind] = np.zeros(len(columns))
+        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns, early=early[kind])
         forecasts[kind] = f
         top = np.argsort(-gain)[:25]
         out["taught"][kind] = {"folds": report, "importance": {columns[k]: round(float(gain[k] / gain.sum()), 4) for k in top}}
         if kind == "SHUFFLED":                                                   # judged by the real results: it must find nothing
             out["taught"][kind]["taken_real_bps"] = bp(np.average(x[:, 6][f > 0], weights=weight[f > 0])) if (f > 0).any() else None
+        if kind in ("PLAIN", "SHUFFLED"):
             continue
-        truth = y[kind]
+        truth, tables[kind] = y[kind], table
         there = np.isfinite(f) & np.isfinite(truth)
         tag = "" if kind == "REAL" else "_MOVING"
 
@@ -298,11 +343,12 @@ def learn(directory):
         book(f"PORTFOLIO_ONE{tag}", np.flatnonzero(there), sequence=True)
     arrays = {}
     for name, (q, kind, why) in stored.items():
-        shown = table.take(q)
+        shown = tables[kind].take(q)
         arrays[name] = np.column_stack([x[q][:, [0, 1, 3, 4, 5, 8, 9, 10, 11, 12, 13]], y[kind][q], forecasts[kind][q], why, np.take_along_axis(shown, why, 1) if len(q) else np.empty((0, 5))])
     part = Path(directory) / "learning.part.npz"
     np.savez_compressed(part, **arrays)
     os.replace(part, part.with_name("learning-trades.npz"))
+    out["hints"] = hints(columns, early["REAL"], early["SHUFFLED"])
     out |= {"names": names, "variants": variants, "marks": marks(directory), "seconds": round(time.time() - began)}
     part = Path(directory) / "audit-learning.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -311,6 +357,12 @@ def learn(directory):
         w, h = r["walk_forward"], r["holdout"]
         print(f"{r['strategy']:<26} all {r['without_model']['trades']} n{r['without_model']['net_bps']} | taken {w.get('trades')} n{w.get('net_bps')} {w.get('net_ci')} dsr{w.get('dsr')} spa{r.get('spa_p')}"
               f" | 26 all n{r['without_model']['sealed_bps']} taken {h.get('trades')} n{h.get('net_bps')} | {r['verdict']}")
+
+
+def hints(columns, real, luck):
+    """{input: share of the gain beyond what luck gave it}."""
+    more = real / max(real.sum(), 1e-9) - luck / max(luck.sum(), 1e-9)
+    return {columns[k]: round(float(more[k]), 5) for k in np.argsort(-more) if more[k] > 0 and columns[k] not in OWN}
 
 
 def contributions(model, table, rows):

@@ -1,7 +1,7 @@
 """Footprints for the footprint strategies: bars with the volume bought and sold at every price level.
 
     python -m strategy_audit.footprint_bars tape <archive root> <directory> [processes]   (tapebars/<day>.npz from the ticks)
-    python -m strategy_audit.footprint_bars export <directory>                            (POSTGRES_DSN; footprint-<frame>.npz)
+    python -m strategy_audit.footprint_bars export <directory> [frame]                    (POSTGRES_DSN; footprint-<frame>.npz)
 
 * ``5M 15M 1H``: the stored bars of Grid (``cluster_bars``), complete ones;
 * ``VOL``: a bar ends with the trade that brings its volume to 1/144 of the volume of the day before (about ten minutes on an
@@ -191,10 +191,12 @@ def tape(root, directory, processes=4):
                 print("FAILED", jobs[f], repr(exc)[:300], flush=True)
 
 
-def export(directory, symbol="BTCUSDT"):
+def export(directory, only=None, symbol="BTCUSDT"):
     import psycopg
     with psycopg.connect(os.environ["POSTGRES_DSN"]) as con:
         for frame, tf in FRAMES.items():
+            if only and frame != only:
+                continue
             rows, ends, buys, sells, total = [], [], [], [], 0
             with con.cursor(name="bars", binary=True) as cur:
                 cur.itersize = 5000
@@ -207,7 +209,9 @@ def export(directory, symbol="BTCUSDT"):
                     ends.append(total)
                     buys.append(np.array(b, "f4"))
                     sells.append(np.array(s, "f4"))
-            np.savez(Path(directory) / f"footprint-{frame}.npz", rows=np.array(rows, "f8"), ends=np.array(ends, "i8"), buys=np.concatenate(buys), sells=np.concatenate(sells))
+            part = Path(directory) / f"footprint-{frame}.part.npz"
+            np.savez(part, rows=np.array(rows, "f8"), ends=np.array(ends, "i8"), buys=np.concatenate(buys), sells=np.concatenate(sells))
+            os.replace(part, Path(directory) / f"footprint-{frame}.npz")
             print(frame, len(rows), "bars,", total, "levels", flush=True)
 
 

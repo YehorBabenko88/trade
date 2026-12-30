@@ -12,7 +12,8 @@ the 2 %, 5 % or 10 % tails of 2020-2023. One position at a time, market orders a
 THE SEARCH sees results up to the end of 2023 only. Each round tries ``BUDGET`` sentences: new ones, and changes and
 crossings of the best known ones, kept in an archive with ONE place per set of fields and horizon, so that unlikely
 meetings of fields survive next to the strongest pair. The measure is the t-value of the weekly results after costs less
-``.1`` per word or connector; a sentence that lost in either half of the period cannot win.
+``.1`` per word or connector; a sentence that lost in either half of the period cannot win. One new sentence in twenty takes a word on which
+the learning from all trades leaned (``run_learning.hints``, trades before 2024 only); the measure and the test are the same for all.
 
 THE TEST. The ``FINAL`` best of a round that were never tested and trade differently from each other and from all earlier
 ones are looked at ONCE in 2024-2025. A hypothesis is confirmed when its one-sided p there is below
@@ -38,7 +39,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, outside, run_neural as rn, run_situations as rs, stats
+from . import adapter_maker, angles, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -49,6 +50,7 @@ LEAST_TRADES, LEAST_WEEKS, PRICE_OF_SIZE, ALIKE = 60, 26, .1, .5
 WEEK = 7 * data.DAY
 STOPS = {"time": (100.0, 0), "sl1": (100.0, .01), "tp1/sl1": (.01, .01), "tp2/sl1": (.02, .01), "tp1/nosl": (.01, 0)}
 EVERY_ROUND_SHOWN = 5                # later rounds put only what earned something in the test on the chart
+CORRECTED = 1.0                      # how far corrected data may move the t-value of an old test
 LEARN_EVERY = 24 * 3600              # seconds between two lessons of ``run_learning``
 PAUSE = 4 * 3600                     # seconds between rounds of the service after the first five
 
@@ -295,6 +297,7 @@ def explore(world, seed, archive, seen, budget=BUDGET, log=None):
                 some = [keys[i] for i in rng.integers(0, len(keys), 3)]
                 return archive[max(some, key=lambda k: archive[k][1]["fitness"])][0]
             linked = hl.bridge(rng, lang) if dice < .15 else None     # fields that new papers join
+            linked = linked or (hl.hinted(rng, lang) if .15 <= dice < .2 else None)          # words the learning leaned on
             s = linked or hl.invent(rng, lang) if dice < .3 or not keys else hl.change(rng, lang, parent(), parent() if dice > .75 else None)
             s = hl.canonical(s)
         text = hl.write(s)
@@ -452,9 +455,22 @@ def open_world(directory, wait=pace):
     spoken = [r["formula"] for x in rounds_done(directory) for r in x["records"]] + [text for rows in archives for text, _ in rows]
     words.update(adapter_maker.atoms(directory, m, fill, SCALES, adapter_maker.used_words(spoken)))
     words.update(outside.atoms(directory, m, fill))
+    words.update(footprint_words.atoms(directory, m, fill))
     world = World(m, fill, words, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
+    world.lang.hints = hints_of(directory, world.lang.atoms)
     return world
+
+
+def hints_of(directory, atoms):
+    """{word: weight}: what the learning leaned on in trades before 2024, as words of the language, on every window they exist on."""
+    file, out = Path(directory) / "audit-learning.json", {}
+    if file.exists():
+        for name, share in (json.loads(file.read_text(encoding="utf-8")).get("hints") or {}).items():
+            for word in ([f"{name}@{w}" for w in SCALES] if "." in name else [f"TABLE.{name}"]):
+                if word in atoms:
+                    out[word] = share
+    return out
 
 
 def one_round(world, market, before, state, budget=BUDGET, log=print):
@@ -551,7 +567,8 @@ def map_of(directory, world, done, records, state):
                                                             "tested": speak.count(a["word"])} for a in reversed(made["adapters"])]},
             "nearest": [{"name": r["strategy"], "words": r["words"], "verdict": r["verdict"], "trades": r["walk_forward"].get("trades"), "net_bps": r["walk_forward"].get("net_bps"), "p": r["walk_forward"]["p"],
                          "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps"), **seen[r["strategy"]]} for r in closest],
-            "needs": needs.listed(needs.collect(directory, world, records, state)),
+            "needs": needs.listed(needs.collect(directory, world, records, state)), "observer": observer.told(directory),
+            "hints": [{"word": hl.words(w), "weight": v} for w, v in sorted(world.lang.hints.items(), key=lambda x: -x[1]) if w.endswith("@60") or w.startswith("TABLE.")][:12],
             "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": [{**w, "made": sum(a["field"] == knowledge.WANTED_IDS[w["field"]] for a in made["adapters"])} for w in knowledge.wanted(state) if w["field"] in knowledge.WANTED_IDS],
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
 
@@ -570,7 +587,10 @@ def publish(directory, world=None, symbol="BTCUSDT"):
             s, how = restore(old)
             rec, rows = record(world, market, x["round"], place, s, how, x["made_ms"])
             if not np.isclose(rec["walk_forward"]["t"], old["walk_forward"]["t"], atol=.011):
-                raise SystemExit(f"{rec['strategy']}: the history changed, t {old['walk_forward']['t']} became {rec['walk_forward']['t']}")
+                if abs(rec["walk_forward"]["t"] - old["walk_forward"]["t"]) > CORRECTED:
+                    raise ValueError(f"{rec['strategy']}: the history changed, t {old['walk_forward']['t']} became {rec['walk_forward']['t']}")
+                # a gap of the data was closed since: the one look that counts stays as it was, the new number stands beside it
+                rec |= {k: old[k] for k in ("walk_forward", "confirmed", "verdict")} | {"after_correction": rec["walk_forward"]}
             rec["engine"] = {**total, "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "control_check_t": x["control_check_t"]}
             rec["papers"] = knowledge.about(state, hl.fields(s))
             records.append(rec)
@@ -622,6 +642,9 @@ def work(directory):
             file = folder(directory) / f"round-{done:04d}.json"
             wait = file.stat().st_mtime + PAUSE - time.time() if done >= EVERY_ROUND_SHOWN else 0
             if wait > 0:
+                if upkeep.run(directory):
+                    publish(directory)                              # the page shows what the observer saw
+                    continue
                 try:
                     outside.trickle(directory, min(wait, 600))      # sleeps when there is nothing left to read
                 except Exception as exc:                            # not worth a wish each time: the board tells when it stands still
