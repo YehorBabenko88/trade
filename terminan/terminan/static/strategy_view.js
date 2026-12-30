@@ -296,8 +296,8 @@
         }
         if (t.shape) drawShape(x, g, y, t.shape);
         x.lineWidth = 1.5;
-        if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; label(x, 'TP ' + t.take_profit, xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
-        if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; label(x, 'SL ' + t.stop_loss, xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
+        if (fin(t.take_profit)) { x.strokeStyle = '#4fd1b5'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.take_profit)); x.lineTo(xe, y(t.take_profit)); x.stroke(); x.fillStyle = '#4fd1b5'; label(x, 'TP ' + Number(t.take_profit.toFixed(6)), xa + 4, y(t.take_profit) - 3); S.drawn.tpsl++; }
+        if (fin(t.stop_loss)) { x.strokeStyle = '#f0883e'; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(xa, y(t.stop_loss)); x.lineTo(xe, y(t.stop_loss)); x.stroke(); x.fillStyle = '#f0883e'; label(x, 'SL ' + Number(t.stop_loss.toFixed(6)), xa + 4, y(t.stop_loss) + 11); S.drawn.tpsl++; }
         x.setLineDash([]); x.lineWidth = 1;
         x.fillStyle = '#ffffff14'; x.fillRect(Math.min(xa, xe), g.pad.t, Math.max(2, Math.abs(xe - xa)), g.h - g.pad.t - g.pad.b);
         drawStory(x, g, y, t, xa, ya, xe);
@@ -632,7 +632,7 @@
     }
     const zone = R.zone(S.run, S.details.get(key));
     if (zone && !t.smc_zone) { t.smc_zone = zone; draw(); }
-    if (!t.shape && (t.shape = R.shape(S.run, S.details.get(key)))) draw();
+    if (!t.shape && (t.shape = R.shape(S.run, S.details.get(key)))) { if (t.id === S.selected) jumpTo(t); else draw(); }
     return R.reason(S.run, S.details.get(key));
   }
   /** Fills ``box``: what happened, the rule with its values, the checks; every other indicator is folded away. */
@@ -660,9 +660,9 @@
     box.append(more);
   }
 
-  function tradeFrame(t, bars = 120) {
+  function tradeFrame(t, bars = 120, from = t.entry_ms) {
     const preferred = Object.hasOwn(TF_MS, t.chart_timeframe) ? t.chart_timeframe : S.tf;
-    const duration = (t.exit_ms ?? t.entry_ms) - t.entry_ms;
+    const duration = (t.exit_ms ?? t.entry_ms) - from;
     return duration <= TF_MS[preferred] * bars * .8 ? preferred :
       Object.keys(TF_MS).find(tf => TF_MS[tf] * bars * .8 >= duration) || '1d';
   }
@@ -719,8 +719,9 @@
   }
   function jumpTo(t) {
     const end = t.exit_ms == null ? t.entry_ms : t.exit_ms;
-    S.tf = tradeFrame(t, S.count); $('sv-tf').value = S.tf;
-    const mid = (t.entry_ms + end) / 2;
+    const from = Math.min(t.entry_ms, ...(t.shape?.lines || []).map(l => l.points[0][0]));       // the construction is shown whole
+    S.tf = tradeFrame(t, S.count, from); $('sv-tf').value = S.tf;
+    const mid = (from + end) / 2;
     if (S.rowsTf === S.tf && S.rows.length && mid >= S.rows[0].t && mid <= S.rows[S.rows.length - 1].t + tfMs()) {
       S.right = indexOfTime(mid) + S.count / 2; clampRight(); draw(); afterMove();
     } else loadAround(mid);

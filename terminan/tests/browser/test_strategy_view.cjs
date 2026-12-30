@@ -277,3 +277,27 @@ test('a researched strategy shows its verdict and every setting tried; a trade w
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('the chart of a figure shows the figure whole, not the trade alone', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  const errors = [], requests = [], RUN = 'KNOWN_1H_HARMONIC_GARTLEY_WF', H = 36e5;
+  const trades = DOC.response.trades.map((t, i) => ({...t, level_id: 100 + i}));
+  try {
+    const page = await openPage(browser, errors, requests), t = trades[0], from = t.entry_ms - 40 * H;
+    const json = (path, f) => page.route(u => u.pathname === path, r => r.fulfill({json: f(new URL(r.request().url()).searchParams)}));
+    await json('/api/strategy-view/sources', () => ({sources: [{id: 'journal:known_methods', kind: 'journal', label: 'Методы', mode: 'SIMULATION'}], not_drawable: [], trading_authorized: false}));
+    await json('/api/strategy-view/runs', () => ({configured: true, runs: [{id: RUN, label: RUN, trades: 3, net_pnl: 1.17}]}));
+    await json('/api/strategy-view/trades', () => ({...DOC.response, trades}));
+    await json('/api/strategy-view/configs', () => ({record: {verdict: 'мало данных'}, rows: [{config: 'now/own/2r', trades: 9, net_bps: 1, win_rate: .5}]}));
+    await json('/api/strategy-view/detail', () => ({trading_authorized: false, detail: {signal_ms: t.entry_ms, side: 1, entry: 'now', values: {}, checks: ['result_adds_up'],
+      points: [[from, 95], [from + 10 * H, 105], [from + 20 * H, 99], [from + 30 * H, 103], [t.entry_ms - H, 97]]}}));
+    await page.goto(`http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:known_methods&run=${RUN}`);
+    await page.locator(`#sv-table tbody tr[data-id="${t.id}"]`).click();
+    await page.waitForFunction(() => /1 из 1 проверок/.test(document.querySelector('#sv-reason').innerText));
+    const seen = await page.evaluate(() => { const S = window.StrategyView.state, step = {'1m': 6e4, '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5}; return {lines: S.markers.get(S.selected).shape.lines.length, span: step[S.tf] * S.count}; });
+    assert.equal(seen.lines, 1);
+    assert.ok(seen.span >= 40 * H, JSON.stringify(seen));
+    assert.match(await page.locator('#sv-reason').innerText(), /точки D/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
