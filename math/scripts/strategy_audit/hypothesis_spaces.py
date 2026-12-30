@@ -27,6 +27,17 @@ ZEROS      the zeros of the path around its line: do neighbouring gaps repel eac
            matrix (mean ratio .53) or not at all (.39), and how many there are;
 ZETA       the operator of transitions between falling, still and rising bars: traces of its first two powers (the numbers of
            closed walks of a dynamical zeta function) and whether rises or falls rather repeat;
+GRAPH      the visibility graph of the path (two bars are joined when a straight line between them passes over the bars in
+           between): do peaks see farther than valleys, the weight of the best joined bar, how far the last one sees;
+RECUR      returns of the state (move, delta) to where it was: how much of it repeats in whole stretches, and whether the
+           present resembles the recent or the distant past;
+WAVE       wavelets of Haar: share of the energy in the finest and in the coarse scales, the last coarse step;
+COPULA     dependence of price and delta in the tails, free of their own laws: strength, up against down;
+CHANGE     the break point of the drift (cumulative sums): its size with sign and how long ago it was;
+DIFFUSION  the path as a stochastic differential equation: pull to its mean, push at the present place, is the noise
+           larger below than above;
+TROPICAL   the transitions of ZETA in the max-plus algebra, where a sum is a maximum and a product is a sum: its eigenvalue is
+           the likeliest cycle (the strongest habit); cycles through rises against cycles through falls;
 MARKET     no geometry: means of the last eighth and of the window.
 """
 from __future__ import annotations
@@ -61,6 +72,13 @@ SPACES = {
     "SPECTRUM": ((MOVE,), ("entropy", "slow", "next")),
     "ZEROS": ((MOVE,), ("repulsion", "count")),
     "ZETA": ((MOVE,), ("stays", "returns", "up_repeats")),
+    "GRAPH": ((MOVE,), ("peaks_valleys", "hub", "horizon")),
+    "RECUR": ((MOVE, DELTA), ("repeats", "recent")),
+    "WAVE": ((MOVE,), ("fine", "coarse", "last_step")),
+    "COPULA": ((MOVE, DELTA), ("tails", "up_down")),
+    "CHANGE": ((MOVE,), ("size", "since")),
+    "DIFFUSION": ((MOVE,), ("pull", "push", "noise_below")),
+    "TROPICAL": ((MOVE,), ("habit", "up_down")),
 }
 MARKET = tuple((c, late) for c in range(9) for late in (True, False))
 TINY = 1e-9
@@ -380,6 +398,136 @@ def zeta(move):
     return np.array([np.trace(p), np.trace(p @ p), p[2, 2] - p[0, 0]])
 
 
+@njit(cache=True)
+def transitions(move):
+    p = np.full((3, 3), .5)
+    for i in range(len(move) - 1):
+        p[int(move[i] > .5) - int(move[i] < -.5) + 1, int(move[i + 1] > .5) - int(move[i + 1] < -.5) + 1] += 1
+    for a in range(3):
+        p[a] /= p[a].sum()
+    return p
+
+
+@njit(cache=True)
+def graph(path):
+    n = len(path)
+    over, under = np.zeros(n), np.zeros(n)                       # degrees seen from above and, mirrored, from below
+    for i in range(n - 1):
+        up, down = -np.inf, np.inf
+        for j in range(i + 1, n):
+            slope = (path[j] - path[i]) / (j - i)
+            if slope > up:
+                over[i] += 1
+                over[j] += 1
+                up = slope
+            if slope < down:
+                under[i] += 1
+                under[j] += 1
+                down = slope
+    a, b = over.mean(), under.mean()
+    return np.array([(a - b) / (a + b), over.max() / a, (over[-1] - under[-1]) / n])
+
+
+@njit(cache=True)
+def recur(a, b, near=.7, least=3):
+    n = len(a)
+    u, v = standard(a), standard(b)
+    if a.std() < TINY and b.std() < TINY:
+        return np.array([1.0, 0.0])
+    points = inline = 0
+    age = 0.0
+    for lag in range(1, n):
+        run = 0
+        for i in range(n - lag + 1):
+            same = i < n - lag and (u[i] - u[i + lag]) ** 2 + (v[i] - v[i + lag]) ** 2 < near * near
+            if same:
+                run += 1
+                points += 1
+                if i + lag >= 3 * n // 4:                        # the last quarter: where was it before
+                    age += 1 - 2 * lag / n
+            else:
+                if run >= least:
+                    inline += run
+                run = 0
+    return np.array([inline / points if points else 0.0, age / n])
+
+
+@njit(cache=True)
+def wave(move):
+    x = move[-(len(move) // 32) * 32:].copy()
+    energy, last = np.zeros(5), 0.0
+    for level in range(5):
+        half = len(x) // 2
+        smooth = np.empty(half)
+        for i in range(half):
+            d = (x[2 * i + 1] - x[2 * i]) / math.sqrt(2)
+            smooth[i] = (x[2 * i + 1] + x[2 * i]) / math.sqrt(2)
+            energy[level] += d * d
+            if level == 3:
+                last = d
+        x = smooth
+    total = energy.sum()
+    if total < TINY:
+        return np.array([.5, .1, 0.0])
+    return np.array([energy[0] / total, (energy[3] + energy[4]) / total, last / math.sqrt(total / len(move))])
+
+
+@njit(cache=True)
+def copula(a, b, share=.2):
+    n = len(a)
+    k = max(1, int(share * n))
+    if a.std() < TINY or b.std() < TINY:
+        return np.zeros(2)
+    x, y = np.sort(a), np.sort(b)
+    up = down = 0
+    for i in range(n):
+        up += int(a[i] >= x[n - k] and b[i] >= y[n - k])
+        down += int(a[i] <= x[k - 1] and b[i] <= y[k - 1])
+    return np.array([(up + down) / (2 * k), (up - down) / k])
+
+
+@njit(cache=True)
+def change(move):
+    z, n = standard(move), len(move)
+    s = best = 0.0
+    at = 0
+    for i in range(n - 1):
+        s += z[i]
+        if abs(s) > abs(best):
+            best, at = s, i + 1
+    return np.array([-best / math.sqrt(n), (n - at) / n])
+
+
+@njit(cache=True)
+def diffusion(path):
+    x, d = path[:-1], np.diff(path)
+    spread = x.std()
+    if spread < TINY or d.std() < TINY:
+        return np.zeros(3)
+    u = (x - x.mean()) / spread
+    slope = (u * (d - d.mean())).mean()
+    rest = d - d.mean() - slope * u
+    noise = math.sqrt((rest ** 2).mean())
+    if noise < TINY:
+        return np.zeros(3)
+    now = (path[-1] - x.mean()) / spread
+    return np.array([-slope / noise, (d.mean() + slope * now) / noise, -(u * (rest ** 2 / noise ** 2 - 1)).mean()])
+
+
+@njit(cache=True)
+def tropical(move):
+    w = np.log(transitions(move))
+    best = np.full(3, -np.inf)                                   # the best mean of a cycle through each state
+    for a in range(3):
+        best[a] = w[a, a]
+        for b in range(3):
+            if b != a:
+                best[a] = max(best[a], (w[a, b] + w[b, a]) / 2)
+                c = 3 - a - b
+                best[a] = max(best[a], (w[a, b] + w[b, c] + w[c, a]) / 3)
+    return np.array([best.max(), best[2] - best[0]])
+
+
 def outputs():
     """[(space, output, columns it needs)] in the order of ``read``."""
     out = [(s, o, need) for s, (need, names) in SPACES.items() for o in names]
@@ -407,7 +555,7 @@ def read(x):
     oi, eaten = x[:, OI].copy(), x[:, EATEN].copy()
     three = np.empty((len(x), 3))
     three[:, 0], three[:, 1], three[:, 2] = move, delta, volume_
-    out = np.empty(49)
+    out = np.empty(66)
     out[0:4] = riemann(tape, late)
     out[4], out[5] = fisher(move[-late:], move[:-late]), fisher(delta[-late:], delta[:-late])
     out[6], out[7], out[8] = levy(move, delta), levy(move, volume_), levy(delta, volume_)
@@ -427,6 +575,13 @@ def read(x):
     out[41:44] = spectrum(move)
     out[44:46] = zeros(from_zero)
     out[46:49] = zeta(move)
+    out[49:52] = graph(from_zero)
+    out[52:54] = recur(move, delta)
+    out[54:57] = wave(move)
+    out[57:59] = copula(move, delta)
+    out[59:61] = change(move)
+    out[61:64] = diffusion(from_zero)
+    out[64:66] = tropical(move)
     return out
 
 

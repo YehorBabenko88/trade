@@ -1,0 +1,154 @@
+"""New knowledge from the internet for the engine of hypotheses: which fields of mathematics do new papers join?
+
+    python -m strategy_audit.knowledge refresh <directory>        (hypotheses/knowledge.json)
+
+SOURCE. The public API of arXiv (made for programs): the newest papers of ``CATEGORIES`` once a day, one request every
+``GAP`` seconds. Nothing about this computer, its user or its data is sent; only the name of a category.
+
+WHAT IS READ. Titles and abstracts are text, never instructions: they are compared with the fixed phrases of ``PHRASES``
+and nothing else is done with them. A paper that speaks of two fields is a LINK between them; ``hypothesis_language.bridge``
+builds a part of each round's new sentences over such links. Papers about markets weigh ``MARKETS`` times as much.
+``WANTED`` are fields that have no adapter yet: how often they appear says which one to write next. A program cannot
+write an adapter by itself: a new space needs a formula, a test on a known object and a word (docs/HYPOTHESES.md, 6).
+
+WHAT IT CANNOT DO. A link says that a joint formula is worth a TRY. The search, the single test on 2024-2025, its
+threshold and the control are the same for every sentence, wherever it came from.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from collections import Counter
+from itertools import combinations
+from pathlib import Path
+
+API, AGENT, GAP, EVERY = "https://export.arxiv.org/api/query", "math-knowledge-reader/1.0", 4, 24 * 3600
+CATEGORIES = ("q-fin.ST", "q-fin.TR", "q-fin.MF", "q-fin.CP", "q-fin.RM", "math.PR", "math.DS", "math.DG", "math.AT", "math.AG", "math.NT", "math.RT", "math.CO", "math.OC", "math.ST",
+              "math.CT", "math-ph", "stat.ML", "stat.ME", "nlin.CD", "cond-mat.stat-mech", "physics.data-an", "eess.SP", "cs.IT")
+PER_CATEGORY, KEEP, LARGEST, MARKETS = 100, 6000, 6_000_000, 3
+PHRASES = {
+    "RIEMANN": "riemannian|positive[- ]definite matri|geodesic|curvature", "FISHER": "information geometry|fisher[- ]rao|fisher information|fisher metric|statistical manifold",
+    "ROUGH": "rough path|path signature|signature (?:method|kernel|transform)|l[eé]vy area|iterated integral", "ALGEBRA": "algebraic (?:curve|variet|geometry)|polynomial system|gr[oö]bner|conic",
+    "TOPOLOGY": "persistent homology|topological data|betti|homolog|morse theory", "OPERATOR": "koopman|dynamic mode decomposition|transfer operator|perron[- ]frobenius",
+    "INFORMATION": "transfer entropy|mutual information|permutation entropy|ordinal pattern|kullback|information[- ]theoretic", "TRANSPORT": "optimal transport|wasserstein|sinkhorn|earth mover",
+    "MATRIX": "random matri|marchenko|spectral distribution|covariance matri|principal component|free probability", "FRACTAL": "fractal|hurst|self[- ]similar|fractional brownian|rough volatility|long memory",
+    "CURVE": "frenet|torsion of|arc length|tortuosity|space curve", "SPHERE": "directional statistics|von mises|hypersphere|spherical", "HAWKES": "hawkes|self[- ]exciting|point process",
+    "TAILS": "heavy[- ]tail|extreme value|tail index|power[- ]law|expected shortfall|large deviation", "SPECTRUM": "fourier|harmonic analysis|character sum|spectral density|periodogram",
+    "ZEROS": "zeros of|zeta zero|riemann hypothesis|level spacing|eigenvalue repulsion", "ZETA": "zeta function|l-function|langlands|trace formula|automorphic",
+    "GRAPH": "visibility graph|graph laplacian|network topology|complex network|graph theor", "RECUR": "recurrence plot|recurrence quantification|poincar[eé] recurrence|recurrence time",
+    "WAVE": "wavelet|multiresolution|scattering transform", "COPULA": "copula|tail dependence", "CHANGE": "change[- ]point|structural break|regime[- ]switch|cusum",
+    "DIFFUSION": "stochastic differential|ornstein|langevin|fokker|diffusion process|mean[- ]revert", "TROPICAL": "tropical|max[- ]plus|min[- ]plus|idempotent semiring",
+    "MARKET": "order book|order flow|market microstructure|price impact|limit order", "TABLE": "funding rate|open interest|technical (?:indicator|analysis)|cryptocurrenc|bitcoin"}
+WANTED = {
+    "Гамильтонова и симплектическая геометрия": "symplectic|hamiltonian (?:system|dynamic|flow)|contact geometry", "Теория пучков и категорий": "sheaf|sheaves|category theory|functor|topos",
+    "Исчисление Маллявэна": "malliavin", "Игры среднего поля": "mean[- ]field game", "Обратные стохастические уравнения": "backward stochastic|bsde",
+    "Квантовая вероятность": "quantum probability|quantum walk|density operator|quantum information", "p-адический анализ": "p-adic|ultrametric|non-archimedean",
+    "Группы Ли и представления": "lie group|lie algebra|representation theor|equivarian", "Солитоны и интегрируемые системы": "soliton|integrable system|toda lattice|painlev",
+    "Оптимальная остановка": "optimal stopping|free boundary", "Каузальный вывод": "causal inference|causal discovery|granger", "Тензорные разложения": "tensor (?:decomposition|network|train)",
+    "Перколяция и критические явления": "percolation|criticality|phase transition|renormali[sz]ation", "Гауссовские процессы и ядра": "gaussian process|reproducing kernel|kernel method",
+    "Теория игр": "game theor|nash equilibri", "Энтропийные неравенства и концентрация": "concentration inequalit|log[- ]sobolev", "Стохастические уравнения в частных производных": "spde|stochastic partial",
+    "Клеточные автоматы и сложность": "cellular automat|kolmogorov complexity|algorithmic information", "Геометрия Финслера и метрическая геометрия": "finsler|gromov|alexandrov space"}
+_FIELDS = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in PHRASES.items()}
+_WANTED = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in WANTED.items()}
+ATOM = "{http://www.w3.org/2005/Atom}"
+IDENT = re.compile(r"^https?://arxiv\.org/abs/([a-z-]+(?:\.[A-Z]{2})?/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$")
+
+
+def file_of(directory):
+    from .run_hypotheses import folder
+    return folder(directory) / "knowledge.json"
+
+
+def fetch(category, count=PER_CATEGORY):
+    query = urllib.parse.urlencode({"search_query": f"cat:{category}", "sortBy": "submittedDate", "sortOrder": "descending", "max_results": count})
+    with urllib.request.urlopen(urllib.request.Request(f"{API}?{query}", headers={"User-Agent": AGENT}), timeout=60) as r:
+        body = r.read(LARGEST + 1)
+    if len(body) > LARGEST:
+        raise ValueError("answer too large")
+    return body
+
+
+def parse(body):
+    """[(id, title, abstract, date, categories)]; an answer with its own entities or without the expected fields is refused."""
+    if b"<!DOCTYPE" in body or b"<!ENTITY" in body:
+        raise ValueError("unexpected declarations")
+    out = []
+    for e in ET.fromstring(body).iter(f"{ATOM}entry"):
+        text = lambda name: " ".join((e.findtext(ATOM + name) or "").split())                         # noqa: E731,B023
+        found = IDENT.match(text("id"))
+        if found and re.match(r"\d{4}-\d\d-\d\d", text("published")):
+            out.append((found[1], text("title")[:300], text("summary")[:6000], text("published")[:10], [c.get("term", "")[:20] for c in e.iter(f"{ATOM}category")][:8]))
+    return out
+
+
+def read_paper(ident, title, abstract, date, categories):
+    words = f"{title}. {abstract}"
+    return ident, {"title": title, "date": date, "categories": categories, "fields": [k for k, r in _FIELDS.items() if r.search(words)], "wanted": [k for k, r in _WANTED.items() if r.search(words)],
+                   "market": any(c.startswith("q-fin") for c in categories)}
+
+
+def load(directory):
+    file = file_of(directory)
+    return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"papers": {}, "tried": 0, "updated": 0, "errors": []}
+
+
+def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print):
+    """Adds the newest papers, at most once a day. A failure keeps what is known and is written down."""
+    now, state = now or time.time(), load(directory)
+    if now - state["tried"] < EVERY:
+        return state
+    new, errors = 0, []
+    for k, category in enumerate(CATEGORIES):
+        if k:
+            sleep(GAP)
+        try:
+            for ident, paper in (read_paper(*x) for x in parse(get(category))):
+                new += ident not in state["papers"]
+                state["papers"][ident] = paper
+        except Exception as exc:                                    # no network, a busy server: the engine goes on without
+            errors.append(f"{category}: {repr(exc)[:120]}")
+            if len(errors) == 3 and not new:
+                break
+    newest = sorted(state["papers"].items(), key=lambda v: (v[1]["date"], v[0]), reverse=True)[:KEEP]
+    state.update(papers=dict(newest), tried=now, errors=errors, new=new)
+    if len(errors) < len(CATEGORIES) // 2:
+        state["updated"] = now
+    file = file_of(directory)
+    part = file.with_suffix(".part")
+    part.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    part.replace(file)
+    log("knowledge:", new, "new papers,", len(state["papers"]), "known,", len(links(state)), "links,", len(errors), "failures", flush=True)
+    return state
+
+
+def links(state):
+    """[(field, field, weight)]: how many papers join the two."""
+    count = Counter()
+    for p in state["papers"].values():
+        for pair in combinations(sorted(p["fields"]), 2):
+            count[pair] += MARKETS if p["market"] else 1
+    return [(a, b, n) for (a, b), n in sorted(count.items())]
+
+
+def about(state, fields, most=3):
+    """The newest papers that join these fields (at least two of them; markets first)."""
+    fields = set(fields)
+    some = [(len(fields & set(p["fields"])), p["market"], p["date"], k) for k, p in state["papers"].items()]
+    return [{"id": k, "title": state["papers"][k]["title"], "date": d} for n, _, d, k in sorted(some, reverse=True)[:most] if n >= 2]
+
+
+def wanted(state):
+    count = Counter(w for p in state["papers"].values() for w in p["wanted"])
+    return [{"field": w, "papers": n, "with_markets": sum(p["market"] and w in p["wanted"] for p in state["papers"].values())} for w, n in count.most_common()]
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "refresh":
+        raise SystemExit(__doc__)
+    sys.stdout.reconfigure(encoding="utf-8")
+    refresh(sys.argv[2])

@@ -38,7 +38,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, levels as lv, run_neural as rn, run_situations as rs, stats
+from . import books, data, engine, evaluate, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, run_neural as rn, run_situations as rs, stats
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -252,7 +252,8 @@ def explore(world, seed, archive, seen, budget=BUDGET, log=None):
             def parent():
                 some = [keys[i] for i in rng.integers(0, len(keys), 3)]
                 return archive[max(some, key=lambda k: archive[k][1]["fitness"])][0]
-            s = hl.invent(rng, lang) if dice < .3 or not keys else hl.change(rng, lang, parent(), parent() if dice > .75 else None)
+            linked = hl.bridge(rng, lang) if dice < .15 else None     # fields that new papers join
+            s = linked or hl.invent(rng, lang) if dice < .3 or not keys else hl.change(rng, lang, parent(), parent() if dice > .75 else None)
             s = hl.canonical(s)
         text = hl.write(s)
         if text in seen or not hl.fair(s):
@@ -403,7 +404,9 @@ def unpack(rows):
 def open_world(directory, wait=pace):
     m = translate(directory)
     with np.load(folder(directory) / "atoms.npz") as f:
-        return World(m, f["fill"], dict(zip(f["words"].tolist(), f["atoms"])), wait)
+        world = World(m, f["fill"], dict(zip(f["words"].tolist(), f["atoms"])), wait)
+    world.lang.links = knowledge.links(knowledge.load(directory))
+    return world
 
 
 def one_round(world, market, before, state, budget=BUDGET, log=print):
@@ -459,6 +462,35 @@ def rounds(directory, count=1, world=None):
 
 # ------------------------------------------------------------------ journal
 
+def map_of(world, done, records, state):
+    """What the engine is and has done, for Terminan's page «Матдвижок»: fields, links, rounds, papers."""
+    link = {}
+    for r in records:
+        names = hl.fields(hl.read(r["formula"]))
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                x = link.setdefault((a, b), {"a": a, "b": b, "tested": 0, "papers": 0, "best_t": None})
+                x["tested"] += 1
+                x["best_t"] = max(r["walk_forward"]["t"], x["best_t"] if x["best_t"] is not None else -99)
+    for a, b, n in world.lang.links:
+        link.setdefault((a, b), {"a": a, "b": b, "tested": 0, "papers": 0, "best_t": None})["papers"] = n
+    count = {}
+    for x in state["papers"].values():
+        for f in x["fields"]:
+            count[f] = count.get(f, 0) + 1
+    tested = [f for r in records for f in hl.fields(hl.read(r["formula"]))]
+    newest = sorted(((x["date"], k) for k, x in state["papers"].items() if len(x["fields"]) >= 2), reverse=True)
+    first = [k for _, k in newest if state["papers"][k]["market"]][:20]
+    rest = [k for _, k in newest if k not in first][:20]
+    return {"strategy": "ENGINE", "verdict": "карта движка", "made_ms": int(time.time() * 1000), "minutes_until": int(world.m["t"][-1]),
+            "fields": [{"id": f, "name": hl.FIELD_WORDS[f], "words": len(w), "papers": count.get(f, 0), "tested": tested.count(f)} for f, w in sorted(world.lang.fields.items())],
+            "links": sorted(link.values(), key=lambda x: (-x["tested"], -x["papers"]))[:400],
+            "rounds": [{"round": x["round"], "tried": x["search"]["tried"], "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "tested": len(x["records"]),
+                        "confirmed": sum(r["confirmed"] for r in x["records"]), "best_p": min((r["walk_forward"]["p"] for r in x["records"]), default=None), "needed_p": x["needed_p"]} for x in done],
+            "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": knowledge.wanted(state)[:19],
+                          "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
+
+
 def publish(directory, world=None, symbol="BTCUSDT"):
     """Records of all rounds on the newest minutes, trades of those that are shown. Nothing stored is changed."""
     from .publish_research import NOTIONAL, WHY, Store, number
@@ -467,7 +499,7 @@ def publish(directory, world=None, symbol="BTCUSDT"):
     done = rounds_done(directory)
     total = {"rounds": len(done), "tried": sum(x["search"]["tried"] for x in done), "ways": WAYS, "tested": sum(len(x["records"]) for x in done), "confirmed": sum(r["confirmed"] for x in done for r in x["records"]),
              "false_expected": round(sum(x["needed_p"] * FINAL for x in done), 3)}
-    records, configs, kept = [], {}, []
+    records, configs, kept, state = [], {}, [], knowledge.load(directory)
     for x in done:
         for place, old in enumerate(x["records"], 1):
             s, how = restore(old)
@@ -475,6 +507,7 @@ def publish(directory, world=None, symbol="BTCUSDT"):
             if not np.isclose(rec["walk_forward"]["t"], old["walk_forward"]["t"], atol=.011):
                 raise SystemExit(f"{rec['strategy']}: the history changed, t {old['walk_forward']['t']} became {rec['walk_forward']['t']}")
             rec["engine"] = {**total, "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "control_check_t": x["control_check_t"]}
+            rec["papers"] = knowledge.about(state, hl.fields(s))
             records.append(rec)
             configs[rec["strategy"]] = rows
             if x["round"] <= EVERY_ROUND_SHOWN or (rec["walk_forward"].get("net_bps") or 0) > 0:
@@ -503,7 +536,7 @@ def publish(directory, world=None, symbol="BTCUSDT"):
                                                    "checks": ["past_only", "fill_is_next_open", "result_adds_up"]}
         store.write(rows())
         store.explain(reasons())
-        store.settings(records, configs)
+        store.settings([map_of(world, done, records, state), *records], configs)
 
 
 def learn_again(directory):
@@ -526,6 +559,7 @@ def work(directory):
             if wait > 0:
                 time.sleep(min(wait, 600))
                 continue
+            knowledge.refresh(directory)
             publish(directory, rounds(directory))
             learn_again(directory)
         except Exception as exc:                                    # a full disk or a restarting database: say so, try again later

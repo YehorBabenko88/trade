@@ -66,6 +66,33 @@ def test_tails_characters_zeros_and_traces():
     assert hs.zeta(np.r_[np.ones(60), -np.ones(4), np.ones(30)])[2] > 0
 
 
+def test_graph_recurrence_wavelets_copula_break_diffusion_and_tropical():
+    t = np.arange(97)
+    roof, bowl = -(t - 48.) ** 2, (t - 48.) ** 2
+    assert hs.graph(bowl)[0] > .5 and hs.graph(roof)[0] == pytest.approx(-hs.graph(bowl)[0])      # in a bowl everybody sees everybody
+    assert hs.graph(bowl)[2] == pytest.approx(95 / 97) and abs(np.mean([hs.graph(np.cumsum(G.normal(size=97)))[0] for _ in range(200)])) < .03
+    wave, noise = np.sin(2 * math.pi * np.arange(96) / 12), G.normal(size=(2, 96))
+    assert hs.recur(wave, np.roll(wave, 3))[0] > .9 > .5 > hs.recur(*noise)[0]
+    saw, steps = np.tile([1., -1.], 48), np.repeat([1., -1., 1., -1., 1., -1.], 16)
+    assert hs.wave(saw)[0] == pytest.approx(1) and hs.wave(steps)[1] == pytest.approx(1) and hs.wave(np.repeat([0., 0, 0, 0, 0, 1], 16))[2] == 0
+    rise, fall = np.zeros(96), np.zeros(96)
+    rise[-8:], fall[-8:] = 1, -1
+    assert hs.wave(rise)[2] > 0 > hs.wave(fall)[2]
+    x = G.normal(size=96)
+    assert hs.copula(x, np.exp(x))[0] == 1 and hs.copula(x, -x)[0] == 0
+    only_up = np.where(x > 0, x, G.normal(size=96) - 3)
+    assert hs.copula(x, only_up)[1] > .3
+    size, since = hs.change(np.r_[-np.ones(72), np.ones(24)] + G.normal(0, .1, 96))
+    assert size > 1 and since == pytest.approx(.25)
+    path = np.zeros(97)
+    for i in range(96):
+        path[i + 1] = .6 * path[i] + G.normal()
+    assert hs.diffusion(path)[0] > .2 > .15 > hs.diffusion(np.arange(97) + G.normal(0, .01, 97))[0]
+    path[-1] = path.mean() + 5
+    assert hs.diffusion(path)[1] < 0
+    assert hs.tropical(np.ones(96))[0] > math.log(.95) and hs.tropical(np.ones(96))[1] > 0 > hs.tropical(-np.ones(96))[1]
+
+
 def test_valleys_winding_operator_and_transport():
     assert sorted(hs.valleys(np.array([0., 3, 1, 5, 2, 9]))) == [2, 3]
     t = np.arange(97)

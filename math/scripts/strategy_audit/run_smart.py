@@ -264,7 +264,7 @@ def verify(m, z, tr, zone, entry):
         if tr.reason[k] == engine.SL:
             fine = lost[-1] and not lost[:-1].any() and not won[:-1].any() and lo[-1] - eps <= out <= hi[-1] + eps
         elif tr.reason[k] == engine.TP:
-            fine = not lost.any() and not won[:-1].any() and abs(out - goal[k]) <= 2 * eps and lo[-1] - eps <= out <= hi[-1] + eps
+            fine = not lost.any() and not won[:-1].any() and abs(out - goal[k]) <= 2 * eps       # a minute that opened beyond it fills at the order's own, worse price
         else:
             fine = not lost.any() and not won.any() and abs(out - m["c"][b]) <= 2 * eps
         bad["exit_matches_prices"] += not fine
@@ -280,6 +280,33 @@ def verify(m, z, tr, zone, entry):
     fee = c.taker + c.slip_bps / 1e4 + np.where(tr.reason == engine.TP, c.maker, c.taker + c.slip_bps / 1e4) * out + owed
     bad["result_adds_up"] = int((np.abs(tr.gross - fee - tr.net) > 1e-9).sum())
     return {a: int(b) for a, b in bad.items() if b}
+
+
+@njit(cache=True)
+def _reached(h, l, first, until, price, up):
+    out = np.zeros(len(first), np.bool_)
+    for k in range(len(first)):
+        for j in range(first[k], min(len(h), until[k])):
+            if (h[j] >= price[k]) if up[k] else (l[j] <= price[k]):
+                out[k] = True
+                break
+    return out
+
+
+def closing(m, z, hold):
+    """How many gaps close within ``hold`` minutes, beside prices as far away on the OTHER side: is a gap a magnet at all."""
+    first = z["touch"] + 1
+    k = np.flatnonzero(first + hold < len(m["t"]))
+    first, side = first[k], z["side"][k]                         # the side of FILL: towards the closing
+    px, far = m["o"][first], np.where(side > 0, z["hi"][k], z["lo"][k])
+    ok = (far - px) * side > 0
+    first, side, px, far = first[ok], side[ok], px[ok], far[ok]
+    closed = _reached(m["h"], m["l"], first, first + hold, far, side > 0)
+    other = _reached(m["h"], m["l"], first, first + hold, 2 * px - far, side < 0)
+    month = m["t"][first] // (30 * data.DAY)
+    lo, hi = stats.ratio_interval(month, closed.astype("f8") - other)
+    return {"gaps": len(first), "size_bps": round(float(np.abs(far / px - 1).mean()) * 1e4, 1), "closed": round(float(closed.mean()), 4), "other_side": round(float(other.mean()), 4),
+            "difference": [round(float((closed.astype("f8") - other).mean()), 4), round(float(lo), 4), round(float(hi), 4)]}
 
 
 def default(name):
@@ -299,9 +326,9 @@ def assess(directory):
     from .run_neural import settings_row
     sys.stdout.reconfigure(encoding="utf-8")
     m = data.load(directory)
-    labels, found = stats.regimes(m), []
+    labels, found, hold_of = stats.regimes(m), [], {}
     for name, z, hold in every(m):
-        v = variants(m, z, name, hold)
+        v, hold_of[name] = variants(m, z, name, hold), hold
         if default(name) in v and len(v[default(name)][0]) >= 30:
             found.append((name, z, v))
     trials = evaluate.TRIALS + sum(len(v) for *_, v in found)
@@ -319,11 +346,13 @@ def assess(directory):
             for e, q in zip(tr.entry.tolist(), zone.tolist()):
                 zone_of[k, e] = q
         rec["zones"] = len(z["side"])
+        if name.endswith("_FILL"):
+            rec["closing"] = closing(m, z, hold_of[name])
         records.append(rec)
         configs[name] = [settings_row(m, k, t, evaluate.ms(evaluate.HOLDOUT)) for k, (t, _) in v.items()]
         wf = rec.get("walk_forward") or {}
         periods = [(evaluate.ms(f["from"]), f["variant"]) for f in wf.get("folds", [])]
-        for role, tr in kept.items():
+        for role, tr in kept.get(name, {}).items():
             when = m["t"][tr.entry]
             if role == "BASE":
                 used = [rec["default"]] * len(tr)

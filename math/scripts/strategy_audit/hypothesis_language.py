@@ -95,7 +95,7 @@ class Language:
 
     def __init__(self, atoms, scales):
         self.atoms, self.scales, self.memory = atoms, scales, {}
-        self.fields = {}
+        self.fields, self.links = {}, []                             # links: (field, field, weight) that papers join (``knowledge``)
         for word in atoms:
             self.fields.setdefault(field(word), []).append(word)
 
@@ -200,7 +200,8 @@ FIELD_WORDS = {
     "RIEMANN": "риманова геометрия", "FISHER": "геометрия Фишера", "ROUGH": "сигнатуры путей", "ALGEBRA": "алгебраические кривые", "TOPOLOGY": "топология",
     "OPERATOR": "оператор Купмана", "INFORMATION": "теория информации", "TRANSPORT": "оптимальный транспорт", "MATRIX": "спектр матриц", "FRACTAL": "фракталы",
     "CURVE": "геометрия кривой", "SPHERE": "углы на сфере", "HAWKES": "самовозбуждение", "TAILS": "хвосты распределения", "SPECTRUM": "гармоники (характеры)",
-    "ZEROS": "нули пути", "ZETA": "следы и дзета-функция переходов", "MARKET": "сырой поток", "TABLE": "рыночный показатель"}
+    "ZEROS": "нули пути", "ZETA": "следы и дзета-функция переходов", "GRAPH": "графы видимости", "RECUR": "рекуррентность", "WAVE": "вейвлеты",
+    "COPULA": "копулы", "CHANGE": "точка перелома", "DIFFUSION": "диффузия", "TROPICAL": "тропическая алгебра", "MARKET": "сырой поток", "TABLE": "рыночный показатель"}
 OUTPUT_WORDS = {
     "RIEMANN.distance": "насколько изменилась связь потоков", "RIEMANN.expansion": "расширение объёма колебаний", "RIEMANN.along_price": "изменение колебаний цены",
     "RIEMANN.price_delta": "изменение связи цены с дельтой", "FISHER.price": "сдвиг закона движения цены", "FISHER.delta": "сдвиг закона дельты",
@@ -218,7 +219,12 @@ OUTPUT_WORDS = {
     "TAILS.skewness": "перекос движений вверх", "TAILS.kurtosis": "тяжесть хвостов", "TAILS.shortfall": "худшие движения слабее лучших",
     "SPECTRUM.entropy": "разнообразие гармоник", "SPECTRUM.slow": "доля медленных гармоник", "SPECTRUM.next": "куда идёт главная гармоника",
     "ZEROS.repulsion": "отталкивание нулей", "ZEROS.count": "частота нулей", "ZETA.stays": "след: состояние держится", "ZETA.returns": "след квадрата: возврат через шаг",
-    "ZETA.up_repeats": "рост повторяется чаще падения"}
+    "ZETA.up_repeats": "рост повторяется чаще падения",
+    "GRAPH.peaks_valleys": "вершины видят дальше впадин", "GRAPH.hub": "вес главной вершины", "GRAPH.horizon": "сверху от цены открыто больше, чем снизу",
+    "RECUR.repeats": "ход повторяется отрезками", "RECUR.recent": "похоже на недавнее, а не на давнее", "WAVE.fine": "доля мелкой ряби", "WAVE.coarse": "доля крупных волн",
+    "WAVE.last_step": "последний крупный шаг", "COPULA.tails": "цена и дельта вместе в крайностях", "COPULA.up_down": "связь в росте сильнее, чем в падении",
+    "CHANGE.size": "величина последнего перелома", "CHANGE.since": "давность перелома", "DIFFUSION.pull": "притяжение к среднему", "DIFFUSION.push": "толчок в нынешнем месте",
+    "DIFFUSION.noise_below": "внизу шумнее, чем вверху", "TROPICAL.habit": "сила главной привычки", "TROPICAL.up_down": "привычка расти сильнее привычки падать"}
 STREAM_WORDS = {"move": "ход цены", "range": "размах", "volume": "объём", "delta": "дельта", "trade_size": "размер сделок", "imbalance": "перевес стакана", "depth": "глубина стакана",
                 "eaten": "съеденные заявки", "oi": "открытый интерес"}
 SCALE_WORDS = {"5": "8 часов", "60": "4 дня", "240": "16 дней"}
@@ -277,6 +283,20 @@ def invent(rng, lang, depth=None):
                 return ("GLUE", word)
         return ("TURN", invent(rng, lang, depth - 1))
     return (PAIRS[rng.integers(len(PAIRS))], invent(rng, lang, depth - 1), invent(rng, lang, int(rng.integers(0, depth))))
+
+
+def bridge(rng, lang):
+    """A sentence over a link between two fields that somebody else's work suggests; None when there is none."""
+    links = [x for x in lang.links if x[0] in lang.fields and x[1] in lang.fields]
+    if not links:
+        return None
+    weight = np.sqrt([x[2] for x in links])
+    a, b, _ = links[rng.choice(len(links), p=weight / weight.sum())]
+    if rng.random() < .5:
+        a, b = b, a
+    word = lambda f: lang.fields[f][rng.integers(len(lang.fields[f]))]                               # noqa: E731
+    s = (PAIRS[rng.integers(len(PAIRS))], word(a), word(b))
+    return change(rng, lang, s) if rng.random() < .3 else s
 
 
 def places_in(s, at=()):

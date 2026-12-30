@@ -2,7 +2,7 @@
 // (math/scripts/strategy_audit/run_moving.py) and the model that learns from every trade (run_learning.py).
 // Pure, used by strategy_reason.js; tests/js/learned_reason.test.mjs checks it.
 const FROM = {SIT: 'ситуации у уровней', UT: 'неперебитые уровни', GRID: 'сетки и усреднение', NN: 'нейросети', MATH: 'гипотезы матдвижка', AUD: 'аудит стратегий', LEV: 'уровни (legacy_grid)',
-  VOL: 'сбор волатильности', DENS: 'отскок от плотностей', POC: 'возврат к POC', TAPE: 'стакан и лента', SCALP: 'скальпинг'};
+  VOL: 'сбор волатильности', DENS: 'отскок от плотностей', POC: 'возврат к POC', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани и гэпы'};
 export const MODES = Object.freeze({FIXED: 'неподвижные стоп и цель', TRAIL: 'стоп идёт за ценой, цели нет', TIGHT: 'стоп подтягивается вдвое ближе после первой прибыли',
   LADDER: 'стоп и цель вместе сдвигаются за ценой', MELT: 'стоп идёт за ценой, цель со временем приближается'});
 const NAME = new RegExp(`^(${Object.keys(FROM).join('|')})(\\d)_([A-Z0-9_]+)$`), PORTFOLIO = /^PORTFOLIO_(EVERY|ONE)(_MOVING)?$/;
@@ -35,7 +35,8 @@ const CHECKS = {entry_in_its_minute: 'цена входа была на рынк
 const OWN = {strategy: 'какая стратегия', side: 'направление', take_profit_bp: 'расстояние до цели', stop_bp: 'расстояние до стопа'};
 const MATH = {RIEMANN: 'риманова геометрия', FISHER: 'геометрия Фишера', ROUGH: 'сигнатуры путей', ALGEBRA: 'алгебраические кривые', TOPOLOGY: 'топология', OPERATOR: 'оператор Купмана',
   INFORMATION: 'теория информации', TRANSPORT: 'оптимальный транспорт', MATRIX: 'спектр матриц', FRACTAL: 'фракталы', CURVE: 'геометрия кривой', SPHERE: 'углы на сфере', HAWKES: 'самовозбуждение',
-  TAILS: 'хвосты распределения', SPECTRUM: 'гармоники', ZEROS: 'нули пути', ZETA: 'следы и дзета-функция переходов'};
+  TAILS: 'хвосты распределения', SPECTRUM: 'гармоники', ZEROS: 'нули пути', ZETA: 'следы и дзета-функция переходов', GRAPH: 'графы видимости', RECUR: 'рекуррентность', WAVE: 'вейвлеты', COPULA: 'копулы', CHANGE: 'точка перелома', DIFFUSION: 'диффузия',
+  TROPICAL: 'тропическая алгебра'};
 export function inputName(name, features = {}) {
   if (OWN[name]) return OWN[name];
   if (features[name]) return features[name][0];
