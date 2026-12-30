@@ -301,3 +301,22 @@ test('the chart of a figure shows the figure whole, not the trade alone', async 
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('every researched journal shows its verdict and settings', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH}), errors = [], requests = [];
+  try {
+    for (const [source, run, config] of [['footprint_scalp', 'FP_1H_STACK3_BUSY_BASE', '2r/hold'], ['flow_scalp', 'FL_IMPULSE_ALL_WF', '3r/hold'], ['level_liquidation', 'LQ_BOX_AWAY_T_BASE', 'tp1.15/10x/open']]) {
+      const page = await openPage(browser, errors, requests);
+      const json = (path, value) => page.route(u => u.pathname === path, r => r.fulfill({json: value}));
+      await json('/api/strategy-view/sources', {sources: [{id: 'journal:' + source, kind: 'journal', label: source, mode: 'SIMULATION'}], not_drawable: [], trading_authorized: false});
+      await json('/api/strategy-view/runs', {configured: true, runs: [{id: run, label: run, trades: 3, net_pnl: -1}]});
+      await json('/api/strategy-view/trades', DOC.response);
+      await json('/api/strategy-view/configs', {record: {verdict: 'убыточна'}, rows: [{config, trades: 9, net_bps: -10, win_rate: .5}]});
+      await page.goto(`http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:${source}&run=${run}`);
+      await page.locator('#sv-config-rows tbody tr').first().waitFor();
+      assert.match(await page.locator('#sv-config-rows').innerText(), /убыточна/i);
+      await page.close();
+    }
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
