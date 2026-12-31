@@ -367,8 +367,10 @@ test('the running cluster stands beside the tape: trades fly into it, a finished
     assert.match(await page.locator('#minute-sum').innerText(), /Покупают активнее/);
 
     // The minute ends: its cluster leaves the lane, the next one starts from the tape.
+    // Watched on every frame: the movement is shorter than a slow computer needs to ask from outside.
+    const moving = page.waitForFunction(t => window.TerminanTerminal.curtain()?.closing === t, minute, {polling: 'raf', timeout: 15000});
     m.shift += m.minute() + MIN + 6000 - m.now();
-    await waitFor(page, x => x.closing === minute, 'the finished cluster is moving', 300);
+    await moving;
     d = await waitFor(page, x => !x.closing && x.live && x.live.t === minute + MIN && x.live.vol > 0, 'the next minute is filling');
     assert.ok(d.columnXs.at(-2).t === minute && d.columnXs.at(-2).x < d.liveX, 'the finished cluster is the nearest one');
     assert.deepEqual(errors, []);
