@@ -101,8 +101,9 @@ def by_lot(enter, side, seed=20261231):
     return k[np.argsort(enter[k], kind="stable")]
 
 
-def trades_of(directory, m):
-    """{name: columns}, every entry once per method, in order of time."""
+def trades_of(directory, m, cuts=()):
+    """{name: columns}, every entry once per method, in order of time. ``cuts``: lots are drawn apart in the periods between these times,
+    so that later entries do not change which trades stand for the earlier ones."""
     journal, out = journal_export.load(directory), {}
     for key in newest(journal):
         a, j = key[0], journal[key]
@@ -116,7 +117,10 @@ def trades_of(directory, m):
         tp, sl = L.distances(a, j)
         for k, name in enumerate(sorted(set(names))):
             q = np.flatnonzero(ok & (which == k))
-            q = q[by_lot(j["entry_ms"][q], j["side"][q])]
+            if cuts:
+                q = q[np.lexsort((j["id"][q], j["variant"][q], j["side"][q], j["entry_ms"][q]))]
+            parts = np.split(q, np.searchsorted(j["entry_ms"][q], cuts)) if cuts else [q]
+            q = np.concatenate([p[by_lot(j["entry_ms"][p], j["side"][p])] for p in parts])
             out[name if a == "untouched_levels" else f"{SHORT.get(a, a[:4].upper())}_{name}"] = {
                 "source": key, "variants": j["variants"], "variant": j["variant"][q], "id": j["id"][q], "fill": fill[q], "side": j["side"][q], "enter": j["entry_ms"][q],
                 "leave": leave[q], "net": net[q], "gross": gross[q], "reason": reason[q], "price": j["price"][q], "tp_px": j["tp"][q], "sl_px": j["sl"][q], "tp": tp[q], "sl": sl[q],
@@ -126,11 +130,13 @@ def trades_of(directory, m):
 
 # ------------------------------------------------------------------ parameters
 
-def inputs(directory):
-    """Everything known before the minute of each distinct (minute, side) of the journals."""
+def inputs(directory, key=None, target=None):
+    """Everything known before the minute of each distinct (minute, side) of the journals, or of ``key`` (2 minute rows + 1 for a long)."""
     from . import run_neural as rn, run_untouched as ut
     began, m = time.time(), data.load(directory)
-    key = np.unique(np.concatenate([x["fill"] * 2 + (x["side"] > 0) for x in trades_of(directory, m).values()]))
+    if key is None:
+        key = np.unique(np.concatenate([x["fill"] * 2 + (x["side"] > 0) for x in trades_of(directory, m).values()]))
+    target = Path(target or Path(directory) / "winners-inputs.npz")
     fill, side = key // 2, np.where(key % 2 == 1, 1, -1)
     print(len(fill), "moments", flush=True)
     all_, bars = rn.known_of(m, directory)
@@ -159,9 +165,9 @@ def inputs(directory):
             names.append(f"{level}_{word}")
             far[names[-1]] = v.astype("f4")
     x = np.column_stack([np.concatenate(parts), *(far[n] for n in names[parts[0].shape[1]:])])
-    part = Path(directory) / "winners-inputs.part.npz"
+    part = target.with_name(target.stem + ".part.npz")
     np.savez(part, key=key, x=x, names=np.array(names), last=m["t"][-1])
-    os.replace(part, part.with_name("winners-inputs.npz"))
+    os.replace(part, target)
     print(x.shape, names, round(time.time() - began), "s", flush=True)
 
 

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, knowledge, observer, outside
+from . import adapter_maker as am, adapter_parts as ap, auto_search, hypothesis_language as hl, knowledge, observer, outside
 
 ORDER, SILENT, KEEP = ("FIX", "DATA", "IDEA", "CODE", "WAIT"), 60, 200
 DAY, OLD_LOOK = 86_400_000, 3
@@ -154,7 +154,7 @@ def collect(directory, world, records, state, now=None):
     """The board as it is now: new wishes are added, those whose cause is gone are closed."""
     now_ms, board, made = int((now or time.time()) * 1000), load(directory), am.load(directory)
     seen = {}
-    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_observer(observer.load(directory), now_ms), of_search(records), of_translators(state, made), of_knowledge(state)):
+    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_observer(observer.load(directory), now_ms), of_search(records), auto_search.wishes(directory), of_translators(state, made), of_knowledge(state)):
         for key, kind, who, text, why, weight in source:
             seen[key] = {"kind": kind, "who": who, "text": text, "why": why, "weight": weight}
     for key, w in seen.items():

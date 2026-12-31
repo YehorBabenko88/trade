@@ -39,7 +39,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
+from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -573,6 +573,16 @@ def map_of(directory, world, done, records, state):
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest]}}
 
 
+def entries(directory, world, market, all_):
+    """Trades and values of EVERY tested formula for ``auto_search``: the journal shows only those that did well in the test years."""
+    got = [(k, trades(world, market, s, how)) for k, (_, s, how) in enumerate(all_)]
+    t = world.m["t"]
+    join = lambda f: np.concatenate([f(k, tr) for k, tr in got])                 # noqa: E731
+    save(folder(directory) / "entries.npz", lambda p: np.savez(p, names=np.array([n for n, _, _ in all_]), who=join(lambda k, tr: np.full(len(tr), k)), enter=join(lambda k, tr: t[tr.entry]),
+                                                                leave=join(lambda k, tr: t[tr.exit] + data.MIN), side=join(lambda k, tr: tr.side), net=join(lambda k, tr: tr.net), when=world.t,
+                                                                values=np.stack([world.lang.value(s) for _, s, _ in all_]).astype("f4")))
+
+
 def publish(directory, world=None, symbol="BTCUSDT"):
     """Records of all rounds on the newest minutes, trades of those that are shown. Nothing stored is changed."""
     from .publish_research import NOTIONAL, WHY, Store, number
@@ -581,7 +591,7 @@ def publish(directory, world=None, symbol="BTCUSDT"):
     done = rounds_done(directory)
     total = {"rounds": len(done), "tried": sum(x["search"]["tried"] for x in done), "ways": WAYS, "tested": sum(len(x["records"]) for x in done), "confirmed": sum(r["confirmed"] for x in done for r in x["records"]),
              "false_expected": round(sum(x["needed_p"] * FINAL for x in done), 3)}
-    records, configs, kept, state = [], {}, [], knowledge.load(directory)
+    records, configs, kept, state, all_ = [], {}, [], knowledge.load(directory), []
     for x in done:
         for place, old in enumerate(x["records"], 1):
             s, how = restore(old)
@@ -595,10 +605,12 @@ def publish(directory, world=None, symbol="BTCUSDT"):
             rec["papers"] = knowledge.about(state, hl.fields(s))
             records.append(rec)
             configs[rec["strategy"]] = rows
+            all_.append((rec["strategy"], s, how))
             if x["round"] <= EVERY_ROUND_SHOWN or (rec["walk_forward"].get("net_bps") or 0) > 0:
                 kept.append((rec["strategy"], x["round"] * 100 + place, s, how))
     if not records:
         return
+    entries(directory, world, market, all_)
     leaves = lambda s, k: {w: number(world.lang.atoms[w][k], 3) for w in dict.fromkeys(hl.leaves(s))}      # noqa: E731
     with Store(STRATEGY, symbol, m) as store:
         def rows():
@@ -644,6 +656,8 @@ def work(directory):
             if wait > 0:
                 if upkeep.run(directory):
                     publish(directory)                              # the page shows what the observer saw
+                    continue
+                if auto_search.step(directory):                     # nothing, unless there are combinations that nobody has tried
                     continue
                 try:
                     outside.trickle(directory, min(wait, 600))      # sleeps when there is nothing left to read

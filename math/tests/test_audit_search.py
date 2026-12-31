@@ -1,0 +1,202 @@
+"""The automatic search: finds what was planted and nothing in luck, compares nothing twice, looks at nothing later than it may."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+pytest.importorskip("lightgbm")
+from strategy_audit import auto_search as A, data, run_pairs as P, winners_losers as W  # noqa: E402
+
+DAY = 86_400_000
+START = A.SEARCH_END - 3 * 365 * DAY
+
+
+class Flat:
+    """Prices that do nothing: every exit but the own one brings a small loss with noise."""
+
+    def result(self, e, fill, side, own):
+        if e[0] == "OWN":
+            return own[0].copy(), own[1]
+        rng = np.random.default_rng(len(json.dumps(e)))
+        return rng.normal(-.001, .01, len(fill)), np.asarray(fill)
+
+
+def world(effect, n=9000, seed=1, words=("a", "b"), after=None):
+    """One method over six years; with a high word "a" and a high parameter "p" it earns ``effect`` more (``after``: only from that time on)."""
+    rng, w = np.random.default_rng(seed), A.World.__new__(A.World)
+    enter = np.sort(rng.integers(START, A.CHECK_END + 200 * DAY, n)) // data.MIN * data.MIN
+    enter = np.unique(enter)
+    n = len(enter)
+    t = np.arange(START - DAY, A.CHECK_END + 260 * DAY, data.MIN)
+    fill = np.searchsorted(t, enter)
+    side = np.where(rng.random(n) < .5, 1, -1)
+    p = rng.normal(size=n).astype("f4")
+    when = np.arange(START - DAY, t[-1], 1_800_000)
+    w.words = {k: (when, rng.uniform(-1, 1, len(when)).astype("f4")) for k in words}
+    v = w.words["a"][1][np.searchsorted(when, enter, side="right") - 1]
+    hit = (v > .6) & (p > .85) & (enter >= (after or 0))
+    net = rng.normal(-.001, .01, n) + effect * hit
+    key = fill * 2 + (side > 0)
+    w.m, w.last, w.prices, w.inputs, w.tables, w.edges = {"t": t}, int(t[-1]), Flat(), ["p"], [(key, p[:, None])], {}
+    w.methods = {"S": {"source": ("s", "1.0"), "fill": fill, "side": side, "enter": enter, "leave": enter + 3_600_000, "net": net, "variant": np.zeros(n, "i8"), "id": np.arange(n)}}
+    w.conditions = ["p", *words, *(f"{x}*" for x in words)]
+    return w
+
+
+def state_of(w, exits=(("OWN",),)):
+    return {"conditions": list(w.conditions), "exits": [list(e) for e in exits], "methods": {}, "luck": {}, "campaigns": [], "done": None, "failed": 0, "few": 0}
+
+
+def look(w, state, moved=False, memory=None):
+    memory = memory or A.fresh_memory("x")
+    return A.Method(w, "S", memory, state, moved).look(), memory
+
+
+def test_a_planted_combination_is_found_and_luck_has_nothing_like_it():
+    w = world(.02)
+    s = state_of(w)
+    _, mem = look(w, s)
+    _, luck = look(w, s, moved=True)
+    score, t, e, given, n = mem["best"][0]
+    assert e == ["OWN"] and {(s["conditions"][c[0]], c[1]) for c in given[:2]} >= {("a", 5), ("p", 5)} and t > 6
+    assert score == pytest.approx(t - A.PRICE * len(given), abs=.002) and score > 2 * max((b[0] for b in luck["best"]), default=0)
+    assert all(len(c) == 3 and len(c[2]) == W.FIFTHS - 1 for c in given)
+    s["methods"]["S"], s["luck"]["S"] = mem, luck
+    bar, new = A.candidates(w, s, [])
+    assert new[0]["score"] > bar and A.candidates(w, s, new)[1] == []           # the same moments under another name are no second find
+    one = {**new[0], "made_ms": w.last}
+    got = A.judged(w, one)
+    assert got["check"]["p"] < A.needed(1) and got["check"]["net_bps"] > 60 and got["sealed"]["trades"] > 0 and got["fresh"] == {"trades": 0}
+
+
+def test_luck_gives_nothing_that_passes():
+    passed = 0
+    for seed in range(5):
+        w = world(0, seed=seed)
+        s = state_of(w)
+        s["methods"]["S"], s["luck"]["S"] = look(w, s)[1], look(w, s, moved=True)[1]
+        for one in A.candidates(w, s, [])[1]:
+            passed += A.judged(w, {**one, "made_ms": w.last})["check"]["p"] <= A.needed(1)
+    assert passed == 0
+
+
+def test_nothing_is_compared_twice_and_a_new_word_costs_only_itself():
+    w = world(.02, words=("a", "b", "c"))
+    s = state_of(w)
+    first, mem = look(w, s)
+    again, _ = look(w, s, memory=mem)
+    assert first > 20 and again == 0
+    mem["upto"] = [1, len(s["conditions"])]
+    assert A.finished(mem, s)
+    s["conditions"].append("d")                                                 # a new word, unknown to the entries so far
+    w.words["d"] = w.words["b"]
+    assert not A.finished(mem, s)
+    more, _ = look(w, s, memory=mem)
+    assert 0 < more <= W.FIFTHS * len(mem["blocks"])
+    # looking in two steps finds what one look finds
+    _, once = look(w, s)
+    assert once["best"][0][:2] == mem["best"][0][:2]
+
+
+def test_the_search_does_not_see_the_later_years():
+    a, b = world(.02), world(.02)
+    late = b.methods["S"]["enter"] >= A.SEARCH_END - A.HORIZON - A.GAP
+    b.methods["S"]["net"][late] = 5.0
+    assert look(a, state_of(a))[1]["best"] == look(b, state_of(b))[1]["best"]
+    only_late = world(.05, after=A.SEARCH_END)
+    assert max((x[0] for x in look(only_late, state_of(only_late))[1]["best"]), default=0) < 4
+
+
+def test_values_come_from_the_past():
+    w = world(0)
+    r = w.rows("S")
+    x = w.values(r, ["p", "a", "a*"])
+    when, v = w.words["a"]
+    at = np.searchsorted(when, r["enter"], side="right") - 1
+    assert (when[at] <= r["enter"]).all() and np.array_equal(x[:, 1], v[at]) and np.array_equal(x[:, 2], v[at] * r["side"]) and np.isfinite(x[:, 0]).all()
+    w.words["a"] = (when[: len(when) // 2], v[: len(when) // 2])                # a word that ended is not carried on
+    assert np.isnan(w.values(r, ["a"])[r["enter"] > when[len(when) // 2] + DAY]).all()
+
+
+def test_t_of_the_weeks():
+    rng = np.random.default_rng(4)
+    week = np.sort(rng.integers(0, 100, 4000))
+    y, c = rng.normal(.001, .01, 4000), rng.integers(0, W.FIFTHS + 1, (2, 4000)).astype("u1")
+    t, n = A.tvalues(c, y, week, 100)
+    for f in range(2):
+        for piece in range(1, W.FIFTHS + 1):
+            k = c[f] == piece
+            x, half = np.bincount(week[k], y[k], 100), int(week[2000])
+            assert n[f, piece] == k.sum()
+            if x[:half].sum() > 0 and x[half:].sum() > 0:
+                assert t[f, piece] == pytest.approx(x.mean() / x.std() * 10)
+            else:
+                assert t[f, piece] == -np.inf
+    assert (t[:, 0] == -np.inf).all()
+
+
+def test_exits():
+    rng = np.random.default_rng(6)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, .002, 6000)))
+    o = np.r_[c[0], c[:-1]]
+    m = {"t": np.arange(6000) * data.MIN, "o": o, "h": np.maximum(o, c) * 1.0005, "l": np.minimum(o, c) * .9995, "c": c, "funding": np.full(6000, np.nan)}
+    p = A.Prices(m)
+    fill, side = np.array([10, 10, 500, 5998]), np.array([1, -1, 1, -1])
+    for e in (("FIX", .01, .01, 240), ("FIX", 0, 0, 60), ("LIQ", .01, 25, 1440), ("TRAIL", .01, 1440), ("PAIR", .01, .005, 0, "BOTH")):
+        y, last = p.result(e, fill, side, None)
+        ok = np.isfinite(y)
+        assert ok[:3].all() and (last[:3] > fill[:3]).all(), e
+        assert (last[ok] <= 5999).all()
+    y, last = p.result(("FIX", 0, 0, 60), fill, side, None)
+    assert last[0] == 70 and y[0] == pytest.approx(m["c"][70] / m["o"][11] - 1 - P.MARKET * (1 + m["c"][70] / m["o"][11]), abs=1e-4)
+    y, last = p.result(("TRAIL", .01, 1440), fill[:1], side[:1], None)
+    best, j = m["o"][11], 11
+    while m["l"][j] > best * .99:
+        best, j = max(best, m["h"][j]), j + 1
+    assert last[0] == j and y[0] == pytest.approx(min(best * .99, m["o"][j]) / m["o"][11] - 1 - P.MARKET * (1 + min(best * .99, m["o"][j]) / m["o"][11]))
+    y, _ = p.result(("PAIR", .01, .005, 0, "BOTH"), fill[:2], side[:2], None)
+    assert y[0] == y[1]                                                         # a pair has no side
+    names = [json.dumps(e) for e in A.exits()]
+    assert len(set(names)) == len(names) and all(tuple(x) != e for e in A.exits() for x in A.around(e))
+
+
+def test_the_service_runs_only_when_something_is_new(tmp_path, monkeypatch):
+    monkeypatch.delenv("POSTGRES_DSN", raising=False)
+    w = world(.02)
+    monkeypatch.setattr(A, "World", lambda directory: w)
+    monkeypatch.setattr(A, "exits", lambda: [("OWN",), ("FIX", .01, .01, 240)])
+    assert not A.due(tmp_path) and list(A.wishes(tmp_path)) == []
+    np.savez(tmp_path / "winners-inputs.npz", key=np.zeros(1))
+    assert A.due(tmp_path)
+    assert not A.run(tmp_path, minutes=0, log=lambda *a, **k: None) and A.due(tmp_path)        # no time: goes on later
+    assert A.run(tmp_path, log=lambda *a, **k: None) and not A.due(tmp_path) and not A.step(tmp_path)
+    s, tests = A.load(tmp_path), A.tests_of(tmp_path)
+    assert len(s["campaigns"]) == 1 and s["campaigns"][0]["finished"] and tests and tests[0]["name"] == "AS_001_01" and tests[0]["confirmed"]
+    told = A.summary(s, tests)
+    assert told["tried"] == told["campaigns"][0]["tried"] > 0 and told["confirmed"] >= 1 and told["nearest"][0]["method"] == "S"
+    json.dumps(told, allow_nan=False)
+    os.utime(tmp_path / "winners-inputs.npz", (1, 1))                           # files were written again, but nothing in them is new
+    assert A.due(tmp_path) and A.run(tmp_path, log=lambda *a, **k: None)
+    assert len(A.load(tmp_path)["campaigns"]) == 1 and A.tests_of(tmp_path) == tests
+    w.words["z"] = w.words["b"]
+    w.conditions = [*w.conditions, "z", "z*"]
+    os.utime(tmp_path / "winners-inputs.npz", (2, 2))
+    assert A.run(tmp_path, log=lambda *a, **k: None)
+    s = A.load(tmp_path)
+    assert len(s["campaigns"]) == 2 and s["campaigns"][1]["new"] == {"conditions": 2, "exits": 0, "methods": 0} and s["campaigns"][1]["tried"] < s["campaigns"][0]["tried"]
+    assert A.needed(2) < A.needed(1)
+
+
+def test_a_failure_waits(tmp_path):
+    np.savez(tmp_path / "winners-inputs.npz", key=np.zeros(1))
+    s = A.load(tmp_path)
+    s["failed"] = 1000.0
+    A.put(A.folder(tmp_path) / "state.json", s)
+    assert not A.due(tmp_path, now=lambda: 1000.0 + A.FAILED - 1) and A.due(tmp_path, now=lambda: 1000.0 + A.FAILED)
+
+
+def test_lots_of_earlier_entries_do_not_change_when_the_journal_grows():
+    enter, side = np.sort(np.repeat(np.arange(1000), 3)), np.ones(3000, "i8")
+    lot = lambda n: np.concatenate([k + a for k, a in ((W.by_lot(enter[:1500], side[:1500]), 0), (W.by_lot(enter[1500:n], side[1500:n]), 1500))])  # noqa: E731
+    assert np.array_equal(lot(2400)[:500], lot(3000)[:500])
