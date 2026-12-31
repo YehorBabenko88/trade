@@ -10,6 +10,7 @@ import * as Smart from './smart_reason.js';
 import * as Known from './known_reason.js';
 import * as Flow from './flow_reason.js';
 import * as Winners from './winners_reason.js';
+import * as Search from './search_reason.js';
 
 const pct = (v, d = 1) => (v > 0 ? '+' : '') + (v * 100).toFixed(d).replace('.', ',') + ' %';
 const x = v => '×' + v.toFixed(2).replace('.', ',');
@@ -76,19 +77,20 @@ const NAME = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)_(?:(BOUNCE|BREAK)_)?([A-Z0
 
 /** Parts of a variant's name, or null when it is not one of these strategies. */
 export function parse(run) {
-  const other = Winners.parse(run) || Learned.parse(run) || Smart.parse(run) || Known.parse(run) || Flow.parse(run) || Scalper.parse(run) || Research.parse(run);
+  const other = Search.parse(run) || Winners.parse(run) || Learned.parse(run) || Smart.parse(run) || Known.parse(run) || Flow.parse(run) || Scalper.parse(run) || Research.parse(run);
   if (other) return other;
   const m = NAME.exec(run || '');
   if (!m || !Object.hasOwn(RULES, m[5]) || (m[1] === 'UR') !== !!m[4]) return null;
   return {mode: m[1] === 'UT' ? 'TOWARD' : m[4], kind: m[2], tf: m[3], rule: m[5], role: m[6]};
 }
-export const levelName = p => p.learned || p.winners ? 'цена решения' : p.smart ? Smart.levelName(p) : p.known ? Known.levelName(p) : p.flow ? Flow.levelName(p) : p.research ? Research.levelName(p) : p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
+export const levelName = p => p.search ? Search.levelName(p) : p.learned || p.winners ? 'цена решения' : p.smart ? Smart.levelName(p) : p.known ? Known.levelName(p) : p.flow ? Flow.levelName(p) : p.research ? Research.levelName(p) : p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
 const targetName = p => (p.kind === 'POC' ? 'POC ' : 'экстремум ') + TF[p.tf];
 
 /** The variant in words, for the list of runs. */
 export function title(run) {
   const p = parse(run);
   if (!p) return null;
+  if (p.search) return Search.title(p);
   if (p.winners) return Winners.title(p);
   if (p.learned) return Learned.title(p);
   if (p.smart) return Smart.title(p);
@@ -108,6 +110,7 @@ const when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
 export function reason(run, d) {
   const p = parse(run);
   if (!p || !d || !d.values) return null;
+  if (p.search) return Search.reason(p, d, FEATURES);
   if (p.winners) return Winners.reason(p, d, FEATURES);
   if (p.learned) return Learned.reason(p, d, FEATURES);
   if (p.smart) return Smart.reason(p, d);
@@ -141,10 +144,10 @@ export function statRows(rows) {
     kept: Number.isFinite(r.sealed_net_bps) && Number.isFinite(r.rest_bps) ? Math.sign(r.sealed_net_bps) === Math.sign(r.net_bps) : null}))
     .sort((a, b) => a.q - b.q || b.net_bps - a.net_bps);
 }
-const module = p => p.winners ? Winners : p.learned ? Learned : p.smart ? Smart : p.known ? Known : p.flow ? Flow : p.scalp ? Scalper : Research;
+const module = p => p.search ? Search : p.winners ? Winners : p.learned ? Learned : p.smart ? Smart : p.known ? Known : p.flow ? Flow : p.scalp ? Scalper : Research;
 /** The price zone of an entry (order block, gap), for the chart; null when the trade has none. */
 export const zone = (run, d) => { const p = parse(run); return p?.smart ? Smart.zone(p, d) : p?.flow ? Flow.zone(p, d) : null; };
 /** The lines an entry was read from (Fibonacci, figures, fractals); null when the trade has none. */
 export const shape = (run, d) => { const p = parse(run); return p?.known ? Known.shape(p, d) : p?.flow ? Flow.shape(p, d) : null; };
-globalThis.TerminanStrategyReason = {indicator: f => FEATURES[f]?.[0] || f, strategy: run => { const p = Winners.parse(run); return p ? Winners.strategy(p) : run; }, zone, shape, parse, title, reason, statRows, levelName,
+globalThis.TerminanStrategyReason = {indicator: f => FEATURES[f]?.[0] || f, entry: Search.entry, exit: Search.exit, condition: c => Search.condition(c, FEATURES), strategy: run => { const p = Winners.parse(run); return p ? Winners.strategy(p) : run; }, zone, shape, parse, title, reason, statRows, levelName,
   summary: (p, r) => module(p).summary(p, r, FEATURES), settingRows: (p, rows) => module(p).settingRows(p, rows)};

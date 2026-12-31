@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import data, engine, evaluate, hypothesis_language as hl, run_pairs as rp, run_situations as rs, stats, winners_losers as W
+from . import adapter_maker, data, engine, evaluate, hypothesis_language as hl, run_pairs as rp, run_situations as rs, stats, winners_losers as W
 from .engine import njit
 from .seconds import pace
 
@@ -213,6 +213,7 @@ class World:
         d = Path(directory)
         self.m = m = data.load(directory)
         self.prices, self.last = Prices(m), int(m["t"][-1])
+        adapter_maker.register(adapter_maker.load(directory))
         cuts = (SEARCH_END, CHECK_END)
         self.methods = {k: v for k, v in W.trades_of(directory, m, cuts).items() if v["source"][0] != "math_hypotheses"}         # that journal shows only what did well in the test years
         i = rp.slots(m)
@@ -629,6 +630,19 @@ def run(directory, minutes=25, log=print):
     return True
 
 
+def say(name):
+    """A word in Russian; None for a parameter, which the page knows itself."""
+    w = name.rstrip("*")
+    if w.startswith("FORMULA."):
+        return f"формула {int(w[-6:-3])}.{int(w[-2:])} движка" + (", по сделке" if name.endswith("*") else "")
+    if "." not in w and "@" not in w:
+        return None
+    try:
+        return hl.words(w).strip("[]") + (", по сделке" if name.endswith("*") else "")
+    except (KeyError, ValueError):
+        return w
+
+
 def summary(state, tests):
     """What the page shows: how much was compared, what luck finds, what is new, what was tested."""
     total = lambda kind: sum(v["tried"] for v in state[kind].values())           # noqa: E731
@@ -637,7 +651,12 @@ def summary(state, tests):
     return {"strategy": "AS_ALL", "verdict": "контроль", "methods": len(state["methods"]), "few": state["few"], "conditions": len(names), "exits": len(state["exits"]), "tried": total("methods"), "luck_tried": total("luck"),
             "left": state.get("left", 0), "best": best[0][0][0] if best else None, "luck": max((b[0] for v in state["luck"].values() for b in v["best"]), default=None),
             "tested": len(tests), "confirmed": sum(x["confirmed"] for x in tests), "campaigns": state["campaigns"][-12:],
-            "nearest": [{"method": n, "exit": b[2], "conditions": [[names[c[0]], c[1], c[2]] for c in b[3]], "t": b[1], "trades": b[4]} for b, n in best]}
+            "nearest": [{"method": n, "exit": b[2], "conditions": [[names[c[0]], c[1], say(names[c[0]])] for c in b[3]], "t": b[1], "trades": b[4]} for b, n in best],
+            "tests": [{k: x[k] for k in ("name", "method", "exit", "test", "t", "confirmed", "verdict")} | {"conditions": [[c[0], c[1], say(c[0])] for c in x["conditions"]], "check": brief(x["check"]), "sealed": brief(x["sealed"])} for x in tests[-20:]]}
+
+
+def brief(x):
+    return {k: x.get(k) for k in ("trades", "net_bps", "win_rate", "p")}
 
 
 def publish(directory, symbol="BTCUSDT", world=None):
@@ -653,7 +672,7 @@ def publish(directory, symbol="BTCUSDT", world=None):
                 continue
             r, y, last = chosen(world, one["method"], one["exit"], one["conditions"])
             now, q = judged(world, one), world.methods[one["method"]]
-            rec = {**one, "strategy": one["name"], "sealed": now["sealed"], "fresh": now["fresh"], "walk_forward": one["check"], "holdout": now["sealed"], "source": q["source"][0]}
+            rec = {**one, "strategy": one["name"], "conditions": [[*c, say(c[0])] for c in one["conditions"]], "sealed": now["sealed"], "fresh": now["fresh"], "walk_forward": one["check"], "holdout": now["sealed"], "source": q["source"][0]}
             rec["verdict"] = verdict(rec)
             records.append(rec)
             configs[one["name"]] = [{"config": k, **{c: now[k].get(c) for c in ("trades", "win_rate", "net_bps")}} for k in ("search", "check", "sealed", "fresh")]
@@ -666,7 +685,7 @@ def publish(directory, symbol="BTCUSDT", world=None):
                 px = float(q["price"][r["at"][k]]) if kept else float(m["o"][i])
                 gross = float(q["gross"][r["at"][k]]) if kept else float(y[k]) + (0 if one["exit"][0] == "PAIR" else 2 * rp.MARKET)
                 key = signal(one["name"], str(int(r["id"][k])), int(r["enter"][k]))
-                told_[key] = {"signal_ms": int(r["enter"][k]), "side": s, "method": one["method"], "exit": one["exit"], "because": [[c[0], c[1], number(x[k, z], 4)] for z, c in enumerate(one["conditions"])],
+                told_[key] = {"signal_ms": int(r["enter"][k]), "side": s, "method": one["method"], "exit": one["exit"], "because": [[c[0], c[1], number(x[k, z], 4), say(c[0])] for z, c in enumerate(one["conditions"])],
                               "values": {}, "checks": ["past_only", "closed_before_taught"]}
                 yield (one["name"], key, "1m", "SEARCH", px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL, None, None, store.at(j), px * (1 + s * gross) if one["exit"][0] != "PAIR" else float(m["c"][j]), "TIME",
                        NOTIONAL * gross, NOTIONAL * (gross - float(y[k])), NOTIONAL * float(y[k]))

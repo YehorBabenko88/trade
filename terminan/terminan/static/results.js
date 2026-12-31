@@ -24,6 +24,8 @@ export const FAMILIES = Object.freeze({
   learned_filter: ['Обучение на всех сделках', 'Модель учится на сделках остальных стратегий и пропускает только лучшие входы.'],
   moving_exits: ['Подвижные стоп и тейк-профит', 'Входы других стратегий, но выход двигается вслед за ценой.'],
   winners_losers: ['Отбор по удачным и неудачным сделкам', 'Каждая стратегия ещё раз, но только с входами, похожими на её прибыльные сделки.'],
+  hedge_pairs: ['Лонг и шорт одновременно', 'Открыть обе стороны сразу: одна возьмёт прибыль, другую закроет стоп, ликвидация или хедж.'],
+  auto_search: ['Автопоиск', 'Программа сама сочетает входы, условия и выходы и проверяет лучшие находки.'],
   trader_rules: ['Правила чужих трейдеров', 'Повторять входы, похожие на сделки успешных трейдеров.'],
 });
 export const EARLY = Object.freeze({
@@ -77,7 +79,7 @@ export function scaleOf(rows) {
   return {lo: lo - pad, hi: hi + pad, at: (x, w) => (x - lo + pad) / (hi - lo + 2 * pad) * w};
 }
 // The run that carries a variant's verdict: the name in the journal ends with its role.
-const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: '', winners_losers: ''};
+const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: '', winners_losers: '', auto_search: ''};
 export const runOf = (strategy, name) => name + (ROLE[strategy] ?? '_WF');
 export const tradesLink = (strategy, run) => '/strategies?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:' + strategy, ...(run ? {run} : {})});
 
@@ -92,6 +94,17 @@ export function contrast(r) {
 export const SIDES = Object.freeze({high: 'высоко', low: 'низко', middle: 'как обычно'});
 /** What repeats in the most strategies on one side and seldom on the other. */
 export const repeated = (r, kind, most = 6) => (r.common_patterns || []).filter(p => p[kind] > p[kind === 'good' ? 'bad' : 'good']).sort((a, b) => b[kind] - a[kind]).slice(0, most);
+
+/** What the automatic search has compared, against the same search on shuffled results: one paragraph. */
+export function searched(r) {
+  const head = `Программа сравнила ${count(r.tried)} ${plural(r.tried, 'сочетание', 'сочетания', 'сочетаний')}: ${count(r.methods)} ${plural(r.methods, 'вход', 'входа', 'входов')}, ${count(r.conditions)} ${plural(r.conditions, 'условие', 'условия', 'условий')} и ${count(r.exits)} ${plural(r.exits, 'выход', 'выхода', 'выходов')}. Второй раз одно и то же она не считает.`;
+  const luck = !fin(r.best) ? '' : r.best > (r.luck || 0) ? ` Лучшая находка сильнее того, что даёт случайность (${num(r.best)} против ${num(r.luck || 0)}).` : ` Лучшая находка не сильнее того, что даёт случайность (${num(r.best)} против ${num(r.luck || 0)}).`;
+  const end = !r.tested ? ' До проверки на 2024–2025 годах не дошло ни одно сочетание.' : ` На 2024–2025 годах ${plural(r.tested, 'проверено', 'проверены', 'проверено')} ${count(r.tested)}, ${plural(r.confirmed, 'подтвердилось', 'подтвердились', 'подтвердилось')} ${count(r.confirmed)}.`;
+  return head + luck + end + (r.left ? ` Сейчас идёт новый перебор, осталось входов: ${count(r.left)}.` : '');
+}
+const num = v => v.toFixed(1).replace('.', ',');
+/** What was new in a look: «новых входов 3, условий 12». */
+export const novelty = n => [['methods', 'входов'], ['conditions', 'условий'], ['exits', 'выходов']].filter(([k]) => n?.[k]).map(([k, word]) => `${word}: ${count(n[k])}`).join(', ') || 'ничего';
 
 // ------------------------------------------------------------ the page
 function start() {
@@ -185,6 +198,24 @@ function start() {
     };
     show(false); $('contrast').hidden = false;
   }
+  async function search() {
+    const r = (await patient('/api/strategy-view/configs?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:auto_search', name: 'AS_ALL'}))).record;
+    if (!r?.tried) return;
+    const W = window.TerminanStrategyReason, tone = v => !fin(v) ? '' : v > 0 ? 'good' : 'bad', cell = v => el('td', 'num ' + tone(v), percent(v)), day = t => new Date(t).toLocaleDateString('ru-RU');
+    $('search-text').textContent = searched(r);
+    $('search-looks').replaceChildren(...[...r.campaigns].reverse().map(c => { const tr = el('tr');
+      tr.append(el('td', '', day(c.made_ms)), el('td', 'words', novelty(c.new)), el('td', 'num', count(c.tried)), el('td', 'num', c.finished ? count(c.tested) : 'идёт'), el('td', 'num', c.finished ? count(c.confirmed) : 'идёт')); return tr; }));
+    const words = x => [W.entry(x.method), x.conditions.length ? 'если ' + x.conditions.map(W.condition).join('; ') : 'без условий', 'выход: ' + W.exit(x.exit)];
+    const tests = [...(r.tests || [])].reverse(), rows = tests.length ? tests : r.nearest.slice(0, 8);
+    $('search-kind').textContent = tests.length ? 'Проверенные находки' : 'Ближе всего к порогу, проверки ещё не заслужили';
+    $('search-rows').replaceChildren(...rows.map(x => {
+      const tr = el('tr'), name = el('td', 'words'), [what, when, out] = words(x);
+      if (x.name) { const a = link(tradesLink('auto_search', x.name), what); a.classList.remove('open-link'); name.append(a); } else name.append(what);
+      name.append(el('div', 'muted', when), el('div', 'muted', out));
+      tr.append(name, el('td', 'num', fin(x.t) ? num(x.t) : ''), el('td', 'num', x.check ? count(x.check.trades) : 'не проверялась'), x.check ? cell(x.check.net_bps) : el('td'), x.sealed ? cell(x.sealed.net_bps) : el('td'), el('td', '', x.name ? (x.confirmed ? 'Подтвердилась' : 'Не подтвердилась') : ''));
+      return tr; }));
+    $('search').hidden = false;
+  }
   async function early(known) {
     for (const [id, [name, idea]] of Object.entries(EARLY)) {
       if (known.has(id)) continue;
@@ -205,6 +236,7 @@ function start() {
       const d = await patient('/api/math-view?symbol=BTCUSDT', () => { $('answer-note').textContent = 'База ещё просыпается после запуска, подождите до минуты.'; });
       const journals = d.journals || [];
       total(journals); families(journals); if (!journals.length) $('family-list').replaceChildren(el('p', 'wait', 'Проверенных семейств пока нет.'));
+      search().catch(() => { /* hidden until the first look is over */ });
       winners().catch(() => { /* the section stays hidden until the comparison is there */ });
       await early(new Set(journals.map(j => j.strategy)));
     } catch (e) {
