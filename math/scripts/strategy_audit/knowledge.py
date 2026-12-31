@@ -57,9 +57,11 @@ WANTED = {
     "Оптимальная остановка": "optimal stopping|free boundary", "Каузальный вывод": "causal inference|causal discovery|granger", "Тензорные разложения": "tensor (?:decomposition|network|train)",
     "Перколяция и критические явления": "percolation|criticality|phase transition|renormali[sz]ation", "Гауссовские процессы и ядра": "gaussian process|reproducing kernel|kernel method",
     "Теория игр": "game theor|nash equilibri", "Энтропийные неравенства и концентрация": "concentration inequalit|log[- ]sobolev", "Стохастические уравнения в частных производных": "spde|stochastic partial",
-    "Клеточные автоматы и сложность": "cellular automat|kolmogorov complexity|algorithmic information", "Геометрия Финслера и метрическая геометрия": "finsler|gromov|alexandrov space"}
+    "Клеточные автоматы и сложность": "cellular automat|kolmogorov complexity|algorithmic information", "Геометрия Финслера и метрическая геометрия": "finsler|gromov|alexandrov space",
+    "Резервуарные вычисления": "reservoir comput|echo state|liquid state machine", "Нейронные сети и машинное обучение": "neural net|deep learning|machine learning|transformer(?:s| model| network| architecture)|attention mechanism",
+    "Обучение с подкреплением": "reinforcement learning|(?:multi-armed |combinatorial |bernoulli |contextual )?bandits?\\b|q-learning|markov decision", "Временные ряды": "time[- ]series|autoregress|garch\\b|arima\\b"}
 WANTED_IDS = dict(zip(WANTED, ("SYMPLECTIC", "SHEAF", "MALLIAVIN", "MEANFIELD", "BSDE", "QUANTUM", "PADIC", "LIE", "SOLITON", "STOPPING", "CAUSAL", "TENSOR", "CRITICAL", "KERNEL", "GAME",
-                               "CONCENTRATION", "SPDE", "COMPLEXITY", "METRIC")))        # their names once ``adapter_maker`` has made a translator
+                               "CONCENTRATION", "SPDE", "COMPLEXITY", "METRIC", "RESERVOIR", "NETWORK", "REINFORCE", "SERIES")))        # their names once ``adapter_maker`` has made a translator
 _FIELDS = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in PHRASES.items()}
 _WANTED = {k: re.compile(r"\b(?:" + v + ")", re.I) for k, v in WANTED.items()}
 _TOOLS = {k: re.compile(r"\b(?:" + p.phrase + ")", re.I) for k, p in PARTS.items() if p.phrase}
@@ -103,7 +105,10 @@ def read_paper(ident, title, abstract, date, categories):
 
 def load(directory):
     file = file_of(directory)
-    return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"papers": {}, "tried": 0, "updated": 0, "errors": []}
+    state = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"papers": {}, "tried": 0, "updated": 0, "errors": []}
+    for p in state["papers"].values():                               # papers read before a field was added: at least their titles are recognised
+        p["wanted"] += [k for k, r in _WANTED.items() if k not in p["wanted"] and r.search(p["title"])]
+    return state
 
 
 def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print):

@@ -1,9 +1,11 @@
 """Papers become links between fields; their text is only compared with fixed phrases."""
+import json
+
 import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from strategy_audit import hypothesis_language as hl, hypothesis_spaces as hs, knowledge as kn, outside  # noqa: E402
+from strategy_audit import adapter_maker as am, adapter_parts as ap, hypothesis_language as hl, hypothesis_spaces as hs, knowledge as kn, outside  # noqa: E402
 
 ENTRY = """<entry><id>http://arxiv.org/abs/{id}</id><title>{title}</title><summary>{text}</summary><published>{date}T00:00:00Z</published><category term="{cat}"/></entry>"""
 
@@ -60,3 +62,36 @@ def test_every_field_has_phrases_and_sentences_cross_the_links():
     lang.links = [("ROUGH", "TOPOLOGY", 4), ("ROUGH", "COPULA", 9)]
     plain = [s for s in (hl.bridge(rng, lang) for _ in range(300)) if hl.size(s) == 3]
     assert plain and all(hl.fields(s) == ("ROUGH", "TOPOLOGY") for s in plain if len(hl.fields(s)) == 2 and "ZETA" not in hl.fields(s))
+
+
+def test_a_paper_read_before_its_field_was_known_is_recognised_by_its_title(tmp_path):
+    papers = {str(i): {"title": t, "date": "2026-12-01", "categories": [], "fields": [], "wanted": [], "tools": [], "market": False}
+              for i, t in enumerate(("Balancing Stability in Reservoir Computing", "Poisson Limits of Bernoulli Bandits", "Clustering time series", "Shallow neural network surfaces", "Oil reservoirs"))}
+    file = kn.file_of(tmp_path)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({"papers": papers, "tried": 0, "updated": 0, "errors": []}), encoding="utf-8")
+    assert [kn.fields(p) for p in kn.load(tmp_path)["papers"].values()] == [["RESERVOIR"], ["REINFORCE"], ["SERIES"], ["NETWORK"], []]
+
+
+def test_the_learning_parts_know_what_they_are_made_for():
+    chance, law = (lambda seed: am.chance(400, seed)[:, :, hs.MOVE]), (lambda name: am.law(name, 400, 3)[:, :, hs.MOVE])
+    circles, holds, returns, storms, none = law("circles"), law("holds"), law("returns"), law("storms"), chance(5)
+    assert am.above(ap.echo(circles), ap.echo(none)) > .9                                   # a pattern learned in the window goes on
+    assert (ap.neuron(circles)[:, -30:] ** 2).mean() < .85 * (ap.neuron(circles)[:, :20] ** 2).mean()   # the neuron gets better
+    assert ap.agent(holds)[:, -40:].mean() > .05 and ap.agent(returns)[:, -40:].mean() > .05 and abs(ap.agent(none).mean()) < .03
+    up = holds[:, -1] > holds.mean(1)
+    assert ap.policy(holds)[up].mean() > .05 > -.05 > ap.policy(holds)[~up].mean()
+    assert am.above(ap.arch(storms), ap.arch(none)) > .9 and ap.arch(ap.calm(storms)).mean() < .75 * ap.arch(storms).mean()   # a good part of the storm was expected
+    r = ap.residual(holds)
+    assert abs((ap.standard(r)[:, 1:] * ap.standard(r)[:, :-1]).mean()) < .05
+    a = ap.attention(am.chance(5, 1)[:, :, list(hs.TAPE)])
+    assert np.allclose(a.sum(2), 1) and (a >= 0).all()
+
+
+def test_the_learning_parts_know_nothing_of_what_comes_later():
+    x = am.chance(20, 9)[:, :, hs.MOVE]
+    y = x.copy()
+    y[:, [-1, -2]] = x[:, [-2, -1]]                                # another end with the same mean and spread
+    for f, lost in ((ap.reservoir, 0), (ap.neuron, 4), (ap.agent, 1), (ap.calm, 0)):
+        k = x.shape[1] - 2 - lost
+        assert np.allclose(f(x)[:, :k], f(y)[:, :k]) and not np.allclose(f(x), f(y)), f.__name__

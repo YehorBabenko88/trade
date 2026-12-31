@@ -428,6 +428,101 @@ def ground(q):
     return np.linalg.eigvalsh(symmetric(q))[:, 0]
 
 
+# ---- machines that learn: each starts from nothing in every window, so that it knows only the window
+
+NODES = 6
+_net = np.random.default_rng(23)
+WIRES = _net.standard_normal((NODES, NODES))
+WIRES *= .9 / np.abs(np.linalg.eigvals(WIRES)).max()                 # below one: the state forgets its beginning
+INLETS = _net.uniform(-1, 1, NODES)
+
+
+def reservoir(x):
+    """States of a fixed random recurrent network that the sequence is fed into (the same network for every window)."""
+    z, out = standard(x), np.zeros((*x.shape, NODES))
+    state = np.zeros((len(x), NODES))
+    for i in range(x.shape[1]):
+        state = .5 * state + .5 * np.tanh(state @ WIRES.T + z[:, i, None] * INLETS)
+        out[:, i] = state
+    return out
+
+
+def echo(x):
+    """An echo state network that learns the next step in the first two thirds of the window: how well it tells the last third."""
+    z, h = standard(x), reservoir(x)
+    n = x.shape[1] * 2 // 3
+    a, b = h[:, :n - 1], z[:, 1:n, None]
+    w = np.linalg.solve(a.transpose(0, 2, 1) @ a + .01 * n * np.eye(NODES), a.transpose(0, 2, 1) @ b)
+    said, was = (h[:, n - 1:-1] @ w)[:, :, 0], z[:, n:]
+    return (standard(said) * standard(was)).mean(1)
+
+
+def neuron(x, lags=4, rate=.2):
+    """Errors of a neuron that learns the next step from the last four by gradient descent while the window goes by."""
+    z = standard(x)
+    w, out = np.zeros((len(x), lags)), np.zeros((len(x), x.shape[1] - lags))
+    for i in range(lags, x.shape[1]):
+        past = z[:, i - lags:i]
+        out[:, i - lags] = e = z[:, i] - (w * past).sum(1)
+        w += rate * e[:, None] * past / (1 + (past ** 2).sum(1, keepdims=True))
+    return out
+
+
+def attention(p):
+    """Attention of the present states to the past ones: softmax of their products, each row sums to one."""
+    z = standard(thin(p))
+    a = z @ z.transpose(0, 2, 1) / math.sqrt(z.shape[2])
+    a = np.exp(a - a.max(2, keepdims=True))
+    return a / a.sum(2, keepdims=True)
+
+
+def _agent(x, rate=.1):
+    z = standard(x)
+    w, q, gains = np.arange(len(x)), np.zeros((len(x), 2)), np.zeros((len(x), x.shape[1] - 1))
+    for i in range(1, x.shape[1]):
+        s = (z[:, i - 1] > 0).astype("i8")
+        gains[:, i - 1] = np.tanh(4 * q[w, s]) * z[:, i]
+        q[w, s] += rate * (z[:, i] - q[w, s])
+    return gains, q[w, (z[:, -1] > 0).astype("i8")]
+
+
+def agent(x):
+    """Rewards of an agent that learns by its own trades whether to go with the last step or against it."""
+    return _agent(x)[0]
+
+
+def policy(x):
+    """What that agent would do now: above zero it would buy."""
+    return _agent(x)[1]
+
+
+# ---- time series
+
+def residual(x):
+    """What an autoregression of order two leaves unexplained (Yule and Walker)."""
+    z = standard(x)
+    r1, r2 = (z[:, 1:] * z[:, :-1]).mean(1), (z[:, 2:] * z[:, :-2]).mean(1)
+    d = np.maximum(1 - r1 ** 2, .05)
+    a, b = r1 * (1 - r2) / d, (r2 - r1 ** 2) / d
+    return z[:, 2:] - a[:, None] * z[:, 1:-1] - b[:, None] * z[:, :-2]
+
+
+def calm(x):
+    """Steps in units of the volatility that was known before each of them (exponential weights)."""
+    z = standard(x)
+    v, out = np.ones(len(x)), np.zeros_like(z)
+    for i in range(x.shape[1]):
+        out[:, i] = z[:, i] / np.sqrt(np.maximum(v, .05))
+        v = .9 * v + .1 * z[:, i] ** 2
+    return out
+
+
+def arch(x):
+    """Does a large step follow a large one? Mean correlation of the sizes at five lags."""
+    z = standard(np.abs(standard(x)))
+    return np.mean([(z[:, k:] * z[:, :-k]).mean(1) for k in range(1, 6)], 0)
+
+
 class Part(NamedTuple):
     takes: str
     gives: str
@@ -472,6 +567,15 @@ PARTS = {
     "causes": Part("P", "R", "второй поток — причина первого", causes, ("CAUSAL",), "causal|granger"), "together": Part("P", "R", "сила общего поля", mean_field, ("MEANFIELD",), "mean[- ]field|interacting particle"),
     "forecast": Part("P", "R", "прогноз по похожим состояниям", forecast, ("KERNEL",), "gaussian process|kernel regression|nonparametric"),
     "snell": Part("T", "R", "ценность права подождать", snell, ("STOPPING",), "optimal stopping|snell|free boundary"), "backward": Part("T", "R", "цена по обратному уравнению", backward, ("BSDE",), "backward stochastic|bsde"),
+    "reservoir": Part("S", "P", "состояния случайной нейросети-резервуара", reservoir, ("RESERVOIR",), "reservoir|echo state|recurrent"),
+    "echo": Part("S", "R", "предсказуемость для эхо-сети", echo, ("RESERVOIR",), "reservoir|echo state|readout"),
+    "neuron": Part("S", "S", "ошибки нейрона, который учится на ходу", neuron, ("NETWORK",), "neural|gradient descent|perceptron|online learning"),
+    "attention": Part("P", "Q", "внимание к прошлым состояниям", attention, ("NETWORK",), "attention|transformer|softmax"),
+    "agent": Part("S", "S", "награды агента, который учится на своих сделках", agent, ("REINFORCE",), "reward|bandit|agent|regret"),
+    "policy": Part("S", "R", "решение обучившегося агента", policy, ("REINFORCE",), "polic|q-learning|value function"),
+    "residual": Part("S", "S", "остаток авторегрессии", residual, ("SERIES",), "autoregress|arma|residual|innovation"),
+    "calm": Part("S", "S", "шаги в единицах ожидаемой волатильности", calm, ("SERIES",), "garch|heteroske|conditional variance"),
+    "arch": Part("S", "R", "крупный шаг после крупного", arch, ("SERIES",), "garch|volatility cluster|arch effect"),
     "game": Part("G", "R", "цена игры", game, ("GAME",), "zero[- ]sum|nash|minimax"), "hyperbolic": Part("M", "R", "близость к дереву (Громов)", hyperbolic, ("METRIC",), "hyperbolic|gromov"),
     "antisymmetric": Part("Q", "R", "несимметричность", antisymmetric, (), "antisymmetr|irreversib"), "corner": Part("Q", "R", "связь первого с последним", corner), "ground": Part("Q", "R", "нижний уровень энергии", ground, (), "ground state|spectral gap|lowest eigenvalue")}
 MATRICES = "QTGM"
