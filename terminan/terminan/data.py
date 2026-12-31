@@ -466,7 +466,8 @@ VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
 JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp",
                       "strategy_audit", "untouched_levels", "second_scalper", "level_situations", "grid_baskets", "neural_walk", "math_hypotheses",
                       "moving_exits", "learned_filter", "smart_money", "known_methods",
-                      "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search")
+                      "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search",
+                      "tape_patterns", "market_models")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

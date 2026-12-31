@@ -15,6 +15,11 @@ Every variant with at least 100 trades before 2026 in at least 26 weeks. The uni
   For leverage 1, 3 and 10: the middle result, the share of years with a loss, the drawdown that one year in twenty exceeds, and the share of years in which half
   of the account is lost on the way.
 
+A position that is open at the end of a week is valued at the price of that moment, and what is open when 2026 begins is closed there. (The first run counted a
+trade only when it was closed before 2026. A strategy without a stop closes its winners and keeps its losers, so exactly those strategies came first, with 98 %
+of winning trades and no drawdown. Corrected after that run; nothing else was changed.) ``math_hypotheses`` stay out: the journal keeps only those formulas that did
+well in the test years, so here they would pass for luck-proof by their choice alone. Falls within a week stay unseen: the real drawdown is not smaller.
+
 2026 chooses nothing: it is only told. The service repeats all of this when a journal has changed (``due``). Written before any result.
 """
 from __future__ import annotations
@@ -36,6 +41,7 @@ from .engine import njit
 WEEK = 7 * 86_400_000
 LUCK, MOVES, YEARS, LEAST, WEEKS, MANY = 2000, 300, 2000, 100, 26, 20_000
 LEVERAGE = (1, 3, 10)
+CHOSEN = ("math_hypotheses",)
 SHOWN = 25
 
 
@@ -86,6 +92,23 @@ def at_once(enter, leave):
     return max(1.0, float(np.quantile(np.arange(1, len(a) + 1) - np.searchsorted(b, a, side="right"), .95)))
 
 
+def by_week(first, weeks, enter, leave, side, price, gross, net, prices):
+    """(result of every week, net of every trade): open positions are valued at ``prices[k]``, the price at the end of week ``k``; the last one closes all."""
+    end = first + weeks * WEEK
+    late = leave >= end
+    cost = gross - net
+    part = np.where(late, (end - enter) / np.maximum(leave - enter, 1), 1.0)
+    fees = np.minimum(np.abs(cost), .0012)                                       # the rest is funding, paid for the time the position was held
+    value = side * (prices[-1] / price - 1)
+    net = np.where(late, value - fees - (cost - fees) * part, net)
+    a, b = (enter - first) // WEEK, np.where(late, weeks - 1, (leave - first) // WEEK)
+    have = np.cumsum(np.bincount(b, net, weeks))
+    # open at the end of the weeks a .. b-1: sum of side * (prices / price - 1)
+    held = lambda v: np.cumsum(np.bincount(a, v, weeks + 1) - np.bincount(b, v, weeks + 1))[:weeks]      # noqa: E731
+    have = have + prices * held(side / price) - held(side)
+    return np.diff(have, prepend=0.0), net
+
+
 def luck(table, draws=LUCK, seed=0):
     """``table[strategy, week]`` of sums (zero without trades), all over the same weeks. (t, p of each, best t of every draw)."""
     n = table.shape[1]
@@ -110,7 +133,7 @@ def fingerprint(directory):
         if ".part" not in f.name:
             with np.load(f) as z:
                 marks.append(f"{f.stem}|{z['mark']}")
-    return hashlib.sha256(("1|" + "\n".join(marks)).encode()).hexdigest()[:16]
+    return hashlib.sha256(("2|" + "\n".join(marks)).encode()).hexdigest()[:16]
 
 
 def file_of(directory):
@@ -130,32 +153,36 @@ def run(directory):
     unit[:1440] = 0
     first, sealed = int(m["t"][0]), evaluate.ms(evaluate.HOLDOUT)
     weeks = int((sealed - first) // WEEK)
+    ends = np.exp(logp[np.minimum(np.searchsorted(m["t"], first + WEEK * np.arange(1, weeks + 1)), len(logp) - 1)])
     rows, table, rng = [], [], np.random.default_rng(1)
     shifts = rng.integers(7 * 1440, len(logp) - 7 * 1440, MOVES)
     for (strategy, version), x in journal_export.load(directory).items():
+        if strategy in CHOSEN:
+            continue
         order = np.argsort(x["variant"], kind="stable")
         of = x["variant"][order]
         for part in np.split(order, np.flatnonzero(np.diff(of)) + 1):
             new = x["entry_ms"][part] >= sealed
-            old = part[~new & (x["exit_ms"][part] < first + weeks * WEEK) & np.isfinite(x["net"][part])]
-            when = ((x["exit_ms"][old] - first) // WEEK).astype("i8")
+            old = part[(x["entry_ms"][part] >= first) & (x["entry_ms"][part] < first + weeks * WEEK) & np.isfinite(x["net"][part]) & np.isfinite(x["gross"][part]) & (x["price"][part] > 0)]
+            when = ((x["entry_ms"][old] - first) // WEEK).astype("i8")
             if len(old) < LEAST or len(np.unique(when)) < WEEKS:
                 continue
             pace()
-            net, g = x["net"][old], x["gross"][old]
-            weekly = np.bincount(when, net, weeks)
-            many = at_once(x["entry_ms"][old], x["exit_ms"][old])
+            g, leave = x["gross"][old], np.minimum(x["exit_ms"][old], first + weeks * WEEK)
+            weekly, net = by_week(first, weeks, x["entry_ms"][old].astype("i8"), x["exit_ms"][old].astype("i8"), x["side"][old].astype("f8"), x["price"][old].astype("f8"), g, x["net"][old], ends)
+            many = at_once(x["entry_ms"][old], leave)
             alive = weekly[when.min():]
-            row = {"strategy": strategy, "version": version, "name": str(x["variants"][x["variant"][part[0]]]), "trades": len(old), "win_rate": round(float((net > 0).mean()), 4), "net_bps": round(float(net.mean() * 1e4), 2),
+            row = {"strategy": strategy, "version": version, "name": str(x["variants"][x["variant"][part[0]]]), "trades": len(old), "open_at_the_end": int((x["exit_ms"][old] >= first + weeks * WEEK).sum()), "win_rate": round(float((net > 0).mean()), 4), "net_bps": round(float(net.mean() * 1e4), 2),
                    "gross_bps": round(float(np.nanmean(g) * 1e4), 2) if np.isfinite(g).any() else None, "sealed_trades": int(new.sum()),
                    "sealed_bps": round(float(np.nanmean(x["net"][part[new]]) * 1e4), 2) if new.any() else None, "open_at_once": round(many, 1), "account": account(alive / many, rng)}
             pick = old[-MANY:]
             a = np.searchsorted(m["t"], x["entry_ms"][pick], side="right") - 1
-            b = np.minimum(np.searchsorted(m["t"], x["exit_ms"][pick], side="right") - 1, len(logp) - 1)
+            b = np.minimum(np.searchsorted(m["t"], np.minimum(x["exit_ms"][pick], first + weeks * WEEK), side="right") - 1, len(logp) - 1)
             ok = (a >= 1440) & (b >= a) & np.isfinite(x["gross"][pick]) & (unit[np.maximum(a, 0)] > 0)
             if ok.sum() >= LEAST:
                 a, b, side = a[ok].astype("i8"), b[ok].astype("i8"), x["side"][pick][ok].astype("f8")
-                real = float((x["gross"][pick][ok] / unit[a]).mean())
+                worth = np.where(x["exit_ms"][pick][ok] >= first + weeks * WEEK, side * (ends[-1] / x["price"][pick][ok] - 1), x["gross"][pick][ok])
+                real = float((worth / unit[a]).mean())
                 other = _moved(logp, unit, a, b, side, shifts)
                 row |= {"entry": round(real, 4), "entry_random": round(float(other.mean()), 4), "entry_p": round(float(((other >= real).sum() + 1) / (MOVES + 1)), 4)}
             rows.append(row)
@@ -211,7 +238,7 @@ def summary(directory):
     """The record of the page."""
     x = json.loads(file_of(directory).read_text(encoding="utf-8"))
     rows = x.pop("rows")
-    keep = lambda r: {k: r.get(k) for k in ("strategy", "version", "name", "trades", "win_rate", "net_bps", "sealed_bps", "sealed_trades", "t", "p", "remarkable", "entry_p")} | {"account": r["account"]}      # noqa: E731
+    keep = lambda r: {k: r.get(k) for k in ("strategy", "version", "name", "trades", "open_at_the_end", "win_rate", "net_bps", "sealed_bps", "sealed_trades", "t", "p", "remarkable", "entry_p")} | {"account": r["account"]}      # noqa: E731
     most = sorted((r for r in rows if r["trades"] >= 300), key=lambda r: -r["win_rate"])[:5]
     return {"strategy": "MC_ALL", "verdict": "контроль", **x, "best": [keep(r) for r in rows[:SHOWN]], "most_wins": [keep(r) for r in most]}
 

@@ -61,3 +61,15 @@ def test_a_whole_run_finds_the_strategy_that_knows_and_repeats_only_after_a_chan
     rows = {r["name"]: r for r in x["rows"]}
     assert rows["KNOWS"]["entry_p"] < .01 and rows["KNOWS"]["remarkable"] and not rows["COIN"]["remarkable"] and .005 < rows["COIN"]["entry_p"] < .995
     assert not mc.due(tmp_path) and mc.summary(tmp_path)["best"][0]["name"] == "KNOWS"
+
+
+def test_open_losers_are_counted_every_week_and_closed_at_the_end():
+    W, hour = mc.WEEK, 3_600_000
+    prices = np.array([90.0, 80.0, 70.0])                                                # the price at the end of each week
+    enter, leave = np.array([hour, hour, 2 * hour]), np.array([5 * hour, 100 * W, W + hour])
+    side, price = np.array([1.0, 1.0, -1.0]), np.array([100.0, 100.0, 100.0])
+    gross = np.array([.01, .5, .12])
+    weekly, net = mc.by_week(0, 3, enter, leave, side, price, gross, gross - .001, prices)
+    assert np.allclose(net, [.009, -.301, .119])                                         # the second one never closed: valued at 70, its later profit is unknown
+    assert np.allclose(weekly, [.009 - .1 + .1, -.1 + .119 - .1, -.301 + .2])
+    assert np.isclose(weekly.sum(), net.sum())

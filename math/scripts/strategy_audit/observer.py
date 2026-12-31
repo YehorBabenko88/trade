@@ -41,7 +41,7 @@ CHEAPEST, DEAREST = .0003, .0021                          # both sides together:
 MOVED = {"moving_exits", "learned_filter"}                # their stop is not where it was set at the entry
 BASKET = {"grid_baskets"}                                 # one row is one order of a grid: target and stop are those of the basket
 FEW = .005                                                # of the trades told by the second: the book is known in steps, a thrust between two of them is not seen
-SECONDS = {"second_scalper", "flow_scalp", "learned_filter", "book_tape_scalp", "density_bounce"}
+SECONDS = {"second_scalper", "flow_scalp", "learned_filter", "book_tape_scalp", "density_bounce", "tape_patterns"}
 
 
 def file_of(directory):

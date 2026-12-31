@@ -74,6 +74,8 @@ def unit(strategy, variant):
         return p[2]
     if strategy in ("flow_scalp", "neural_walk"):
         return p[1]
+    if strategy == "tape_patterns":
+        return "_".join(p[1:3])
     if strategy == "second_scalper":
         return "_".join(p[:2])
     if strategy == "level_situations":

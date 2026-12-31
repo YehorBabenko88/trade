@@ -26,6 +26,8 @@ export const FAMILIES = Object.freeze({
   winners_losers: ['Отбор по удачным и неудачным сделкам', 'Каждая стратегия ещё раз, но только с входами, похожими на её прибыльные сделки.'],
   hedge_pairs: ['Лонг и шорт одновременно', 'Открыть обе стороны сразу: одна возьмёт прибыль, другую закроет стоп, ликвидация или хедж.'],
   auto_search: ['Автопоиск', 'Программа сама сочетает входы, условия и выходы и проверяет лучшие находки.'],
+  tape_patterns: ['Лента: ускорение и рисунки', 'Входить только по ленте: она ускорилась, затихла или сделки сложились в знакомый рисунок.'],
+  market_models: ['Цена как жидкость', 'Торговать прогноз модели, в которой цена течёт под давлением покупок и продаж.'],
   trader_rules: ['Правила чужих трейдеров', 'Повторять входы, похожие на сделки успешных трейдеров.'],
 });
 export const EARLY = Object.freeze({
@@ -79,7 +81,7 @@ export function scaleOf(rows) {
   return {lo: lo - pad, hi: hi + pad, at: (x, w) => (x - lo + pad) / (hi - lo + 2 * pad) * w};
 }
 // The run that carries a variant's verdict: the name in the journal ends with its role.
-const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: '', winners_losers: '', auto_search: ''};
+const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: '', winners_losers: '', auto_search: '', market_models: ''};
 export const runOf = (strategy, name) => name + (ROLE[strategy] ?? '_WF');
 export const tradesLink = (strategy, run) => '/strategies?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:' + strategy, ...(run ? {run} : {})});
 

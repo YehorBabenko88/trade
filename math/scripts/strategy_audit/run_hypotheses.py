@@ -39,7 +39,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
+from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, monte_carlo, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -658,6 +658,8 @@ def work(directory):
                     publish(directory)                              # the page shows what the observer saw
                     continue
                 if auto_search.step(directory):                     # nothing, unless there are combinations that nobody has tried
+                    continue
+                if monte_carlo.step(directory):                     # nothing, unless a journal has changed since yesterday
                     continue
                 try:
                     outside.trickle(directory, min(wait, 600))      # sleeps when there is nothing left to read
