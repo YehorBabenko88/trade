@@ -360,7 +360,7 @@ test('the running cluster stands beside the tape: trades fly into it, a finished
     const before = (await curtain(page)).live.vol, minute = m.minute(), price = px(m.mid(minute) + 2);
     m.extra.push({id: 'big', t: m.now() - 1000, side: 'Buy', p: price, v: '900000'});
     m.shift += 4000;
-    d = await waitFor(page, x => x.livePoc === price, 'the trade has landed');
+    d = await waitFor(page, x => x.livePoc === price && x.live.vol - before >= 900000, 'the trade has landed');     // the row may have been the busiest before it
     assert.ok(d.live.vol - before >= 900000 && d.live.vol - before < 900000 + 5 * 3300, 'counted once: ' + (d.live.vol - before));
     const row = await page.locator(`#bookrows .ladder-row[data-price="${price}"]`).boundingBox(), cell = d.cells.find(c => c.price === price);
     assert.ok(Math.abs(row.y + row.height / 2 - cell.y) <= 1, 'one price, one row');
