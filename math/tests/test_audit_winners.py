@@ -89,3 +89,32 @@ def test_methods_and_versions():
              ("strategy_audit", "BOOK_FLOW_2026"): "BOOK_FLOW", ("legacy_grid", "LOW_TP20"): "LOW_TP20"}
     assert {k: W.unit(*k) for k in names} == names
     assert W.newest([("a", "1.0"), ("a", "2.0"), ("a", "10.0"), ("b", "1.0")]) == [("a", "10.0"), ("b", "1.0")]
+
+
+def test_the_record_of_all_and_what_is_stored():
+    from strategy_audit import winners_publish as P
+    records = []
+    for name, effect in (("A", .004), ("B", 0)):
+        q, x = world(effect, 8000)
+        records.append(W.one(name, q, x, NAMES, int(q["enter"][-1]) + 40 * DAY, 100)[0])
+    q, x = world(0, 8000)
+    few = {k: v[:100] if isinstance(v, np.ndarray) and len(v) == 8000 else v for k, v in q.items()}
+    records.append(W.one("C", few, x[:100], NAMES, int(q["enter"][-1]) + 40 * DAY, 100)[0])
+    W.finish(records)
+    s = P.summary({"records": records, "made_ms": 1})
+    assert (s["strategies"], s["judged"], s["better"]["TOP"], s["better"]["LUCK"]) == (3, 2, 1, 0)
+    assert s["rows"][0]["name"] == "WL_A" and s["rows"][0]["better"] and s["rows"][0]["kept_net"] > s["rows"][0]["net"] and s["common_patterns"][0]["feature"] == "delta_15m"
+    c = P.configs(records[0])
+    assert [r["config"] for r in c] == ["ALL", *W.RULES] and c[1]["trades"] < c[0]["trades"]
+    assert P.finite({"a": [float("nan"), 1.0]}) == {"a": [None, 1.0]}
+
+
+def test_copies_of_an_entry_do_not_hide_the_losers():
+    """Three settings with one stop and three targets: their losers are alike, their winners are not. The mean must stay."""
+    rng = np.random.default_rng(5)
+    n = 30_000
+    enter, side, won = np.repeat(np.arange(n), 3), np.ones(3 * n, "i8"), np.repeat(rng.random(n) < .4, 3)
+    net = np.where(won, np.tile([.01, .02, .03], n), -.01)
+    k = W.by_lot(enter, side)
+    assert len(k) == n and (np.diff(enter[k]) > 0).all() and net[k].mean() == pytest.approx(net.mean(), abs=3e-4)
+    assert (net[k] > 0).mean() == pytest.approx(won.mean()) and len(W.by_lot(enter[:0], side[:0])) == 0

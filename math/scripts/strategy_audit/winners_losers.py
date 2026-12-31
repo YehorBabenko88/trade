@@ -7,7 +7,10 @@
 Everything below was written before any result was looked at.
 
 STRATEGIES. The newest version of every journal of ``journal_export``, taken apart into its methods (``unit``): the settings of
-one method (exits, timeframes, "BASE" and "WF") are together, a trade that two settings share counts once.
+one method (exits, timeframes, "BASE" and "WF") are together. Settings that enter in the same moment and direction count as one
+entry, and which of their trades stands for it is drawn by lot. (Corrected after the first run, which was stopped and never
+published: it removed trades with the same entry AND result. Losers of different settings share the stop and vanished, winners
+with different targets stayed, and every strategy looked better than it was.)
 RESULT. Net of all costs, at the latest 30 days after the entry at the market price (``run_learning.at_horizon``): a strategy
 without a stop closes its winners and keeps its losers. A winner is a trade with a net result above zero.
 PARAMETERS. Only minutes before the minute of the entry, signed to the trade ("+" = in its direction): delta, speed of the tape,
@@ -89,8 +92,15 @@ def newest(names):
     return sorted(best.items())
 
 
+def by_lot(enter, side, seed=20261231):
+    """One row of every (moment, direction), chosen without a look at anything else, in order of time."""
+    lot = np.random.default_rng(seed).permutation(len(enter))
+    k = lot[np.unique(np.column_stack([enter[lot], side[lot]]), axis=0, return_index=True)[1]] if len(lot) else lot
+    return k[np.argsort(enter[k], kind="stable")]
+
+
 def trades_of(directory, m):
-    """{name: columns}, every trade once per method, in order of time."""
+    """{name: columns}, every entry once per method, in order of time."""
     journal, out = journal_export.load(directory), {}
     for key in newest(journal):
         a, j = key[0], journal[key]
@@ -105,10 +115,8 @@ def trades_of(directory, m):
         tp, sl = (np.full(len(fill), np.nan),) * 2 if a in L.EXITS_KNOWN_AFTERWARDS else (away(j["tp"]), away(j["sl"]))
         for k, name in enumerate(sorted(set(names))):
             q = np.flatnonzero(ok & (which == k))
-            same = np.column_stack([j["entry_ms"][q], j["side"][q], leave[q], np.round(net[q] * 1e7).astype("i8")])
-            q = q[np.sort(np.unique(same, axis=0, return_index=True)[1])] if len(q) else q
-            q = q[np.argsort(j["entry_ms"][q], kind="stable")]
-            out[f"{SHORT.get(a, a[:4].upper())}_{name}"] = {
+            q = q[by_lot(j["entry_ms"][q], j["side"][q])]
+            out[name if a == "untouched_levels" else f"{SHORT.get(a, a[:4].upper())}_{name}"] = {
                 "source": key, "variants": j["variants"], "variant": j["variant"][q], "id": j["id"][q], "fill": fill[q], "side": j["side"][q], "enter": j["entry_ms"][q],
                 "leave": leave[q], "net": net[q], "gross": gross[q], "reason": reason[q], "price": j["price"][q], "tp_px": j["tp"][q], "sl_px": j["sl"][q], "tp": tp[q], "sl": sl[q],
                 "dropped": int((~ok & (which == k)).sum())}

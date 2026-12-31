@@ -19,7 +19,7 @@ from . import data
 # Made from other strategies' trades: they must not feed themselves.
 # ``trader_rules`` were learned from 2026: on earlier years they know the future.
 # ``level_liquidation`` has the entries of ``level_situations``: with it they would count twice.
-DERIVED = ("moving_exits", "learned_filter", "level_liquidation", "trader_rules")
+DERIVED = ("moving_exits", "learned_filter", "level_liquidation", "trader_rules", "winners_losers")
 COLUMNS = ("variant", "id", "entry_ms", "exit_ms", "side", "price", "gross", "net", "reason", "tp", "sl")
 REASONS = ("TP", "SL", "TIME", "OTHER", "END")
 FORMAT = "2"                          # a file of another format is written again
