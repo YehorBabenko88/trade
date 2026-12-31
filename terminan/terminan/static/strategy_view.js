@@ -1067,10 +1067,10 @@
       if (p.get('replay') === '1') window.dispatchEvent(new Event('terminan:strategy-ready'));
       const target = p.get('trade');
       if (target) {
-        const [ms, tf, type, price] = target.split(':');
+        const [ms, tf, type, price, signal] = target.split(':');
         const trade = [...S.markers.values()].find(t => {
-          const [a,b,c,d] = t.id.split(':');
-          return a===ms && b===tf && c===type && Number(d)===Number(price);
+          const [a,b,c,d,e] = t.id.split(':');
+          return a===ms && b===tf && c===type && Number(d)===Number(price) && (!signal || !e || e===signal);
         });
         if (trade) { focusOn(true); select(trade.id,true); }
       }

@@ -178,7 +178,8 @@ def journal_trade(t):
     side = "LONG" if str(t.get("direction", "")).upper() in ("LONG", "BUY") else "SHORT"
     fee_pct = 100 * fees / notional if fees is not None and notional else None
     out = {
-        "id": "%s:%s:%s:%s" % (t.get("entry_ts_ms"), t.get("timeframe"), t.get("level_type"), t.get("level_price")),
+        # the signal's own number last: a long and a short of one minute and price are two trades
+        "id": ":".join(str(t.get(k)) for k in ("entry_ts_ms", "timeframe", "level_type", "level_price", "level_id") if k != "level_id" or type(t.get(k)) is int),
         "side": side, "entry_ms": t.get("entry_ts_ms"), "entry_price": entry, "exit_ms": exit_ms, "exit_price": exit_,
         "notional": notional, "qty": notional / entry if notional and entry else None,
         "fee": fees, "gross_pnl": _finite(t.get("gross_pnl")), "net_pnl": net,

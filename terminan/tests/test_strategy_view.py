@@ -171,6 +171,13 @@ class JournalPaging(unittest.TestCase):
         self.assertEqual([t["entry_ms"] for t in trades], [30, 20, 10, 10, 5])
         self.assertEqual([(c["start_ms"], c["end_ms"], c["limit"]) for c in self.calls], [(0, 100, 1000), (0, 11, 1000)])
 
+    def test_a_long_and_a_short_of_one_moment_are_two_trades(self):
+        legs = [{**DOC["raw_journal_trades"][0], "level_id": 7 + k, "direction": d} for k, d in enumerate(("LONG", "SHORT"))]
+        page = {"simulation": True, "trading_authorized": False, "truncated": False, "trades": legs}
+        with mock.patch.object(data, "strategy_journal", return_value=page):
+            trades, _ = sv._journal_pages("BTCUSDT", "hedge_pairs", "V1", 0, 2**62, 50)
+        self.assertEqual(sorted(t["side"] for t in trades), ["LONG", "SHORT"])
+
     def test_budget_deadline_and_refused_flags(self):
         with mock.patch.object(data, "strategy_journal", return_value=self.page([self.row(9), self.row(8)], True)):
             trades, reason = sv._journal_pages("BTCUSDT", "legacy_grid", "V1", 0, 100, 1)
