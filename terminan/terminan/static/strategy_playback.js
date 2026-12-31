@@ -80,7 +80,7 @@ async function showStory(trade,event){
     const reason=window.TerminanStrategyReason?.reason(selection.run,d.detail);
     if(!reason)return;
     const rule=document.createElement('p');rule.textContent=reason.setup+' · '+reason.rule;box.append(rule);
-    const list=document.createElement('ul');for(const condition of reason.conditions||[]){const li=document.createElement('li');li.textContent=(condition.ok?'✓ ':'✗ ')+condition.text;list.append(li);}box.append(list);
+    const list=document.createElement('ul');for(const condition of reason.conditions||[]){const li=document.createElement('li');li.textContent=(condition.ok==null?'':condition.ok?'✓ ':'✗ ')+condition.text;list.append(li);}box.append(list);
   }catch{if(mine===whyGeneration && replay.state.active){const note=document.createElement('p');note.textContent='Подробные значения причины недоступны; показан сохранённый сигнал.';box.append(note);}}
 }
 

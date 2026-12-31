@@ -674,7 +674,7 @@
     }
     box.append(el('p', r.setup), el('p', 'Условие стратегии: ' + r.rule + '.'));
     const list = el('ul');
-    for (const c of r.conditions) list.append(el('li', (c.ok ? '✓ ' : '✗ ') + c.text, c.ok ? 'pos' : 'neg'));
+    for (const c of r.conditions) list.append(el('li', (c.ok == null ? '' : c.ok ? '✓ ' : '✗ ') + c.text, c.ok == null ? '' : c.ok ? 'pos' : 'neg'));
     if (r.conditions.length) box.append(list);
     if (!r.met) box.append(el('p', 'Сохранённые значения не подтверждают условие.', 'neg'));
     const checks = el('p', `Вход проверен по ${r.bySeconds ? 'секундам' : 'минутам'}: ${r.checks} из ${r.checks} проверок пройдены`, 'sv-muted'); checks.title = r.checkNames.join('\n');

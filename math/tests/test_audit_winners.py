@@ -118,3 +118,13 @@ def test_copies_of_an_entry_do_not_hide_the_losers():
     k = W.by_lot(enter, side)
     assert len(k) == n and (np.diff(enter[k]) > 0).all() and net[k].mean() == pytest.approx(net.mean(), abs=3e-4)
     assert (net[k] > 0).mean() == pytest.approx(won.mean()) and len(W.by_lot(enter[:0], side[:0])) == 0
+
+
+def test_a_reason_says_whether_it_speaks_for_the_entry_or_against_it():
+    from strategy_audit import winners_publish as P
+    for effect, sign in ((.004, 1), (-.004, -1)):                                # a high delta helps in one world and hurts in the other
+        q, x = world(effect, 8000)
+        _, why, _ = W.again(x, np.zeros((len(x), 1), "f4"), NAMES, q["net"], q["enter"], with_tree=False)
+        told = {tuple(r[1:]) for w in why for r in P.because(w, NAMES) if r[0] == "delta_15m" and r[1] == 5}
+        assert told == {(5, sign)}
+    assert P.because([-1, 20 * 1 + 13, -1], ["a", "b"]) == [["b", 3, -1]]

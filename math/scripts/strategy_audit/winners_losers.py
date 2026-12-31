@@ -291,7 +291,8 @@ def again(x, own, names, y, enter, folds=FOLDS, seed=7, with_tree=True):
                 out["NO_BAD"][now] = score >= 0
                 each = np.stack([w[k][fresh[:, k]] for k in range(len(names))], 1)
                 best = np.argsort(-np.abs(each), 1)[:, :3]
-                why[now] = np.where(np.take_along_axis(each, best, 1) != 0, best * 10 + np.take_along_axis(fresh, best, 1), -1)
+                weight = np.take_along_axis(each, best, 1)                       # the heaviest three may speak for the entry or against it
+                why[now] = np.where(weight != 0, best * 20 + np.take_along_axis(fresh, best, 1) + 10 * (weight < 0), -1)
                 book.append({"from": a, "good": int((w > 0).sum()), "bad": int((w < 0).sum()), "w": w, "edges": e})
             else:
                 book[-1]["luck"] = int((w != 0).sum())

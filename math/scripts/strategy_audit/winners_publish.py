@@ -15,6 +15,11 @@ RULES = ("TOP", "NO_BAD", "TREE", "LUCK")
 SHOWN_PATTERNS = 12
 
 
+def because(why, names):
+    """[[condition, piece of its scale, 1 for the entry or -1 against it]] from what ``winners_losers.again`` wrote."""
+    return [[names[int(w) // 20], int(w) % 10, -1 if int(w) % 20 >= 10 else 1] for w in why if w >= 0]
+
+
 def summary(found):
     """All strategies together. A pattern counts for a strategy once, by its parameter, side of the scale and kind."""
     records = found["records"]
@@ -76,7 +81,7 @@ def publish(directory, symbol="BTCUSDT"):
                 variant, enter, leave = variants[int(v)], int(enter), int(leave)
                 one = signal("WL_" + name, f"{variant}:{int(source)}:{int(side)}", enter)
                 told[one] = {"signal_ms": enter, "side": int(side), "source": r["source"], "source_version": r["source_version"], "source_variant": variant, "source_id": str(int(source)),
-                             "because": [[names[int(w) // 10], int(w) % 10] for w in why if w >= 0], "values": {}, "checks": ["past_only", "closed_before_taught"]}
+                             "because": because(why, names), "values": {}, "checks": ["past_only", "closed_before_taught"]}
                 gross = gross if math.isfinite(gross) else net
                 # targets that the journal knew only after the exit are not shown as if they had been there
                 late = r["source"] in W.L.EXITS_KNOWN_AFTERWARDS
