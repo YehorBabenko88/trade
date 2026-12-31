@@ -821,7 +821,10 @@ function chartEvents() {
     chooseMode(false);
     document.dispatchEvent(new CustomEvent('terminan:study',{detail:{symbol:S.symbol,...detail}}));
   }
-  selectButton?.addEventListener('click',()=>chooseMode(!S.pickingStudy));
+  selectButton?.addEventListener('click',()=>{
+    chooseMode(!S.pickingStudy);
+    if(S.pickingStudy){const m=selectButton.closest('.menu'); if(m)m.open=false;}   // the menu would lie over the level to be clicked
+  });
   $('show-wide-days')?.addEventListener('change',()=>{
     if($('show-wide-days').checked && $('tf').value!=='1d'){
       $('tf').value='1d'; $('tf').dispatchEvent(new Event('change'));

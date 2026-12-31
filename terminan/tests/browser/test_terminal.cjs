@@ -269,6 +269,7 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     const level=await page.evaluate(()=>window.TerminanTerminal.debug().studies.levels[0]);
     await page.locator('#study-menu summary').click();
     await page.locator('#chart-level-mode').click();
+    assert.equal(await page.evaluate(()=>document.querySelector('#study-menu').open),false,'the menu does not lie over the chart');
     await page.locator('#chart').click({position:{x:level.at+25,y:level.Y}});
     await page.locator('#rule-builder-title').filter({hasText:'Уровень 100'}).waitFor();
     await page.locator('#rule-entry').selectOption('break-up');

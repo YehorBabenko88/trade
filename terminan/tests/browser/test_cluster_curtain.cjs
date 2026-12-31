@@ -353,7 +353,9 @@ test('the running cluster stands beside the tape: trades fly into it, a finished
     const gap = await page.evaluate(() => document.querySelector('.ladder-tape').getBoundingClientRect().left - document.querySelector('#chart').getBoundingClientRect().right);
     assert.ok(gap >= -1 && gap <= 2, 'the cluster touches the tape: ' + gap);
     assert.match(await page.locator('#minute-head').innerText(), /^\d\d:\d\d\s*ещё \d+ с$/);
-    await page.waitForFunction(() => window.TerminanTerminal.ladder().flown > 0);
+    // The market's clock stands still: move it, so that new trades reach the tape while the page is watching.
+    for (let i = 0; i < 10 && !await page.evaluate(() => window.TerminanTerminal.ladder().flown > 0); i++) { m.shift += 1300; await page.waitForTimeout(700); }
+    assert.ok(await page.evaluate(() => window.TerminanTerminal.ladder().flown > 0), 'new trades fly into the cluster');
 
     // A trade is counted once, on the row where the tape and the book show its price.
     await page.waitForTimeout(2600);
@@ -364,7 +366,7 @@ test('the running cluster stands beside the tape: trades fly into it, a finished
     assert.ok(d.live.vol - before >= 900000 && d.live.vol - before < 900000 + 5 * 3300, 'counted once: ' + (d.live.vol - before));
     const row = await page.locator(`#bookrows .ladder-row[data-price="${price}"]`).boundingBox(), cell = d.cells.find(c => c.price === price);
     assert.ok(Math.abs(row.y + row.height / 2 - cell.y) <= 1, 'one price, one row');
-    assert.match(await page.locator('#minute-sum').innerText(), /Покупают активнее/);
+    await page.locator('#minute-sum').filter({hasText: 'Покупают активнее'}).waitFor({timeout: 5000});   // the words follow the cluster on the next frame
 
     // The minute ends: its cluster leaves the lane, the next one starts from the tape.
     // Watched on every frame: the movement is shorter than a slow computer needs to ask from outside.
