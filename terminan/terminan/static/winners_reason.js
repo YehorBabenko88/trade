@@ -53,8 +53,8 @@ export function reason(p, d, features) {
   const long = d.side > 0 ? 'лонг' : 'шорт';
   return {setup: `${when(d.signal_ms)}: ${long}. Вход стратегии ${d.source} ${d.source_version}, вариант ${d.source_variant}.`,
     rule: d.because.length ? 'вход похож на прибыльные сделки прошлого больше, чем на убыточные; ниже условия, которые решили' : 'в прошлом сделки ничем не отличались, поэтому вход взят без отбора',
-    checks: (d.checks || []).length, checkNames: ['использовано только прошлое', 'условия найдены на сделках, закрытых за неделю до периода'].slice(0, (d.checks || []).length), met: true, conditions: [],
-    others: d.because.map(([feature, piece]) => { const [name, ...rest] = condition({feature, piece}, features).split(': '); return [rest.length ? name : 'Когда', rest.join(': ') || name]; })};
+    checks: (d.checks || []).length, checkNames: ['использовано только прошлое', 'условия найдены на сделках, закрытых за неделю до периода'].slice(0, (d.checks || []).length), met: true,
+    conditions: d.because.map(([feature, piece]) => ({ok: true, text: condition({feature, piece}, features)})), others: []};
 }
 const RULE = {ALL: 'все сделки, без отбора', TOP: 'лучшая треть по условиям (основной отбор)', NO_BAD: 'без сделок с плохими условиями', TREE: 'лучшая треть по модели, которая сочетает условия', LUCK: 'контроль: условия, найденные на случайности'};
 export const setting = c => RULE[c] || c;

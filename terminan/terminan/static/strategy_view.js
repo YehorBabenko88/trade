@@ -679,7 +679,7 @@
     if (!r.met) box.append(el('p', 'Сохранённые значения не подтверждают условие.', 'neg'));
     const checks = el('p', `Вход проверен по ${r.bySeconds ? 'секундам' : 'минутам'}: ${r.checks} из ${r.checks} проверок пройдены`, 'sv-muted'); checks.title = r.checkNames.join('\n');
     box.append(checks);
-    if (!full) return;
+    if (!full || !r.others.length) return;                                      // nothing left to unfold
     const more = el('details'); more.append(el('summary', 'Остальные показатели на момент входа'), table(['Показатель', 'Значение'], r.others, {num: [false, true]}));
     box.append(more);
   }

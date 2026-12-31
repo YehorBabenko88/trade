@@ -19,7 +19,7 @@ test('conditions in words', () => {
 });
 test('an entry and a record', () => {
   const d = R.reason('WL_KNOWN_FIB_618', {signal_ms: 1.7e12, side: 1, source: 'known_methods', source_version: '1.0', source_variant: 'K', because: [['delta_15m', 5], ['hour', 2]], values: {}, checks: ['past_only', 'closed_before_taught']});
-  assert.match(d.setup, /лонг.*known_methods 1\.0/); assert.deepEqual(d.others, [['Дельта 15 мин, по сделке', 'очень высоко'], ['Когда', 'утро Европы (8–13 UTC)']]);
+  assert.match(d.setup, /лонг.*known_methods 1\.0/); assert.deepEqual(d.conditions, [{ok: true, text: 'Дельта 15 мин, по сделке: очень высоко'}, {ok: true, text: 'утро Европы (8–13 UTC)'}]); assert.deepEqual(d.others, []);
   const rec = {verdict: 'убыточна', winners: 10, losers: 20, covered: {first: '2020-03-25', last: '2026-12-29'}, same_share: .95, patterns: [{feature: 'delta_15m', piece: 5, lo: .2, hi: null, kind: 'good', of_winners: .3, of_losers: .2}], before: {net_bps: -12, win_rate: .3, trades: 9},
     whole_history: {net_bps: -8, win_rate: .35, trades: 3}, sealed_before: {net_bps: -10}, holdout: {trades: 2, net_bps: -9}, rules: {TOP: {better: true}}};
   const text = W.summary(R.parse('WL_KNOWN_FIB_618'), rec, R.FEATURES).join(' ');
