@@ -38,6 +38,13 @@ DIFFUSION  the path as a stochastic differential equation: pull to its mean, pus
            larger below than above;
 TROPICAL   the transitions of ZETA in the max-plus algebra, where a sum is a maximum and a product is a sum: its eigenvalue is
            the likeliest cycle (the strongest habit); cycles through rises against cycles through falls;
+FLUID      the price as a body carried by a liquid; orders are the pressure, resting orders the viscosity. ``pressure``: the push of
+           all orders of the window decays like one over the root of time (latent order book of Donier, Bonart, Mastromatteo, Bouchaud 2015):
+           where the price goes while it relaxes; ``ahead``: the price ran farther than the pressure carries it (Darcy's law of the window);
+           ``thin``: the same pressure lately moves the price more than before (viscosity fell); ``reynolds``: directed motion against
+           diffusion, large is a stream, small is stirring; ``shock``: the speeds along the window moved on by Burgers' equation (fast parts
+           run into slow ones, viscosity smooths): the speed that arrives at the present; ``cascade``: large movements break into small
+           ones (as in turbulence, Ghashghaie et al. 1996) rather than small ones adding up;
 MARKET     no geometry: means of the last eighth and of the window.
 """
 from __future__ import annotations
@@ -79,6 +86,7 @@ SPACES = {
     "CHANGE": ((MOVE,), ("size", "since")),
     "DIFFUSION": ((MOVE,), ("pull", "push", "noise_below")),
     "TROPICAL": ((MOVE,), ("habit", "up_down")),
+    "FLUID": ((MOVE, VOLUME, DELTA), ("pressure", "ahead", "thin", "reynolds", "shock", "cascade")),
 }
 MARKET = tuple((c, late) for c in range(9) for late in (True, False))
 TINY = 1e-9
@@ -528,6 +536,49 @@ def tropical(move):
     return np.array([best.max(), best[2] - best[0]])
 
 
+@njit(cache=True)
+def burgers(u, nu=.5, dt=.2, steps=20):
+    """Speed at the last cell after the profile ``u`` has moved on by u_t + |u| u_x = nu u_xx (upwind, open ends, speeds limited to 2 cells per
+    unit of time). The cells are moments, the last one is now: what is earlier runs towards the present whether the price rises or falls, hence |u|."""
+    v = np.minimum(np.maximum(u, -2.0), 2.0)
+    n = len(v)
+    for _ in range(steps):
+        w = v.copy()
+        for i in range(n):
+            left, right = v[max(i - 1, 0)], v[min(i + 1, n - 1)]
+            w[i] = v[i] + dt * (nu * (left - 2 * v[i] + right) - max(abs(v[i]), abs(left)) * (v[i] - left))
+        v = w
+    return v[-1]
+
+
+@njit(cache=True)
+def fluid(move, volume, delta, late):
+    n = len(move)
+    push = np.empty(n)
+    for i in range(n):
+        push[i] = delta[i] * math.exp(min(3.0, max(-3.0, volume[i])))
+    size, noise = math.sqrt((push ** 2).mean()), math.sqrt((move ** 2).mean())
+    if noise < TINY:
+        return np.zeros(6)
+    relax = 0.0
+    for i in range(n):
+        age = n - i
+        relax += push[i] * (1 / math.sqrt(age + late) - 1 / math.sqrt(age))
+    whole = (move * push).sum() / ((push ** 2).sum() + TINY)
+    recent = (move[-late:] * push[-late:]).sum() / ((push[-late:] ** 2).sum() + TINY)
+    far = move[-late:].sum() - whole * push[-late:].sum()
+    u = np.empty(n // 8)
+    for i in range(len(u)):
+        u[i] = move[i * 8:(i + 1) * 8].sum() / math.sqrt(8) / noise
+    fine, coarse = np.empty(len(u)), np.abs(u)
+    for i in range(len(u)):
+        fine[i] = np.abs(move[i * 8:(i + 1) * 8]).mean()
+    a, b = standard(coarse), standard(fine)
+    down, up = (a[:-1] * b[1:]).mean(), (b[:-1] * a[1:]).mean()
+    stream = abs(move[-late:].sum()) / (math.sqrt((move[-late:] ** 2).sum()) + TINY)
+    return np.array([relax / size if size > TINY else 0.0, far / noise / math.sqrt(late), (recent - whole) * size / noise, math.log(stream + .01), burgers(u), down - up])
+
+
 def outputs():
     """[(space, output, columns it needs)] in the order of ``read``."""
     out = [(s, o, need) for s, (need, names) in SPACES.items() for o in names]
@@ -555,7 +606,7 @@ def read(x):
     oi, eaten = x[:, OI].copy(), x[:, EATEN].copy()
     three = np.empty((len(x), 3))
     three[:, 0], three[:, 1], three[:, 2] = move, delta, volume_
-    out = np.empty(66)
+    out = np.empty(72)
     out[0:4] = riemann(tape, late)
     out[4], out[5] = fisher(move[-late:], move[:-late]), fisher(delta[-late:], delta[:-late])
     out[6], out[7], out[8] = levy(move, delta), levy(move, volume_), levy(delta, volume_)
@@ -582,6 +633,7 @@ def read(x):
     out[59:61] = change(move)
     out[61:64] = diffusion(from_zero)
     out[64:66] = tropical(move)
+    out[66:72] = fluid(move, volume, delta, late)
     return out
 
 

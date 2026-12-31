@@ -48,6 +48,7 @@ PHRASES = {
     "LADDER": "volume profile|footprint chart|order flow imbalance|price level volume|volume at price|trade imbalance",
     "PLACES": "price discovery|cross[- ]exchange|cross[- ]market|lead[- ]lag|market fragmentation", "FORCED": "liquidation|margin call|forced selling|fire sale|deleverag",
     "CROWD": "herding|crowding|trader position|retail (?:trader|investor)|sentiment",
+    "FLUID": "fluid dynamic|hydrodynamic|navier[- ]stokes|burgers'? equation|turbulen|reynolds number|reaction[- ]diffusion|viscosity",
     "MARKET": "order book|order flow|market microstructure|price impact|limit order", "TABLE": "funding rate|open interest|technical (?:indicator|analysis)|cryptocurrenc|bitcoin"}
 WANTED = {
     "Гамильтонова и симплектическая геометрия": "symplectic|hamiltonian (?:system|dynamic|flow)|contact geometry", "Теория пучков и категорий": "sheaf|sheaves|category theory|functor|topos",

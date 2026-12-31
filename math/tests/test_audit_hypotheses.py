@@ -242,3 +242,22 @@ def test_an_export_made_before_the_archive_was_complete_is_noticed():
     buy[:1440] = buy[4 * 1440:] = np.nan                          # before the archive begins; the last six days
     assert data.tape_missing({"t": t, "buy": buy}) == 3
     assert data.tape_missing({"t": t, "buy": buy * np.nan}) == 0
+
+
+def test_the_price_as_a_body_in_a_liquid():
+    names = [o for s, o, _ in hs.outputs() if s == "FLUID"]
+    read = lambda m, v, d: dict(zip(names, hs.fluid(m, v, d, hs.LATE)))                                     # noqa: E731
+    n, calm = hs.LENGTH, np.zeros(hs.LENGTH)
+    noise = np.random.default_rng(5).normal(0, .3, n)
+    push = np.zeros(n)
+    push[-6:] = 1                                                               # buyers have just pushed: the pressure relaxes downwards
+    a, b = read(noise + push, calm, push), read(-noise - push, calm, -push)
+    assert a["pressure"] < 0 and a["ahead"] == pytest.approx(-b["ahead"]) and a["pressure"] == pytest.approx(-b["pressure"]) and a["shock"] == pytest.approx(-b["shock"])
+    assert a["reynolds"] == pytest.approx(b["reynolds"])
+    free = push * 0 + noise
+    assert read(free + np.r_[np.zeros(n - 24), np.full(24, 1.0)], calm, noise)["ahead"] > .5              # a rise nobody pushed
+    q = np.random.default_rng(6).normal(0, 1, n)
+    assert read(q * np.r_[np.full(n - 24, .2), np.full(24, 1.0)], calm, q)["thin"] > 0 > read(q * np.r_[np.full(n - 24, 1.0), np.full(24, .2)], calm, q)["thin"]
+    assert read(np.full(n, 1.0), calm, q)["reynolds"] > read(np.resize([1.0, -1.0], n), calm, q)["reynolds"]
+    assert hs.burgers(np.zeros(12)) == 0 and hs.burgers(np.full(12, 1.3)) == pytest.approx(1.3)            # an even stream stays as it is
+    assert 0 < hs.burgers(np.r_[np.full(8, 1.5), np.zeros(4)]) < 1.5                                       # the fast part arrives, smoothed

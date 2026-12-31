@@ -44,7 +44,7 @@ const OWN = {strategy: 'какая стратегия', side: 'направле�
 const MATH = {RIEMANN: 'риманова геометрия', FISHER: 'геометрия Фишера', ROUGH: 'сигнатуры путей', ALGEBRA: 'алгебраические кривые', TOPOLOGY: 'топология', OPERATOR: 'оператор Купмана',
   INFORMATION: 'теория информации', TRANSPORT: 'оптимальный транспорт', MATRIX: 'спектр матриц', FRACTAL: 'фракталы', CURVE: 'геометрия кривой', SPHERE: 'углы на сфере', HAWKES: 'самовозбуждение',
   TAILS: 'хвосты распределения', SPECTRUM: 'гармоники', ZEROS: 'нули пути', ZETA: 'следы и дзета-функция переходов', GRAPH: 'графы видимости', RECUR: 'рекуррентность', WAVE: 'вейвлеты', COPULA: 'копулы', CHANGE: 'точка перелома', DIFFUSION: 'диффузия',
-  TROPICAL: 'тропическая алгебра'};
+  TROPICAL: 'тропическая алгебра', FLUID: 'течение жидкости'};
 export function inputName(name, features = {}) {
   if (OWN[name]) return OWN[name];
   if (features[name]) return features[name][0];
