@@ -29,7 +29,7 @@ test('an entry and a record', () => {
   assert.equal(head.length, rows[0].length); assert.deepEqual(rows.map(r => r[0].split(' ')[0]), ['все', 'лучшая', 'контроль:']); assert.match(rows[1][6], /✓/);
 });
 test('all strategies in one sentence never promise a profit', () => {
-  const r = {strategies: 371, judged: 300, trades: 7_000_001, winners: 3, losers: 4, same_share: .951, better: {TOP: 40, LUCK: 1}, proven: 0, plus_sealed: [5, 9], common_patterns: [{feature: 'a', side: 'high', good: 9, bad: 1}, {feature: 'b', side: 'low', good: 2, bad: 8}]};
-  assert.match(contrast(r), /совпадают примерно на 95 %.*улучшил 40 из 300, а такой же отбор по случайным условиям — 1\. Доказанно прибыльной не стала ни одна.*не отличить от везения/);
+  const r = {strategies: 371, judged: 300, trades: 7_000_001, winners: 3, losers: 4, same_share: .951, better: {TOP: 40, TREE: 55, LUCK: 1}, proven: 0, plus_sealed: [5, 9], common_patterns: [{feature: 'a', side: 'high', good: 9, bad: 1}, {feature: 'b', side: 'low', good: 2, bad: 8}]};
+  assert.match(contrast(r), /совпадают примерно на 95 %.*улучшил 40 из 300, модель, которая сочетает условия, — 55, а отбор по случайным условиям — 1\..*доказанно прибыльной не стала ни одна.*не отличить от везения/);
   assert.deepEqual([repeated(r, 'good').map(p => p.feature), repeated(r, 'bad').map(p => p.feature)], [['a'], ['b']]);
 });

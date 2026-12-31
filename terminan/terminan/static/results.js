@@ -86,8 +86,8 @@ export function contrast(r) {
   const n = r.better?.TOP || 0, of = r.judged || 0, [, after] = r.plus_sealed || [];
   const head = `Разобрано ${count(r.trades)} ${plural(r.trades, 'сделка', 'сделки', 'сделок')} в ${count(r.strategies)} ${plural(r.strategies, 'стратегии', 'стратегиях', 'стратегиях')}: ${count(r.winners)} удачных и ${count(r.losers)} неудачных. ` +
     `По отдельному условию входа они совпадают примерно на ${Math.round((r.same_share || 0) * 100)} %.`;
-  return `${head} Отбор надёжно улучшил ${count(n)} из ${count(of)}` + (r.better?.LUCK ? `, а такой же отбор по случайным условиям — ${count(r.better.LUCK)}` : '') + '. ' +
-    (r.proven ? `Все проверки на прибыль ${plural(r.proven, 'прошла', 'прошли', 'прошли')} ${count(r.proven)}.` : `Доказанно прибыльной не стала ни одна.` + (after ? ` В плюсе в 2026 году ${count(after)}, но это не отличить от везения.` : ''));
+  return `${head} Отбор по этим условиям надёжно улучшил ${count(n)} из ${count(of)}, модель, которая сочетает условия, — ${count(r.better?.TREE)}, а отбор по случайным условиям — ${count(r.better?.LUCK)}. ` +
+    (r.proven ? `Все проверки на прибыль ${plural(r.proven, 'прошла', 'прошли', 'прошли')} ${count(r.proven)}.` : `Но «лучше» здесь значит «меньше теряет»: доказанно прибыльной не стала ни одна.` + (after ? ` После отбора в плюсе в 2026 году ${count(after)}, но это не отличить от везения.` : ''));
 }
 export const SIDES = Object.freeze({high: 'высоко', low: 'низко', middle: 'как обычно'});
 /** What repeats in the most strategies on one side and seldom on the other. */

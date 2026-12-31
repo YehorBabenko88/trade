@@ -6,6 +6,7 @@
 ``history``   every ``HISTORY`` days: the export of the minutes and of the hourly footprint, on which all calculations stand
 ``observer``  once a day: ``observer.look``
 ``traders``   once a day, ten minutes: public positions of other traders (``traders``)
+``winners``   every ``WINNERS`` days, twenty minutes: winners laid over losers for every strategy again (``winners_losers``)
 ``copying``   once a week: ``run_traders.assess`` again; only the days after a trader was first seen are an honest test, and they accumulate
 
 Each step is a process of its own at low priority, one after another. A step that fails is told to the board and tried again after
@@ -20,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-DAY, HISTORY, AGAIN = 86_400, 6, 4
+DAY, HISTORY, AGAIN, WINNERS = 86_400, 6, 4, 30
 
 
 def archive_of(directory):
@@ -34,7 +35,8 @@ def steps(directory):
             "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
             "observer": (DAY, [("observer", "look", d)]),
             "traders": (DAY, [("traders", "collect", d, "10")]),
-            "copying": (7 * DAY, [("run_traders", "assess", d)])}
+            "copying": (7 * DAY, [("run_traders", "assess", d)]),
+            "winners": (WINNERS * DAY, [("winners_losers", "inputs", d), ("winners_losers", "assess", d), ("winners_losers", "publish", d)])}
 
 
 def state_of(directory):
