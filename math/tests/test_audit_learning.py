@@ -38,6 +38,34 @@ def test_a_planted_law_is_found_and_luck_is_not():
     assert abs(bad[0]["rank_correlation"]) < .05 < report[0]["rank_correlation"]
 
 
+def test_an_interrupted_calculation_goes_on_where_it_stopped(tmp_path, monkeypatch):
+    import lightgbm as lgb
+    table, y, enter, leave, _ = world()
+    real, taught = lgb.train, []
+
+    def train(*a, stop=None, **k):
+        if len(taught) == stop:
+            raise KeyboardInterrupt
+        taught.append(1)
+        return real(*a, **k)
+
+    def run(where, y=y):
+        gains = np.zeros(len(NAMES))
+        return *L.teach(table, y, enter, leave, np.ones(len(y)), NAMES, log=lambda *a, **k: None, folds=FOLDS, trees=40, params=SMALL, early=gains, memory=where), gains
+    monkeypatch.setattr(lgb, "train", lambda *a, **k: train(*a, stop=1, **k))
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path / "a")
+    monkeypatch.setattr(lgb, "train", train)
+    f, report, gain, last, early = run(tmp_path / "a")
+    assert len(taught) == 2                                                       # the first fold was not taught again
+    g, again, other, whole, first = run(tmp_path / "b")
+    assert len(taught) == 4 and np.array_equal(f, g, equal_nan=True) and report == again
+    assert np.allclose(gain, other) and np.allclose(early, first)
+    assert np.array_equal(last.predict(table.take(np.arange(50)), pred_contrib=True), whole.predict(table.take(np.arange(50)), pred_contrib=True))
+    run(tmp_path / "a", y + .001)
+    assert len(taught) == 6                                                       # other results: nothing old is used
+
+
 def test_results_that_were_not_over_do_not_change_a_forecast():
     table, y, enter, leave, _ = world()
     f, *_ = teach(table, y, enter, leave)

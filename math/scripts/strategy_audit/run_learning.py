@@ -30,9 +30,11 @@ one with the highest forecast is taken once. ``PORTFOLIO_EVERY``: the best offer
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -191,10 +193,11 @@ def exchanged(y, strategy, rng):
     return out
 
 
-def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS, early=None):
+def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS, early=None, memory=None):
     """Forecasts for every row from the first fold on, from models that saw only trades whose horizon was over a week before.
 
-    ``early``: an array to which the gains of the models taught before ``HINTS_UNTIL`` are added."""
+    ``early``: an array to which the gains of the models taught before ``HINTS_UNTIL`` are added.
+    ``memory``: a directory where the model of every fold is kept, so that an interrupted calculation goes on where it stopped."""
     import lightgbm as lgb
 
     class Rows(lgb.Sequence):
@@ -213,13 +216,26 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
     lo, hi = np.quantile(y[good & (over < folds[0] - WEEK)], (.005, .995))
     target = np.where(good, np.clip(y, lo, hi), 0.0) * 100
     whole = lgb.Dataset(Rows(), label=target, weight=weight, feature_name=names, categorical_feature=["strategy"], params=params, free_raw_data=False).construct()
+    kept = None
+    if memory is not None:
+        kept = Path(memory) / fingerprint(table, target, good, enter, leave, weight, names, params, trees, folds, lgb.__version__)
+        kept.mkdir(parents=True, exist_ok=True)
     out, report, gain, last = np.full(len(y), np.nan, "f4"), [], np.zeros(len(names)), None
     for a, b in zip(folds, [*folds[1:], 2 ** 62]):
         train = np.flatnonzero(good & (over < a - WEEK))
         now = np.flatnonzero((enter >= a) & (enter < b))
         if len(train) < 5000 or not len(now):
             continue
-        last = lgb.train(params, whole.subset(train), trees, callbacks=[lambda _: pace()])
+        model = kept and kept / f"{int(a)}.txt"
+        if model and model.exists():
+            last = lgb.Booster(model_file=str(model))
+        else:
+            last = lgb.train(params, whole.subset(train), trees, callbacks=[lambda _: pace()])
+            if model:
+                part = model.with_suffix(".part")
+                last.save_model(str(part))
+                data.replace(part, model)
+                last = lgb.Booster(model_file=str(model))                        # the same model whether it was interrupted or not
         for k in range(0, len(now), CHUNK):
             pace()
             out[now[k:k + CHUNK]] = last.predict(table.take(now[k:k + CHUNK]), num_threads=THREADS)
@@ -232,6 +248,19 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
                        "taken_share": round(float(np.average(out[ok] > 0, weights=weight[ok])), 4)})
         log(json.dumps(report[-1]), flush=True)
     return out / 100, report, gain, last
+
+
+def fingerprint(table, *parts):
+    """Everything a model depends on: other trades, inputs or settings never meet a model taught before."""
+    h = hashlib.sha256()
+    for v in (table.features, table.at, table.own, *parts):
+        if isinstance(v, np.ndarray):
+            v = np.ascontiguousarray(v)
+            h.update(f"{v.dtype}{v.shape}".encode())
+            h.update(v.reshape(-1).view("u1"))
+        else:
+            h.update(repr(v).encode())
+    return h.hexdigest()[:24]
 
 
 def rank_correlation(a, b, w):
@@ -309,6 +338,7 @@ def learn(directory):
     trials = evaluate.TRIALS + len(names) * 2 + 4
     out = {"trades": len(x), "strategies": len(names), "inputs": columns, "taught": {}, "records": [], "configs": {}, "made_ms": int(time.time() * 1000)}
     stored, forecasts, tables, early = {}, {}, {}, {}
+    memory = Path(directory) / "learning-models"
     for kind in KINDS:
         print(kind, flush=True)
         leave = ends["MOVING" if kind == "MOVING" else "REAL"]
@@ -316,7 +346,7 @@ def learn(directory):
         if kind == "PLAIN":
             table.own[:, -len(PAST):] = np.nan
         early[kind] = np.zeros(len(columns))
-        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns, early=early[kind])
+        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns, early=early[kind], memory=memory)
         forecasts[kind] = f
         top = np.argsort(-gain)[:25]
         out["taught"][kind] = {"folds": report, "importance": {columns[k]: round(float(gain[k] / gain.sum()), 4) for k in top}}
@@ -363,6 +393,7 @@ def learn(directory):
     part = Path(directory) / "audit-learning.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(part, part.with_name("audit-learning.json"))
+    shutil.rmtree(memory, ignore_errors=True)                                    # everything is written: the next calculation starts anew
     for r in out["records"]:
         w, h = r["walk_forward"], r["holdout"]
         print(f"{r['strategy']:<26} all {r['without_model']['trades']} n{r['without_model']['net_bps']} | taken {w.get('trades')} n{w.get('net_bps')} {w.get('net_ci')} dsr{w.get('dsr')} spa{r.get('spa_p')}"
