@@ -12,7 +12,7 @@ class ReplayWindow(unittest.TestCase):
         self.addCleanup(sv.data.reset_caches)
 
     def test_http_chain_forwards_only_read_token_and_overlap(self):
-        doc=json.loads((Path(__file__).parent/'fixtures/strategy_view_fixture.json').read_text())
+        doc=json.loads((Path(__file__).parent/'fixtures/strategy_view_fixture.json').read_text(encoding='utf-8'))
         fake=FakeGrid()
         original=fake.body
         def body(path,q):
@@ -58,7 +58,7 @@ class ReplayWindow(unittest.TestCase):
         self.assertEqual(r["trades"],[])
 
     def test_last_journal_page_over_budget_is_not_claimed_complete(self):
-        raw=json.loads((Path(__file__).parent/'fixtures/strategy_view_fixture.json').read_text())['raw_journal_trades'][0]
+        raw=json.loads((Path(__file__).parent/'fixtures/strategy_view_fixture.json').read_text(encoding='utf-8'))['raw_journal_trades'][0]
         pages=[{'simulation':True,'trading_authorized':False,'truncated':True,
                 'trades':[{**raw,'entry_ts_ms':x} for x in [9,8]]},
                {'simulation':True,'trading_authorized':False,'truncated':False,
