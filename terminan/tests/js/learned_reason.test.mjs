@@ -18,6 +18,17 @@ test('names of other families are not taken', () => {
   for (const other of ['UT_POC_1H_ALL_BASE', 'GRID_N_SHIFT_LEVEL_BEST', 'NN_SELF_24H_WF', 'LS_LVL_1D_SWEEP_F_BASE', 'BO_BREAK_ALL_BASE', 'HY_001_07_BASE']) assert.equal(L.parse(other), null, other);
   assert.equal(R.parse('UT1_UT_POC_1H_ALL_BASE_WF').variant, 'UT_POC_1H_ALL_BASE'); assert.equal(R.parse('PORTFOLIO_ONE_MOVING').moving, true); assert.equal(R.levelName(R.parse('PORTFOLIO_ONE')), 'цена решения');
 });
+test('rules of other traders in words', () => {
+  const code = read('trader_rules.py'), list = n => new RegExp(n + '[^=]*= (?:\\()?\\(([^)]*)\\)').exec(code)[1].match(/\w+/g);
+  assert.deepEqual(Object.keys(L.WHOM), list('WHOM, MODELS'));
+  for (const e of ['median', 'wide', 'time', 'patient']) assert.ok(code.includes(`"${e}"`) && /10 % самых/.test(L.setting(`10%/${e}`)), e);
+  const p = R.parse('TR_LEAD_TREE_WF');
+  assert.deepEqual([p.learned, p.name], ['PEOPLE', 'TR_LEAD_TREE']); assert.match(R.title('TR_LEAD_TREE_WF'), /ведущие трейдеры OKX.*по прошлому/);
+  const e = R.reason('TR_LEAD_TREE_WF', {signal_ms: 1.7e12, side: 1, score: .71, values: {delta_15m: .1, basis: null}, checks: ['learned_after_history']});
+  assert.match(e.setup, /лонг/); assert.match(e.rule, /71 %/); assert.deepEqual(e.others, [['Дельта 15 мин, по сделке', '+10,0 %']]);
+  const s = L.summary(p, {verdict: 'убыточна', learned: {entries: 9, traders: 2, auc_strangers: .6, rule: [['ret_4h', '<=', -.01]]}, random_control: {net_bps: -15}, walk_forward: {trades: 3, net_bps: -9, net_ci: [-12, -6]}, holdout: {trades: 1, net_bps: 5, net_ci: [1, 9]}}).join(' ');
+  assert.match(s, /AUC 0,60.*ret_4h <= -0.01.*Случайные входы: -0,150 %.*не проверка/);
+});
 test('entries and records in words', () => {
   const base = {signal_ms: 1.7e12, side: -1, source: 'untouched_levels', source_version: '1.0', source_variant: 'UT_X', values: {}};
   const move = R.reason('UT1_UT_X_WF', {...base, mode: 'LADDER', distance_bps: 85, moves: 3, checks: ['same_exit']});
