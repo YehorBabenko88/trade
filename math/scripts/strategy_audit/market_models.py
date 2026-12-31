@@ -57,6 +57,18 @@ def players(x):
     return {"strategy": "MM_PLAYERS", "verdict": "контроль", "ledger": newest(x["ledger"]), "takers": x["takers"], "crowd": x["crowd"], "real_price": x["real_price"], "games": g}
 
 
+def wishes(directory):
+    """For the board (``needs``): forecasts that beat the costs so far, but too seldom for a verdict."""
+    file = Path(directory) / "audit-fluid.json"
+    if not file.exists():
+        return
+    near = [r for r in json.loads(file.read_text(encoding="utf-8"))["strategies"] if r["walk_forward"]["trades"] >= 30 and (r["walk_forward"].get("net_ci") or [None])[0] is not None
+            and r["walk_forward"]["net_ci"][0] > 0 and (r["holdout"].get("net_bps") or 0) > 0]
+    for r in near:
+        w, h = r["walk_forward"], r["holdout"]
+        yield f"fluid:{r['strategy'].upper()}", "WAIT", "цена как жидкость", f"Прогноз {r['strategy'].upper()} пока окупает расходы, но сделок слишком мало для вывода. Нужно не меньше 100 сделок до 2026 года или столько же новых; чаще всего помогает время.", f"сделок: {w['trades']} и {h['trades']} в 2026 году", 10
+
+
 def publish(directory, symbol="BTCUSDT"):
     from .moving_report import signal
     from .publish_research import NOTIONAL, Store, number

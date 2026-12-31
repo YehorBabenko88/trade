@@ -47,3 +47,11 @@ def test_the_records_and_trades_that_are_stored(tmp_path, monkeypatch):
     json.dumps([seen["records"], seen["configs"]], allow_nan=False)                      # the database takes no NaN
     assert [r["strategy"] for r in seen["records"]] == ["MM_PHYSICS", "MM_FLUID_10M_1X"]
     assert [c["config"] for c in seen["configs"]["MM_FLUID_10M_1X"]] == ["before", "sealed"]
+
+
+def test_the_board_waits_only_for_forecasts_that_still_pay(tmp_path):
+    assert not list(mm.wishes(tmp_path))
+    one = lambda name, low, n, late: {"strategy": name, "walk_forward": {"trades": n, "net_ci": [low, 9]}, "holdout": {"trades": 3, "net_bps": late}}      # noqa: E731
+    rows = [one("MM_A_1m_1X", 2, 54, 5), one("MM_B_1m_1X", -2, 54, 5), one("MM_C_1m_1X", 2, 9, 5), one("MM_D_1m_1X", 2, 54, -5), {"strategy": "MM_E", "walk_forward": {"trades": 0}, "holdout": {"trades": 0}}]
+    (tmp_path / "audit-fluid.json").write_text(json.dumps({"strategies": rows}), encoding="utf-8")
+    assert [w[:2] for w in mm.wishes(tmp_path)] == [("fluid:MM_A_1M_1X", "WAIT")]

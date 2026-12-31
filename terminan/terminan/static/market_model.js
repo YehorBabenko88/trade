@@ -40,12 +40,12 @@ export function dice(r) {
 
 /** Fills the sections that have a record; each stays hidden without one. */
 export async function show({record, el, link, tradesLink, hint, W}) {
-  const $ = id => document.getElementById(id), tone = v => !fin(v) ? '' : v > 0 ? 'good' : v < 0 ? 'bad' : '', cell = (text, cls = 'num') => el('td', cls, text), row = (...cells) => { const tr = el('tr'); tr.append(...cells); return tr; };
+  const $ = id => document.getElementById(id), tone = v => !fin(v) || Math.abs(v) < .5 ? '' : v > 0 ? 'good' : 'bad', whole = text => text.replaceAll(' %', '\u00a0%'), cell = (text, cls = 'num') => el('td', cls, text), row = (...cells) => { const tr = el('tr'); tr.append(...cells); return tr; };
   const money = v => cell(percent(v, 'net_bps'), 'num ' + tone(v));
   await Promise.allSettled([
     record('MM_PLAYERS').then(r => {
       if (!r?.games) return;
-      $('players-answers').replaceChildren(...players(r).map(([q, a]) => { const d = el('div'); d.append(el('h3', '', q), el('p', '', a)); return d; }));
+      $('players-answers').replaceChildren(...players(r).map(([q, a]) => { const d = el('div'); d.append(el('h3', '', q), el('p', '', whole(a))); return d; }));
       const sizes = Object.values(r.games.crowd);
       $('players-crowd').replaceChildren(...sizes.map(g => {
         const s = lost(g), box = el('div', 'bar'), td = el('td', 'wide');
@@ -54,14 +54,14 @@ export async function show({record, el, link, tradesLink, hint, W}) {
         return row(cell(pc(g.crowd_share_of_turnover), 'num'), td, cell(pc(s.fees)), cell(pc(s.others)), cell(pc(g.price.daily_volatility, 1)));
       }));
       const [small, middle, large] = [sizes[0], sizes[2], sizes[4]];
-      $('players-kinds').replaceChildren(...Object.entries(KINDS).map(([k, name]) => row(cell(name, ''), ...[small, middle, large].map(g => money(g.kinds[k]?.net_bp_per_trade)))));
+      $('players-kinds').replaceChildren(...Object.entries(KINDS).map(([k, name]) => row(cell(name, ''), ...[small, middle, large].map(g => fin(g.kinds[k]?.net_bp_per_trade) ? money(g.kinds[k].net_bp_per_trade) : cell('сделок не было')))));
       $('players-ledger').replaceChildren(...Object.entries(r.ledger).sort((a, b) => b[1].gross_bp - a[1].gross_bp).map(([k, x]) => row(cell((FAMILIES[k] || EARLY[k] || [k])[0], ''), cell(count(x.trades)), money(x.gross_bp), cell(percent(-x.cost_bp, 'net_bps')), money(x.net_bp))));
       $('players').hidden = false;
     }),
     record('MM_PHYSICS').then(r => {
       if (!r?.forecasts) return;
       const x = liquid(r);
-      $('liquid-text').textContent = x.text; $('liquid-rows').replaceChildren(...x.rows.map(([a, b, c]) => row(cell(a, 'words'), cell(b, ''), cell(c, 'words')))); $('liquid').hidden = false;
+      $('liquid-text').textContent = whole(x.text); $('liquid-rows').replaceChildren(...x.rows.map(([a, b, c]) => row(cell(a, 'words'), cell(b, ''), cell(c, 'words')))); $('liquid').hidden = false;
     }),
     record('MC_ALL').then(r => {
       if (!r?.strategies) return;
@@ -69,7 +69,7 @@ export async function show({record, el, link, tradesLink, hint, W}) {
       $('dice-rows').replaceChildren(...r.best.slice(0, 12).map(x => {
         const name = el('td', 'words'), a = link(tradesLink(x.strategy, x.name), W.title(x.name) || x.name), one = x.account['1'], ten = x.account['10'];
         a.classList.remove('open-link'); name.append(a, el('div', 'muted', (FAMILIES[x.strategy] || EARLY[x.strategy] || [x.strategy])[0]));
-        return row(name, cell(count(x.trades)), money(x.net_bps), money(x.sealed_bps), cell(x.remarkable ? 'Сильнее везения' : 'Возможно везение', ''), cell(fin(x.entry_p) ? pc(x.entry_p, 1) : 'нет данных'), cell(num(one.drawdown_95_pct) + ' %'), cell(pc(ten.half_lost)));
+        return row(name, cell(count(x.trades)), money(x.net_bps), money(x.sealed_bps), cell(x.remarkable ? 'Сильнее везения' : 'Возможно везение', ''), cell(fin(x.entry_p) ? pc(x.entry_p, 1) : 'нет данных'), cell(one.drawdown_95_pct >= 100 ? 'весь счёт' : num(one.drawdown_95_pct) + ' %'), cell(pc(ten.half_lost)));
       }));
       $('dice').hidden = false;
     }),
