@@ -157,6 +157,8 @@ def test_exits():
     assert last[0] == j and y[0] == pytest.approx(min(best * .99, m["o"][j]) / m["o"][11] - 1 - P.MARKET * (1 + min(best * .99, m["o"][j]) / m["o"][11]))
     y, _ = p.result(("PAIR", .01, .005, 0, "BOTH"), fill[:2], side[:2], None)
     assert y[0] == y[1]                                                         # a pair has no side
+    whole, _ = P.run(m, [15], ("MARKET", 0.0, .01, .005, 0, "BOTH"), cap=7 * A.DAYS)
+    assert y[0] == whole[0, 2]                                                  # at the next quarter of an hour
     names = [json.dumps(e) for e in A.exits()]
     assert len(set(names)) == len(names) and all(tuple(x) != e for e in A.exits() for x in A.around(e))
 
@@ -200,3 +202,21 @@ def test_lots_of_earlier_entries_do_not_change_when_the_journal_grows():
     enter, side = np.sort(np.repeat(np.arange(1000), 3)), np.ones(3000, "i8")
     lot = lambda n: np.concatenate([k + a for k, a in ((W.by_lot(enter[:1500], side[:1500]), 0), (W.by_lot(enter[1500:n], side[1500:n]), 1500))])  # noqa: E731
     assert np.array_equal(lot(2400)[:500], lot(3000)[:500])
+
+
+def test_pairs_are_simulated_once_and_only_their_end_again(tmp_path, monkeypatch):
+    rng = np.random.default_rng(8)
+    n = 12 * A.DAYS
+    c = 100 * np.exp(np.cumsum(rng.normal(0, .0007, n)))
+    o = np.r_[c[0], c[:-1]]
+    whole = {"t": np.arange(n) * data.MIN, "o": o, "h": np.maximum(o, c), "l": np.minimum(o, c), "c": c, "funding": np.full(n, np.nan)}
+    short = {k: v[:10 * A.DAYS] for k, v in whole.items()}
+    e, asked, run = ("PAIR", .02, 0, 10, "BOTH"), [], P.run
+    monkeypatch.setattr(P, "run", lambda m, starts, *a, **k: asked.append(len(starts)) or run(m, starts, *a, **k))
+    A.Prices(short, tmp_path).pair(e)
+    first = sum(asked)
+    A.Prices(short, tmp_path).pair(e)
+    again = sum(asked) - first
+    net, last = A.Prices(whole, tmp_path).pair(e)
+    fresh, end = A.Prices(whole).pair(e)
+    assert first == 960 and again < first and np.array_equal(net, fresh, equal_nan=True) and np.array_equal(last, end)

@@ -8,7 +8,7 @@ The service of the hypotheses calls it in its pauses while ``due`` says that som
 A COMBINATION is an entry (a method of any journal, a hypothesis of the engine, or simply every four hours), up to three CONDITIONS and
 an EXIT. Conditions: the parameters of ``winners_losers``, every mathematical word (as it is, and signed to the trade), every formula of the
 hypothesis engine; each in five pieces. Exits: the strategy's own, fixed distances with a stop or until liquidation, a trailing stop, and a
-long and a short together (``run_pairs``), entered at the open of the minute AFTER the entry of the strategy.
+long and a short together (``run_pairs``), entered at the open of the minute AFTER the entry of the strategy, a pair at the next quarter of an hour.
 NOTHING TWICE. Entries, conditions and exits carry numbers in order of their appearance. What was compared is remembered as "block x has seen the
 first n conditions"; a later look takes only the newer ones. New words, formulas, hypotheses, strategies and exits come by themselves.
 When nothing is new, nothing is computed.
@@ -44,7 +44,7 @@ LEAST_TRADES, LEAST_WEEKS, PRICE, ALIKE = 100, 26, .15, .5
 EXITS, PARENTS, PARENT_T, KEEP, FINAL, LEVEL = 3, 5, 2.0, 12, 10, .05
 SAMPLE = 40_000                      # entries of a method that the search looks at, drawn by lot
 PIECES = (-.6, -.2, .2, .6)          # of a word: it is a place between -1 and 1
-DAYS = 1440
+DAYS, QUARTER = 1440, 15
 FAILED = 4 * 3600
 STORED = 1_000
 
@@ -109,8 +109,34 @@ def _trail(t, o, h, l, c, fund, i, side, far, hold, market):
 
 
 class Prices:
-    def __init__(self, m):
-        self.m, self.market = m, rs.Market(m)
+    def __init__(self, m, keep=None):
+        self.m, self.market, self.keep, self.pairs = m, rs.Market(m), keep, {}
+        self.quarters = np.flatnonzero(m["t"] % (QUARTER * data.MIN) == 0)
+
+    def pair(self, e):
+        """(net, last row) of the pair opened at every quarter of an hour: the same for all methods, so it is simulated once and kept."""
+        if e in self.pairs:
+            return self.pairs[e]
+        t, at = self.m["t"], self.quarters
+        net, last, old = np.full(len(at), np.nan), np.zeros(len(at), "i8"), 0
+        file = self.keep and self.keep / ("pair-" + "-".join(map(str, e[1:])) + ".npz")
+        if file and file.exists():
+            with np.load(file) as z:
+                old = int(np.searchsorted(z["t"], z["until"] - 8 * DAYS * data.MIN))         # what was still open is simulated again
+                if old <= len(at) and np.array_equal(z["t"][:old], t[at[:old]]):
+                    net[:old], last[:old] = z["net"][:old], np.searchsorted(t, z["last"][:old])
+                else:
+                    old = 0
+        for a in range(old, len(at), 20_000):
+            pace()
+            out, _ = rp.run(self.m, at[a:a + 20_000], ("MARKET", 0.0, *e[1:]), cap=7 * DAYS)
+            net[a:a + 20_000], last[a:a + 20_000] = out[:, 2], out[:, 0].astype("i8")
+        if file and old < len(at) - 100:
+            part = file.with_suffix(".part.npz")
+            np.savez(part, t=t[at], until=t[-1], net=net, last=t[last])
+            os.replace(part, file)
+        self.pairs[e] = net, last
+        return self.pairs[e]
 
     def result(self, e, fill, side, own):
         """(net result, last minute row) of the exit for entries whose minute is ``fill``."""
@@ -121,10 +147,12 @@ class Prices:
             m = self.m
             return _trail(m["t"], m["o"], m["h"], m["l"], m["c"], m["funding"], i, side.astype("i8"), e[1], e[2], rp.MARKET)
         if e[0] == "PAIR":
-            one, back = np.unique(i, return_inverse=True)
-            _, tp, sl, lev, hedge = e
-            out, _ = rp.run(self.m, one, ("MARKET", 0.0, tp, sl, lev, hedge), cap=7 * DAYS)
-            return out[back, 2], out[back, 0].astype("i8")
+            net, last = self.pair(tuple(e))
+            k = np.searchsorted(self.quarters, i)
+            ok = k < len(net)
+            k = np.minimum(k, len(net) - 1)
+            ok &= self.m["t"][self.quarters[k]] - self.m["t"][i] < QUARTER * data.MIN        # no pair over a gap of the data
+            return np.where(ok, net[k], np.nan), last[k]
         q = {"fill": i, "side": side.astype("i8"), "px": self.m["o"][i], "rests": False}
         tp, stop, hold = (e[1] or 100.0), (1 / e[2] - rp.MAINTENANCE if e[0] == "LIQ" else e[2]), e[3]
         j, why, price = self.market.exits(q, ((tp, stop, hold),))
@@ -212,7 +240,7 @@ class World:
     def __init__(self, directory):
         d = Path(directory)
         self.m = m = data.load(directory)
-        self.prices, self.last = Prices(m), int(m["t"][-1])
+        self.prices, self.last = Prices(m, folder(directory)), int(m["t"][-1])
         adapter_maker.register(adapter_maker.load(directory))
         cuts = (SEARCH_END, CHECK_END)
         self.methods = {k: v for k, v in W.trades_of(directory, m, cuts).items() if v["source"][0] != "math_hypotheses"}         # that journal shows only what did well in the test years
@@ -680,6 +708,8 @@ def publish(directory, symbol="BTCUSDT", world=None):
             own, kept = one["exit"][0] == "OWN", one["exit"][0] == "OWN" and "price" in q
             for k in range(max(0, len(y) - STORED), len(y)):
                 i, j, s = int(r["fill"][k]) + (not own), int(last[k]), int(r["side"][k])
+                if one["exit"][0] == "PAIR":
+                    i = int(world.prices.quarters[np.searchsorted(world.prices.quarters, i)])
                 j = max(i, j)
                 # of the strategy's own exit the journal knows the gross result; elsewhere both orders are counted as market orders
                 px = float(q["price"][r["at"][k]]) if kept else float(m["o"][i])
