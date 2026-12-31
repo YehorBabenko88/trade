@@ -218,6 +218,10 @@ function start() {
       return tr; }));
     $('search').hidden = false;
   }
+  async function models() {
+    const {show} = await import('./market_model.js');
+    await show({el, link, tradesLink, hint, W: window.TerminanStrategyReason, record: async name => (await patient('/api/strategy-view/configs?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:market_models', name}))).record});
+  }
   async function early(known) {
     for (const [id, [name, idea]] of Object.entries(EARLY)) {
       if (known.has(id)) continue;
@@ -239,6 +243,7 @@ function start() {
       const journals = d.journals || [];
       total(journals); families(journals); if (!journals.length) $('family-list').replaceChildren(el('p', 'wait', 'Проверенных семейств пока нет.'));
       search().catch(() => { /* hidden until the first look is over */ });
+      models().catch(() => { /* each of the three sections appears with its record */ });
       winners().catch(() => { /* the section stays hidden until the comparison is there */ });
       await early(new Set(journals.map(j => j.strategy)));
     } catch (e) {

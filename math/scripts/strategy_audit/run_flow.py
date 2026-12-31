@@ -198,13 +198,13 @@ def _ride(ok, bid, bid_lo, bid_in, ask_in, hi, cb, cs, s, risk, goal, way, hold,
             end, reason, j = bid[last], GAP, last
             break
         worst = min(worst, bid_lo[j] - px)
-        if bid_lo[j] <= stop:
+        if bid_lo[j] <= stop + 1e-7:                                             # a stop of 29487.100000000002 is touched at 29487.1
             end = min(stop, bid_in[j + 1]) if j + 1 < len(ok) and ok[j + 1] else min(stop, bid[j])
             reason = SL if stop == first else MOVED
             break
         if j > e:
             best = max(best, bid[j] - px)
-            if hi[j] > aim:
+            if hi[j] > aim + 1e-7:
                 if way == 3 and left == 1.0:                                     # the first half; the rest runs on without a target
                     gross += .5 * risk / w
                     maker += .5

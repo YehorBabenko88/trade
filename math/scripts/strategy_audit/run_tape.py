@@ -39,7 +39,8 @@ FILTER ``ALL``; ``HOT``: the last hour moved more than usual for the week; ``BOO
 went the way of the trade. A set-up gives one signal in half an hour (shapes: four hours); one position at a time.
 
 Costs: taker 5.5 bp, maker 2 bp, 0.5 bp on market orders; funding. Controls: the same trade at five random seconds of the same day; what the price
-did after the signal without any order. Choice half year by half year on the past only, 2026 sealed. Written before any return was looked at.
+did after the signal without any order. (The first run missed a stop when the price stopped at it exactly and the stop was a rounding error away, found by the
+second reading in 1 of 86,460 trades; all days were run again.) Choice half year by half year on the past only, 2026 sealed. Written before any return was looked at.
 """
 from __future__ import annotations
 

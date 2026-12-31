@@ -15,7 +15,7 @@ test('every set-up, way, filter and setting of the audit has words, and nothing 
   assert.deepEqual(words(ways), Object.keys(WAY)); assert.deepEqual(words(filters), Object.keys(FILTER)); assert.deepEqual(words(how).sort(), Object.keys(MANAGE).sort());
   for (const s of words(stops)) for (const t of words(targets)) for (const m of words(how)) assert.doesNotMatch(setting(`s${s}/${t}r/${m}`), /undefined|\//);
   for (const s of Object.keys(TAPE)) for (const w of Object.keys(WAY)) for (const f of Object.keys(FILTER)) assert.ok(R.title(`TP_${s}_${w}_${f}_WF`), s);
-  for (const bad of ['TP_NOTHING_WITH_ALL_WF', 'TP_ACC3_WITH_ALL', 'MM_FLUID_5m_1X', 'MM_ALL', '']) assert.equal(R.parse(bad), null, bad);
+  for (const bad of ['TP_NOTHING_WITH_ALL_WF', 'TP_ACC3_WITH_ALL', 'MM_FLUID_10m_1X', 'MM_ALL', '']) assert.equal(R.parse(bad), null, bad);
   assert.equal(setting('s8/2r/hold'), 'средний стоп (8 обычных ходов минуты), цель 2 стопа, стоп и цель не двигаются');
 });
 test('a trade on the tape says what the tape did and which side was taken', () => {
@@ -25,7 +25,7 @@ test('a trade on the tape says what the tape did and which side was taken', () =
   assert.deepEqual(r.checkNames, ['цена входа была на рынке']); assert.deepEqual(r.others[0], ['Скорость ленты к обычной', '×7,2']);
 });
 test('a forecast of the flow, records and tables', () => {
-  const run = 'MM_FLUID_10m_2X', p = R.parse(run);
+  const run = 'MM_FLUID_10M_2X', p = R.parse(run);
   assert.equal(R.title(run), 'жидкость под давлением покупок и продаж · прогноз на 10 минут вдвое больше расходов'); assert.equal(runOf('market_models', run), run); assert.equal(runOf('tape_patterns', 'TP_ACC3_WITH_ALL'), 'TP_ACC3_WITH_ALL_WF');
   assert.match(R.reason(run, {signal_ms: 1.7e12, side: -1, forecast_bp: -25, values: {}, checks: ['past_only']}).setup, /Шорт.*−0,250 % за 10 минут/);
   assert.match(R.summary(p, {verdict: 'мало данных', walk_forward: {trades: 5, net_bps: -128, gross_bps: -116, win_rate: .4, net_ci: [null, null]}, holdout: {trades: 0}}).join(' '), /мало данных.*−1,280 % на сделку, сделок 5.*без расходов −1,160 %.*2026 год: сделок нет/);
