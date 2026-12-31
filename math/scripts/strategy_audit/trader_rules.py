@@ -229,7 +229,7 @@ def assess(directory):
 
 def write(directory, name, what):
     part = Path(directory) / (name + ".part")
-    part.write_text(json.dumps(what, ensure_ascii=False, indent=1), encoding="utf-8")
+    part.write_text(json.dumps(what, ensure_ascii=False, indent=1, default=lambda v: v.item()), encoding="utf-8")
     os.replace(part, Path(directory) / name)
 
 
@@ -292,7 +292,7 @@ def why(directory):
             "worst_in_wins": round(float(np.nanmedian([q["worst"] / q["win"] for q in g])), 1)}
     out["better"] = [{k: round(v, 5) if isinstance(v, float) else v for k, v in q.items() if k != "usd"} for x, q in zip(good, people) if x]
     write(directory, "trader-why.json", out)
-    print(json.dumps(out, ensure_ascii=False, indent=1))
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=lambda v: v.item()))
 
 
 # ------------------------------------------------------------------ journal

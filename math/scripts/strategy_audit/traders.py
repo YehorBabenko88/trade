@@ -31,6 +31,7 @@ AGENT = {"User-Agent": "market-data-reader/1.0", "Content-Type": "application/js
 EACH, HOLDS, TRADED = 300, 10_000, (1e6, 3e8)
 WEIGHT_PER_MINUTE = 800                                    # of the 1200 Hyperliquid allows an address
 PAGE, PAGES, MACHINE_MS = 2000, 6, 3 * 86_400_000
+READER = 2                                                 # 2: fills of one millisecond in their true order; older readings are read again
 AGAIN = 7 * 86400                                          # an account is asked again after a week
 FIELDS = ("side", "enter_ms", "leave_ms", "entry", "exit", "size", "adds", "maker", "net_bps", "leverage")
 
@@ -56,10 +57,32 @@ def tag(kind, name):
 
 # ------------------------------------------------------------------ from fills to positions
 
+def chain(fills):
+    """(fill, whether it goes on where the one before it ended). Many fills share a millisecond and their numbers are not in order: inside one
+    millisecond the next is the one that starts at the position the last one left."""
+    start = lambda f: float(f["startPosition"])                                  # noqa: E731
+    end = lambda f: start(f) + float(f["sz"]) * (1 if f["side"] == "B" else -1)  # noqa: E731
+    at, near, together = None, 1e-6, {}
+    for f in fills:
+        together.setdefault(f["time"], []).append(f)
+    for ms in sorted(together):
+        left = sorted(together[ms], key=lambda f: f["tid"])
+        while left:
+            k = next((k for k, f in enumerate(left) if at is not None and abs(start(f) - at) < near), None)
+            goes_on = k is not None
+            if k is None:                                                        # something is missing: begin with one that follows no other
+                k = next((k for k, f in enumerate(left) if all(g is f or abs(end(g) - start(f)) >= near for g in left)), 0)
+            f = left.pop(k)
+            at = end(f)
+            yield f, goes_on
+
+
 def positions(fills, coin="BTC"):
-    """Closed positions of one account, flat to flat, from its fills in order of time. ``net_bps`` of the largest amount held, fees included."""
+    """Closed positions of one account, flat to flat, from its fills. ``net_bps`` of all that was bought (sold) into it, fees included.
+    A position with a missing fill is left out: what came in must have gone out."""
     out, now = [], None
-    for f in sorted((f for f in fills if f["coin"] == coin), key=lambda f: (f["time"], f["tid"])):
+    for f, goes_on in chain(f for f in fills if f["coin"] == coin):
+        now = now if goes_on else None
         signed = float(f["sz"]) * (1 if f["side"] == "B" else -1)
         before, px, left = float(f["startPosition"]), float(f["px"]), signed
         fee_each = float(f["fee"]) / abs(signed)
@@ -187,6 +210,8 @@ def hyperliquid(directory, state, until, get=ask, sleep=time.sleep, log=print):
     for address, about in sorted(who.items(), key=lambda x: tag("H", x[0])):      # both groups in turn, so that an unfinished collection is a fair sample
         key, now = tag("H", address), int(time.time())
         t = state["traders"].get(key, {})
+        if t and t.get("reader") != READER and not t.get("machine"):
+            t.update(positions=[], asked=0, through=0, reader=READER)            # ``first_seen`` stays
         if now - t.get("asked", 0) < AGAIN or t.get("machine"):
             continue
         if now > until:
@@ -205,7 +230,7 @@ def hyperliquid(directory, state, until, get=ask, sleep=time.sleep, log=print):
         fills = list({(f["tid"], f["oid"]): f for f in fills}.values())
         found = [] if machine else positions(fills)
         # the next reading begins where a position still open began, so that it is read as a whole
-        note(state, key, about, found, now, machine=machine, through=max([p[2] for p in found], default=t.get("through", 0)))
+        note(state, key, about, found, now, reader=READER, machine=machine, through=max([p[2] for p in found], default=t.get("through", 0)))
         done += 1
         if done % 20 == 0:
             store(directory, state)
