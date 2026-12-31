@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {KINDS, dice, liquid, lost, players} from '../../terminan/static/market_model.js';
+import {KINDS, bySize, dice, liquid, lost, players} from '../../terminan/static/market_model.js';
 
 const game = (crowd, before, end = .05) => ({per_year_pct_of_crowd_capital: {crowd, crowd_before_fees: before}, volatility_at_the_end: end});
 test('the loss of the crowd is split into fees and other players', () => {
@@ -13,6 +13,7 @@ test('the answers follow the numbers', () => {
   assert.match(earn, /всегда ноль.*75 % потерь.*комиссии, 25 % забирают/); assert.match(move, /график стоит.*сами качают цену, на 5,4 % в день/); assert.match(against, /74 % их позиций/);
   assert.match(players({...r, games: {...r.games, pushed: game(-1, -1, 0)}})[1][1], /затихает/);
 });
+test('crowds are ordered by their size, not by the order of the database', () => assert.deepEqual(bySize({'1.0': {crowd_share_of_turnover: .96}, '0.05': {crowd_share_of_turnover: .5}, '0.001': {crowd_share_of_turnover: .02}}).map(x => x.crowd_share_of_turnover), [.02, .5, .96]));
 test('the kinds are those of the model', () => assert.deepEqual(Object.keys(KINDS), /^KINDS = \(([^)]*)\)/m.exec(readFileSync(new URL('../../../math/scripts/strategy_audit/players.py', import.meta.url), 'utf8'))[1].match(/\w+/g)));
 test('the liquid explains the past and hardly sees ahead', () => {
   const x = liquid({darcy_r2: {'10m': {flow: .541}, '60m': {flow: .623}}, impact_exponent: {'10s': .503}, after_the_push: {'600s': [-.0655, -6], '3600s': [-.0943, -5]}, flatness: {'10s': 201.3, '86400s': 6.8}, cascade: {large_then_small: .452, small_then_large: .379},

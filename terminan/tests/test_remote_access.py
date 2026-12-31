@@ -66,14 +66,14 @@ class RemoteAccessTests(unittest.TestCase):
 
     def test_without_token_remote_binding_is_refused(self):
         with mock.patch.dict(os.environ, {"TERMINAN_HOST": "0.0.0.0", "TERMINAN_ACCESS_TOKEN": "short"}), \
-                mock.patch.object(server, "ThreadingHTTPServer", side_effect=AssertionError("bound")):
+                mock.patch.object(server, "Server", side_effect=AssertionError("bound")):
             with self.assertRaises(SystemExit):
                 server.run()
 
     def test_with_token_remote_binding_is_allowed(self):
         with mock.patch.dict(os.environ, {"TERMINAN_HOST": "0.0.0.0", "TERMINAN_ACCESS_TOKEN": TOKEN,
                                           "TERMINAN_PORT": "18765"}), \
-                mock.patch.object(server, "ThreadingHTTPServer") as srv:
+                mock.patch.object(server, "Server") as srv:
             srv.return_value.serve_forever.return_value = None
             server.run()
         self.assertEqual(srv.call_args[0][0], ("0.0.0.0", 18765))

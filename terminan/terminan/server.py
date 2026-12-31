@@ -495,6 +495,11 @@ def levels_for(symbol, now_ms=None):
                        lambda: compute(int(time.time() * 1000)), symbol)
 
 
+class Server(ThreadingHTTPServer):
+    """A page asks for a dozen modules at once; the default queue of 5 refused some of them when two pages opened together."""
+    request_queue_size = 128
+
+
 def run():
     host=os.environ.get("TERMINAN_HOST","127.0.0.1")
     if host not in ("127.0.0.1","localhost","::1") and not access.remote_enabled():
@@ -506,7 +511,7 @@ def run():
     if not (raw_port.isascii() and raw_port.isdigit() and 1 <= int(raw_port) <= 65535):
         raise SystemExit("TERMINAN_PORT must be an integer 1..65535")
     port = int(raw_port)
-    server=ThreadingHTTPServer((host,port),Handler)
+    server=Server((host,port),Handler)
     mode = "control enabled" if control.enabled() else "read-only"
     where = "any PC of the network, token required" if host not in ("127.0.0.1","localhost","::1") else "this PC only"
     print(f"Terminan ({mode}; {where}): http://127.0.0.1:{port}", flush=True)

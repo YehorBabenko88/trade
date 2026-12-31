@@ -21,6 +21,8 @@ export function players(r) {
     ['Можно ли зарабатывать против них?', `Только если их много и они ошибаются одинаково. Наши семейства стратегий почти не связаны друг с другом: ${pc(r.crowd.cancelled)} их позиций взаимно гасятся, и общая толпа не подсказывает, куда пойдёт цена.`],
   ];
 }
+/** The crowds from small to large: the database does not keep the order of keys. */
+export const bySize = games => Object.values(games).sort((a, b) => a.crowd_share_of_turnover - b.crowd_share_of_turnover);
 export function liquid(r) {
   const f = r.forecasts, a = f.FLUID_1m, b = f.FLUID_10m;
   return {text: `Цену можно описать как жидкость: покупки и продажи давят, стакан сопротивляется. Поток заявок объясняет ${pc(r.darcy_r2['10m'].flow)} движений за 10 минут и ${pc(r.darcy_r2['60m'].flow)} за час, но это объяснение задним числом. ` +
@@ -46,7 +48,7 @@ export async function show({record, el, link, tradesLink, hint, W}) {
     record('MM_PLAYERS').then(r => {
       if (!r?.games) return;
       $('players-answers').replaceChildren(...players(r).map(([q, a]) => { const d = el('div'); d.append(el('h3', '', q), el('p', '', whole(a))); return d; }));
-      const sizes = Object.values(r.games.crowd);
+      const sizes = bySize(r.games.crowd);
       $('players-crowd').replaceChildren(...sizes.map(g => {
         const s = lost(g), box = el('div', 'bar'), td = el('td', 'wide');
         for (const [k, v, name] of [['few', s.fees, 'Комиссии'], ['lost', s.others, 'Другие игроки']]) if (v > .001) { const part = el('span', 'v-' + k); part.style.flex = `${v} 1 0`; hint(part, `${name}: ${pc(v)} потерь`); box.append(part); }

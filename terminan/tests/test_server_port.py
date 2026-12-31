@@ -20,7 +20,7 @@ class ServerPortTests(unittest.TestCase):
 
         clean = {k: v for k, v in os.environ.items() if k not in ("TERMINAN_PORT", "TERMINAN_HOST")}
         with mock.patch.dict(os.environ, {**clean, **env}, clear=True), \
-                mock.patch.object(server, "ThreadingHTTPServer", fake_server):
+                mock.patch.object(server, "Server", fake_server):
             with self.assertRaises(_Bound):
                 server.run()
         return seen[0]
@@ -35,13 +35,13 @@ class ServerPortTests(unittest.TestCase):
         for value in ("0", "65536", "x", " 8765", "+80", "-1", "８７６５", ""):
             clean = {k: v for k, v in os.environ.items() if k != "TERMINAN_PORT"}
             with mock.patch.dict(os.environ, {**clean, "TERMINAN_PORT": value}, clear=True), \
-                    mock.patch.object(server, "ThreadingHTTPServer", side_effect=AssertionError("bound")):
+                    mock.patch.object(server, "Server", side_effect=AssertionError("bound")):
                 with self.assertRaises(SystemExit, msg=value):
                     server.run()
 
     def test_remote_host_still_refused(self):
         with mock.patch.dict(os.environ, {"TERMINAN_HOST": "0.0.0.0", "TERMINAN_PORT": "18765"}), \
-                mock.patch.object(server, "ThreadingHTTPServer", side_effect=AssertionError("bound")):
+                mock.patch.object(server, "Server", side_effect=AssertionError("bound")):
             with self.assertRaises(SystemExit):
                 server.run()
 
