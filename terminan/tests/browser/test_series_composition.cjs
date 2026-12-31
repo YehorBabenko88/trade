@@ -21,7 +21,7 @@ test('stored autonomous composition exposes OOS and source lineage',async()=>{
    return route.fulfill({json,headers:{'X-Terminan-Data-Status':'grid.market.v1'}});
   });
   await page.goto('http://127.0.0.1:8765/');
-  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
+  await openTab(page, 'Лаборатория');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#compositionruns').textContent.includes('curvature_cycle'));
   assert.match(await page.locator('#compositionstatus').innerText(),/BONFERRONI/);
   assert.match(await page.locator('#compositionruns').innerText(),/NO_PREDICTIVE_EVIDENCE/);

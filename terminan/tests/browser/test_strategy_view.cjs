@@ -165,6 +165,7 @@ test('strategy trades are drawn on the candles, a row moves the chart, the stati
     assert.ok(s.start <= trades[0].entry_ms && trades[0].exit_ms <= s.end, JSON.stringify(s));
     assert.equal(s.drawn.tpsl, 2);
     assert.equal(s.drawn.levels, 0);                                                 // other levels only on request
+    await page.click('#sv-layers summary');
     await page.check('[data-layer=levels]');
     await page.waitForFunction(() => window.StrategyView.state.drawn.levels >= 1);  // layers load after the chart settles
 
@@ -223,7 +224,7 @@ test('strategy trades are drawn on the candles, a row moves the chart, the stati
     // every source in one table, the journal patterns and the research protocol
     await page.locator('#sv-overview tbody tr').nth(1).waitFor();
     const overview = await page.locator('#sv-overview').innerText();
-    assert.match(overview, /Журнал · Уровни \(legacy_grid\)[\s\S]*FIXTURE_V1 \+1\.17 \$/);
+    assert.match(overview, /Уровни \(legacy_grid\)[\s\S]*FIXTURE_V1 \+1\.17 \$/);
     assert.match(overview, /Paper-счёт/);
     assert.match(await page.locator('#sv-patterns').innerText(), /подтвердились на новой 1[\s\S]*hour_utc: mid[\s\S]*подтверждено/);
     await page.locator('#sv-research tbody tr', {hasText: 'ts.ar_forecast'}).click();
@@ -260,7 +261,7 @@ test('the terminal has a tab that opens the window for the selected instrument',
       return route.fulfill({json: []});
     });
     await page.goto('http://127.0.0.1:8765/');
-    await page.getByRole('tab', {name: 'Стратегии на истории', exact: true}).click();
+    await page.getByRole('tab', {name: 'Проверить свою идею', exact: true}).click();
     const link = page.locator('#chart-strategies-link');
     assert.equal(await link.isVisible(), true);
     assert.equal(await link.getAttribute('href'), '/strategies?symbol=BTCUSDT');
@@ -313,6 +314,7 @@ test('a click on a trade shows why it was entered, its path and result; clusters
     assert.match(await page.locator('#sv-entry-stats').innerText(), /надёжно отличаются 1, из них сохранили знак в 2026 году 0[\s\S]*от \+10,0 %/);
 
     assert.equal(requests.some(r => r.startsWith('/api/footprint-candles') || r.startsWith('/api/candle-patterns')), false);
+    await page.click('#sv-layers summary');
     await page.check('#sv-clusters');
     await page.waitForFunction(() => window.StrategyView.state.drawn.clusters === 2);
     await Promise.all([page.waitForResponse(r => r.url().includes('/api/candle-patterns')), page.check('#sv-candle-patterns')]);

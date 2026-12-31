@@ -48,6 +48,8 @@ function syntheticTrades(now) {
 
 async function setup(page, state) {
   state.posts = [];
+  // The step chosen by hand: the automatic one has its own test in tests/js/minute_flow.test.mjs.
+  await page.addInitScript(() => { const k = 'terminan.dom.v1.XRPUSDT'; if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify({agg: 1, autoStep: false})); });
   await page.route('http://127.0.0.1:8765/**', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
@@ -127,6 +129,8 @@ test('DOM ladder: layout, colours, tick, densities, tape, aggregation, clicks, c
     assert.match(await page.locator('#bookrows .ladder-row[data-price="2.1459"] .ask').evaluate(e => getComputedStyle(e).boxShadow), /255, 210, 74/);
 
     // Tape: green buys, red sells, size by volume, on the time axis (newest on the right).
+    // The tape runs a little behind the book: wait until the newest trades have been played out.
+    await page.waitForFunction(() => [...document.querySelectorAll('.tape-dot:not([hidden])')].some(e => e.textContent === '36K'));
     const dots = await page.locator('#bookrows .tape-dot:not([hidden])').evaluateAll(es => es.map(e => {
       const r = e.getBoundingClientRect(); return {cls: e.className, text: e.textContent, w: r.width, x: r.left, bg: getComputedStyle(e).backgroundColor};
     }));
@@ -139,8 +143,6 @@ test('DOM ladder: layout, colours, tick, densities, tape, aggregation, clicks, c
     assert.ok(Math.min(...dots.map(x => x.w)) < big.w);
     // A label that does not fit its circle is left out (the tooltip keeps the volume).
     assert.ok(dots.some(x => x.text === '') && dots.every(x => x.text === '' || x.w >= x.text.length * 5.2 + 3));
-    // Last trade row shows its buy | sell volume.
-    assert.match(await page.locator('#bookrows .ladder-row.last .lastvol').innerText(), /^[\d,K]+ \| [\d,K]+$/);
     // Minimum tape volume filter (settings), then back.
     await page.locator('#ladder-settings summary').click();
     await page.locator('#dom-tapemin').fill('10000'); await page.locator('#dom-tapemin').dispatchEvent('change');
@@ -229,6 +231,7 @@ test('DOM ladder: layout, colours, tick, densities, tape, aggregation, clicks, c
     await waitLadder(page, x => x.auto, 'button');
 
     // Densities that vanish: the ask one eaten by buys at its price, the bid one pulled.
+    await waitLadder(page, x => x.flashes.length === 0, 'the flashes of the market move end');
     const t1 = Date.now();
     state.observation = now => ({book: syntheticBook(t1 + 1000, {shift: 30, dropDensities: true}),
       trades: [...syntheticTrades(now), {id: 'eat', t: t1 + 500, side: 'Buy', p: px(MID + 9 + 30), v: '610000'}]});

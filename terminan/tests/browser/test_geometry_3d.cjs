@@ -94,7 +94,7 @@ async function openTerminan(launchArgs) {
     return route.fulfill({json, headers: GRID});
   });
   await page.goto('http://127.0.0.1:8765/');
-  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
+  await openTab(page, 'Лаборатория');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(() => document.querySelector('#readiness').textContent !== 'Проверка...');
   return {browser, page, errors, vendor, geometry};
 }

@@ -16,16 +16,16 @@ export const NICE = Object.freeze([1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 
 export const MIN_TEXT_PX = 11;      // a level lower than this shows colour only
 export const MAX_FETCH_LEVELS = 300; // levels per candle asked from Grid (Grid refuses above 400)
 export const MAX_FETCH_CELLS = 30000;
-export const DEFAULTS = Object.freeze({open: false, frac: 0.45, mode: 'volume', tie: false, walls: false, patterns: true, zones: true, minMult: 1});
+export const DEFAULTS = Object.freeze({open: true, frac: 0.6, mode: 'volume', tie: true, walls: false, patterns: true, zones: false, minMult: 1});
 
 /** Curtain settings from storage, every field checked. */
 export function sanitizeCurtain(value) {
   const v = value && typeof value === 'object' ? value : {};
   const frac = typeof v.frac === 'number' && Number.isFinite(v.frac) && v.frac >= 0.05 && v.frac <= 1 ? v.frac : DEFAULTS.frac;
   return {
-    open: v.open === true, frac,
+    open: v.open !== false, frac,
     mode: MODES.includes(v.mode) ? v.mode : DEFAULTS.mode,
-    tie: v.tie === true, walls: v.walls === true, patterns: v.patterns !== false, zones: v.zones !== false,
+    tie: v.tie !== false, walls: v.walls === true, patterns: v.patterns !== false, zones: v.zones === true,
     minMult: NICE.includes(v.minMult) ? v.minMult : DEFAULTS.minMult,
   };
 }
@@ -190,7 +190,8 @@ export const columnX = (i, box) => box.xAt(i);
 
 /** Column rectangle [left, width] for candle i, a pixel of air on each side. */
 export function columnRect(i, box) {
-  const x = box.xAt(i), w = Math.max(1, box.dx - 2);
+  // The running candle has a wide lane of its own beside the tape (box.lane).
+  const x = box.xAt(i), w = Math.max(1, (box.lane && i === box.end - 1 ? box.lane : box.dx) - 2);
   return {left: x - w / 2, width: w, center: x};
 }
 

@@ -538,7 +538,16 @@
       SAME_MILLISECOND_PAGE: 'страница из одной миллисекунды'}[h.truncated_reason] || h.truncated_reason, 'bad');
     if (h.note) box.append(el('span', h.note));
   }
+  /** The result in one sentence, for a reader who does not know the terms below it. */
+  function plain(st) {
+    const box = $('sv-plain'); if (!box) return;
+    if (!st.trades) { box.textContent = 'За этот период закрытых сделок нет. Выберите другой период или вариант.'; return; }
+    const avg = fin(st.avg_pct) ? st.avg_pct : null;
+    box.textContent = `Закрытых сделок ${st.trades.toLocaleString('ru-RU')}, прибыльных ${pct(st.win_rate)}. ` + (avg == null ? '' :
+      `В среднем ${signed(avg, 3)} % на сделку после комиссий: за этот период стратегия ${avg > 0 ? 'в плюсе, но это ещё не доказательство. Выводы собраны в разделе «Результаты».' : avg < 0 ? 'теряет деньги.' : 'вышла в ноль.'}`);
+  }
   function cards(st) {
+    plain(st);
     const u = st.unit, box = $('sv-cards'), ex = st.exits || {};
     const share = k => (ex[k] ? pct(ex[k].share) + ' (' + ex[k].trades + ')' : '0');
     const tp = st.tp_check || {};
@@ -760,7 +769,7 @@
     const d = await getJSON('/api/strategy-view/sources');
     S.sources = d;
     const sel = $('sv-source');
-    sel.replaceChildren(...d.sources.map(s => { const o = el('option', s.label); o.value = s.id; return o; }));
+    sel.replaceChildren(...d.sources.map(s => { const o = el('option', s.label.replace('Журнал · ', '')); o.value = s.id; return o; }));
     if (S.source && d.sources.some(s => s.id === S.source)) sel.value = S.source;
     S.source = sel.value;
     const audit = $('sv-audit');
@@ -877,7 +886,7 @@
     }));
     if (symbol !== S.symbol) return;
     const t = table(['Источник', 'Режим', 'Состояние', 'Вариантов / прогонов', 'Сделок', 'Лучший вариант'],
-      rows.map(([s, st, runs, n, best]) => [s.label, s.mode === 'PAPER' ? 'paper' : 'симуляция', st, runs, n, best]), {num: [false, false, false, true, true, false]});
+      rows.map(([s, st, runs, n, best]) => [s.label.replace('Журнал · ', ''), s.mode === 'PAPER' ? 'paper' : 'симуляция', st, runs, n, best]), {num: [false, false, false, true, true, false]});
     [...t.querySelectorAll('tbody tr')].forEach((tr, i) => {
       const s = rows[i][0];
       tr.dataset.source = s.id; tr.tabIndex = 0; tr.style.cursor = 'pointer';

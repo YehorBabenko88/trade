@@ -43,14 +43,16 @@ test('stale data is labelled, Grid clock ages are used and startup retries a dow
       return route.fulfill({json: url.pathname === '/api/status' ? {} : []});
     });
     await page.goto('http://127.0.0.1:8765/');
-    await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
+    await openTab(page, 'Лаборатория');  // these panels live in a bottom tab of the terminal layout
     // Grid down at load: the page still refreshes and retries the instruments.
     await page.locator('#source').filter({hasText: 'повтор через 2 с'}).waitFor({timeout: 4000});
     await page.locator('#footprint').filter({hasText: 'Buy 1'}).waitFor({timeout: 4000});
     gridDown = false;
-    await page.locator('#source').filter({hasText: 'Список инструментов Grid'}).waitFor({timeout: 6000});
+    await page.locator('#source').filter({hasText: 'Список инструментов Grid'}).waitFor({state: 'attached', timeout: 6000});
     assert.ok(calls['/api/instruments'] >= 2);
-    await page.getByRole('button', {name: 'BTCUSDT', exact: true}).waitFor({timeout: 4000});
+    // With a single instrument there is nothing to choose: the list steps aside, an error of the source is shown above.
+    assert.equal(await page.locator('#instruments').isVisible(), false);
+    await page.locator('#symbols button[data-symbol="BTCUSDT"]').waitFor({state: 'attached', timeout: 4000});
 
     await page.locator('#chartasof').filter({hasText: 'УСТАРЕЛО'}).waitFor({timeout: 4000});
     assert.match(await page.locator('#chartasof').innerText(), /по состоянию на 2026-01-02 09:42 UTC/);
@@ -100,7 +102,7 @@ test('api() gives up after its timeout and the light panels refresh on their own
     });
     await page.clock.install();
     await page.goto('http://127.0.0.1:8765/');
-  await openTab(page, 'Стратегии на истории');  // these panels live in a bottom tab of the terminal layout
+  await openTab(page, 'Проверить свою идею');  // these panels live in a bottom tab of the terminal layout
     await page.locator('#research').filter({hasText: 'Нет результатов'}).waitFor({timeout: 4000});
     const message = page.evaluate(() => api('/api/hang', null, undefined, 1000).then(() => 'answered', e => e.message));
     await page.clock.runFor(1500);

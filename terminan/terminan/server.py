@@ -277,8 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(url.path)
         if url.path == "/favicon.ico":        # browsers always ask; there is none
             self.send_response(204); return self.end_headers()
-        if url.path in ("/", "/monitor", "/strategies", "/math"):
-            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html", "/math": "math_view.html"}[url.path]
+        if url.path in ("/", "/monitor", "/strategies", "/math", "/results"):
+            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html", "/math": "math_view.html", "/results": "results.html"}[url.path]
             body = files("terminan").joinpath(page).read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
         elif url.path.startswith("/api/"):
@@ -408,6 +408,12 @@ STATIC_FILES = {
     "/static/strategy_replay.js": ("static/strategy_replay.js", _JS, "no-cache"),
     "/static/strategy_playback.js": ("static/strategy_playback.js", _JS, "no-cache"),
     "/static/rule_runs.js": ("static/rule_runs.js", _JS, "no-cache"),
+    "/static/minute_flow.js": ("static/minute_flow.js", _JS, "no-cache"),
+    "/static/shell.js": ("static/shell.js", _JS, "no-cache"),
+    "/static/results.js": ("static/results.js", _JS, "no-cache"),
+    "/static/shell.css": ("static/shell.css", "text/css; charset=utf-8", "no-cache"),
+    "/static/market.css": ("static/market.css", "text/css; charset=utf-8", "no-cache"),
+    "/static/results.css": ("static/results.css", "text/css; charset=utf-8", "no-cache"),
     "/static/strategy_view.css": ("static/strategy_view.css", "text/css; charset=utf-8", "no-cache"),
     "/static/vendor/three/three.module.js": ("static/vendor/three/three.module.js", _JS, _VENDOR_CACHE),
     "/static/vendor/three/three.core.js": ("static/vendor/three/three.core.js", _JS, _VENDOR_CACHE),

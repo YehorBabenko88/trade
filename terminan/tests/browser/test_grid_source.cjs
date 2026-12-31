@@ -50,7 +50,7 @@ test('the terminal shows Grid data, candle POC and fails closed on unmarked data
       timeout: 4000,
     });
     await goto();
-  await openTab(page, 'Система');  // these panels live in a bottom tab of the terminal layout
+  await openTab(page, 'Источник данных');  // these panels live in a bottom tab of the terminal layout
     await waitForState('unavailable');
     assert.match(await page.locator('#grid-quality').innerText(), /TERMINAN_GRID_URL/);
     await page.locator('#chartmsg').filter({ hasText: 'grid.market.v1' }).waitFor({ timeout: 4000 });

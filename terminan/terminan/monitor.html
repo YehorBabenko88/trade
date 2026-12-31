@@ -6,7 +6,8 @@
 .archive-progress{min-width:145px}.archive-progress progress{display:block;width:100%;height:8px;margin-top:8px;accent-color:var(--accent);border:0;border-radius:4px;overflow:hidden;background:#30445a}.archive-progress progress::-webkit-progress-bar{background:#30445a}.archive-progress progress::-webkit-progress-value{background:var(--accent)}.queue-detail{font-size:13px;line-height:1.55}.archive-card-note{margin-top:5px}
 </style>
 
-<header><h1>TERMINAN / Система: мониторинг и управление</h1><div><a href="/">← Терминал</a> &nbsp; <button id="reload">Обновить</button></div></header>
+<link rel="stylesheet" href="/static/shell.css">
+<header class="shell" data-page="system"><a class="shell-brand" href="/">Terminan</a><nav class="shell-nav" aria-label="Разделы"><a href="/">Рынок</a><a href="/results">Результаты</a><a href="/strategies">Сделки на графике</a><a href="/math">Исследования</a><a href="/monitor" aria-current="page">Система</a></nav><span class="spacer"></span><button id="reload">Обновить</button><button id="shell-guide" type="button">Как читать экран</button><span class="sim" title="Все заявки и сделки здесь учебные, на биржу ничего не уходит (NO ORDERS, trading_authorized=false)">Симуляция</span></header>
 <main>
 <p class="muted">Данные Grid без подстановки фиктивных значений. Управление отправляет только разрешённые команды в Grid и записывается в локальный журнал аудита.</p>
 <div class="cards"><div class="card"><h2>Компьютеры онлайн</h2><strong id="online">—</strong></div><div class="card"><h2>Всего узлов</h2><strong id="total">—</strong></div><div class="card"><h2>Распределено инструментов</h2><strong id="symbols">—</strong></div><div class="card"><h2>Источник</h2><div id="source">—</div></div><div class="card"><h2>Управление</h2><div id="controlstate">—</div></div></div>
@@ -189,4 +190,4 @@ e('policyload').onclick=loadPolicy;
 e('policysave').onclick=async()=>{if(policyVersion===null){e('policynote').textContent='Сначала прочитайте актуальную политику';return}const button=e('policysave');button.disabled=true;try{const result=await control('/api/control/runtime-policy',{expected_version:policyVersion,policy:{enabled:e('policyenabled').checked,timezone:e('policytimezone').value,start:e('policystart').value,stop:e('policystop').value,cpu_limit:Number(e('policycpu').value),ram_limit:Number(e('policyram').value)}});policyVersion=result.version;e('policynote').textContent='Сохранено, ревизия '+policyVersion}catch(err){policyVersion=null;e('policynote').textContent=err.message+'; перечитайте политику'}finally{button.disabled=!controlEnabled}};
 
 e('reload').onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh()},15000)
-</script></html>
+</script><script src="/static/shell.js" defer></script></html>

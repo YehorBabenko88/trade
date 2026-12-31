@@ -4,6 +4,7 @@
 // fills them on STORED market data. There is no exchange path anywhere here.
 // Everything is polled REST with backoff; there is no streaming socket.
 import * as D from './dom_ladder.js';
+import * as M from './minute_flow.js';
 import {createCurtain} from './cluster_view.js';
 import {create as createCandlePatterns} from './candle_patterns.js';
 import {create as createSmartMoney} from './smart_money.js';
@@ -35,7 +36,7 @@ const CANCEL = {USER: 'отменён', OCO: 'OCO', POSITION_FLAT: 'позици
 const S = {
   symbol: P ? P.symbol : 'BTCUSDT', tf: '1m', rows: [], liveRows: [], historical: false,
   olderDone: false, loadingOlder: false,
-  offset: 0, count: 120, book: null, bookAge: null, last: null, overview: null, overviewOk: 0, overviewErr: null,
+  offset: 0, count: 120, autoCount: true, book: null, bookAge: null, last: null, overview: null, overviewOk: 0, overviewErr: null,
   failures: 0, mode: 'entry', drag: null, hover: null, strategies: null, stats: null, statsSymbol: null,
   chartBox: null, lines: [],
 };
@@ -61,6 +62,7 @@ async function postJSON(path, body) {
   if (!r.ok) throw Error(reasonText(v && v.error));
   return v;
 }
+const CLICK_HINT = 'Нажмите объём в стакане: на зелёной строке поставим покупку, на красной продажу. Всё это симуляция.';
 const clientId = () => 'term-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 
 function message(text, cls = 'muted') { const m = $('ticket-msg'); if (m) { m.textContent = text; m.className = 'wide ' + cls; } }
@@ -128,6 +130,7 @@ function ladderClick(side, price) {
 // as circles on a time axis to the left. Rows and tape circles are recycled
 // DOM nodes updated in place; renders are coalesced to animation frames.
 // The pure logic lives in static/dom_ladder.js.
+const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const ROW_H = 18, DOM_KEY = 'terminan.dom.v1.', MAX_DOTS = 400, FLASH_MS = 1500, TAPE_FRAME_MS = 200;
 function loadDomSettings(symbol) {
   let v = null;
@@ -136,7 +139,7 @@ function loadDomSettings(symbol) {
 }
 function saveDomSettings() { try { localStorage.setItem(DOM_KEY + S.symbol, JSON.stringify(S.dom.settings)); } catch (e) { /* storage off */ } }
 S.dom = {settings: loadDomSettings(S.symbol), auto: true, topPrice: null, tick: null, tape: new D.TapeBuffer(),
-  serverOffset: 0, prev: null, flashes: new Map(), raf: 0, dirty: false, lastRender: -1e9, tapeAt: 0, height: 0, tapeWidth: 0,
+  serverOffset: 0, clock: null, flown: 0, prev: null, flashes: new Map(), raf: 0, dirty: false, lastRender: -1e9, tapeAt: 0, height: 0, tapeWidth: 0,
   model: null, view: null, stats: {renders: 0, total: 0, max: 0, last: 0}};
 
 function orderTags() {
@@ -167,11 +170,11 @@ function ensureLadder() {
 function makeRow() {
   const el = document.createElement('div'); el.className = 'ladder-row'; el.setAttribute('role', 'row');
   const span = (cls, side) => { const c = document.createElement('span'); c.className = cls; if (side) c.dataset.side = side; el.append(c); return c; };
-  const lastVol = span('lastvol'), mineB = span('mine-slot mine-b', 'buy'), vol = span('bid', 'buy');
+  const mineB = span('mine-slot mine-b', 'buy'), vol = span('bid', 'buy');
   const bar = document.createElement('i'), txt = document.createElement('b'), dens = document.createElement('em');
   vol.append(bar, txt, dens);
   const px = span('px'), mineS = span('mine-slot mine-s', 'sell');
-  return {el, lastVol, mineB, vol, bar, txt, dens, px, mineS, s: {}};
+  return {el, mineB, vol, bar, txt, dens, px, mineS, s: {}};
 }
 // Write a DOM property only when its value changed.
 function put(r, key, value, apply) { if (r.s[key] !== value) { r.s[key] = value; apply(value); } }
@@ -212,16 +215,7 @@ function ladderModel(book) {
   }
   const pos = position();
   const lastU = S.last != null ? D.unitOf(S.last, grid, 'round') : null;
-  // Buy | sell volume of the last minute of trades at the last price's row.
-  let lastBuy = 0, lastSell = 0;
-  const now = Date.now() + S.dom.serverOffset;
-  if (lastU != null) for (const t of S.dom.tape.toArray()) {
-    if (t.t < now - 60000) continue;
-    const sell = String(t.side).toLowerCase() === 'sell';
-    if (D.unitOf(t.p, grid, sell ? 'floor' : 'ceil') !== lastU) continue;
-    if (sell) lastSell += num(t.v) || 0; else lastBuy += num(t.v) || 0;
-  }
-  return {nb, grid, agg, stale, crossed: nb.crossed, units, index, dens, maxQty, tags, lastU, lastBuy, lastSell,
+  return {nb, grid, agg, stale, crossed: nb.crossed, units, index, dens, maxQty, tags, lastU,
     posU: pos ? D.unitOf(pos.avg_price, grid, 'round') : null};
 }
 function tagNode(t) {
@@ -247,21 +241,64 @@ function updateRow(r, u, v, now) {
   put(r, 'qty', level ? level.qty : 0, q => { r.txt.textContent = q ? D.formatVolume(q) : ''; r.vol.title = q ? String(+q.toPrecision(12)) + (level ? ' · ' + D.formatVolume(level.quote) + ' в котировке' : '') : ''; });
   put(r, 'bar', level ? Math.max(2, Math.min(100, Math.round(100 * level.qty / v.maxQty))) : 0, w => { r.bar.style.width = w + '%'; });
   put(r, 'dens', dens ? '×' + (dens.ratio != null ? Math.round(dens.ratio) : '') : '', t => { r.dens.textContent = t; });
-  put(r, 'lastvol', u === v.lastU && (v.lastBuy || v.lastSell) ? D.formatVolume(v.lastBuy) + ' | ' + D.formatVolume(v.lastSell) : '', t => { r.lastVol.textContent = t; });
   const tags = v.tags.get(u) || {};
   for (const [key, slot] of [['b', r.mineB], ['s', r.mineS]]) {
     const t = tags[key];
     put(r, 'tag' + key, t ? [t.order.id, t.field, t.label, t.cls].join('|') : '', sig => { slot.replaceChildren(...(sig ? [tagNode(t)] : [])); });
   }
 }
+// The running cluster is under the curtain, beside the tape: its clock and totals in words.
+function renderMinute(clock) {
+  const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };
+  const c = CURTAIN?.running(), tfMs = timeframeMs(S.tf), head = $('minute-head'), sum = $('minute-sum'), lane = !!(c && S.chartBox?.lane);
+  if (head && head.hidden === lane) head.hidden = !lane;
+  if (!c) { if (sum && sum.dataset.sig !== '') { sum.dataset.sig = ''; sum.replaceChildren(); } return; }
+  text('minute-time', hhmm(c.t)); text('minute-left', 'ещё ' + M.leftText(c.t + tfMs - clock));
+  const bar = $('minute-bar'); if (bar) bar.style.transform = 'scaleX(' + Math.max(0, Math.min(1, (clock - c.t) / tfMs)).toFixed(3) + ')';
+  const buy = (c.vol + c.delta) / 2, sell = (c.vol - c.delta) / 2;
+  const sig = [D.formatVolume(sell), D.formatVolume(buy), M.balanceText(buy, sell), c.partial].join('|');
+  if (sum && sum.dataset.sig !== sig) {
+    sum.dataset.sig = sig;
+    const part = (name, v2) => { const s = document.createElement('span'), b = document.createElement('b'); b.textContent = v2; s.append(name + ' ', b); return s; };
+    const tail = document.createElement('span'); tail.textContent = M.balanceText(buy, sell) + (c.partial ? '. Свеча показана не с начала' : '');
+    sum.replaceChildren(part('Продали', D.formatVolume(sell)), part('Купили', D.formatVolume(buy)), tail);
+  }
+}
+// New trades fly from the tape to their price in the running cluster; the cluster counts them when they land.
+function flyTrades(v, from, to) {
+  const x = document.hidden || CALM.matches ? null : CURTAIN?.landing(); if (x == null) return;
+  const list = M.newPrints(S.dom.tape.toArray(), {from, to, unitFor: (p, side) => D.unitOf(p, v.grid, side === 'sell' ? 'floor' : 'ceil')});
+  if (!list.length) return;
+  const {tape, chart} = rects(), most = list[0].vol;
+  for (const p of list) {
+    const i = v.index.get(p.u); if (i == null) continue;
+    const y = tape.top + i * ROW_H + ROW_H / 2; if (y < chart.top || y > chart.bottom - 57) continue;   // under the chart's frame or footer
+    const size = Math.round(6 + 8 * Math.sqrt(p.vol / most)), e = document.createElement('span');
+    e.className = 'fly ' + p.side; e.style.cssText = `left:${tape.right - size}px;top:${y - size / 2}px;width:${size}px;height:${size}px`;
+    document.body.append(e);
+    const way = chart.left + x - tape.right + size;
+    const move = e.animate([{transform: 'none', opacity: 1}, {transform: `translateX(${way}px)`, opacity: 1, offset: .9}, {transform: `translateX(${way}px) scale(2,.6)`, opacity: 0}], {duration: M.FLY_MS, easing: 'cubic-bezier(.45,0,.6,1)', fill: 'forwards'});
+    move.onfinish = move.oncancel = () => e.remove(); S.dom.flown++;
+  }
+}
 function renderTape(v) {
   const L = S.dom.view; if (!L) return;
   S.dom.tapeAt = performance.now();
+  const before = S.dom.clock, clock = S.dom.clock = M.showClock(before, Date.now() + S.dom.serverOffset);
+  // A new candle starts with its first trade: Grid sends it later, and then its own one takes the place.
+  const running = S.historical || (P && P.symbol !== S.symbol) ? null : M.candleFromTape(S.rows, S.dom.tape.toArray(), clock, timeframeMs(S.tf));
+  if (running) {
+    const last = S.rows[S.rows.length - 1], fresh = last.t !== running.t;
+    if (fresh || last.c !== running.c || last.h !== running.h || last.l !== running.l) { S.rows = [...(fresh ? S.rows : S.rows.slice(0, -1)), running]; redraw(); }
+  }
+  if (v && v.units.length && before != null && clock - before < 3000) flyTrades(v, before, clock);
+  if (S.chartBox?.lane) CURTAIN.afterChart();   // trades that have landed since the last frame
+  renderMinute(clock);
   let circles = [];
   if (v && v.units.length && S.dom.tape.length) {
     const st = S.dom.settings, spanMs = st.tapeSeconds * 1000;
     const width = S.dom.tapeWidth || (S.dom.tapeWidth = L.tape.clientWidth);
-    if (width > 0) circles = D.tapeCircles(S.dom.tape.toArray(), {nowMs: Date.now() + S.dom.serverOffset, spanMs, width,
+    if (width > 0) circles = D.tapeCircles(S.dom.tape.toArray().filter(t => t.t <= clock), {nowMs: clock, spanMs, width,
       bucketMs: D.tapeBucketMs(spanMs, width, 20), minVolume: st.tapeMin, minR: 6, maxR: 16,
       unitFor: (p, side) => D.unitOf(p, v.grid, side === 'sell' ? 'floor' : 'ceil'),
       yOf: u => { const i = v.index.get(u); return i == null ? null : i * ROW_H + ROW_H / 2; }}).slice(-MAX_DOTS)
@@ -301,7 +338,7 @@ function renderLadderFoot() {
   set('ladder-last', S.last != null ? String(S.last) : '—');
   set('ladder-posqty', pos ? 'поз. ' + D.formatVolume(Math.abs(num(pos.qty))) + (num(pos.qty) > 0 ? ' L' : ' S') : 'поз. —');
   const ch = changeText();
-  set('ladder-change', ch, ch.startsWith('+') ? 'ok' : ch.startsWith('-') ? 'bad' : 'muted');
+  for (const id of ['ladder-change', 'day-change']) set(id, ch, ch.startsWith('+') ? 'ok' : ch.startsWith('-') ? 'bad' : 'muted');
 }
 function renderLadderNow() {
   const L = ensureLadder(); if (!L) return;
@@ -366,9 +403,23 @@ function setAuto(on) {
   if (on) S.dom.topPrice = null;
   $('ladder-center')?.setAttribute('aria-pressed', String(on));
 }
-function setAgg(agg) {
-  if (S.dom.settings.agg === agg) return;
-  S.dom.settings.agg = agg; S.dom.prev = null; S.dom.flashes.clear(); saveDomSettings(); domSettingsUI(); renderLadder();
+// The step follows a usual minute, so that its column fits the rows, until the user picks one.
+function autoStep() {
+  const st = S.dom.settings;
+  if (!st.autoStep || S.tf !== '1m') return;
+  const lane = CURTAIN?.lane() > 0, shown = lane ? Math.min(visibleRows(), $('chart').clientHeight / ROW_H * .7) : visibleRows();
+  const rows = S.liveRows.slice(-31, -1), near = rows.slice(-8);
+  const span = near.length ? Math.max(...near.map(r => num(r.h))) - Math.min(...near.map(r => num(r.l))) : 0;
+  const common = curtainAggs().filter(s => s % (CURTAIN?.step() || 1) === 0);   // one price stands on one row in the clusters too
+  const step = M.stepForMinute({span: lane ? span : 0, ranges: rows.map(r => num(r.h) - num(r.l)), tick: num(S.dom.tick), rows: shown, steps: lane && common.length ? common : curtainAggs(), current: S.dom.stepped ? st.agg : null});
+  if (step == null) return;
+  S.dom.stepped = true;
+  if (step !== st.agg) setAgg(step, true);
+}
+function setAgg(agg, auto = false) {
+  if (!auto) S.dom.settings.autoStep = false;
+  if (S.dom.settings.agg === agg) { if (!auto) saveDomSettings(); return; }
+  S.dom.settings.agg = agg; if (S.dom.auto) S.dom.topPrice = null; S.dom.prev = null; S.dom.flashes.clear(); saveDomSettings(); domSettingsUI(); renderLadder();
 }
 function chooseLot(lot) {
   const q = $('qty'); if (q) q.value = lot;
@@ -392,15 +443,33 @@ function domSettingsUI() {
     }
     markLot();
   }
-  for (const b of document.querySelectorAll('#ladder-scale button')) b.setAttribute('aria-pressed', String(Number(b.dataset.agg) === st.agg));
+  for (const b of document.querySelectorAll('#ladder-scale button')) {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.agg) === st.agg));
+    const text = num(S.dom.tick) > 0 ? D.plain(num(S.dom.tick) * Number(b.dataset.agg)).replace('.', ',') : '×' + b.dataset.agg;
+    if (b.textContent !== text) b.textContent = text;
+  }
   const val = (id, v) => { const e = $(id); if (e && document.activeElement !== e) e.value = v; };
   val('dom-mult', st.densityMult); val('dom-minquote', st.densityMinQuote); val('dom-logic', st.densityLogic);
   val('dom-tapemin', st.tapeMin); val('dom-tapesec', st.tapeSeconds); val('dom-lots', st.lots.map(D.formatLot).join(' '));
   $('ladder-center')?.setAttribute('aria-pressed', String(S.dom.auto));
 }
+const spaced = text => { const [a, b] = String(text).split('.'); return a.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + (b ? ',' + b : ''); };
+function showPrice(before) {
+  const lp = $('last-price'); if (!lp) return;
+  const text = S.last != null ? spaced(S.last) : '—'; if (lp.textContent === text) return;
+  lp.textContent = text; lp.className = ''; void lp.offsetWidth;
+  if (Number.isFinite(before)) lp.className = num(S.last) > before ? 'up' : 'down';
+}
+// One plain answer to «are these prices of this moment?».
+function liveChip(d, age) {
+  const chip = $('live-chip'); if (!chip) return;
+  const late = !d || age == null ? 'Нет связи со сбором данных' : age > D.STALE_MS ? 'Данные отстали на ' + Math.round(age / 1000) + ' с' : d.coverage === 'GAP' ? 'В ленте был разрыв' : '';
+  chip.dataset.state = late ? 'late' : 'live'; const text = late || 'Данные идут'; if (chip.textContent !== text) chip.textContent = text;
+}
 function domSymbolChanged() {
   S.dom.settings = loadDomSettings(S.symbol);
   S.dom.tape.clear(); S.dom.prev = null; S.dom.flashes.clear(); S.dom.tick = null; S.dom.serverOffset = 0;
+  S.dom.clock = null; S.dom.stepped = false;
   setAuto(true); domSettingsUI();
   if (S.dom.settings.lot) { const q = $('qty'); if (q) q.value = S.dom.settings.lot; markLot(); }
 }
@@ -544,9 +613,16 @@ function drawChart() {
   x.font = '11px "JetBrains Mono",Consolas,monospace'; x.textBaseline = 'middle';
   S.lines = []; S.tradeHits = []; S.levelHits=[]; S.smaHits=[];
   S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0, wideDays:0};
+  const latest = $('chart-latest'); if (latest) latest.hidden = !S.historical && Math.round(S.offset) === 0;
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
-  const axisW = 70, timeH = 18, pw = w - axisW, ph = h - timeH;
-  const {start, end} = visible(), view = rows.slice(start, end), dx = pw / Math.max(1, view.length);
+  // With the clusters open the running candle has a lane of its own beside the tape;
+  // prices are then read from the ladder, which shares the rows, so the axis steps aside.
+  const open = CURTAIN?.lane() || 0, wide = !S.historical && Math.round(S.offset) === 0 ? open : 0;
+  if (open !== S.dom.laneWas) { S.dom.laneWas = open; setTimeout(autoStep, 0); }   // the rows are now shared: a step that suits the clusters too
+  // Clusters need wide columns: fewer candles, also where the ladder stands below the chart.
+  if (S.autoCount) S.count = open || CURTAIN?.wide() ? Math.max(12, Math.round((w - (open || 70)) / 34) + (open ? 1 : 0)) : 120;
+  const {start, end} = visible(), view = rows.slice(start, end), lane = view.length > 1 ? wide : 0;
+  const axisW = lane ? 0 : 70, timeH = 18, pw = w - axisW, ph = h - timeH, dx = lane ? (pw - lane) / (view.length - 1) : pw / Math.max(1, view.length);
   let hi = -Infinity, lo = Infinity;
   for (const r of view) { hi = Math.max(hi, num(r.h)); lo = Math.min(lo, num(r.l)); }
   if (!Number.isFinite(hi)) { hi = 1; lo = 0; }
@@ -558,8 +634,8 @@ function drawChart() {
   // Ladder tied to the chart (cluster curtain): the ladder's rows set the price scale.
   const tied = CURTAIN && CURTAIN.priceFrame(ph); if (tied) { hi = tied.hi; lo = tied.lo; }
   const y = p => 6 + (hi - p) / (hi - lo) * (ph - 12), py = Y => hi - (Y - 6) / (ph - 12) * (hi - lo);
-  const xAt = i => (i - start + 0.5) * dx;
-  S.chartBox = {pw, ph, start, end, dx, y, py, xAt, hi, lo, rowCount: rows.length, lastTime: rows.at(-1)?.t};
+  const xAt = i => lane && i === end - 1 ? pw - lane / 2 : (i - start + 0.5) * dx;
+  S.chartBox = {pw, ph, start, end, dx, lane, tied: !!tied, y, py, xAt, hi, lo, rowCount: rows.length, lastTime: rows.at(-1)?.t};
   const dp = Math.max(0, ...view.slice(-20).map(r => decimals(r.c)));
   if(S.tf==='1d' && $('show-wide-days')?.checked){
     x.fillStyle='#be86eb22';
@@ -675,7 +751,7 @@ function drawChart() {
     if (o.price != null) hline(o.price, color, (role === 'entry' ? (o.side === 'buy' ? 'BUY ' : 'SELL ') + (o.type === 'stop' ? 'STP ' : 'LMT ') : role.toUpperCase() + ' ') + o.qty + (o.data_state && o.data_state !== 'OK' ? ' ⏸' : ''), o.type === 'stop' ? [3, 3] : [], {order: o, field: 'price'});
     if (role === 'entry') for (const f of ['tp', 'sl']) if (o[f] != null) hline(o[f], f === 'tp' ? '#4fd1b5' : '#f0883e', f.toUpperCase() + ' #' + o.id, [2, 4], {order: o, field: f});
   }
-  if (S.drag?.kind === 'chart' && S.drag.price != null) hline(S.drag.price, '#8fd3ff', '→ ' + fmt(S.drag.price, dp), [1, 2]);
+  if (S.drag?.kind === 'chart' && S.drag.price != null) hline(S.drag.price, '#8fd3ff', fmt(S.drag.price, dp), [1, 2]);
   if (S.last != null) { const Y = y(num(S.last)); if (Y >= 0 && Y <= ph) { x.fillStyle = '#8fd3ff'; x.fillRect(pw, Y - 8, axisW, 16); x.fillStyle = '#05080d'; x.fillText(fmt(S.last, dp), pw + 4, Y); } }
   // crosshair
   if (S.hover && !S.drag) {
@@ -730,8 +806,8 @@ function chartEvents() {
   c.addEventListener('wheel', e => {
     e.preventDefault();
     // Tied ladder: the wheel over the price axis zooms prices, i.e. the ladder step.
-    if (CURTAIN?.tied() && S.chartBox && e.clientX - c.getBoundingClientRect().left >= S.chartBox.pw) { tieZoom(e.deltaY > 0 ? 1 : -1); return; }
-    S.count = Math.max(15, Math.min(2000, S.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15)));
+    if (S.chartBox?.tied && e.clientX - c.getBoundingClientRect().left >= S.chartBox.pw - S.chartBox.lane) { tieZoom(e.deltaY > 0 ? 1 : -1); return; }
+    S.autoCount = false; S.count = Math.max(15, Math.min(2000, S.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15)));
     if (visible().start === 0) loadOlder(); redraw();
   }, {passive: false});
   const local = e => { const r = c.getBoundingClientRect(); return {X: e.clientX - r.left, Y: e.clientY - r.top}; };
@@ -797,7 +873,7 @@ function chartEvents() {
   c.addEventListener('pointermove', e => {
     const {X, Y} = local(e), box = S.chartBox; S.hover = {X, Y};
     if (box && !S.drag) {
-      const i = box.start + Math.floor(X / box.dx), r = S.rows[i];
+      const i = box.lane && X >= box.pw - box.lane ? box.end - 1 : box.start + Math.floor(X / box.dx), r = S.rows[i];
       c.style.cursor = X < box.pw && S.lines.some(l => Math.abs(l.Y - Y) <= 5) ? 'ns-resize' : 'crosshair';
       $('chart-tip').textContent = r ? utc(r.t).slice(0, 16) + '  O ' + r.o + '  H ' + r.h + '  L ' + r.l + '  C ' + r.c + (r.v != null ? '  V ' + D.plain(r.v) : '') + (r.poc != null ? '  POC ' + D.plain(r.poc) : '') : '';
       const found = X < box.pw && (candlePatterns.hit(X, Y) || smartMoney.hit(X, Y)); c.title = found || '';
@@ -827,7 +903,7 @@ function chartEvents() {
     S.offset = 0;
     redraw();
   }
-  c.addEventListener('dblclick', () => { S.count = 120; showLatest(); });
+  c.addEventListener('dblclick', () => { S.autoCount = true; showLatest(); });
   $('chart-latest')?.addEventListener('click', showLatest);
   $('chart-trade-close')?.addEventListener('click', () => { $('chart-trade-popup').hidden=true; S.selectedTrade=null; redraw(); });
   for (const id of ['showpoc', 'showtrades', 'showlevels']) $(id)?.addEventListener('change', redraw);
@@ -871,9 +947,9 @@ async function pollOverview(now) {
 function renderPosition() {
   const box = $('position'); if (!box) return;
   const pos = position();
-  if (!pos) { box.textContent = 'Позиции нет · ' + S.symbol; box.className = 'wide'; return; }
+  if (!pos) { box.textContent = 'Открытой позиции ' + S.symbol + ' нет'; box.className = 'wide'; return; }
   const u = unrealizedText(pos);
-  box.textContent = 'ПОЗИЦИЯ ' + (num(pos.qty) > 0 ? 'LONG ' : 'SHORT ') + pos.qty + ' @ ' + pos.avg_price + ' · с ' + utc(pos.entry_ts_ms).slice(5, 16) + ' UTC\nнереализ. PnL' + (u || ' —') + ' · комиссии ' + fmt(pos.fees, 4);
+  box.textContent = (num(pos.qty) > 0 ? 'Куплено (LONG) ' : 'Продано (SHORT) ') + pos.qty + ' @ ' + pos.avg_price + ', с ' + utc(pos.entry_ts_ms).slice(5, 16) + ' UTC\nСейчас: ' + (u.replace(' · ', '') || '—') + ' $, комиссии ' + fmt(pos.fees, 4);
   box.className = 'wide ' + pnlClass(u.replace(/[^0-9.+-]/g, ''));
   box.style.whiteSpace = 'pre-wrap';
 }
@@ -992,22 +1068,33 @@ function renderStrategies() {
 // static/cluster_view.js; these are its views of the terminal's state.
 let CURTAIN = null;
 function curtainState() {
-  const v = S.dom.model;
-  return {symbol: S.symbol, tf: S.tf, tfMs: timeframeMs(S.tf), rows: S.rows, box: S.chartBox,
-    tick: num(S.dom.tick) > 0 ? num(S.dom.tick) : 0, tickText: S.dom.tick, tape: S.dom.tape.toArray(),
-    serverNow: Date.now() + S.dom.serverOffset, historical: S.historical,
+  const v = S.dom.model, all = S.dom.tape.toArray(), now = Date.now() + S.dom.serverOffset;
+  // Beside the tape a trade counts when it has landed, elsewhere at once.
+  const landed = S.chartBox?.lane ? (S.dom.clock ?? now - M.LAG_MS) - (CALM.matches ? 0 : M.FLY_MS) : Infinity;
+  return {symbol: S.symbol, tf: S.tf, tfMs: timeframeMs(S.tf), rows: S.rows, box: S.chartBox, newest: all[all.length - 1]?.t ?? 0,
+    tick: num(S.dom.tick) > 0 ? num(S.dom.tick) : 0, tickText: S.dom.tick, tape: landed === Infinity ? all : all.filter(t => t.t <= landed),
+    serverNow: now, historical: S.historical,
     walls: v ? [...v.dens].map(([u, x]) => {
       const side = v.agg.asks.has(u) ? 'asks' : 'bids';
       return {price: v.grid.anchor + u * v.grid.tick, side, qty: v.agg[side].get(u)?.qty || 0, ratio: x.ratio};
     }) : []};
 }
 // The ladder's rows on the page: the reference of the shared price scale when tied.
+// Where the chart, the tape and the ladder are. Reading this after a write forces a layout of the
+// whole page, so it is kept until something is resized or scrolled (and a second at most).
+function measure() {
+  const chart = $('chart'), book = $('bookrows'), tape = S.dom.view?.tape; if (!chart || !book) return null;
+  const c = chart.getBoundingClientRect(), b = book.getBoundingClientRect();
+  return S.dom.rects = {at: performance.now(), chart: c, tape: tape ? tape.getBoundingClientRect() : b, bookTop: b.top + book.clientTop, chartTop: c.top + chart.clientTop, chartH: chart.clientHeight};
+}
+const rects = () => (S.dom.rects && performance.now() - S.dom.rects.at < 1000 ? S.dom.rects : measure());
 function ladderRowsFrame() {
   const v = S.dom.model, box = $('bookrows');
   if (!v || !v.units.length || !box || !v.grid.known) return null;
-  const r = box.getBoundingClientRect();
+  const r = rects(), offset = r.bookTop - r.chartTop;
+  if (Math.abs(offset) > 400) return null;   // the ladder is below the chart (narrow screen): no common rows
   return {topPrice: v.grid.anchor + v.units[0] * v.grid.tick, rowStep: v.grid.agg * v.grid.tick, rowH: ROW_H,
-    top: r.top + box.clientTop, agg: v.grid.agg};
+    offset, agg: v.grid.agg};
 }
 const curtainAggs = () => (CURTAIN?.tied() ? D.WIDE_AGGS : D.AGGS);
 // Price zoom of the tied chart: the ladder step, keeping the middle row's price.
@@ -1024,13 +1111,16 @@ function curtainLadderChanged() {
   if (!CURTAIN) return;
   CURTAIN.onLadder();
   if (!CURTAIN.tied()) return;
-  const f = ladderRowsFrame(), sig = f ? [f.topPrice, f.rowStep, Math.round(f.top)].join('|') : '';
+  const f = ladderRowsFrame(), sig = f ? [f.topPrice, f.rowStep, Math.round(f.offset)].join('|') : '';
   if (sig !== S.tieSig) { S.tieSig = sig; redraw(); }
 }
 function initCurtain() {
   const chart = $('chart'), wrap = $('chartwrap');
   if (!chart || !wrap) return;
-  CURTAIN = createCurtain({chart, wrap, tools: $('curtain-tools'), state: curtainState, ladderFrame: ladderRowsFrame,
+  const forget = () => { S.dom.rects = null; }, sizes = new ResizeObserver(forget);
+  for (const e of [chart, $('bookrows')]) if (e) sizes.observe(e);
+  addEventListener('scroll', forget, {capture: true, passive: true}); addEventListener('resize', forget);
+  CURTAIN = createCurtain({chart, wrap, tools: $('curtain-tools'), state: curtainState, ladderFrame: ladderRowsFrame, stepKnown: autoStep,
     redrawChart: () => { S.tieSig = null; redraw(); renderLadder(); }, loadChart: () => P?.loadChart?.(true)});
 }
 
@@ -1039,7 +1129,7 @@ window.TerminanTerminal = {
   candles(rows, tf) {
     if (!Array.isArray(rows)) return;
     const clean = rows.filter(r => r && Number.isFinite(r.t));
-    S.liveRows = clean;
+    S.liveRows = clean; if (tf === '1m' && S.tf === '1m') autoStep();
     if (S.historical && tf === S.tf && (!P || P.symbol === S.symbol)) return;
     S.historical = false;
     if (tf !== S.tf || !S.rows.length || (P && P.symbol !== S.symbol)) { S.tf = tf; S.rows = clean; S.olderDone = false; S.offset = 0; if (P) S.symbol = P.symbol; }
@@ -1055,16 +1145,18 @@ window.TerminanTerminal = {
     const trades = d && Array.isArray(d.trades) ? d.trades : [];
     S.tape = trades;
     // The instrument tick comes from Grid's instrument list; without it the ladder guesses from the book.
-    const tick = num(d?.tick_size); S.dom.tick = tick > 0 ? String(d.tick_size) : null;
+    const tick = num(d?.tick_size), known = S.dom.tick; S.dom.tick = tick > 0 ? String(d.tick_size) : null;
+    if (S.dom.tick !== known) { domSettingsUI(); autoStep(); }
     // Grid's clock: the tape's time axis ends at Grid's "now", not the browser's.
     if (trades.length && Number.isInteger(d.trades_age_ms)) S.dom.serverOffset = trades[trades.length - 1].t + d.trades_age_ms - Date.now();
     else if (book && Number.isInteger(d?.book_age_ms)) S.dom.serverOffset = book.t + d.book_age_ms - Date.now();
     S.dom.tape.add(trades.filter(x => x && Number.isFinite(x.t) && Number.isFinite(num(x.p)) && num(x.v) > 0));
     S.dom.tape.prune(Date.now() + S.dom.serverOffset - D.TAPE_KEEP_MS);
     if (d) CURTAIN?.onTape(Date.now() + S.dom.serverOffset);
+    const before = num(S.last);
     if (trades.length) S.last = trades[trades.length - 1].p;
     trackDensities(book);
-    const lp = $('last-price'); if (lp) lp.textContent = S.last != null ? S.last + (age != null ? ' · стакан ' + (age / 1000).toFixed(1) + ' с' : '') : '';
+    showPrice(before); liveChip(d, age);
     renderLadder(); renderPosition(); redraw();
   },
   symbolChanged(symbol) {
@@ -1119,6 +1211,7 @@ window.TerminanTerminal = {
       tick: v ? v.grid.tick : null, tickKnown: v ? v.grid.known : null, stale: !!v?.stale,
       bestBid: v && v.agg.bestBidU != null ? price(v.agg.bestBidU) : null, bestAsk: v && v.agg.bestAskU != null ? price(v.agg.bestAskU) : null,
       densities: v ? [...v.dens.keys()].map(price) : [], circles: S.dom.circles || 0, tape: S.dom.tape.length,
+      flown: S.dom.flown,
       flashes: [...S.dom.flashes].map(([p, f]) => ({price: p, kind: f.kind})), settings: {...S.dom.settings},
       renders: st.renders, renderMsMean: st.renders ? st.total / st.renders : 0, renderMsMax: st.max};
   },
@@ -1127,7 +1220,7 @@ window.TerminanTerminal = {
 // ------------------------------------------------------------ wiring
 for (const b of document.querySelectorAll('.modes button')) b.addEventListener('click', () => {
   S.mode = b.dataset.mode; for (const o of document.querySelectorAll('.modes button')) o.setAttribute('aria-pressed', String(o === b));
-  message(S.mode === 'entry' ? 'Клик по BID — покупка, по ASK — продажа (симуляция)' : 'Клик по цене ставит ' + S.mode.toUpperCase() + ' на позицию');
+  message(S.mode === 'entry' ? CLICK_HINT : 'Нажмите цену в стакане: там поставим ' + (S.mode === 'tp' ? 'тейк-профит' : 'стоп-лосс') + ' для открытой позиции');
 });
 $('buy-market')?.addEventListener('click', () => placeEntry('buy', 'market'));
 $('sell-market')?.addEventListener('click', () => placeEntry('sell', 'market'));
@@ -1142,7 +1235,16 @@ document.addEventListener('terminan:tab', e => {
 });
 new ResizeObserver(() => drawEquity()).observe($('equity'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollOverview(true); });
+// Candle lengths as buttons; the select behind them keeps the value for the rest of the page.
+const tfButtons = [...($('tf')?.options || [])].map(o => {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.tf = o.value;
+  b.textContent = o.value.replace('m', ' мин').replace('h', ' ч').replace('d', ' день');
+  b.addEventListener('click', () => { if ($('tf').value !== o.value) { $('tf').value = o.value; $('tf').dispatchEvent(new Event('change')); } });
+  return b;
+});
+const markTf = () => { for (const b of tfButtons) b.setAttribute('aria-pressed', String(b.dataset.tf === $('tf').value)); };
+$('tf-buttons')?.append(...tfButtons); $('tf')?.addEventListener('change', markTf); markTf();
 initCurtain(); ladderEvents(); chartEvents();
 if (P) { S.tf = P.tf || S.tf; if (P.rows?.length) window.TerminanTerminal.candles(P.rows, P.tf); }
-message('Клик по BID — покупка, по ASK — продажа · все ордера — СИМУЛЯЦИЯ');
+message(CLICK_HINT);
 pollOverview(true);

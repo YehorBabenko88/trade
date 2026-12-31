@@ -54,7 +54,7 @@ test('orchestrator campaigns and the layer-contribution report are shown read-on
       return route.fulfill({json: []});
     });
     await page.goto('http://127.0.0.1:8765/');
-    await openTab(page, 'Стратегии на истории');
+    await openTab(page, 'Проверить свою идею');
     const root = page.locator('#orchestrator-reports');
     await root.locator('table').waitFor({timeout: 5000});
     const text = await root.innerText();

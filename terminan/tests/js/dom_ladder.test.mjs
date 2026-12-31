@@ -179,7 +179,7 @@ test('tape circles: placed by time and price, grouped, sized by volume, filtered
 
 test('settings from storage are validated', () => {
   const s = D.sanitizeSettings({agg: 3, lots: ['30', '0,3', 'x', '-1'], lot: '0.3', densityMult: -1, densityLogic: 'and', tapeSeconds: 5});
-  assert.deepEqual(s, {agg: 1, lots: ['30', '0.3'], lot: '0.3', densityMult: 5, densityMinQuote: 0, densityLogic: 'and', tapeMin: 0, tapeSeconds: 60});
+  assert.deepEqual(s, {agg: 1, lots: ['30', '0.3'], lot: '0.3', densityMult: 5, densityMinQuote: 0, densityLogic: 'and', tapeMin: 0, tapeSeconds: 60, autoStep: true});
   assert.deepEqual(D.sanitizeSettings(null).lots, ['0.01', '0.1', '0.5', '1']);
   assert.deepEqual(D.parseLots('30; 10 0,3 0.4|0,5 abc 30'), ['30', '10', '0.3', '0.4', '0.5']);
   assert.equal(D.stepAgg(1, 1), 2);

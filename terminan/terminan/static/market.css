@@ -1,0 +1,64 @@
+/* The market page: chart with clusters | tape | book | practice trade. */
+main.term{grid-template-columns:184px minmax(0,1fr) clamp(680px,46%,860px);grid-template-rows:minmax(560px,calc(100vh - 104px)) auto}
+main.term.one-instrument{grid-template-columns:minmax(0,1fr) clamp(680px,46%,860px)}
+.one-instrument #instruments{display:none}
+#chartpane{padding:10px 12px}#dompane{padding:10px 12px}
+.toolbar{gap:8px}.toolbar label{font-size:13px}.spacer{flex:1}
+.market-line{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.market-line #selected{font:600 15px/1.2 var(--figures);color:var(--muted)}
+.market-line #last-price{font:600 27px/1.1 var(--figures);font-variant-numeric:tabular-nums;color:#fff}
+#last-price.up{animation:price-up .7s ease-out}#last-price.down{animation:price-down .7s ease-out}
+@keyframes price-up{0%{color:var(--buy)}}@keyframes price-down{0%{color:var(--sell)}}
+.live-chip{align-self:center;display:flex;gap:7px;align-items:center;color:var(--muted);font-size:13px}
+.live-chip::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.live-chip[data-state=live]::before{background:var(--buy)}.live-chip[data-state=late]{color:var(--now)}.live-chip[data-state=late]::before{background:var(--now)}
+.curtain-tools{margin-top:7px;color:var(--muted)}#chart-study-message{position:absolute;z-index:5;left:10px;bottom:28px;padding:5px 10px;border-radius:6px;background:#1a2435f2;border:1px solid var(--line2);pointer-events:none}#chart-study-message:empty{display:none}
+#chart{border-radius:6px;background:#0a101a}
+
+/* chart side: price ladder with everything on the same rows */
+#dompane{display:grid;grid-template-columns:minmax(0,1fr) 236px;gap:16px}
+.flow{display:flex;flex-direction:column;min-width:0;min-height:0}
+:root{--ladder-fixed:212px}
+.ladder-head,.ladder-row{grid-template-columns:minmax(80px,1fr) 34px 70px 74px 34px;font-family:var(--figures)}
+.ladder-head{padding:0 0 6px;border:0;color:var(--muted);font:12px/1.35 "Segoe UI Variable Text","Segoe UI",sans-serif}
+.ladder-head span{text-align:left;padding:0 4px;position:relative}.ladder-head b{display:block;font-size:13px;font-weight:600;color:var(--text)}
+.ladder-head #book-head,.ladder-head span:nth-child(4){text-align:right}
+#bookrows{font-family:var(--figures);font-size:12px;background:#0a101a;border-radius:0 0 6px 6px}
+.ladder-tape{background:none;border-right:0}
+.ladder-row{font-size:12px;border-bottom-color:#111a28}
+.tape-dot{font-family:var(--figures);font-size:10px}
+.minute-sum{margin:0;padding:8px 2px 7px;display:flex;gap:6px 14px;flex-wrap:wrap;font-variant-numeric:tabular-nums;color:var(--muted)}.minute-sum b{color:var(--text);font-weight:600}
+.ladder-foot,.ladder-tools button,.ladder-foot button{font-family:inherit;font-size:12px}.ladder-foot{padding:6px 0}.ladder-tools button,.ladder-foot button{padding:3px 8px}
+#ladder-settings summary,#tapepane summary{font-size:12px;color:var(--muted)}#bookstatus,#tapestatus{margin:0;font-size:11px;line-height:1.5}
+#position{font:13px/1.5 "Segoe UI",sans-serif;border-radius:6px;font-variant-numeric:tabular-nums}
+
+/* practice trade */
+.ticket{align-content:start;border-top:0;padding:0;gap:10px;overflow:auto}
+.ticket-head p{margin:2px 0 0;font-size:12px}.ticket label{font-size:12px;gap:4px;justify-content:flex-end}.ticket input,.ticket select{width:100%;font:14px var(--figures);padding:7px 9px}.ticket select{font:13px "Segoe UI",sans-serif}
+.btn-buy,.btn-sell{padding:11px 6px;font-size:14px;color:#fff}.btn-buy{background:#1b7f5a;border-color:#24996d}.btn-buy:hover:not(:disabled){background:#22946a}.btn-sell{background:#a93849;border-color:#c2475a}.btn-sell:hover:not(:disabled){background:#bf4456}
+.click-does{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}.click-does h3{font-size:13px}.modes{gap:0;border:1px solid var(--line2);border-radius:6px;overflow:hidden}.modes button{border:0;border-radius:0;padding:6px 2px;font-size:12px;background:transparent;color:var(--muted)}.modes button[aria-pressed=true]{background:#2b4368;color:#fff}
+#sim-status{font:12px/1.45 "Segoe UI",sans-serif}
+#ticket-msg{margin:0;font-size:12px}
+
+#bottom{padding:0 14px 16px}[role=tablist]{gap:4px}[role=tab]{padding:11px 12px;letter-spacing:0;font-size:13px}[role=tab]:hover{background:transparent;color:var(--text)}[role=tab][aria-selected=true]{border-bottom-color:var(--accent)}
+[role=tabpanel]:not([hidden]){animation:panel-in .18s ease-out}@keyframes panel-in{0%{opacity:0}}
+table.grid{font-size:12px}table.grid td.num,table.grid th.num{font-family:var(--figures)}.muted{font-size:12px}
+.card{border-radius:6px;padding:9px 11px}.card b{font:600 18px var(--figures)}.card span{font-size:12px;text-transform:none;letter-spacing:0}
+@media(max-width:1500px){main.term.one-instrument{grid-template-columns:minmax(0,1fr) 560px}main.term{grid-template-columns:150px minmax(0,1fr) 540px}#dompane{grid-template-columns:minmax(0,1fr);overflow:auto}.flow{min-height:660px}}
+@media(max-width:1280px){main.term,main.term.one-instrument{grid-template-columns:minmax(0,1fr) 500px;grid-template-rows:minmax(560px,calc(100vh - 104px)) auto auto}}
+@media(max-width:1000px){main.term,main.term.one-instrument{display:flex;flex-direction:column}#chartwrap{min-height:320px}#bookrows{flex:none;height:440px}.flow{min-height:0}#dompane{overflow:visible}#instruments{max-height:200px}[role=tablist]{position:static}}
+@media(max-width:520px){:root{--ladder-fixed:168px}.ladder-head,.ladder-row{grid-template-columns:minmax(56px,1fr) 22px 58px 66px 22px}#chartpane,#dompane{padding:10px}}
+@media(prefers-reduced-motion:reduce){#last-price.up,#last-price.down,[role=tabpanel]:not([hidden]){animation:none!important}}
+.curtain-tools{font-size:13px}.curtain-tools .curtain-label{font:600 13px "Segoe UI",sans-serif;letter-spacing:0;text-transform:none;color:var(--text)}.curtain-tools button,.curtain-tools select{font-family:inherit;font-size:12px}
+/* The settings of the clusters appear together with the clusters. */
+.curtain-tools:has(#curtain-toggle[aria-pressed=false])>:is(#curtain-modes,.menu){display:none}
+#curtain-info{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}.curtain-tools{flex-wrap:wrap}[hidden]#chart-latest{display:none}
+#chartfoot{position:relative;padding-right:100px}#refresh{position:absolute;right:12px;top:0;font-size:12px;padding:3px 10px}
+.ok{color:var(--buy)}#tapestatus.ok{color:var(--muted)}#ladder-change{display:none}.segments button{white-space:nowrap}
+@media(max-width:520px){#tf-buttons{width:100%}#tf-buttons button{flex:1;padding:6px 3px;font-size:12px}.toolbar .spacer{display:none}}
+/* The running cluster, the tape and the book stand side by side as one instrument. */
+#minute-head{position:absolute;z-index:6;top:0;right:0;width:112px;box-sizing:border-box;padding:4px 7px 6px;display:flex;justify-content:space-between;align-items:baseline;background:#1d1a12f2;pointer-events:none;font:12px var(--figures);font-variant-numeric:tabular-nums;color:var(--muted)}
+#minute-head[hidden]{display:none}#minute-head b{color:var(--now);font-weight:600}
+#minute-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--now);transform-origin:left;transform:scaleX(0);transition:transform .22s linear}
+.fly{position:fixed;z-index:40;border-radius:50%;pointer-events:none;will-change:transform}.fly.buy{background:var(--buy)}.fly.sell{background:var(--sell)}
+@media(min-width:1001px){#chartpane{padding-right:0;border-right:0}#dompane{padding-left:0}.flow>:not(#bookrows,.ladder-head){margin-left:10px}#chart{border-radius:6px 0 0 6px}#bookrows{border-radius:0 0 6px 0}}

@@ -1,0 +1,15 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminan: результаты проверок</title>
+<link rel="stylesheet" href="/static/shell.css"><link rel="stylesheet" href="/static/results.css">
+<header class="shell" data-page="results"><a class="shell-brand" href="/">Terminan</a><nav class="shell-nav" aria-label="Разделы"><a href="/">Рынок</a><a href="/results" aria-current="page">Результаты</a><a href="/strategies">Сделки на графике</a><a href="/math">Исследования</a><a href="/monitor">Система</a></nav><span class="spacer"></span><button id="shell-guide" type="button">Как читать экран</button><span class="sim" title="Все заявки и сделки здесь учебные, на биржу ничего не уходит (NO ORDERS, trading_authorized=false)">Симуляция</span></header>
+<main>
+<section id="answer" aria-live="polite"><h1 id="answer-text">Собираем итоги проверок…</h1><p id="answer-note"></p><div id="answer-bar" class="bar" hidden></div><ul id="answer-key" class="key"></ul></section>
+<section id="how"><h2>Как мы отличаем стратегию от везения</h2><ol>
+<li><h3>Прогон по истории</h3><p>Стратегия торгует на прошлых ценах биткоина. Из каждой сделки вычитаем комиссию, проскальзывание и фандинг.</p></li>
+<li><h3>Сравнение со случайностью</h3><p>Если перебрать тысячи вариантов, часть окажется в плюсе просто так. Считаем, могла ли прибыль появиться случайно.</p></li>
+<li><h3>Проверка 2026 годом</h3><p>Этот год не участвует в настройке. Настоящая стратегия продолжает зарабатывать и в нём.</p></li></ol></section>
+<section id="families"><div class="families-head"><h2>Что проверяли</h2><div class="segments" role="group" aria-label="Какие семейства показать"><button type="button" data-show="all" aria-pressed="true">Все</button><button type="button" data-show="open" aria-pressed="false">Ещё не решено</button><button type="button" data-show="lost" aria-pressed="false">Теряют деньги</button></div></div>
+<div id="family-list"><p class="wait">Загружаем семейства стратегий…</p></div></section>
+<section id="early"><h2>Первые прогоны</h2><p class="muted">Здесь посчитан только итог, без проверки на случайность. Если вариант в плюсе, это ещё не довод в его пользу.</p><div id="early-list"></div></section>
+</main><div id="tip" role="tooltip" hidden></div>
+<script type="module" src="/static/strategy_reason.js"></script><script type="module" src="/static/results.js"></script><script src="/static/shell.js" defer></script></html>

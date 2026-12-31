@@ -32,7 +32,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,tr:focus-visible{o
 #sv-trade{font:11px/1.55 var(--mono);white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:6px 8px;min-height:80px}
 .sv-cards{display:grid;grid-template-columns:1fr 1fr;gap:5px}
 .sv-card{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:5px 7px}
-.sv-card span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em}.sv-card b{font:600 14px var(--mono)}
+.sv-card span{display:block;color:var(--muted);font-size:12px}.sv-card b{font:600 17px Bahnschrift,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 .pos{color:var(--accent)}.neg{color:var(--sell)}.warn{color:var(--warn)}
 .sv-bottom{background:var(--panel);padding:4px 12px 16px;border-top:1px solid var(--line)}
 .sv-cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.sv-scroll{max-height:200px;overflow:auto}
@@ -59,3 +59,4 @@ table.sv-grid{width:100%;border-collapse:collapse;font-size:11px;font-variant-nu
 .sv-replay-story strong{color:#a7e8dc}.sv-replay-story p{margin:4px 0}.sv-replay-story ul{padding-left:16px;margin:4px 0}
 .sv-main.sv-replaying{grid-template-columns:minmax(0,1fr)}#sv-replay-events{color:var(--muted);font:11px/1.6 var(--mono);max-height:160px;overflow:auto}#sv-replay-events summary{cursor:pointer;color:var(--accent)}
 @media(max-width:600px){.sv-replay-controls{gap:6px}.sv-replay-story{max-height:110px;font-size:11px}.sv-replay-head strong{max-width:100%}}
+.sv-plain{margin:0;padding:12px 16px;font-size:17px;line-height:1.4;color:#fff;background:var(--panel)}.sv-plain:empty{display:none}.sv-honesty{background:var(--panel);color:var(--muted);font:12px/1.5 "Segoe UI",sans-serif}.sv-honesty b{font-weight:600;color:var(--muted)}.sv-controls{padding:10px 16px}.sv-controls label,.sv-toolbar label{font-size:13px}

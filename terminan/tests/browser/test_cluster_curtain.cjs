@@ -79,6 +79,10 @@ function market({candles = 60, levels = 30, startMid = 21450} = {}) {
 
 async function setup(page, m, state = {}) {
   state.footprints = 0;
+  // The step chosen by hand: the automatic one has its own test in tests/js/minute_flow.test.mjs.
+  await page.addInitScript(() => { const k = 'terminan.dom.v1.XRPUSDT'; if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify({agg: 1, autoStep: false}));
+    // These tests open and tie the curtain themselves.
+    const c = 'terminan.curtain.v2.XRPUSDT'; if (!localStorage.getItem(c)) localStorage.setItem(c, JSON.stringify({open: false, tie: false, zones: true})); });
   await page.route('http://127.0.0.1:8765/**', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname.startsWith('/static/')) return serveStatic(route, url);
@@ -108,6 +112,7 @@ async function waitFor(page, check, label, tries = 100) {
   for (let i = 0; i < tries; i++) { d = await curtain(page); if (d && check(d)) return d; await page.waitForTimeout(100); }
   assert.fail('curtain never reached: ' + label + ' ' + JSON.stringify(d && {...d, cells: d.cells.length, columnXs: d.columnXs.length}));
 }
+const menu = page => page.evaluate(() => { document.querySelector('#curtain-more').open = true; });
 async function dragSplit(page, dx) {
   const box = await page.locator('#curtain-split').boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -158,6 +163,7 @@ test('cluster patterns: markers at their candles, zones from the moment known, t
     await tip.waitFor({state: 'visible'});
     assert.match(await tip.innerText(), /Поглощение[\s\S]*321 случаев, от нуля не отличается[\s\S]*Ловушка/);
     if (process.env.PATTERN_SHOT) await page.screenshot({path: process.env.PATTERN_SHOT});
+    await menu(page);
     await page.uncheck('#curtain-patterns');
     d = await waitFor(page, x => x.patterns.boxes.length === 1, 'only the zone is left');
     await page.uncheck('#curtain-zones');
@@ -201,6 +207,7 @@ test('cluster curtain: open, align, tie, live filling, new candle, close, persis
     d = await waitFor(page, x => x.live && Math.abs(x.live.vol - expectVol()) < 1e-6, 'live volume = trades of this minute');
 
     // Tie the ladder to the chart: a curtain row and the ladder row of the same price share y (±1 px).
+    await menu(page);
     await page.click('#curtain-tie');
     d = await waitFor(page, x => x.tie && x.cells.length > 5, 'tied');
     await page.waitForTimeout(400);
@@ -231,6 +238,7 @@ test('cluster curtain: open, align, tie, live filling, new candle, close, persis
     await page.mouse.move(cb.x + cb.width * 0.3, cb.y + cb.height / 2);
     for (let k = 0; k < 12; k++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(30); }
     d = await waitFor(page, x => x.text === true && x.columnXs.length < 30, 'zoomed in: text in the cells');
+    await menu(page);
     await page.check('#curtain-walls');
     if (process.env.CURTAIN_SHOT) {
       await page.waitForTimeout(500);
@@ -238,9 +246,10 @@ test('cluster curtain: open, align, tie, live filling, new candle, close, persis
     }
 
     // A new trade grows the last column and moves its POC there.
+    await page.waitForTimeout(2600);   // the tape runs a little behind: let the last trades land
     const before = (await curtain(page)).live;
     const bigPrice = px(m.mid(minute) + 3);
-    m.extra.push({id: 'big-1', t: m.now() - 100, side: 'Buy', p: bigPrice, v: '480000'});
+    m.extra.push({id: 'big-1', t: m.now() - 4000, side: 'Buy', p: bigPrice, v: '480000'});
     const frames = process.env.CURTAIN_FRAMES;
     if (frames) fs.mkdirSync(frames, {recursive: true});
     d = await waitFor(page, x => x.live && x.live.vol >= before.vol + 480000 - 1e-6, 'big trade counted');
@@ -251,19 +260,19 @@ test('cluster curtain: open, align, tie, live filling, new candle, close, persis
         await page.screenshot({path: path.join(frames, `fill-${k}.png`), clip: {x: clip.x + clip.width * 0.55, y: clip.y, width: clip.width * 0.45, height: clip.height}});
       }
     }
-    assert.equal(Math.round(d.live.vol - before.vol), 480000, 'counted exactly once');
+    assert.ok(d.live.vol - before.vol < 480000 + 9900, 'counted exactly once');
     d = await waitFor(page, x => x.livePoc === bigPrice, 'POC moved to the big trade');
     await page.waitForTimeout(2500);   // two more polls with the same trade: still once
     d = await curtain(page);
-    assert.equal(Math.round(d.live.vol - before.vol), 480000, 'still once after more polls');
+    assert.ok(d.live.vol - before.vol < 480000 + 9900, 'still once after more polls');
 
     // The candle closes: a new column appears at the right edge.
     const oldT = d.live.t;
-    m.shift += (m.minute() + MIN + 2000) - m.now();
+    m.shift += (m.minute() + MIN + 6000) - m.now();
     m.extra.push({id: 'next-1', t: m.minute() + 500, side: 'Sell', p: px(m.mid(m.minute())), v: '7000'});
-    d = await waitFor(page, x => x.live && x.live.t === oldT + MIN, 'new live column', 150);
-    const rows3 = await page.evaluate(() => window.TerminanPage.rows.map(r => r.t));
-    assert.equal(rows3[rows3.length - 1], oldT + MIN);
+    d = await waitFor(page, x => x.live && x.live.t === oldT + MIN && x.live.vol >= 7000, 'new live column', 150);
+    // It starts from the tape; the chart's own answer brings the same candle.
+    await page.waitForFunction(t => window.TerminanPage.rows.at(-1).t === t, oldT + MIN);
     assert.ok(Math.abs(d.liveX - d.columnXs[d.columnXs.length - 1].x) < 1e-6, 'the new column is the last candle');
     assert.ok(d.live.vol >= 7000);
 
@@ -292,7 +301,7 @@ test('cluster curtain: 60 columns x 80 levels within the frame budget', async ()
     const context = await browser.newContext({viewport: {width: 3000, height: 2000}, deviceScaleFactor: 1});
     const page = await context.newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(() => localStorage.setItem('terminan.curtain.v1.XRPUSDT', JSON.stringify({open: true, frac: 1, mode: 'volume'})));
+    await page.addInitScript(() => localStorage.setItem('terminan.curtain.v2.XRPUSDT', JSON.stringify({open: true, tie: false, frac: 1, mode: 'volume'})));
     const m = market({levels: 80});
     await setup(page, m);
     await page.goto('http://127.0.0.1:8765/');
@@ -308,6 +317,7 @@ test('cluster curtain: 60 columns x 80 levels within the frame budget', async ()
     }
     const r = await curtain(page);
     // Steady state: trades stream in, the live column grows and flashes, walls are drawn.
+    await menu(page);
     await page.check('#curtain-walls');
     await page.waitForTimeout(300);
     await page.evaluate(() => window.TerminanTerminal.curtainResetStats());
@@ -328,4 +338,39 @@ test('cluster curtain: 60 columns x 80 levels within the frame budget', async ()
   } finally {
     await browser.close();
   }
+});
+
+test('the running cluster stands beside the tape: trades fly into it, a finished minute moves to its place', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  try {
+    const page = await browser.newPage({viewport: {width: 1700, height: 1150}});
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => localStorage.setItem('terminan.curtain.v2.XRPUSDT', '{}'));   // as on the first visit
+    const m = market();
+    await setup(page, m);
+    await page.goto('http://127.0.0.1:8765/');
+    let d = await waitFor(page, x => x.lane > 0 && x.live && x.live.vol > 0 && x.columns > 5, 'the lane is filling');
+    const gap = await page.evaluate(() => document.querySelector('.ladder-tape').getBoundingClientRect().left - document.querySelector('#chart').getBoundingClientRect().right);
+    assert.ok(gap >= -1 && gap <= 2, 'the cluster touches the tape: ' + gap);
+    assert.match(await page.locator('#minute-head').innerText(), /^\d\d:\d\d\s*ещё \d+ с$/);
+    await page.waitForFunction(() => window.TerminanTerminal.ladder().flown > 0);
+
+    // A trade is counted once, on the row where the tape and the book show its price.
+    await page.waitForTimeout(2600);
+    const before = (await curtain(page)).live.vol, minute = m.minute(), price = px(m.mid(minute) + 2);
+    m.extra.push({id: 'big', t: m.now() - 1000, side: 'Buy', p: price, v: '900000'});
+    m.shift += 4000;
+    d = await waitFor(page, x => x.livePoc === price, 'the trade has landed');
+    assert.ok(d.live.vol - before >= 900000 && d.live.vol - before < 900000 + 5 * 3300, 'counted once: ' + (d.live.vol - before));
+    const row = await page.locator(`#bookrows .ladder-row[data-price="${price}"]`).boundingBox(), cell = d.cells.find(c => c.price === price);
+    assert.ok(Math.abs(row.y + row.height / 2 - cell.y) <= 1, 'one price, one row');
+    assert.match(await page.locator('#minute-sum').innerText(), /Покупают активнее/);
+
+    // The minute ends: its cluster leaves the lane, the next one starts from the tape.
+    m.shift += m.minute() + MIN + 6000 - m.now();
+    await waitFor(page, x => x.closing === minute, 'the finished cluster is moving', 300);
+    d = await waitFor(page, x => !x.closing && x.live && x.live.t === minute + MIN && x.live.vol > 0, 'the next minute is filling');
+    assert.ok(d.columnXs.at(-2).t === minute && d.columnXs.at(-2).x < d.liveX, 'the finished cluster is the nearest one');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
 });

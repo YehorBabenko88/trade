@@ -14,7 +14,7 @@ export const TAPE_CAPACITY = 5000;      // trades kept in the tape ring buffer
 export const TAPE_KEEP_MS = 600000;     // and no older than this
 export const DEFAULTS = Object.freeze({
   agg: 1, lots: Object.freeze(['0.01', '0.1', '0.5', '1']), lot: null,
-  densityMult: 5, densityMinQuote: 0, densityLogic: 'or', tapeMin: 0, tapeSeconds: 60,
+  densityMult: 5, densityMinQuote: 0, densityLogic: 'or', tapeMin: 0, tapeSeconds: 60, autoStep: true,
 });
 
 const LOT = /^[0-9]{1,15}(\.[0-9]{1,12})?$/;
@@ -84,6 +84,7 @@ export function sanitizeSettings(value) {
     densityLogic: v.densityLogic === 'and' ? 'and' : 'or',
     tapeMin: n(v.tapeMin, 0, 1e12, DEFAULTS.tapeMin),
     tapeSeconds: n(v.tapeSeconds, 10, 600, DEFAULTS.tapeSeconds),
+    autoStep: v.autoStep !== false,      // the step follows a usual minute until the user chooses one
   };
 }
 

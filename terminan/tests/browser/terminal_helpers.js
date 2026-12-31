@@ -10,7 +10,7 @@ function serveStatic(route, url) {
   const file = path.join(ROOT, url.pathname);
   if (!file.startsWith(path.join(ROOT, 'static') + path.sep) || !fs.existsSync(file))
     return route.fulfill({status: 404, contentType: 'text/plain', body: 'not found'});
-  return route.fulfill({contentType: 'text/javascript', body: fs.readFileSync(file)});
+  return route.fulfill({contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript', body: fs.readFileSync(file)});
 }
 
 async function openTab(page, name) {

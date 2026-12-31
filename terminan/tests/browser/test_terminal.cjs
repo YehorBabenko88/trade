@@ -127,10 +127,12 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
   try {
     const page = await browser.newPage({viewport: {width: 1680, height: 1000}});
     const errors = []; page.on('pageerror', e => errors.push(e.message));
+    // The plain candle chart with its two hours; the clusters have their own tests.
+    await page.addInitScript(() => localStorage.setItem('terminan.curtain.v2.BTCUSDT', JSON.stringify({open: false})));
     const g = mockGrid();
     await setup(page, g);
     await page.goto('http://127.0.0.1:8765/');
-    assert.equal(await page.locator('.sim').innerText(), 'СИМУЛЯЦИЯ');
+    assert.equal(await page.locator('.sim').innerText(), 'Симуляция');
     // The ladder renders the stored book with the instrument's prices.
     const bid = page.locator('#bookrows .ladder-row[data-price="99.5"] .bid');
     await bid.waitFor({timeout: 5000});
@@ -151,14 +153,14 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
 
     // 2. The order fills (Grid side); a position appears. TP via ladder click in TP mode.
     g.fill(g.orders[0], '99.5', NOW - 30 * MIN);
-    await page.locator('#position').filter({hasText: 'LONG 2 @ 99.5'}).waitFor({timeout: 6000});
-    await page.getByRole('button', {name: 'TP', exact: true}).click();
+    await page.locator('#position').filter({hasText: '(LONG) 2 @ 99.5'}).waitFor({timeout: 6000});
+    await page.getByRole('button', {name: 'Тейк-профит', exact: true}).click();
     await page.locator('#bookrows .ladder-row[data-price="101.0"] .ask').click();
     await page.locator('#bookrows .mine.tp').waitFor({timeout: 5000});
     const tpPost = g.posts[1].body;
     assert.deepEqual([tpPost.side, tpPost.type, tpPost.qty, tpPost.price, tpPost.role], ["sell", "limit", "2", "101.0", "tp"]);
     // SL in SL mode on the bid side.
-    await page.getByRole('button', {name: 'SL', exact: true}).click();
+    await page.getByRole('button', {name: 'Стоп-лосс', exact: true}).click();
     await page.locator('#bookrows .ladder-row[data-price="98.5"] .bid').click();
     await page.locator('#bookrows .mine.sl').waitFor({timeout: 5000});
     assert.deepEqual([g.posts[2].body.type, g.posts[2].body.role, g.posts[2].body.price], ['stop', 'sl', '98.5']);
@@ -184,6 +186,7 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
     const slMove = g.posts.find(p => p.path === `/api/paper/orders/${slId}/modify`);
     assert.ok(slMove && Number(slMove.body.price) < 98.5, JSON.stringify(slMove));
     // Backtest trades are a toggle.
+    await page.locator('#show-menu summary').click();
     await page.locator('#showbacktest').check();
     d = await waitDebug(page, x => x.drawn.backtest >= 2, 'backtest markers');
     if (shots) { fs.mkdirSync(shots, {recursive: true}); await page.screenshot({path: path.join(shots, 'terminal-chart-dom.png')}); }
@@ -193,14 +196,14 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
     const box = await page.locator('#chart').boundingBox();
     await page.mouse.move(box.x + box.width * 0.2, box.y + 30); await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.95, box.y + 30, {steps: 10}); await page.mouse.up();
-    for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, 600); await page.waitForTimeout(80); }
-    d = await waitDebug(page, x => x.rows > 300, 'older candles');
+    for (let i = 0; i < 24; i++) { await page.mouse.wheel(0, 600); await page.waitForTimeout(40); }   // clusters open with a close view: zoom out to the oldest candle
+    d = await waitDebug(page, x => x.rows > 310, 'older candles');
     const older = g.candleRequests.find(r => r.end_ms);
     assert.ok(older && Number(older.end_ms) < NOW - 200 * MIN, JSON.stringify(older));
     assert.ok(d.first < NOW - 299 * MIN);
 
     // 6. Statistics tab.
-    await openTab(page, 'Статистика симуляции');
+    await openTab(page, 'Мой результат');
     await page.locator('#stats-cards').filter({hasText: '50.0%'}).waitFor({timeout: 5000});
     const cards = await page.locator('#stats-cards').innerText();
     assert.match(cards, /Profit factor\s+2\.75/i);
@@ -209,9 +212,9 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
     assert.match(await page.locator('#stats-sessions').innerText(), /Европа 08–16/);
     assert.ok(await page.locator('#equity').evaluate(c => c.width > 0));
     if (shots) await page.screenshot({path: path.join(shots, 'terminal-statistics.png')});
-    await openTab(page, 'Стратегии на истории');
+    await openTab(page, 'Проверить свою идею');
     await page.locator('#strategy-runs').filter({hasText: 'markov · p1'}).waitFor({timeout: 5000});
-    await openTab(page, 'Ордера и сделки');
+    await openTab(page, 'Мои заявки и сделки');
     await page.locator('#orders-fills').filter({hasText: 'through'}).waitFor({timeout: 5000});
     if (shots) await page.screenshot({path: path.join(shots, 'terminal-orders.png')});
 
@@ -224,7 +227,7 @@ test('ladder click, TP/SL drag, chart markers, statistics, instrument switch and
     await page.getByRole('button', {name: 'ETHUSDT', exact: true}).click();
     await page.locator('#selected').filter({hasText: 'ETHUSDT'}).waitFor({timeout: 4000});
     await page.locator('#bookrows .ladder-row[data-price="199.5"]').waitFor({timeout: 5000});
-    await page.locator('#position').filter({hasText: 'Позиции нет · ETHUSDT'}).waitFor({timeout: 5000});
+    await page.locator('#position').filter({hasText: 'Открытой позиции ETHUSDT нет'}).waitFor({timeout: 5000});
     assert.ok(g.overviewSymbols.includes('ETHUSDT'));
     await waitDebug(page, x => x.symbol === 'ETHUSDT' && x.rows >= 300 && x.drawn.fills === 0, 'ETH chart');
     assert.deepEqual(errors, []);
@@ -264,6 +267,7 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     await page.waitForFunction(()=>{const y=window.TerminanTerminal?.debug().studies.levels[0]?.Y,s=window.__still||(window.__still={});
       if(y!==s.y)Object.assign(s,{y,at:performance.now()}); return y!=null&&performance.now()-s.at>500;});
     const level=await page.evaluate(()=>window.TerminanTerminal.debug().studies.levels[0]);
+    await page.locator('#study-menu summary').click();
     await page.locator('#chart-level-mode').click();
     await page.locator('#chart').click({position:{x:level.at+25,y:level.Y}});
     await page.locator('#rule-builder-title').filter({hasText:'Уровень 100'}).waitFor();
@@ -274,6 +278,7 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     assert.equal(rule.level.available_ms,NOW-70*MIN);
     assert.equal(rule.take_profit_pct,2.25);
     assert.deepEqual(rule.when,['level_cross_up','==',1]);
+    await page.locator('#study-menu summary').click();
     await page.locator('#chart-ma-test').click();
     await page.waitForFunction(()=>window.TerminanTerminal.debug().studies.sma>0);
     await page.locator('#rule-builder-title').filter({hasText:'SMA 20/50'}).waitFor();
@@ -281,6 +286,7 @@ test('chart level and SMA launch the same configurable replay panel', async () =
     rule=JSON.parse(await page.locator('#rule-instructions').inputValue());
     assert.deepEqual(rule.technical,{timeframe:'1m',fast:20,slow:50});
     assert.equal(await page.getByRole('tab').count(),5);
+    await page.locator('#show-menu summary').click();
     await page.locator('#show-wide-days').check();
     await page.waitForFunction(()=>window.TerminanTerminal.debug().drawn.wideDays===1);
     assert.equal(await page.locator('#tf').inputValue(),'1d');

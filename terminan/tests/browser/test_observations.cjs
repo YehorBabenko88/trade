@@ -28,7 +28,7 @@ test('persisted depth, tape, completeness and offline snapshot are visible', asy
    return route.fulfill({json,headers:{'X-Terminan-Data-Status':'grid.market.v1'}});
   });
   await page.goto('http://127.0.0.1:8765/');
-  await openTab(page, 'Исследование');  // these panels live in a bottom tab of the terminal layout
+  await openTab(page, 'Лаборатория');  // these panels live in a bottom tab of the terminal layout
   await page.waitForFunction(()=>document.querySelector('#bookrows').textContent.includes('99'));
   await page.locator('#bookrows .tape-dot.buy').filter({hasText:'1'}).waitFor();
   await page.locator('#tapepane summary').click();

@@ -8,8 +8,11 @@
 import * as C from './cluster_curtain.js';
 import * as P from './cluster_patterns.js';
 
-const KEY = 'terminan.curtain.v1.';
+const KEY = 'terminan.curtain.v2.';
 const FOOT_ROW = 13, FOOT_ROWS = 3, EDGE = 22, OPEN_MS = 220, FLASH_MS = 750, TWEEN_MS = 280, APPEAR_MS = 340;
+// The lane of the running candle beside the tape, and the time a finished one takes to move to its place.
+const LANE = 112, LANE_FIRST = 40, CLOSE_MS = 700;
+const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const PATTERN_REFRESH_MS = 30000, PATTERN_PAD = 150;
 const REFRESH_MS = 5000, CHART_KICK_MS = 4000, MIN_OPEN_PX = 24, MAX_BUMPS = 4;
 const FONT = '"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace';
@@ -60,7 +63,7 @@ export function createCurtain(host) {
   const V = {
     symbol: null, settings: C.sanitizeCurtain(null), width: 0, anim: null, drag: null, raf: 0, pw: 0,
     staticKey: '', data: null, live: null, appear: new Map(), knownLast: null, chartKick: 0, tapeFrom: null,
-    marks: null, boxes: [], frame: null, layout: {w: 0, h: 0, dpr: 1, left: 0, top: 0},
+    marks: null, boxes: [], frame: null, closed: null, closing: null, layout: {w: 0, h: 0, dpr: 1, left: 0, top: 0},
     stats: {frames: 0, total: 0, max: 0, times: [], steady: [], rebuild: [], staticRenders: 0, staticTotal: 0, staticMax: 0, fetches: 0},
   };
 
@@ -68,12 +71,12 @@ export function createCurtain(host) {
   function save() { try { localStorage.setItem(KEY + V.symbol, JSON.stringify(V.settings)); } catch (e) { /* storage off */ } }
   function symbolChanged(symbol) {
     if (symbol === V.symbol) return;
-    V.symbol = symbol; V.settings = load(symbol); V.data = null; V.live = null; V.marks = null; V.boxes = []; tip.hidden = true; V.appear.clear(); V.knownLast = null;
+    V.closed = V.closing = null; V.symbol = symbol; V.settings = load(symbol); V.data = null; V.live = null; V.marks = null; V.boxes = []; tip.hidden = true; V.appear.clear(); V.knownLast = null;
     V.tapeFrom = null; V.staticKey = ''; V.anim = null; V.width = -1;   // the width is set on the next layout
     toolsUI(); schedule();
   }
   function setOpen(open, animate = true) {
-    V.settings.open = open; save(); toolsUI();
+    V.settings.open = open; save(); toolsUI(); if (V.settings.tie) host.redrawChart();
     const to = open ? targetWidth() : 0;
     if (animate) V.anim = {from: Math.max(0, V.width), to, t0: performance.now(), dur: OPEN_MS};
     else { V.anim = null; V.width = to; }
@@ -86,18 +89,18 @@ export function createCurtain(host) {
     const t = host.tools; if (!t) return;
     if (!t.dataset.built) {
       t.dataset.built = '1';
-      t.innerHTML = '<span class="curtain-label">Кластеры</span>'
-        + '<button type="button" id="curtain-toggle" aria-pressed="false" title="Открыть или закрыть шторку (двойной клик по линии)">▏Шторка</button>'
-        + '<span role="group" aria-label="Что показывать в кластерах" id="curtain-modes">'
-        + '<button type="button" data-mode="volume">Объём</button><button type="button" data-mode="delta">Дельта</button>'
-        + '<button type="button" data-mode="bidask">Bid×Ask</button><button type="button" data-mode="imbalance">Имбаланс</button></span>'
-        + '<label title="Самый мелкий шаг кластеров в тиках; при отдалении шаг растёт сам">шаг ≥ <select id="curtain-step" aria-label="Шаг кластеров в тиках">'
+      t.innerHTML = '<button type="button" id="curtain-toggle" aria-pressed="false" title="Сделки внутри каждой свечи, разложенные по ценам. Ширину меняет вертикальная линия на графике">Кластеры</button>'
+        + '<span role="group" class="segments" aria-label="Что показывать в кластерах" id="curtain-modes">'
+        + '<button type="button" data-mode="volume" title="Сколько всего прошло на каждой цене">Объём</button><button type="button" data-mode="delta" title="Покупки минус продажи">Дельта</button>'
+        + '<button type="button" data-mode="bidask">Продажи и покупки</button><button type="button" data-mode="imbalance" title="Цены, где одна сторона намного сильнее другой">Перевес</button></span>'
+        + '<details class="menu" id="curtain-more"><summary>Настройки кластеров</summary><div class="menu-body">'
+        + '<label><input type="checkbox" id="curtain-walls"><span>Крупные заявки стакана<small>Линиями поперёк кластеров</small></span></label>'
+        + '<label><input type="checkbox" id="curtain-patterns"><span>Паттерны<small>▲ в пользу роста, ▼ в пользу падения. Наведите курсор на метку. Это описание прошлого, а не сигнал к сделке</small></span></label>'
+        + '<label><input type="checkbox" id="curtain-zones"><span>Паттерны двух старших таймфреймов<small>Зонами цены, с момента, когда они стали известны</small></span></label>'
+        + '<label>Самый мелкий шаг цены <select id="curtain-step" aria-label="Шаг кластеров в тиках">'
         + [1, 2, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000].map(n => `<option value="${n}">×${n}</option>`).join('') + '</select></label>'
-        + '<button type="button" id="curtain-tie" aria-pressed="false" title="Стакан движется вместе с ценовой шкалой графика: одна цена — одна строка">⛓ Стакан к графику</button>'
-        + '<label title="Плотности стакана линиями поперёк шторки"><input type="checkbox" id="curtain-walls"> Стены</label>'
-        + '<label title="Кластерные паттерны на своих свечах: ▲ в пользу роста, ▼ в пользу падения. Наведите курсор на метку. Это описание прошлого, не сигнал к сделке"><input type="checkbox" id="curtain-patterns"> Паттерны</label>'
-        + '<label title="Паттерны двух старших таймфреймов — зонами цены, с момента, когда они стали известны"><input type="checkbox" id="curtain-zones"> Старшие ТФ</label>'
-        + '<span id="curtain-info" class="muted" role="status"></span>';
+        + '<button type="button" id="curtain-tie" aria-pressed="false" title="Одна цена стоит на одной строке в кластерах, ленте и стакане">Одна шкала со стаканом</button>'
+        + '</div></details><span id="curtain-info" class="muted" role="status"></span>';
       t.querySelector('#curtain-toggle').addEventListener('click', () => setOpen(!V.settings.open));
       t.querySelector('#curtain-modes').addEventListener('click', e => {
         const b = e.target.closest('button[data-mode]'); if (!b) return;
@@ -140,7 +143,7 @@ export function createCurtain(host) {
     if (!moved) return;
     if (V.width < MIN_OPEN_PX) { V.settings.open = false; V.anim = {from: V.width, to: 0, t0: performance.now(), dur: OPEN_MS}; }
     else { V.settings.open = true; V.settings.frac = Math.min(1, Math.max(0.05, V.width / V.pw)); }
-    save(); toolsUI(); schedule();
+    save(); toolsUI(); if (V.settings.tie) host.redrawChart(); schedule();
   };
   split.addEventListener('pointerup', endDrag); split.addEventListener('pointercancel', endDrag);
   split.addEventListener('dblclick', e => { e.preventDefault(); setOpen(!V.settings.open); });
@@ -274,7 +277,8 @@ export function createCurtain(host) {
         g.fillText(`${z.dir > 0 ? '▲' : '▼'}${z.e.tf} ${P.PATTERNS[z.e.pattern][0]}`, b - 3, top + h / 2 - (h < 12 ? 7 : 0));
       }
     }
-    if (V.settings.patterns) for (let i = box.start; i < box.end; i++) {
+    // The running cluster stays clean: its candle has no finished patterns yet.
+    if (V.settings.patterns) for (let i = box.start; i < box.end - (box.lane ? 1 : 0); i++) {
       const m = M.by.get(rows[i].t), X = box.xAt(i); if (!m || X + box.dx / 2 < xL) continue;
       for (const [list, up] of [[m.up, true], [m.down, false]]) {
         if (!list.length) continue;
@@ -315,10 +319,12 @@ export function createCurtain(host) {
   // ------------------------------------------------------------ live candle
   function updateLive(st, d, geo, now) {
     if (st.historical || !st.rows.length) { V.live = null; return; }
-    const tfMs = st.tfMs, t = Math.floor(st.serverNow / tfMs) * tfMs;
+    const tfMs = st.tfMs, current = Math.floor(st.serverNow / tfMs) * tfMs, lane = geo.box.lane > 0;
     const last = st.rows[st.rows.length - 1];
+    // In the lane the last candle stays until the chart has the next one, so the place is never empty.
+    const t = lane && last.t + tfMs === current ? last.t : current;
     // A trade of a candle the chart does not have yet: reload the chart (throttled).
-    if (last.t < t && st.tape.some(x => x.t >= t) && now - V.chartKick > CHART_KICK_MS) { V.chartKick = now; host.loadChart(); }
+    if ((last.t < current || last.tape) && st.newest >= current && now - V.chartKick > (last.tape ? 3 : 1) * CHART_KICK_MS) { V.chartKick = now; host.loadChart(); }
     const idx = last.t === t ? st.rows.length - 1 : -1;
     if (idx < 0) { V.live = null; return; }
     const stored = d.cols.get(t)?.levels || new Map();
@@ -326,6 +332,10 @@ export function createCurtain(host) {
     const sig = t + '|' + d.version + '|' + geo.mult + '|' + st.tape.length + '|' + (st.tape[st.tape.length - 1]?.t ?? 0);
     const L = V.live && V.live.t === t ? V.live : null;
     if (L && L.sig === sig) { L.idx = idx; return; }
+    if (lane && V.live && V.live.t === t - tfMs && V.live.stats.levels.length) {
+      V.closed = {t: V.live.t, stats: V.live.stats, mult: V.live.mult};
+      V.closing = CALM.matches ? null : {t: V.live.t, t0: now, shift: V.startT != null && st.rows[geo.box.start]?.t > V.startT};
+    }
     const merged = C.mergeLive(stored, {coveredThrough: covered, start: t, end: t + tfMs, trades: st.tape, tick: d.tick});
     const display = C.aggregateLevels(merged.levels, geo.mult);
     const stats = C.columnStats(display, geo.mult);
@@ -341,7 +351,7 @@ export function createCurtain(host) {
         next.flashes.set(ch.u, now);
       }
     } else if (!L) {
-      if (V.knownLast != null && t > V.knownLast) V.appear.set(t, now);   // a new candle: its column slides in
+      if (V.knownLast != null && t > V.knownLast && !lane) V.appear.set(t, now);   // a new candle: its column slides in
     }
     if (stats.poc != null) {
       const old = next.poc;
@@ -367,14 +377,14 @@ export function createCurtain(host) {
     const footTop = box.ph - FOOT_ROWS * FOOT_ROW;
     const xL = box.pw - Math.max(0, Math.min(box.pw, V.width));
     const reach = box.pw - Math.max(V.width, V.anim ? V.anim.to : 0, V.settings.open ? targetWidth() : 0);
-    return {box, pxPerPrice, mult: dm.mult, text: dm.text && box.dx >= 24, levelPx: dm.px, rowTicks: frame ? ladderAgg : 1,
+    return {box, pxPerPrice, mult: dm.mult, text: dm.text && box.dx >= 24, canText: dm.text, levelPx: dm.px, rowTicks: frame ? ladderAgg : 1,
       footTop, xL, reachX: reach, tie: !!frame, frame};
   }
 
   // ------------------------------------------------------------ drawing
   function drawColumn(g, i, st, geo, row, opt) {
     const {box, footTop} = geo;
-    const rect = C.columnRect(i, box);
+    const rect = opt.rect || C.columnRect(i, box), lane = opt.lane === true;
     if (rect.left > box.pw || rect.left + rect.width < 0 || !st.levels.length) return null;
     let left = rect.left, width = rect.width;
     if (opt.appear != null) { const k = C.easeOutCubic(opt.appear); left += width * (1 - k); width *= k; g.globalAlpha = 0.35 + 0.65 * k; }
@@ -386,7 +396,7 @@ export function createCurtain(host) {
       g.fillStyle = 'rgba(143,211,255,.055)'; g.fillRect(left, a.top, width, b.bottom - a.top);
       g.fillStyle = 'rgba(143,211,255,.5)'; g.fillRect(left, a.top, 1.5, b.bottom - a.top);
     }
-    const text = opt.text !== false && geo.text && width >= 24, fontPx = geo.levelPx >= 16 ? 10 : 9, charPx = fontPx * 0.6;
+    const text = opt.text !== false && geo.canText && width >= 24, fontPx = lane ? 11 : geo.levelPx >= 16 ? 10 : 9, charPx = fontPx * 0.6;
     if (text) g.font = fontPx + 'px ' + FONT;
     const cells = opt.cells;
     for (const l of st.levels) {
@@ -404,7 +414,12 @@ export function createCurtain(host) {
         continue;
       }
       const inVA = st.vaLo != null && l.u >= st.vaLo && l.u <= st.vaHi;
-      if (geo.settings.mode === 'bidask') {
+      if (lane && geo.settings.mode === 'volume') {
+        // The running cluster fills up: sold and bought grow from the left, on one scale.
+        const k = st.maxVol > 0 ? (width - 2) / st.maxVol : 0;
+        g.fillStyle = solid([...C.RED, .72], inVA); g.fillRect(left + 1, b.top, shown.sell * k, h);
+        g.fillStyle = solid([...C.GREEN, .72], inVA); g.fillRect(left + 1 + shown.sell * k, b.top, shown.buy * k, h);
+      } else if (geo.settings.mode === 'bidask') {
         const kb = st.maxSide > 0 ? shown.buy / st.maxSide : 0, ks = st.maxSide > 0 ? shown.sell / st.maxSide : 0;
         g.fillStyle = solid([...C.RED, 0.06 + 0.6 * ks], inVA); g.fillRect(left, b.top, width / 2, h);
         g.fillStyle = solid([...C.GREEN, 0.06 + 0.6 * kb], inVA); g.fillRect(left + width / 2, b.top, width - width / 2, h);
@@ -414,12 +429,12 @@ export function createCurtain(host) {
       }
       if (opt.flash) {
         const f = opt.flash(l.u);
-        if (f > 0) { g.fillStyle = `rgba(255,255,255,${(0.42 * f).toFixed(3)})`; g.fillRect(left, b.top, width, h); }
+        if (f > 0) { g.fillStyle = `rgba(255,255,255,${(0.42 * f).toFixed(3)})`; g.fillRect(left, b.top, lane && geo.settings.mode === 'volume' && st.maxVol > 0 ? 1 + (width - 2) * vol / st.maxVol : width, h); }
       }
       if (text && h >= C.MIN_TEXT_PX - 1) {
         const s = C.fits(C.cellText(shown, geo.settings.mode), width, charPx);
         if (s) {
-          const strong = st.maxVol > 0 && l.vol / st.maxVol > 0.45;
+          const strong = lane || st.maxVol > 0 && l.vol / st.maxVol > 0.45;
           const color = strong ? '#f4fbff' : '#b8c7d6';
           if (g.fillStyle !== color) g.fillStyle = color;
           g.fillText(s, left + width / 2, b.top + h / 2 + 0.5);
@@ -478,7 +493,10 @@ export function createCurtain(host) {
     const key = t + '|' + mult + '|' + d.version;
     let s = statsCache.get(key);
     if (!s) {
-      const col = d.cols.get(t); if (!col) return null;
+      const col = d.cols.get(t), c = V.closed;
+      // Until Grid has stored the finished candle, it stays as the lane has counted it.
+      if (c && c.t === t && c.mult === mult && !(d.covered >= t + host.state().tfMs && col)) return c.stats;
+      if (!col) return null;
       if (statsCache.size > 600) statsCache.clear();
       s = C.columnStats(C.aggregateLevels(col.levels, mult), mult);
       statsCache.set(key, s);
@@ -498,7 +516,7 @@ export function createCurtain(host) {
     g.save(); g.beginPath(); g.rect(0, 0, box.pw, geo.footTop); g.clip();
     const trail = [];
     for (let i = box.start; i < box.end; i++) {
-      if (i === liveIdx) { trail.push(null); continue; }
+      if (i === liveIdx || st.rows[i].t === V.closing?.t) { trail.push(null); continue; }
       const row = st.rows[i], s = statsFor(geo.d, row.t, geo.mult);
       if (!s || !s.levels.length) { trail.push(null); continue; }
       trail.push(drawColumn(g, i, s, geo, row, {text: false}));
@@ -507,14 +525,14 @@ export function createCurtain(host) {
     g.restore();
     footerBase(g, geo);
     for (let i = box.start; i < box.end; i++) {
-      if (i === liveIdx) continue;
+      if (i === liveIdx || st.rows[i].t === V.closing?.t) continue;
       const row = st.rows[i], s = statsFor(geo.d, row.t, geo.mult);
       if (s) drawFooter(g, i, s, geo, row, false);
     }
     // Cell texts follow over the next frames, newest columns first, within a
     // time budget per frame: no frame stalls on thousands of labels.
     V.textQueue = [];
-    if (geo.text) for (let i = box.end - 1; i >= box.start; i--) if (i !== liveIdx) V.textQueue.push(i);
+    if (geo.text) for (let i = box.end - 1; i >= box.start; i--) if (i !== liveIdx && st.rows[i].t !== V.closing?.t) V.textQueue.push(i);
     V.trailTail = trail.length ? trail[trail.length - (liveIdx >= box.start && liveIdx < box.end ? 2 : 1)] : null;
     const ms = performance.now() - t0, S = V.stats;
     S.staticRenders++; S.staticTotal += ms; S.staticMax = Math.max(S.staticMax, ms); S.staticLast = ms;
@@ -595,24 +613,37 @@ export function createCurtain(host) {
       return finish(t0, true);
     }
     const d = dataFor(st);
+    if (d.fm !== V.toldStep) { V.toldStep = d.fm; setTimeout(() => host.stepKnown?.(), 0); }
     const geo = geometry(st, d); geo.d = d; geo.settings = V.settings;
     if (V.width > 0.5 || V.settings.open) ensureData(st, d, geo);
     if (V.width > 0.5 && (V.settings.patterns || V.settings.zones)) ensurePatterns(st, geo);
     updateLive(st, d, geo, t0);
+    V.startT = st.rows[box.start]?.t;
+    if (V.closing && (!box.lane || t0 - V.closing.t0 >= CLOSE_MS)) V.closing = null;
     if (V.width <= 0.5) { info(st, d, geo); return finish(t0, !!V.anim); }
     const L = V.live, liveIdx = L ? L.idx : -1;
     const key = [box.start, box.end, box.dx.toFixed(3), box.hi, box.lo, box.pw, box.ph, geo.mult, geo.rowTicks, geo.text,
-      V.settings.mode, d.version, d.base, d.fm, liveIdx, w, h, dpr].join('|');
+      V.settings.mode, d.version, d.base, d.fm, liveIdx, w, h, dpr, box.lane, V.closing?.t].join('|');
     if (key !== V.staticKey) { renderStatic(st, geo, liveIdx); V.staticKey = key; V.rebuilt = true; }
     else if (V.textQueue && V.textQueue.length) drainText(st, geo, 3);
-    let busy = !!V.anim || !!V.drag || !!(V.textQueue && V.textQueue.length);
+    let busy = !!V.anim || !!V.drag || !!(V.textQueue && V.textQueue.length) || !!V.closing;
+    const gone = V.closing, moved = gone ? C.easeOutCubic((t0 - gone.t0) / CLOSE_MS) : 1;
+    const slide = gone && gone.shift ? Math.round(box.dx * (1 - moved) * dpr) : 0;   // the older columns make room
     ctx.save(); ctx.beginPath(); ctx.rect(geo.xL, 0, box.pw - geo.xL, box.ph); ctx.clip();
     // Only the part under the curtain is copied.
     const sx = Math.max(0, Math.floor(geo.xL * dpr)), sw = Math.max(1, Math.ceil(box.pw * dpr) - sx), sh = Math.ceil(box.ph * dpr);
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(stat, sx, 0, sw, sh, sx, 0, sw, sh); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(stat, sx, 0, sw, sh, sx + slide, 0, sw, sh); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const cells = [];
     let livePoint = null;
+    // The finished candle leaves the lane for its place among the others.
+    const goneIdx = gone ? st.rows.findIndex(r => r.t === gone.t) : -1;
+    if (goneIdx >= 0 && V.closed.mult === geo.mult) {
+      const a = C.columnRect(liveIdx, box), b = C.columnRect(goneIdx, box), mix = (p, q) => p + (q - p) * moved;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, box.pw, geo.footTop); ctx.clip();
+      drawColumn(ctx, goneIdx, V.closed.stats, geo, st.rows[goneIdx], {rect: {left: mix(a.left, b.left), width: mix(a.width, b.width), center: mix(a.center, b.center)}});
+      ctx.restore();
+    }
     if (L && liveIdx >= box.start && liveIdx < box.end) {
       const ap = V.appear.get(L.t), appear = ap != null ? (t0 - ap) / APPEAR_MS : null;
       if (appear != null && appear >= 1) V.appear.delete(L.t);
@@ -622,14 +653,14 @@ export function createCurtain(host) {
       if (L.poc) { const k = (t0 - L.poc.t0) / L.poc.dur; if (k < 1) { busy = true; pocU = C.tweenAt(L.poc, t0); } }
       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, box.pw, geo.footTop); ctx.clip();
       const r = C.columnRect(liveIdx, box);
-      ctx.fillStyle = '#080d14'; ctx.fillRect(r.left - 1, 0, r.width + 2, geo.footTop);
-      livePoint = drawColumn(ctx, liveIdx, L.stats, geo, st.rows[liveIdx], {vol, flash, pocU, cells,
+      if (!gone) { ctx.fillStyle = '#080d14'; ctx.fillRect(r.left - 1, 0, r.width + 2, geo.footTop); }
+      livePoint = drawColumn(ctx, liveIdx, L.stats, geo, st.rows[liveIdx], {vol, flash, pocU, cells, lane: box.lane > 0,
         appear: appear != null && appear < 1 ? Math.max(0, appear) : null});
       if (appear != null && appear < 1) busy = true;
       // Live glow: the current candle is still filling.
-      ctx.strokeStyle = 'rgba(143,211,255,.35)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = box.lane ? 'rgba(255,194,77,.7)' : 'rgba(143,211,255,.35)'; ctx.lineWidth = 1; ctx.setLineDash(box.lane ? [] : [2, 3]);
       ctx.strokeRect(r.left - 0.5, 0.5, r.width + 1, geo.footTop - 1); ctx.setLineDash([]);
-      if (V.trailTail && livePoint && livePoint.y != null) drawTrail(ctx, [V.trailTail, livePoint]);
+      if (!gone && V.trailTail && livePoint && livePoint.y != null) drawTrail(ctx, [V.trailTail, livePoint]);
       ctx.restore();
       ctx.fillStyle = '#0a1119'; ctx.fillRect(r.left - 1, geo.footTop + 1, r.width + 2, box.ph - geo.footTop - 1);
       drawFooter(ctx, liveIdx, L.stats, geo, st.rows[liveIdx], L.partial);
@@ -667,7 +698,7 @@ export function createCurtain(host) {
   }
   function info(st, d, geo) {
     const el = host.tools && host.tools.querySelector('#curtain-info'); if (!el) return;
-    const text = d.error ? d.error : V.marks?.error && V.width > 0.5 ? V.marks.error : !V.settings.open && V.width <= 0.5 ? 'потяните линию у стакана влево'
+    const text = d.error ? d.error : V.marks?.error && V.width > 0.5 ? V.marks.error : !V.settings.open && V.width <= 0.5 ? ''
       : 'шаг ' + (geo.mult * d.tick).toFixed(d.dp) + (geo.text ? '' : ' · только цвет') + (geo.tie ? ' · стакан привязан' : '')
         + (d.covered ? ' · футпринт до ' + hhmm(d.covered) + ' UTC + лента' : '');
     if (el.textContent !== text) el.textContent = text;
@@ -693,11 +724,21 @@ export function createCurtain(host) {
     priceFrame(ph) {
       if (!V.settings.tie) return null;
       const f = host.ladderFrame(); if (!f) return null;
-      const r = host.chart.getBoundingClientRect();
-      const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.top - (r.top + host.chart.clientTop)});
+      const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.offset});
       return C.chartRangeFor(scale, ph);
     },
     tied: () => V.settings.tie,
+    // Width kept for the running candle beside the tape: the curtain is open and its rows are the ladder's rows.
+    lane: () => (V.settings.open && V.settings.tie && host.ladderFrame() ? LANE : 0),
+    // Step in ticks at which Grid gives the clusters: the ladder's step should be a multiple of it.
+    step: () => V.data?.fm || 1,
+    wide: () => V.settings.open && V.settings.tie,
+    // Where a trade lands in the lane (x on the chart), or null when no running cluster is shown.
+    landing() {
+      const box = host.state().box; if (!box?.lane || !V.live || V.width < box.lane) return null;
+      return box.pw - box.lane + LANE_FIRST;
+    },
+    running: () => (V.live && V.width > 0.5 ? {t: V.live.t, vol: V.live.stats.vol, delta: V.live.stats.delta, partial: V.live.partial} : null),
     setTie,
     afterChart() { schedule(); },
     onTape(serverNow) { if (V.tapeFrom == null && Number.isFinite(serverNow)) V.tapeFrom = serverNow - 60000; schedule(); },
@@ -708,7 +749,7 @@ export function createCurtain(host) {
       const F = V.frame, S = V.stats, times = [...S.times].sort((a, b) => a - b);
       const d = V.data, L = V.live;
       return {open: V.settings.open, width: V.width, settings: {...V.settings}, xL: F ? F.geo.xL : null,
-        mult: F ? F.geo.mult : null, text: F ? F.geo.text : null, tie: F ? F.geo.tie : false, fetchMult: d ? d.fm : null,
+        mult: F ? F.geo.mult : null, text: F ? F.geo.text : null, tie: F ? F.geo.tie : false, lane: F ? F.geo.box.lane || 0 : 0, closing: V.closing ? V.closing.t : null, fetchMult: d ? d.fm : null,
         covered: d ? d.covered : null, columns: d ? d.cols.size : 0, cells: F ? F.cells : [], livePoc: F ? F.livePoc : null,
         live: L ? {t: L.t, vol: L.stats.vol, delta: L.stats.delta, levels: L.stats.levels.length, added: L.added, partial: L.partial} : null,
         liveX: F && F.liveIdx >= 0 ? F.geo.box.xAt(F.liveIdx) : null,

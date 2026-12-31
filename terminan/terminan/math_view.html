@@ -10,9 +10,8 @@
 #mv-tip{position:fixed;z-index:9;pointer-events:none;background:#0b131df2;border:1px solid var(--line2);border-radius:4px;padding:5px 8px;font:11px/1.45 var(--mono);white-space:pre-line;max-width:380px}
 @media(max-width:1000px){.mv-main{grid-template-columns:minmax(0,1fr)}}
 </style>
-<header class="sv-bar"><a class="sv-brand" href="/">TERMINAN</a><span class="sv-sim" title="Все сделки здесь — симуляция на сохранённых данных. Реальных ордеров нет.">СИМУЛЯЦИЯ</span>
-<h1>Матаппарат</h1><span class="sv-spacer"></span>
-<nav><a href="/">Терминал</a><a href="/strategies">Стратегии на графике</a><a href="/monitor">Мониторинг</a><strong class="sv-noorders">NO ORDERS · trading_authorized=false</strong></nav></header>
+<link rel="stylesheet" href="/static/shell.css">
+<header class="shell" data-page="research"><a class="shell-brand" href="/">Terminan</a><nav class="shell-nav" aria-label="Разделы"><a href="/">Рынок</a><a href="/results">Результаты</a><a href="/strategies">Сделки на графике</a><a href="/math" aria-current="page">Исследования</a><a href="/monitor">Система</a></nav><span class="spacer"></span><button id="shell-guide" type="button">Как читать экран</button><span class="sv-sim" title="Все заявки и сделки здесь учебные, на биржу ничего не уходит (NO ORDERS, trading_authorized=false)">Симуляция</span></header>
 <p id="mv-status" class="sv-honesty" role="status">Загрузка…</p>
 <main class="mv-main">
 <section class="mv-wide"><div id="mv-cards" class="sv-cards"></div></section>
@@ -29,4 +28,4 @@
 <section class="mv-wide"><h2>Обучение</h2><div id="mv-learning"></div></section>
 <section class="mv-wide"><h2>Выводы по всем стратегиям</h2><p class="sv-muted">По каждому семейству — сколько стратегий получили какой вывод и пять лучших по нижней границе возможного результата до 2026 года. Доказанной считается та, у которой граница выше нуля и пройдены остальные проверки.</p><div id="mv-verdicts" class="sv-tablewrap"></div></section>
 </main><div id="mv-tip" role="tooltip" hidden></div>
-<script type="module" src="/static/math_view.js"></script></html>
+<script type="module" src="/static/math_view.js"></script><script src="/static/shell.js" defer></script></html>

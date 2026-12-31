@@ -102,7 +102,7 @@ test('Shift + drag selects 3D points and the lab tray shows the region', async (
     await page.goto('http://127.0.0.1:8765/');
     await page.waitForFunction(() => window.TradeLab && document.querySelector('#lab-root .trade-lab'));
     assert.equal(await page.locator('.lab-tray li[data-region]').count(), 0);
-    await openTab(page, 'Исследование');  // the lab and 3D live in a bottom tab of the terminal layout
+    await openTab(page, 'Лаборатория');  // the lab and 3D live in a bottom tab of the terminal layout
     await page.getByRole('button', {name: 'Открыть 3D'}).click();
     await page.waitForFunction(() => document.querySelector('#geo-summary').textContent.includes('ИССЛЕДОВАНИЕ'));
     const renderer = await page.locator('#geo-view').getAttribute('data-renderer');
