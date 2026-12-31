@@ -322,10 +322,11 @@ CHECKS = ("known_before_fill", "fill_price", "exit_matches_prices", "result_adds
 SAMPLE = 60
 
 
-def reread(x, q, zero, known):
-    """One trade read again from the untouched seconds of the day with plain slices: 1 for each check that fails."""
+def reread(x, q, zero, known, way=None, hold=HOLD, flows=None):
+    """One trade read again from the untouched seconds of the day with plain slices: 1 for each check that fails. ``flows``: (against a long, against a
+    short) per second when something else than the tape closes the trade."""
     a, b, s = int(q[T["entry_s"]] - zero), int(q[T["exit_s"]] - zero), q[T["side"]]
-    target, way = CFG[int(q[T["cfg"]])]
+    way = way or CFG[int(q[T["cfg"]])][1]
     px, stop, goal, reason, w = q[T["px"]], q[T["stop"]], q[T["target"]], int(q[T["reason"]]), q[T["px"]]
     if q[T["control"]]:
         way = "hold"
@@ -364,9 +365,9 @@ def reread(x, q, zero, known):
         fine = fine and not out_at[seen - 1]
         out = inside[b] if x["ok"][b] else close[b - 1]
         if reason == TIME:
-            fine = fine and n - 1 == HOLD
+            fine = fine and n - 1 == hold
         else:
-            buy, sell = x["buy"][b - 10:b].sum(), x["sell"][b - 10:b].sum()
+            buy, sell = (v[b - 10:b].sum() for v in (flows[::-1] if flows else (x["buy"], x["sell"])))
             against = sell if s > 0 else buy
             fine = fine and way == "flow" and against >= .65 * (buy + sell) - 1e-6 and n - 1 >= 10
     share = .5 if took else 1.0

@@ -82,10 +82,10 @@ TRADE = ("event", "cfg", "entry_s", "exit_s", "side", "px", "gross", "taker", "m
 FIELDS = ("bid", "ask", "bid_lo", "ask_hi", "bid_in", "ask_in", "hi", "lo", "last", "buy", "sell", "big", "wall_bid", "wall_ask")
 
 
-def window(directory, day):
+def window(directory, day, extra=()):
     """Rows of two hours before, the day and two hours after; missing neighbours are rows that are not ``ok``."""
     n = DAY_S + 2 * PAD
-    x = {f: np.zeros(n) for f in FIELDS} | {"ok": np.zeros(n, "?"), "base": np.zeros(n, "i4"), "depth": np.zeros((n, 2 * seconds.BINS), "u1")}
+    x = {f: np.zeros(n) for f in (*FIELDS, *extra)} | {"ok": np.zeros(n, "?"), "base": np.zeros(n, "i4"), "depth": np.zeros((n, 2 * seconds.BINS), "u1")}
     d = dt.date.fromisoformat(day)
     for shift, src, dst in ((-1, slice(DAY_S - PAD, None), slice(0, PAD)), (0, slice(None), slice(PAD, PAD + DAY_S)), (1, slice(0, PAD), slice(PAD + DAY_S, None))):
         f = Path(directory) / "seconds" / f"{d + dt.timedelta(shift)}.npz"
