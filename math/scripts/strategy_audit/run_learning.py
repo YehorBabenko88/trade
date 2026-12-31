@@ -51,6 +51,8 @@ FOLDS = [evaluate.ms(f"{y}-{m}-01") for y in range(2021, 2026) for m in ("01", "
 WEEK = 7 * data.DAY
 HORIZON = 30 * data.DAY
 EXITS_KNOWN_AFTERWARDS = ("grid_baskets",)   # the journal has the exit level of an order only after the exit
+# A position built by several resting orders is stored at the mean price of those that were filled LATER: its distances tell how many were.
+FILLED_AFTERWARDS = {"second_scalper": "RV_GRID"}
 BOUNDS = (0, 5, 10, 20)
 KINDS = ("REAL", "MOVING", "PLAIN", "SHUFFLED")
 RECORD, DOUBT = 180 * data.DAY, 50
@@ -127,6 +129,15 @@ def with_past(own, x, enter, over, y):
     return np.column_stack([own, setting[0] * 1e4, np.log1p(setting[1]), whole[0] * 1e4]).astype("f4")
 
 
+def distances(strategy, j):
+    """Take-profit and stop in bp from the entry, not known (NaN) where the journal could only know them after the entry."""
+    away = lambda v: np.clip(np.abs(v / j["price"] - 1) * 1e4, 0, 5000)          # noqa: E731
+    late = np.full(len(j["price"]), strategy in EXITS_KNOWN_AFTERWARDS)
+    if strategy in FILLED_AFTERWARDS:
+        late |= np.array([v.startswith(FILLED_AFTERWARDS[strategy]) for v in j["variants"].tolist()])[j["variant"]]
+    return tuple(np.where(late, np.nan, away(j[k])) for k in ("tp", "sl"))
+
+
 def rows_of(directory, m):
     """All trades: strategy, variant, minute row, side, entry and exit time, results; and the distinct (minute, side) they share."""
     journal = journal_export.load(directory)
@@ -143,8 +154,7 @@ def rows_of(directory, m):
         moving, until = np.full(len(fill), np.nan), j["exit_ms"].astype("f8")
         if q is not None and len(q) == len(fill):
             moving, until = np.where(q >= 0, ladder[np.maximum(q, 0)], np.nan), np.where(q >= 0, over[np.maximum(q, 0)], until)
-        away = lambda v: np.clip(np.abs(v / j["price"] - 1) * 1e4, 0, 5000)      # noqa: E731,B023
-        tp, sl = (np.full(len(fill), np.nan),) * 2 if a in EXITS_KNOWN_AFTERWARDS else (away(j["tp"]), away(j["sl"]))
+        tp, sl = distances(a, j)
         leave, gross, net, reason = at_horizon(m, j, a not in WITHOUT_FUNDING)
         out.append(np.column_stack([np.full(len(fill), len(names)), j["variant"], fill, j["side"], j["entry_ms"], leave, net, moving, tp, sl,
                                     j["id"], j["price"], gross, reason, until])[ok])

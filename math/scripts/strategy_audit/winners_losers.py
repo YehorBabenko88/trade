@@ -27,6 +27,8 @@ of the strategy's own trades, which can combine parameters. Without a pattern ev
 JUDGEMENT. Against all trades of the same half years: difference of the mean net result, interval from resampled weeks, and
 Benjamini-Hochberg over all strategies. "Better" = q <= 0.05 and also better in 2026. Better is not profitable: that is judged by
 ``evaluate.judge`` with the number of everything tried. 2026 is sealed: it is reported once and chooses nothing.
+(Corrected after the second run, never published either: ``TREE`` saw the distance to the stop of positions built by several resting
+orders, measured from the mean price of the orders filled later, and "earned" 14 bp by it. ``run_learning.distances`` hides it.)
 ``LUCK``: the same procedure taught on the strategy's results moved along its time, judged by the real ones: what it "finds" in nothing.
 """
 from __future__ import annotations
@@ -111,8 +113,7 @@ def trades_of(directory, m):
         leave, gross, net, reason = L.at_horizon(m, j, a not in L.WITHOUT_FUNDING)
         names = [unit(a, v) for v in j["variants"].tolist()]
         which = np.array([sorted(set(names)).index(n) for n in names])[j["variant"]]
-        away = lambda v: np.clip(np.abs(v / j["price"] - 1) * 1e4, 0, 5000)      # noqa: E731,B023
-        tp, sl = (np.full(len(fill), np.nan),) * 2 if a in L.EXITS_KNOWN_AFTERWARDS else (away(j["tp"]), away(j["sl"]))
+        tp, sl = L.distances(a, j)
         for k, name in enumerate(sorted(set(names))):
             q = np.flatnonzero(ok & (which == k))
             q = q[by_lot(j["entry_ms"][q], j["side"][q])]
@@ -386,14 +387,15 @@ def one(name, q, x, names, end, trials, with_tree=True):
             d, ci, p = difference(week[at], y[at], t) if at.any() else (0.0, [0.0, 0.0], 1.0)
             r[part] = figures(y[at][t], enter[at][t], leave[at][t]) | {"better_by_bps": bp(d), "better_ci": [bp(v) for v in ci], "p": round(p, 5), "kept": round(float(t.mean()), 4) if len(t) else None}
         rec["rules"][rule] = r
-    rec["whole_history"] = rec["walk_forward"] = rec["rules"]["TOP"]["walk"]
-    rec["holdout"] = rec["rules"]["TOP"]["sealed"]
-    k = np.flatnonzero(was & (taken["TOP"] == 1))
-    if len(k):
-        d = stats.daily(leave[k], y[k], FOLDS[0], SEALED)
-        rec["walk_forward"] = rec["walk_forward"] | {"dsr": round(float(stats.deflated_sharpe(d, trials)), 4)}
-        rec["spa_p"] = round(float(stats.spa(d[None])), 4)
-    rec["verdict"] = evaluate.judge(rec)
+    for rule, r in rec["rules"].items():
+        k = np.flatnonzero(was & (taken[rule] == 1))
+        said = {"whole_history": r["walk"], "walk_forward": r["walk"], "holdout": r["sealed"]}
+        if len(k):
+            d = stats.daily(leave[k], y[k], FOLDS[0], SEALED)
+            said |= {"walk_forward": r["walk"] | {"dsr": round(float(stats.deflated_sharpe(d, trials)), 4)}, "spa_p": round(float(stats.spa(d[None])), 4)}
+        r["verdict"] = evaluate.judge(said)
+        if rule == "TOP":
+            rec |= said | {"verdict": r["verdict"]}
     k = np.flatnonzero(asked & (taken["TOP"] == 1))
     k = k[np.linspace(0, len(k) - 1, STORED).astype("i8")] if len(k) > STORED else k
     return rec, np.column_stack([q["variant"][k], q["side"][k], enter[k], leave[k], q["id"][k], q["price"][k], q["gross"][k], q["reason"][k], y[k], q["tp_px"][k], q["sl_px"][k], why[k]])

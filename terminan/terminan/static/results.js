@@ -23,6 +23,7 @@ export const FAMILIES = Object.freeze({
   math_hypotheses: ['Гипотезы движка', 'Программа сама придумывает закономерности из математики и проверяет их.'],
   learned_filter: ['Обучение на всех сделках', 'Модель учится на сделках остальных стратегий и пропускает только лучшие входы.'],
   moving_exits: ['Подвижные стоп и тейк-профит', 'Входы других стратегий, но выход двигается вслед за ценой.'],
+  winners_losers: ['Отбор по удачным и неудачным сделкам', 'Каждая стратегия ещё раз, но только с входами, похожими на её прибыльные сделки.'],
   trader_rules: ['Правила чужих трейдеров', 'Повторять входы, похожие на сделки успешных трейдеров.'],
 });
 export const EARLY = Object.freeze({
@@ -76,9 +77,21 @@ export function scaleOf(rows) {
   return {lo: lo - pad, hi: hi + pad, at: (x, w) => (x - lo + pad) / (hi - lo + 2 * pad) * w};
 }
 // The run that carries a variant's verdict: the name in the journal ends with its role.
-const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: ''};
+const ROLE = {grid_baskets: '_BEST', math_hypotheses: '_BASE', moving_exits: '', learned_filter: '', winners_losers: ''};
 export const runOf = (strategy, name) => name + (ROLE[strategy] ?? '_WF');
 export const tradesLink = (strategy, run) => '/strategies?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:' + strategy, ...(run ? {run} : {})});
+
+/** The run that knows the winners and losers of the past, for all strategies: one sentence. */
+export function contrast(r) {
+  const n = r.better?.TOP || 0, of = r.judged || 0, [, after] = r.plus_sealed || [];
+  const head = `Разобрано ${count(r.trades)} ${plural(r.trades, 'сделка', 'сделки', 'сделок')} в ${count(r.strategies)} ${plural(r.strategies, 'стратегии', 'стратегиях', 'стратегиях')}: ${count(r.winners)} удачных и ${count(r.losers)} неудачных. ` +
+    `По отдельному условию входа они совпадают примерно на ${Math.round((r.same_share || 0) * 100)} %.`;
+  return `${head} Отбор надёжно улучшил ${count(n)} из ${count(of)}` + (r.better?.LUCK ? `, а такой же отбор по случайным условиям — ${count(r.better.LUCK)}` : '') + '. ' +
+    (r.proven ? `Все проверки на прибыль ${plural(r.proven, 'прошла', 'прошли', 'прошли')} ${count(r.proven)}.` : `Доказанно прибыльной не стала ни одна.` + (after ? ` В плюсе в 2026 году ${count(after)}, но это не отличить от везения.` : ''));
+}
+export const SIDES = Object.freeze({high: 'высоко', low: 'низко', middle: 'как обычно'});
+/** What repeats in the most strategies on one side and seldom on the other. */
+export const repeated = (r, kind, most = 6) => (r.common_patterns || []).filter(p => p[kind] > p[kind === 'good' ? 'bad' : 'good']).sort((a, b) => b[kind] - a[kind]).slice(0, most);
 
 // ------------------------------------------------------------ the page
 function start() {
@@ -152,6 +165,26 @@ function start() {
     const b = bar(all); b.id = 'answer-bar'; $('answer-bar').replaceWith(b); b.hidden = !all.total;
     $('answer-key').replaceChildren(...GROUPS.map(([k, name]) => { const li = el('li'); li.append(el('i', 'v-' + k), el('b', '', count(all[k])), ' ' + name.toLowerCase()); return li; }));
   }
+  async function winners() {
+    const r = (await patient('/api/strategy-view/configs?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:winners_losers', name: 'WL_ALL'}))).record;
+    if (!r?.judged) return;
+    const W = window.TerminanStrategyReason, body = $('contrast-rows'), more = $('contrast-more');
+    $('contrast-text').textContent = contrast(r);
+    for (const kind of ['good', 'bad']) $('contrast-' + kind).replaceChildren(...repeated(r, kind).map(p => {
+      const li = el('li', '', `${W.indicator(p.feature)}: ${SIDES[p.side]}`); li.append(el('span', 'muted', ` в ${count(p[kind])} ${plural(p[kind], 'стратегии', 'стратегиях', 'стратегиях')}`)); return li; }));
+    const tone = v => !fin(v) ? '' : v > 0 ? 'good' : 'bad', cell = v => el('td', 'num ' + tone(v), percent(v));
+    const show = all => {
+      const rows = all ? r.rows : r.rows.filter(x => x.better).slice(0, 12).concat(r.rows.filter(x => !x.better).slice(0, 8));
+      body.replaceChildren(...rows.map(x => {
+        const tr = el('tr'), name = el('td', 'words'), a = link(tradesLink('winners_losers', x.name), W.strategy(x.name)); a.classList.remove('open-link'); name.append(a);
+        tr.append(name, el('td', 'num', `${count(x.winners)} и ${count(x.losers)}`), el('td', 'num', fin(x.same) ? Math.round(x.same * 100) + ' %' : 'нет данных'), cell(x.net), cell(x.kept_net), cell(x.sealed), cell(x.sealed_kept),
+          el('td', '', x.better ? (x.kept_net > 0 ? 'Да, прибыль не доказана' : 'Да, но всё ещё убыток') : 'Не доказано'));
+        return tr;
+      }));
+      more.hidden = r.rows.length <= 20; more.textContent = all ? 'Показать коротко' : `Показать все ${count(r.rows.length)}`; more.onclick = () => show(!all);
+    };
+    show(false); $('contrast').hidden = false;
+  }
   async function early(known) {
     for (const [id, [name, idea]] of Object.entries(EARLY)) {
       if (known.has(id)) continue;
@@ -172,6 +205,7 @@ function start() {
       const d = await patient('/api/math-view?symbol=BTCUSDT', () => { $('answer-note').textContent = 'База ещё просыпается после запуска, подождите до минуты.'; });
       const journals = d.journals || [];
       total(journals); families(journals); if (!journals.length) $('family-list').replaceChildren(el('p', 'wait', 'Проверенных семейств пока нет.'));
+      winners().catch(() => { /* the section stays hidden until the comparison is there */ });
       await early(new Set(journals.map(j => j.strategy)));
     } catch (e) {
       $('answer-text').textContent = 'Итоги сейчас не загрузились';

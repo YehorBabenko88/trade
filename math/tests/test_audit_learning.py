@@ -48,6 +48,13 @@ def test_results_that_were_not_over_do_not_change_a_forecast():
     assert (f[now] == g[now]).all() and (f[enter >= FOLDS[1]] != g[enter >= FOLDS[1]]).any()
 
 
+def test_distances_that_were_known_only_later_are_hidden():
+    j = {"price": np.array([100.0, 100.0]), "tp": np.array([101.0, 102.0]), "sl": np.array([99.0, 99.0]), "variant": np.array([0, 1]), "variants": np.array(["BO_BREAK_ALL_BASE", "RV_GRID_ALL_BASE"])}
+    tp, sl = L.distances("second_scalper", j)
+    assert tp[0] == pytest.approx(100) and sl[0] == pytest.approx(100) and np.isnan([tp[1], sl[1]]).all()
+    assert np.isnan(L.distances("grid_baskets", j)).all() and np.isfinite(L.distances("smart_money", j)).all()
+
+
 def test_a_trade_without_a_stop_counts_at_the_market_after_a_month():
     minute = 60_000
     m = {"t": np.arange(0, 60 * DAY, minute), "c": np.full(60 * 1440, 80.0), "o": np.full(60 * 1440, 100.0), "funding": np.full(60 * 1440, np.nan)}

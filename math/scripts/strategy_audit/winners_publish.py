@@ -32,7 +32,7 @@ def summary(found):
     plus = lambda r, k: (r.get(k) or {}).get("net_bps")                          # noqa: E731
     return {"strategy": "WL_ALL", "verdict": "контроль", "strategies": len(records), "judged": len(judged), "trades": sum(r["winners"] + r["losers"] for r in records), "winners": sum(r["winners"] for r in records),
             "losers": sum(r["losers"] for r in records), "better": better, "surer": surer, "same_share": round(float(np.median([r["same_share"] for r in judged])), 4) if judged else None,
-            "without_patterns": sum(not r["patterns"] for r in judged), "proven": sum(r["verdict"] == "прибыльна" for r in judged),
+            "without_patterns": sum(not r["patterns"] for r in judged), "proven": sum(any(x["verdict"] == "прибыльна" for k, x in r["rules"].items() if k != "LUCK") for r in judged),
             "plus_before": [sum((plus(r, k) or 0) > 0 for r in judged) for k in ("before", "whole_history")], "plus_sealed": [sum((plus(r, k) or 0) > 0 for r in judged) for k in ("sealed_before", "holdout")],
             "common_patterns": [{"feature": k[0], "side": k[1], "good": g, "bad": b} for k, (g, b) in sorted(seen.items(), key=lambda x: -max(x[1]))[:30]],
             "rows": sorted(rows, key=lambda r: -(r["by"] or 0)), "made_ms": found["made_ms"]}

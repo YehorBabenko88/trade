@@ -10,6 +10,10 @@
 <li><h3>Проверка 2026 годом</h3><p>Этот год не участвует в настройке. Настоящая стратегия продолжает зарабатывать и в нём.</p></li></ol></section>
 <section id="families"><div class="families-head"><h2>Что проверяли</h2><div class="segments" role="group" aria-label="Какие семейства показать"><button type="button" data-show="all" aria-pressed="true">Все</button><button type="button" data-show="open" aria-pressed="false">Ещё не решено</button><button type="button" data-show="lost" aria-pressed="false">Теряют деньги</button></div></div>
 <div id="family-list"><p class="wait">Загружаем семейства стратегий…</p></div></section>
+<section id="contrast" hidden><h2>Чем удачные сделки отличаются от неудачных</h2><p id="contrast-text"></p><p class="muted">Для каждой сделки записано, что было на рынке в момент входа: дельта, скорость ленты, объёмы, стакан, кластеры, уровни рядом, тренд, волатильность. Удачные наложены на неудачные. Условия, которые есть у тех и других, отброшены, а с остальными стратегия прогнана заново.</p>
+<div class="sides"><div><h3>Чаще у удачных</h3><ul id="contrast-good"></ul></div><div><h3>Чаще у неудачных</h3><ul id="contrast-bad"></ul></div></div>
+<div class="inside"><table><thead><tr><th>Стратегия</th><th class="num">Удачных и неудачных</th><th class="num">Совпадают на</th><th class="num">Было на сделку</th><th class="num">Стало</th><th class="num">2026: было</th><th class="num">2026: стало</th><th>Помог ли отбор</th></tr></thead><tbody id="contrast-rows"></tbody></table></div>
+<button type="button" id="contrast-more" hidden></button></section>
 <section id="early"><h2>Первые прогоны</h2><p class="muted">Здесь посчитан только итог, без проверки на случайность. Если вариант в плюсе, это ещё не довод в его пользу.</p><div id="early-list"></div></section>
 </main><div id="tip" role="tooltip" hidden></div>
 <script type="module" src="/static/strategy_reason.js"></script><script type="module" src="/static/results.js"></script><script src="/static/shell.js" defer></script></html>

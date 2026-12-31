@@ -400,6 +400,7 @@ STATIC_FILES = {
     "/static/flow_reason.js": ("static/flow_reason.js", _JS, "no-cache"),
     "/static/smart_money.js": ("static/smart_money.js", _JS, "no-cache"),
     "/static/math_view.js": ("static/math_view.js", _JS, "no-cache"),
+    "/static/winners_reason.js": ("static/winners_reason.js", _JS, "no-cache"),
     "/static/learned_reason.js": ("static/learned_reason.js", _JS, "no-cache"),
     "/static/lab.js": ("static/lab.js", _JS, "no-cache"),
     "/static/strategy_reports.js": ("static/strategy_reports.js", _JS, "no-cache"),
