@@ -52,7 +52,7 @@ export function condition(p, features) {
 export function reason(p, d, features) {
   const long = d.side > 0 ? 'лонг' : 'шорт';
   return {setup: `${when(d.signal_ms)}: ${long}. Вход стратегии ${d.source} ${d.source_version}, вариант ${d.source_variant}.`,
-    rule: d.because.length ? 'вход похож на прибыльные сделки прошлого больше, чем на убыточные; ниже три самых весомых условия' : 'в прошлом сделки ничем не отличались, поэтому вход взят без отбора',
+    rule: d.because.length ? 'вход похож на прибыльные сделки прошлого больше, чем на убыточные; ниже самые весомые условия, не больше трёх' : 'в прошлом сделки ничем не отличались, поэтому вход взят без отбора',
     checks: (d.checks || []).length, checkNames: ['использовано только прошлое', 'условия найдены на сделках, закрытых за неделю до периода'].slice(0, (d.checks || []).length), met: true,
     conditions: d.because.map(([feature, piece, sign]) => ({ok: sign ? sign > 0 : null, text: condition({feature, piece}, features) + (sign < 0 ? ' — довод против' : '')})), others: []};
 }
