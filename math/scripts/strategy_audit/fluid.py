@@ -83,7 +83,9 @@ class Cells:
         self.ok = self.ok > 0
         self.t = start + 1000 * STEP * (np.arange(1, len(self.ok) + 1))          # the end of each row
         self.n = len(self.ok)
-        self.logp = np.log(np.where(self.ok, self.mid, 1.0))
+        known = np.maximum.accumulate(np.where(self.ok, np.arange(self.n), 0))
+        self.logp = np.log(np.maximum(self.mid[known], 1.0))                     # the last known price stands through unknown rows: a hole is no movement
+        self.logp[:np.argmax(self.ok)] = self.logp[np.argmax(self.ok)]
         self.gaps = np.cumsum(np.r_[0, ~self.ok])
 
     def whole(self, a, b):
