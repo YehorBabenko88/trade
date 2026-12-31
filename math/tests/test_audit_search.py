@@ -63,11 +63,20 @@ def test_a_planted_combination_is_found_and_luck_has_nothing_like_it():
     assert score == pytest.approx(t - A.PRICE * len(given), abs=.002) and score > 2 * max((b[0] for b in luck["best"]), default=0)
     assert all(len(c) == 3 and len(c[2]) == W.FIFTHS - 1 for c in given)
     s["methods"]["S"], s["luck"]["S"] = mem, luck
-    bar, new = A.candidates(w, s, [])
-    assert new[0]["score"] > bar and A.candidates(w, s, new)[1] == []           # the same moments under another name are no second find
+    new = A.candidates(w, s, [])
+    assert new[0]["score"] > new[0]["bar"] and A.candidates(w, s, new) == []           # the same moments under another name are no second find
     one = {**new[0], "made_ms": w.last}
     got = A.judged(w, one)
     assert got["check"]["p"] < A.needed(1) and got["check"]["net_bps"] > 60 and got["sealed"]["trades"] > 0 and got["fresh"] == {"trades": 0}
+
+
+def test_every_kind_of_exit_is_measured_against_its_own_luck():
+    find = lambda score, e: [score, score, e, [], 100]                            # noqa: E731
+    s = {"methods": {"A": {"best": [find(12, ["LIQ", .01]), find(4, ["TRAIL", .01])]}, "B": {"best": [find(9, ["PAIR", .01])]}, "C": {"best": [find(10, ["OWN"])]}},
+         "luck": {"A": {"best": [find(13, ["LIQ", .02])]}, "B": {"best": [find(6, ["PAIR", .02]), find(5, ["TRAIL", .02])]}}}
+    assert A.bars(s) == {"LIQ": 13, "PAIR": 6, "TRAIL": 5}
+    assert [(name, limit) for times, _, name, limit in A.ranked(s) if times > 1] == [("B", 6)]       # C: luck has nothing of its kind, the highest bar holds
+    assert A.nearest(s) == {"best": 9, "luck": 6}
 
 
 def test_luck_gives_nothing_that_passes():
@@ -76,7 +85,7 @@ def test_luck_gives_nothing_that_passes():
         w = world(0, seed=seed)
         s = state_of(w)
         s["methods"]["S"], s["luck"]["S"] = look(w, s)[1], look(w, s, moved=True)[1]
-        for one in A.candidates(w, s, [])[1]:
+        for one in A.candidates(w, s, []):
             passed += A.judged(w, {**one, "made_ms": w.last})["check"]["p"] <= A.needed(1)
     assert passed == 0
 

@@ -99,8 +99,9 @@ export const repeated = (r, kind, most = 6) => (r.common_patterns || []).filter(
 
 /** What the automatic search has compared, against the same search on shuffled results: one paragraph. */
 export function searched(r) {
+  const kind = r.bars ? ' при таком же выходе' : '';
   const head = `Программа сравнила ${count(r.tried)} ${plural(r.tried, 'сочетание', 'сочетания', 'сочетаний')}: ${count(r.methods)} ${plural(r.methods, 'вход', 'входа', 'входов')}, ${count(r.conditions)} ${plural(r.conditions, 'условие', 'условия', 'условий')} и ${count(r.exits)} ${plural(r.exits, 'выход', 'выхода', 'выходов')}. Второй раз одно и то же она не считает.`;
-  const luck = !fin(r.best) ? '' : r.best > (r.luck || 0) ? ` Лучшая находка сильнее того, что даёт случайность (${num(r.best)} против ${num(r.luck || 0)}).` : ` Лучшая находка не сильнее того, что даёт случайность (${num(r.best)} против ${num(r.luck || 0)}).`;
+  const luck = !fin(r.best) ? '' : r.best > (r.luck || 0) ? ` Лучшая находка сильнее того, что даёт случайность${kind} (${num(r.best)} против ${num(r.luck || 0)}).` : ` Лучшая находка не сильнее того, что даёт случайность${kind} (${num(r.best)} против ${num(r.luck || 0)}).`;
   const end = !r.tested ? ' До проверки на 2024–2025 годах не дошло ни одно сочетание.' : ` На 2024–2025 годах ${plural(r.tested, 'проверено', 'проверены', 'проверено')} ${count(r.tested)}, ${plural(r.confirmed, 'подтвердилось', 'подтвердились', 'подтвердилось')} ${count(r.confirmed)}.`;
   return head + luck + end + (r.left ? ` Сейчас идёт новый перебор, осталось входов: ${count(r.left)}.` : '');
 }

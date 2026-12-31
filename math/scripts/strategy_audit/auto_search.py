@@ -17,7 +17,9 @@ of each with every second one; the best two with every third one; and changed di
 THE SEARCH sees entries whose 30 days end before 2024. Its measure is the t-value of weekly sums less ``PRICE`` per condition; at least
 ``LEAST_TRADES`` trades in ``LEAST_WEEKS`` weeks and a profit in both halves.
 LUCK. The same search runs on the same trades with their results moved along the time. When everything new was compared, combinations that are better than the best
-of luck, and only those, go to the test: at most ``FINAL``, trading at different moments. If there is none, nothing is tested and nothing is told.
+of luck WITH THE SAME KIND OF EXIT, and only those, go to the test: at most ``FINAL``, trading at different moments. If there is none, nothing is tested
+and nothing is told. (Until the first look was over there was one bar for all exits. Trades without a stop, nearly all of which win, set it at 13 for
+everybody; the rule was changed before anything had been tested on 2024-2025.)
 THE TEST looks once at 2024-2025. Confirmed: one-sided p of the weekly results <= .05 / (k (k + 1)) / ``FINAL`` in the k-th test, so that the
 chance of ever confirming one false combination stays below 5 % however long the service runs. 2026 is only shown; "profitable" needs a profit there too.
 Trades after the day of the test are counted apart (``fresh``). The methods themselves were written by people who had seen those years: only fresh trades are beyond doubt.
@@ -564,14 +566,33 @@ def verdict(one):
     return stats.VERDICTS[1] if (c["net_ci"][1] or 0) < 0 else stats.VERDICTS[3]
 
 
+def bars(state):
+    """The best of luck for every kind of exit."""
+    out = {}
+    for v in state["luck"].values():
+        for b in v["best"]:
+            out[b[2][0]] = max(out.get(b[2][0], 0.0), b[0])
+    return out
+
+
+def ranked(state):
+    """(how many times better than the best of luck with this kind of exit, find, method, that bar), the best first. Luck that found nothing of the kind: the highest bar."""
+    bar = bars(state)
+    top = max(bar.values(), default=0.0)
+    all_ = ((b, name, bar.get(b[2][0], top)) for name, v in state["methods"].items() for b in v["best"])
+    return sorted(((b[0] / max(limit, .1), b, name, limit) for b, name, limit in all_), key=lambda x: -x[0])
+
+
 def candidates(world, state, before):
     """Better than the best of luck, never tested, at different moments."""
-    bar = max((b[0] for v in state["luck"].values() for b in v["best"]), default=0.0)
     names, known, out = state["conditions"], {json.dumps([x["method"], x["exit"], sorted([c[0], c[1]] for c in x["conditions"])]) for x in before}, []
     before = [x for x in before if x["method"] in world.methods]
     held = [set((chosen(world, x["method"], x["exit"], x["conditions"], None, SEARCH_END)[0]["enter"] // 14_400_000).tolist()) for x in before]
-    everything = sorted(((b, name) for name, v in state["methods"].items() for b in v["best"] if b[0] > bar and name in world.methods), key=lambda x: -x[0][0])
-    for (score, t, e, given, n), name in everything:
+    for times, (score, t, e, given, _), name, bar in ranked(state):
+        if times <= 1:
+            break
+        if name not in world.methods:
+            continue
         given = [[names[c[0]], c[1], c[2]] for c in given]
         if json.dumps([name, e, sorted([c[0], c[1]] for c in given)]) in known:
             continue
@@ -579,10 +600,10 @@ def candidates(world, state, before):
         if any(len(mine & h) >= ALIKE * max(1, min(len(mine), len(h))) for h in held):
             continue
         held.append(mine)
-        out.append({"method": name, "exit": e, "conditions": given, "score": score, "t": t})
+        out.append({"method": name, "exit": e, "conditions": given, "score": score, "t": t, "bar": bar})
         if len(out) == FINAL:
             break
-    return bar, out
+    return out
 
 
 # ------------------------------------------------------------------ the service
@@ -635,9 +656,9 @@ def run(directory, minutes=25, log=print):
             log(k + 1, "of", len(todo), round(time.time() - began), "s", flush=True)
     state["left"] = 0
     before = tests_of(directory)
-    if state["campaigns"] and not state["campaigns"][-1].get("finished"):
+    if state["campaigns"] and "bars" not in state["campaigns"][-1]:
         last = state["campaigns"][-1]
-        bar, new = candidates(world, state, before)
+        new = candidates(world, state, before)
         number = max((x["test"] for x in before), default=0) + 1
         made = world.last + data.MIN
         for place, one in enumerate(new, 1):
@@ -648,7 +669,7 @@ def run(directory, minutes=25, log=print):
             log(one["name"], one["method"], one["exit"], [c[:2] for c in one["conditions"]], "t", one["t"], "| check", one["check"], "| 2026", one["sealed"], "|", one["verdict"], flush=True)
         before += new
         put(folder(directory) / "tests.json", before)
-        last |= {"finished": int(time.time() * 1000), "best": max((b[0] for v in state["methods"].values() for b in v["best"]), default=None), "luck": bar, "tested": len(new), "confirmed": sum(x["confirmed"] for x in new)}
+        last |= {"finished": int(time.time() * 1000), **nearest(state), "bars": bars(state), "tested": len(new), "confirmed": sum(x["confirmed"] for x in new)}
         log("campaign", last["number"], {k: last[k] for k in ("tried", "luck_tried", "best", "luck", "tested", "confirmed")}, flush=True)
     put(file, state)
     if "POSTGRES_DSN" in os.environ:
@@ -671,15 +692,25 @@ def say(name):
         return w
 
 
+def nearest(state):
+    """The find that stands highest above the luck of its kind."""
+    best = next(iter(ranked(state)), None)
+    return {"best": best[1][0] if best else None, "luck": best[3] if best else None}
+
+
 def summary(state, tests):
     """What the page shows: how much was compared, what luck finds, what is new, what was tested."""
     total = lambda kind: sum(v["tried"] for v in state[kind].values())           # noqa: E731
-    best = sorted(((b, n) for n, v in state["methods"].items() for b in v["best"][:1]), key=lambda x: -x[0][0])[:12]
+    best, seen = [], set()
+    for _, b, n, limit in ranked(state):                                         # one of every method
+        if n not in seen and len(best) < 12:
+            seen.add(n)
+            best.append((b, n, limit))
     names = state["conditions"]
     return {"strategy": "AS_ALL", "verdict": "контроль", "methods": len(state["methods"]), "few": state["few"], "conditions": len(names), "exits": len(state["exits"]), "tried": total("methods"), "luck_tried": total("luck"),
-            "left": state.get("left", 0), "best": best[0][0][0] if best else None, "luck": max((b[0] for v in state["luck"].values() for b in v["best"]), default=None),
+            "left": state.get("left", 0), **nearest(state), "bars": bars(state),
             "tested": len(tests), "confirmed": sum(x["confirmed"] for x in tests), "campaigns": state["campaigns"][-12:],
-            "nearest": [{"method": n, "exit": b[2], "conditions": [[names[c[0]], c[1], say(names[c[0]])] for c in b[3]], "t": b[1], "trades": b[4]} for b, n in best],
+            "nearest": [{"method": n, "exit": b[2], "conditions": [[names[c[0]], c[1], say(names[c[0]])] for c in b[3]], "t": b[1], "bar": limit, "trades": b[4]} for b, n, limit in best],
             "tests": [{k: x[k] for k in ("name", "method", "exit", "test", "t", "confirmed", "verdict")} | {"conditions": [[c[0], c[1], say(c[0])] for c in x["conditions"]], "check": brief(x["check"]), "sealed": brief(x["sealed"])} for x in tests[-20:]]}
 
 
