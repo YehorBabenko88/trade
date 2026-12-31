@@ -14,9 +14,10 @@ THE CLOSED MARKET (``world``). Eight kinds of players with the rules of our jour
 grid, acceleration of the tape, scalping against the last move, coin), 24 of each with other lengths, 5-minute steps. The price moves ONLY because of
 orders: the sum of all orders of a step moves it by ``Y * sigma * sqrt(orders / daily volume)``, the law measured on real markets, a part of which
 decays; a market maker takes the other side. ``news`` moves it without orders and ``outsiders`` buy and sell for reasons of their own (they need
-the coin or the money). All orders of a step are filled at the price after the move, so results add up to zero exactly; this is checked.
+the coin or the money). The size of all this is measured on BTC, so that the made price moves like the real one (the first trial used rounder numbers, its
+price was 2.6 times too wild; the players' results took no part in the change). All orders of a step are filled at the price after the move, so results add up to zero exactly; this is checked.
 
-SCENARIOS, fixed before the first run: ``still`` only strategies, nothing ever pushed the price; ``pushed`` the same after a day of outside orders;
+SCENARIOS, fixed before the first run: ``still`` only strategies that read the chart (no coins), nothing ever pushed the price; ``pushed`` the same after a day of outside orders;
 ``one kind`` each kind alone after that day; ``real`` outsiders and news as large as in BTC, our crowd small; ``crowd`` the same with the crowd's
 capital from a thousandth of the daily volume to all of it; ``free`` without fees; ``evolution`` every month money moves to the kinds that
 earned. Sources: Farmer 2002 (market force, ecology and evolution); Scholl, Calinescu, Farmer 2021 (market ecology); Donier et al. 2015.
@@ -39,7 +40,9 @@ KINDS = ("TREND", "BREAK", "REVERT", "LEVEL", "GRID", "TAPE", "SCALP", "COIN")
 EACH = len(SPANS) * len(HOLDS)
 DAY = 288
 TAKER, MAKER = 5.5e-4, 2.0e-4
-SIGMA_DAY, Y, FADING, DECAY = .025, .7, .4, .95                                  # part of the impact that fades, and how slowly
+# Measured on 2023-2025 (``fluid.physics`` and rows of five minutes): volatility of a day; Y of the root law; what an hour takes back of a push
+# and how fast; mean |net flow| of a step over the daily volume (outsiders) and the part of the variance that no orders explain (news).
+SIGMA_DAY, Y, FADING, DECAY, FLOW, NEWS = .0255, 1.17, .09, .75, .00124, .78
 YEAR = 365 * DAY
 CROWDS = (.001, .01, .05, .2, 1.0)
 MONTH = 30 * DAY
@@ -60,7 +63,7 @@ def _world(steps, seed, size, outside, news, push_until, monthly, fee, price, vo
     worst = 0.0
     month_net = np.zeros(len(size))
     last_flow = 0.0
-    step_sigma = .025 / math.sqrt(288)
+    step_sigma = SIGMA_DAY / math.sqrt(288)
     for t in range(1, steps + warm + 1):
         orders, bulk, traded = 0.0, 0.0, 0.0
         live = t > warm
@@ -136,16 +139,16 @@ def _world(steps, seed, size, outside, news, push_until, monthly, fee, price, vo
             traded += abs(d)
         foreign = 0.0
         if outside > 0 and (push_until < 0 or t < warm + push_until):
-            foreign = np.random.normal() * outside / math.sqrt(288)
+            foreign = np.random.normal() * outside * FLOW
             bulk = outside / 288
         orders += foreign
         jump = 0.0
         if news > 0 and (push_until < 0 or t < warm + push_until):
             jump = news * step_sigma * np.random.standard_t(4) / math.sqrt(2)
-        push = .7 * .025 * math.copysign(math.sqrt(abs(orders)), orders) if orders != 0 else 0.0
+        push = Y * SIGMA_DAY * math.copysign(math.sqrt(abs(orders)), orders) if orders != 0 else 0.0
         before_fade = fade
-        fade = fade * .95 + .4 * push
-        p_new = old + jump + .6 * push + fade - before_fade
+        fade = fade * DECAY + FADING * push
+        p_new = old + jump + (1 - FADING) * push + fade - before_fade
         change = math.exp(p_new) / math.exp(old) - 1
         # everybody holds the old position through the move, then trades at the new price
         balance = 0.0
@@ -180,7 +183,7 @@ def _world(steps, seed, size, outside, news, push_until, monthly, fee, price, vo
             s, earlier = size.sum(), size.copy()
             for k in range(len(size)):
                 r = month_net[k] / max(size[k], 1e-12)
-                size[k] = max(size[k] * math.exp(min(1.0, max(-1.0, 5 * r))), .002 * s)
+                size[k] = max(size[k] * math.exp(min(1.0, max(-1.0, r))), .002 * s)
                 month_net[k] = 0
             size *= s / size.sum()
             for i in range(n):                                                   # open positions grow or shrink with the capital: the maker takes the other side
@@ -198,7 +201,7 @@ def _world(steps, seed, size, outside, news, push_until, monthly, fee, price, vo
 
 
 
-def world(steps=YEAR, seed=0, capital=.01, kinds=None, outside=1.0, news=.5, push_until=-1, monthly=0, fee=TAKER):
+def world(steps=YEAR, seed=0, capital=.01, kinds=None, outside=1.0, news=NEWS, push_until=-1, monthly=0, fee=TAKER):
     size = np.zeros(len(KINDS))
     chosen = range(len(KINDS)) if kinds is None else kinds
     size[list(chosen)] = capital / len(list(chosen))
@@ -220,6 +223,11 @@ def looks(price):
             "direction_memory": round(lag(r, 1), 3)}
 
 
+def _mean(v):
+    v = v[np.isfinite(v)]
+    return round(float(v.mean()), 2) if len(v) else None
+
+
 def many(runs=12, steps=YEAR // 2, **how):
     """Averages over histories: result of every kind in % of its capital per year, and who took what."""
     got = [world(steps, seed, **how) for seed in range(runs)]
@@ -231,7 +239,7 @@ def many(runs=12, steps=YEAR // 2, **how):
         per = share(lambda g: (g["gross"][:k] / g["turned"][:k] * 2e4))
         cost = share(lambda g: ((g["gross"] - g["fees"])[:k] / g["turned"][:k] * 2e4))
     crowd = share(lambda g: np.array([(g["gross"][:k]).sum(), (g["gross"] - g["fees"])[:k].sum(), g["gross"][k], g["gross"][k + 1], (g["gross"] - g["fees"])[k + 1], g["fees"].sum()]) / cap.sum() / years * 100)
-    out = {"kinds": {n: {"gross_year_pct": round(float(gross[:, i].mean()), 1), "net_year_pct": round(float(net[:, i].mean()), 1), "gross_bp_per_trade": round(float(np.nanmean(per[:, i])), 2), "net_bp_per_trade": round(float(np.nanmean(cost[:, i])), 2),
+    out = {"kinds": {n: {"gross_year_pct": round(float(gross[:, i].mean()), 1), "net_year_pct": round(float(net[:, i].mean()), 1), "gross_bp_per_trade": _mean(per[:, i]), "net_bp_per_trade": _mean(cost[:, i]),
                          "years_in_profit": round(float((net[:, i] > 0).mean()), 2)} for i, n in enumerate(KINDS) if cap[i] > 0},
            "per_year_pct_of_crowd_capital": dict(zip(("crowd_before_fees", "crowd", "outsiders_before_fees", "maker_before_fees", "maker", "exchange"), np.round(crowd.mean(0), 1).tolist())),
            "crowd_share_of_turnover": round(float(share(lambda g: g["turned"][:k].sum() / max(g["volume"].sum(), 1e-12)).mean()), 4),
@@ -336,7 +344,7 @@ def real_looks(directory):
 
 
 def games():
-    out = {"still": many(4, outside=0.0, news=0.0, capital=.2), "pushed": many(outside=1.0, news=.5, push_until=DAY, capital=.2)}
+    out = {"still": many(4, outside=0.0, news=0.0, capital=.2, kinds=range(7)), "pushed": many(push_until=DAY, capital=.2)}
     out["one_kind"] = {}
     for i, n in enumerate(KINDS):
         g = many(6, kinds=[i], push_until=DAY, capital=.2)

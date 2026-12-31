@@ -13,7 +13,7 @@ def test_before_fees_the_results_of_all_add_up_to_zero_and_after_them_to_minus_t
         g = p.world(DAYS, 1, **how)
         assert g["error"] < 1e-12 and abs(g["gross"].sum()) < 1e-9 * max(1, np.abs(g["gross"]).sum() * 1e3)
         assert (g["fees"] >= 0).all() and (g["fees"].sum() == 0) == (how.get("fee") == 0.0)
-        assert (g["turned"][:len(p.KINDS)] > 0).all()
+        assert (np.delete(g["turned"][:len(p.KINDS)], p.KINDS.index("TAPE")) > 0).all()                   # a small crowd never accelerates the tape
 
 
 def test_without_a_first_push_only_the_coins_move_the_price():
