@@ -366,7 +366,7 @@ def look(directory, seed=None, symbol="BTCUSDT", dsn=None, log=print):
     out = {"made_ms": int(time.time() * 1000), "seconds": round(time.time() - began), "seed": seed, "lost": next((c.pop("lost") for c in found if "lost" in c), old.get("lost") or {}), "checks": found}
     part = file_of(directory).with_suffix(".part")
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(part, file_of(directory))
+    data.replace(part, file_of(directory))
     return out
 
 

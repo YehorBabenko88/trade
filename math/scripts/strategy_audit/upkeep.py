@@ -64,7 +64,8 @@ def run(directory, now=time.time, call=subprocess.run, tell=None):
             (tell or needs.fail)(directory, f"обслуживание: {name}", RuntimeError(type(exc).__name__))          # the command has local paths in it
         part = Path(directory) / "upkeep.json.part"
         part.write_text(json.dumps(state), encoding="utf-8")
-        os.replace(part, Path(directory) / "upkeep.json")
+        from . import data
+        data.replace(part, Path(directory) / "upkeep.json")
     return done
 
 

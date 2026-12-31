@@ -197,7 +197,7 @@ def tests_of(directory):
 def put(path, value):
     part = path.with_suffix(".part")
     part.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, path)
+    data.replace(part, path)
 
 
 def due(directory, now=time.time):

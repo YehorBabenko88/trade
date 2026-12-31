@@ -200,7 +200,7 @@ def run(directory):
            "entries": len(entry), "entry_better_1pct": int((entry <= .01).sum()), "entry_worse_1pct": int((entry >= .99).sum()), "entry_expected_1pct": round(.01 * len(entry), 1), "rows": rows}
     part = file_of(directory).with_suffix(".part")
     part.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, file_of(directory))
+    data.replace(part, file_of(directory))
     print({k: v for k, v in out.items() if k != "rows"}, round(time.time() - began), "s", flush=True)
     for r in rows[:15]:
         print(r["strategy"], r["name"], {k: r.get(k) for k in ("trades", "win_rate", "net_bps", "sealed_bps", "t", "p", "entry_p")}, r["account"]["1"], r["account"]["10"], flush=True)

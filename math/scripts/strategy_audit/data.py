@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,17 @@ BARS_SQL = """SELECT (extract(epoch FROM k.ts)*1000)::float8,k.open::float8,k.hi
 DERIVATIVES_SQL = """SELECT (extract(epoch FROM ts)*1000)::float8,coalesce(open_interest::float8,'NaN'),
   coalesce(funding_rate::float8,'NaN'),coalesce((extra->>'premium_index')::float8,'NaN'),coalesce((extra->>'long_short_buy_ratio')::float8,'NaN')
   FROM derivatives_metrics WHERE symbol='{symbol}' AND ts>='{lo}' AND ts<'{hi}' ORDER BY ts"""
+
+
+def replace(part, target, tries=60):
+    """``os.replace`` that waits up to about half a minute: Windows refuses while somebody reads the target (a page, another process)."""
+    for k in range(tries):
+        try:
+            return os.replace(part, target)
+        except PermissionError:
+            if k == tries - 1:
+                raise
+            time.sleep(.5)
 
 
 def parse_copy(blob, columns):

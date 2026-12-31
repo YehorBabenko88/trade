@@ -220,3 +220,17 @@ def test_pairs_are_simulated_once_and_only_their_end_again(tmp_path, monkeypatch
     net, last = A.Prices(whole, tmp_path).pair(e)
     fresh, end = A.Prices(whole).pair(e)
     assert first == 960 and again < first and np.array_equal(net, fresh, equal_nan=True) and np.array_equal(last, end)
+
+
+def test_a_state_that_somebody_reads_is_replaced_a_moment_later(tmp_path, monkeypatch):
+    real, calls = data.os.replace, []
+
+    def busy(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError(5, "read by another process")
+        real(a, b)
+    monkeypatch.setattr(data.os, "replace", busy)
+    monkeypatch.setattr(data.time, "sleep", lambda s: None)
+    A.put(tmp_path / "state.json", {"a": 1})
+    assert len(calls) == 3 and (tmp_path / "state.json").read_text(encoding="utf-8") == '{"a": 1}'

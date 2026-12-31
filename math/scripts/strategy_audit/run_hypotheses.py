@@ -64,7 +64,7 @@ def folder(directory):
 def save(path, write):
     part = path.with_name(f"{path.stem}.{os.getpid()}.part{path.suffix}")
     write(part)
-    os.replace(part, path)
+    data.replace(part, path)
 
 
 # ------------------------------------------------------------------ the adapter
