@@ -875,7 +875,9 @@
   // ------------------------------------------------------------ every source at once
   async function overview() {
     const box = $('sv-overview'), list = (S.sources && S.sources.sources) || [], symbol = S.symbol;
-    const rows = await Promise.all(list.map(async s => {
+    const rows = [];
+    let next = 0;
+    const read = async s => {
       try {
         const d = await getJSON('/api/strategy-view/runs?' + qs({symbol, source: s.id}), 40000);
         const runs = d.runs || [], n = runs.reduce((a, r) => a + (fin(r.trades) ? r.trades : 0), 0);
@@ -883,7 +885,9 @@
         return [s, d.configured === false ? 'Grid не настроен' : d.status || 'OK', runs.length, n,
           best ? best.id + ' ' + (fin(best.net_pnl) ? signed(best.net_pnl) + ' $' : signed(best.net_bps, 1) + ' б.п.') : '—'];
       } catch (e) { return [s, 'недоступно', '—', '—', '—']; }
-    }));
+    };
+    // two at a time: the totals of all families must not hold up the chart, the browser keeps only six requests open
+    await Promise.all([0, 1].map(async () => { while (next < list.length && symbol === S.symbol) { const i = next++; rows[i] = await read(list[i]); } }));
     if (symbol !== S.symbol) return;
     const t = table(['Источник', 'Режим', 'Состояние', 'Вариантов / прогонов', 'Сделок', 'Лучший вариант'],
       rows.map(([s, st, runs, n, best]) => [s.label.replace('Журнал · ', ''), s.mode === 'PAPER' ? 'paper' : 'симуляция', st, runs, n, best]), {num: [false, false, false, true, true, false]});
@@ -1057,9 +1061,9 @@
     }).catch(() => {});
     try { await loadSources(); } catch (e) { $('sv-honesty').textContent = 'Список источников недоступен: ' + e.message; return; }
     await loadRuns();
-    overview(); research();
     if (S.run) {
       await loadSelection();
+      overview(); research();                                                    // after the chosen strategy, not before it
       if (p.get('replay') === '1') window.dispatchEvent(new Event('terminan:strategy-ready'));
       const target = p.get('trade');
       if (target) {
@@ -1070,7 +1074,7 @@
         });
         if (trade) { focusOn(true); select(trade.id,true); }
       }
-    } else loadAround(null);
+    } else { loadAround(null); overview(); research(); }
   }
 
   let replayBackup = null;

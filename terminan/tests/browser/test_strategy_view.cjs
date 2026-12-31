@@ -395,3 +395,24 @@ test('every researched journal shows its verdict and settings', async () => {
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('the chosen strategy is loaded before the totals of the families, and those two at a time', async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH});
+  try {
+    const page = await openPage(browser, [], []), asked = [], ids = Array.from({length: 9}, (_, i) => 'journal:f' + i);
+    let open = 0, most = 0, chosen = false;
+    await page.route(u => u.pathname === '/api/strategy-view/sources', r => r.fulfill({json: {sources: ids.map(id => ({id, kind: 'journal', label: id, mode: 'SIMULATION'})), not_drawable: [], trading_authorized: false}}));
+    await page.route(u => u.pathname === '/api/strategy-view/runs', async r => {
+      if (chosen) { most = Math.max(most, ++open); asked.push(new URL(r.request().url()).searchParams.get('source')); await new Promise(f => setTimeout(f, 60)); open--; }
+      await r.fulfill({json: {configured: true, runs: [{id: 'FIXTURE_V1', label: 'FIXTURE_V1', trades: 3, net_pnl: 1.17}]}});
+    });
+    await page.route(u => u.pathname === '/api/strategy-view/trades', async r => {
+      await new Promise(f => setTimeout(f, 300));
+      assert.equal(asked.length, 0, 'the totals wait for the trades');
+      chosen = true; await r.fulfill({json: DOC.response});
+    });
+    await page.goto('http://127.0.0.1:8765/strategies?symbol=BTCUSDT&source=journal:f3&run=FIXTURE_V1');
+    await page.waitForFunction(() => document.querySelectorAll('#sv-overview tbody tr').length === 9);
+    assert.deepEqual([...asked].sort(), ids); assert.ok(most <= 2, String(most));
+  } finally { await browser.close(); }
+});
