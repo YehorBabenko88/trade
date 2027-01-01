@@ -49,6 +49,11 @@ PHRASES = {
     "PLACES": "price discovery|cross[- ]exchange|cross[- ]market|lead[- ]lag|market fragmentation", "FORCED": "liquidation|margin call|forced selling|fire sale|deleverag",
     "CROWD": "herding|crowding|trader position|retail (?:trader|investor)|sentiment",
     "FLUID": "fluid dynamic|hydrodynamic|navier[- ]stokes|burgers'? equation|turbulen|reynolds number|reaction[- ]diffusion|viscosity",
+    "TURNPI": "total curvature|turning angle|turning number", "TORTUOSITY": "tortuosity|arc[- ]chord ratio",
+    "FIBONACCI": "fibonacci", "GOLDEN": "golden ratio|golden section",
+    "DIMENSION": "hausdorff dimension|box[- ]counting|fractal dimension",
+    "TAKENS": "takens|delay embedding|phase[- ]space reconstruction", "LYAPUNOV": "lyapunov exponent|finite[- ]time lyapunov",
+    "SHANNON": "shannon entropy",
     "MARKET": "order book|order flow|market microstructure|price impact|limit order", "TABLE": "funding rate|open interest|technical (?:indicator|analysis)|cryptocurrenc|bitcoin"}
 WANTED = {
     "Гамильтонова и симплектическая геометрия": "symplectic|hamiltonian (?:system|dynamic|flow)|contact geometry", "Теория пучков и категорий": "sheaf|sheaves|category theory|functor|topos",

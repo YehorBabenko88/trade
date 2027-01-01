@@ -54,6 +54,9 @@ import math
 import numpy as np
 from numba import njit
 
+from .geometry_constants import (delay_dynamics, graph_dimension, log_tortuosity, normalized_steps,
+                                 shannon_sign_entropy, swing_ratios, turn_geometry, turns)  # noqa: F401 - the parts are tested through this module
+
 LENGTH, LATE = 96, 24
 MOVE, RANGE, VOLUME, DELTA, SIZE, BOOK, DEPTH, EATEN, OI = range(9)
 STREAMS = ("move", "range", "volume", "delta", "trade_size", "imbalance", "depth", "eaten", "oi")
@@ -87,7 +90,17 @@ SPACES = {
     "DIFFUSION": ((MOVE,), ("pull", "push", "noise_below")),
     "TROPICAL": ((MOVE,), ("habit", "up_down")),
     "FLUID": ((MOVE, VOLUME, DELTA), ("pressure", "ahead", "thin", "reynolds", "shock", "cascade")),
+    "TURNPI": ((MOVE, DELTA, VOLUME), ("total", "near_pi", "near_three_quarters_pi", "near_five_quarters_pi", "endpoint_near_pi")),
+    "TORTUOSITY": ((MOVE,), ("price",)),
+    "TORTUOSITY_SPACE": ((MOVE, DELTA, VOLUME), ("space",)),
+    "FIBONACCI": ((MOVE,), ("price_ratio", "time_ratio", "price_distance", "price_placebo", "time_distance", "time_placebo")),
+    "GOLDEN": ((MOVE,), ("distance", "placebo")),
+    "DIMENSION": ((MOVE,), ("box_graph",)),
+    "TAKENS": ((MOVE,), ("analog_move", "neighbor_distance")),
+    "LYAPUNOV": ((MOVE,), ("finite_time",)),
+    "SHANNON": ((MOVE,), ("sign_entropy",)),
 }
+COUNT = sum(len(names) for _, names in SPACES.values())
 MARKET = tuple((c, late) for c in range(9) for late in (True, False))
 TINY = 1e-9
 
@@ -594,8 +607,13 @@ def _pick(x, columns):
 
 
 @njit(cache=True)
-def read(x):
-    """All numbers of one window (LENGTH, 9)."""
+def read(x, price_path=None):
+    """All numbers of one window (LENGTH, 9).
+
+    Historical translation supplies LENGTH+1 actual completed bar closes
+    for the new price geometry. The unitless synthetic exam has no closes;
+    there its cumulative move path is a proxy. Legacy words are unchanged.
+    """
     late = LATE
     move, volume, delta = x[:, MOVE].copy(), x[:, VOLUME].copy(), x[:, DELTA].copy()
     volume_, book = volume - volume.mean(), x[:, BOOK] - x[:, BOOK].mean()
@@ -606,7 +624,7 @@ def read(x):
     oi, eaten = x[:, OI].copy(), x[:, EATEN].copy()
     three = np.empty((len(x), 3))
     three[:, 0], three[:, 1], three[:, 2] = move, delta, volume_
-    out = np.empty(72)
+    out = np.empty(COUNT)
     out[0:4] = riemann(tape, late)
     out[4], out[5] = fisher(move[-late:], move[:-late]), fisher(delta[-late:], delta[:-late])
     out[6], out[7], out[8] = levy(move, delta), levy(move, volume_), levy(delta, volume_)
@@ -634,17 +652,27 @@ def read(x):
     out[61:64] = diffusion(from_zero)
     out[64:66] = tropical(move)
     out[66:72] = fluid(move, volume, delta, late)
+    # Append only: existing atom definitions and their cached order stay intact.
+    actual = from_zero if price_path is None else price_path
+    price_moves = np.diff(actual)
+    three[:, 0] = price_moves
+    steps = normalized_steps(three)
+    out[72:77] = turns(steps)
+    out[77] = log_tortuosity(price_moves.reshape((-1, 1)))
+    out[78] = log_tortuosity(steps)
+    out[79:87] = swing_ratios(actual)
+    out[87] = graph_dimension(actual)
+    out[88:91] = delay_dynamics(actual)
+    out[91] = shannon_sign_entropy(price_moves)
     return out
 
 
-COUNT = sum(len(names) for _, names in SPACES.values())
-
-
 @njit(cache=True)
-def translate(rows, fill, width, needs, count, out):
+def translate(rows, fill, width, needs, count, out, close, times):
     """``rows``: (minutes, 9) as ``run_neural.channels``: row i describes the ``width`` minutes before i. Fills
     ``out[k]`` for the window that ends just before minute ``fill[k]``; NaN where a needed column is mostly missing."""
     window = np.empty((LENGTH, 9))
+    price_path = np.empty(LENGTH + 1)
     for k in range(len(fill)):
         first = fill[k] - (LENGTH - 1) * width
         if first < 0:
@@ -656,7 +684,24 @@ def translate(rows, fill, width, needs, count, out):
                 v = rows[first + b * width, c]
                 window[b, c] = v
                 there[c] += v != 0
-        got = read(window)
+        # A window starts at the close preceding its first bar and ends
+        # at fill[k]-1. Require contiguous, positive observed closes for
+        # the new geometry; a gap never becomes an artificial swing.
+        start = fill[k] - LENGTH * width - 1
+        end = fill[k] - 1
+        price_path[:] = np.nan
+        if start >= 0 and end < len(close):
+            complete = True
+            for b in range(LENGTH + 1):
+                i = start + b * width
+                value = close[i]
+                if not np.isfinite(value) or value <= 0. or times[i] - times[start] != b * width * 60_000:
+                    complete = False
+                    break
+                price_path[b] = value
+            if not complete:
+                price_path[:] = np.nan
+        got = read(window, price_path)
         for j in range(count):
             out[k, j] = got[j]
         for j in range(18):

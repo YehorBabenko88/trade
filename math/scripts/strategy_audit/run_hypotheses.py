@@ -81,7 +81,7 @@ def raw_words(m, book, fill, table=None, step=2000, wait=pace):
         got = np.empty((len(fill), len(names)))
         for a in range(0, len(fill), step):
             wait()
-            hs.translate(rows, fill[a:a + step], width, needs, hs.COUNT, got[a:a + step])
+            hs.translate(rows, fill[a:a + step], width, needs, hs.COUNT, got[a:a + step], m["c"], m["t"])
         for j, (space, name, _) in enumerate(names):
             out[f"{space}.{name}@{width}"] = got[:, j]
     for name, x in (table or {}).items():
