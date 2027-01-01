@@ -112,9 +112,11 @@ def omori_entry(z, rows, runs=200, seed=0):
     boot = np.array(boot)
     boot = boot[np.isfinite(boot)]
     eff = pp - pm
-    se = boot.std() if len(boot) > 10 else math.nan
-    return float(eff), [float(np.quantile(boot, .025)), float(np.quantile(boot, .975))] if len(boot) > 10 else [math.nan, math.nan], \
-        (math.erfc(abs(eff) / se / math.sqrt(2)) if se and se > 0 else 1.0), pp, pm
+    if len(boot) <= 10:
+        return float(eff), [math.nan, math.nan], 1.0, pp, pm
+    # percentile bootstrap: the exponents of a few dozen events are skewed, a normal p would be too small
+    p = min(1.0, 2 * min((boot <= 0).mean(), (boot >= 0).mean()) + 1 / len(boot))
+    return float(eff), [float(np.quantile(boot, .025)), float(np.quantile(boot, .975))], float(p), pp, pm
 
 
 def level_entry(s):
@@ -234,8 +236,10 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                                 "passed": bool(np.sign(d) == sign and np.sign(bull) == sign and np.sign(bear) == sign)}
                 ce = ps.mean_test(clean_means[k][1], runs=100)
                 att["данные"] = {"effect": ce["mean"], "p": ce["p"], "passed": bool(np.sign(ce["mean"]) == sign and ce["p"] < .05)}
-                vals = {name: float(np.nanmean(per[name][k][1])) for name, _, _ in PERIODS}
-                att["устойчивость"] = {"periods": vals, "passed": bool(all(np.sign(v) == sign for v in vals.values()))}
+                with np.errstate(invalid="ignore"):
+                    vals = {name: float(np.nanmean(per[name][k][1])) if np.isfinite(per[name][k][1]).sum() >= 100 else math.nan
+                            for name, _, _ in PERIODS}
+                att["устойчивость"] = {"periods": vals, "passed": _stable(vals, sign)}
                 lim = float(np.quantile(np.abs(placebo[k]), .95))
                 att["плацебо"] = {"limit": lim, "passed": bool(abs(eff) > lim)}
             elif row["kind"] == "flow":
@@ -252,7 +256,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                     if hi:
                         msk &= tms < evaluate.ms(hi)
                     vals[name] = flow_stat(fs[msk], ff[msk])[0]
-                att["устойчивость"] = {"periods": vals, "passed": bool(all(np.sign(v) == sign for v in vals.values() if math.isfinite(v)))}
+                att["устойчивость"] = {"periods": vals, "passed": _stable(vals, sign)}
                 rng = np.random.default_rng(seed)
                 pl = []
                 lpv = lp
@@ -285,7 +289,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                             msk &= tms < evaluate.ms(hi)
                         _, _, _, a, b = ps.omori(np.abs(c["z"]), ex[msk])
                         vals[name] = a - b
-                    att["устойчивость"] = {"periods": vals, "passed": bool(all(np.sign(v) == sign for v in vals.values() if math.isfinite(v)))}
+                    att["устойчивость"] = {"periods": vals, "passed": _stable(vals, sign)}
                 elif row["kind"] == "levels":
                     s = c["gravity"][60]
                     x = level_entry(s)
@@ -298,11 +302,20 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                         if hi:
                             msk &= tms < evaluate.ms(hi)
                         vals[name] = float(np.mean(x[msk])) if msk.any() else math.nan
-                    att["устойчивость"] = {"periods": vals, "passed": bool(all(np.sign(v) == sign for v in vals.values() if math.isfinite(v)))}
+                    att["устойчивость"] = {"periods": vals, "passed": _stable(vals, sign)}
                     reg = _regime(m)[s["row"].astype("i8")]
                     bull, bear = x[reg > 0].mean(), x[reg < 0].mean()
                     att["дрейф"] = {"bull": float(bull), "bear": float(bear), "passed": bool(np.sign(bull) == sign and np.sign(bear) == sign)}
                     att["плацебо"] = {"passed": True, "note": "зеркальный уровень на том же расстоянии уже является плацебо"}
+                    rr = s["row"].astype("i8")
+                    lp = np.log(np.asarray(m["c"], "f8"))
+                    mv = np.where(rr >= 1440, (lp[rr] - lp[np.maximum(rr - 1440, 0)]) * s["side"], np.nan)
+                    cells = {}
+                    for sg, nm in ((1, "ход за сутки к уровню"), (-1, "ход за сутки от уровня")):
+                        q = np.sign(mv) == sg
+                        cells[nm] = float(x[q].mean()) if q.sum() >= 100 else math.nan
+                    fin = [v for v in cells.values() if math.isfinite(v)]
+                    att["размещение плацебо (ход за сутки)"] = {**cells, "passed": bool(len(fin) == 2 and all(np.sign(v) == sign for v in fin))}
                 else:
                     vals = {}
                     for name, lo, hi in PERIODS:
@@ -350,6 +363,12 @@ def _placebo_moments(r1, entries, runs, seed):
             with np.errstate(invalid="ignore"):
                 out[k].append(float(np.nanmean(val)))
     return out
+
+
+def _stable(vals, sign):
+    """The same sign in every period that has data, at least two of them, the sealed one included."""
+    fin = {k: v for k, v in vals.items() if v is not None and math.isfinite(v)}
+    return bool(len(fin) >= 2 and "отложенный" in fin and all(np.sign(v) == sign for v in fin.values()))
 
 
 def _verdict(att):

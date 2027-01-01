@@ -1,6 +1,13 @@
 import json
+import math
+import sys
+from pathlib import Path
 
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("numba")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 from strategy_audit import evaluate, run_sphere, sphere_hypotheses as sh, stats
 
@@ -72,3 +79,23 @@ def test_new_condition_features_read_only_minutes_before_the_fill():
         k = fill <= cut
         for name in nf.NEW:
             np.testing.assert_array_equal(np.nan_to_num(a[name][k], nan=-9), np.nan_to_num(b[name][k], nan=-9), err_msg=name)
+
+
+def test_stability_needs_the_sealed_span_and_two_periods_of_the_same_sign():
+    from strategy_audit import sphere_symmetry as sy
+    nan = float("nan")
+    assert sy._stable({"до 2026": nan, "2026 до отложенного": .1, "отложенный": .2}, 1)
+    assert not sy._stable({"до 2026": nan, "2026 до отложенного": .1, "отложенный": nan}, 1)
+    assert not sy._stable({"до 2026": -.05, "2026 до отложенного": .1, "отложенный": .2}, 1)
+    assert not sy._stable({"до 2026": None, "2026 до отложенного": None, "отложенный": .2}, 1)
+
+
+def test_the_omori_p_agrees_with_its_interval():
+    from strategy_audit import sphere_symmetry as sy
+    rng = np.random.default_rng(3)
+    z = rng.standard_normal(200_000)
+    rows = np.sort(rng.choice(np.arange(2000, len(z) - 2000), 60, replace=False))
+    eff, ci, p, _, _ = sy.omori_entry(z, rows, runs=200)
+    if math.isfinite(ci[0]) and ci[0] <= 0 <= ci[1]:
+        assert p >= .05
+    assert p > .01                        # no law in noise

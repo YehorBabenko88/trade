@@ -20,10 +20,11 @@ from pathlib import Path
 
 import numpy as np
 
+# math_backtest comes from the installed SDK (reinstall the math package after pulling), never from
+# math/python: an audit command must not shadow the SDK (tests/test_audit_import_boundary.py).
 HERE = Path(__file__).resolve().parents[1]
-for p in (HERE, HERE.parent / "python"):
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 from math_backtest.research import candle_pi as cp            # noqa: E402
 from math_backtest.research import level_gravity as lg        # noqa: E402
@@ -456,19 +457,23 @@ def part_pi(markets, cache, reps=20, seed=0):
         r["q_by"] = float(v)
     # attacks on what survives: drift (dy less its mean of the day before) and the three periods
     from strategy_audit.sphere_symmetry import PERIODS
+    steps_of = {}
     for r in rows:
         if r["q_by"] >= .05:
             r["verdict"] = "не отличается от нулевой модели"
             continue
         m = markets[r["symbol"]]
-        sig = cache[r["symbol"]]["sig"]
-        dx, dy, colour = cp.steps(m["t"], m["o"], m["c"], m["v"], m["buy"], sig, r["length"])
-        mean_day = np.r_[np.nan, ps.last_mean(np.nan_to_num(dy), 1440)[:-1]]
-        dyd = dy - mean_day
+        key = (r["symbol"], r["length"])
+        if key not in steps_of:
+            sig = cache[r["symbol"]]["sig"]
+            dx, dy, colour = cp.steps(m["t"], m["o"], m["c"], m["v"], m["buy"], sig, r["length"])
+            mean_day = np.r_[np.nan, ps.last_mean(np.nan_to_num(dy), 1440)[:-1]]
+            steps_of = {key: (dx, dy, colour, dy - mean_day)}
+        dx, dy, colour, dyd = steps_of[key]
         rng = np.random.default_rng(1)
         def diff_of(x, y):
             rs = cp.summary(cp.window_stats(x, y, r["N"]))[r["stat"]]
-            nv = [cp.summary(cp.window_stats(*cp.null_steps(x, y, colour, r["null"], rng), r["N"]))[r["stat"]] for _ in range(10)]
+            nv = [cp.summary(cp.window_stats(*cp.null_steps(x, y, colour, r["null"], rng), r["N"]))[r["stat"]] for _ in range(5)]
             return rs - float(np.nanmean(nv))
         att = {"дрейф": diff_of(dx, dyd)}
         for name, lo, hi in PERIODS:

@@ -1,7 +1,9 @@
 import math
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("numba")
 
 from math_backtest.research import candle_pi as cp
 from math_backtest.research import level_gravity as lg
