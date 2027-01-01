@@ -243,3 +243,9 @@ def test_a_state_that_somebody_reads_is_replaced_a_moment_later(tmp_path, monkey
     monkeypatch.setattr(data.time, "sleep", lambda s: None)
     A.put(tmp_path / "state.json", {"a": 1})
     assert len(calls) == 3 and (tmp_path / "state.json").read_text(encoding="utf-8") == '{"a": 1}'
+
+
+def test_a_journal_younger_than_the_table_of_parameters_gets_its_own():
+    one = lambda source, fill: {"source": (source, "1.0"), "fill": np.array(fill), "side": np.ones(len(fill), "i8")}          # noqa: E731
+    methods = {"CLOCK": one("clock", [5]), "OLD": one("old", [10, 20]), "NEW": one("phase_sphere", [20, 30])}
+    assert A.wanted(methods, np.array([21, 41])).tolist() == [11, 61]

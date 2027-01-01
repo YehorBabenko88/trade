@@ -210,8 +210,16 @@ def due(directory, now=time.time):
     return now() - state["failed"] >= FAILED and state["done"] != print_of(directory)
 
 
+def wanted(methods, known):
+    """Moments whose parameters the monthly table of ``winners_losers`` does not hold: every four hours, the hypotheses, and journals
+    that appeared after it (without parameters their conditions would count as tried although nothing was seen)."""
+    keys = [q["fill"] * 2 + (q["side"] > 0) for q in methods.values() if q["source"][0] in ("clock", "math_hypotheses")]
+    later = np.unique(np.concatenate([q["fill"] * 2 + (q["side"] > 0) for q in methods.values()]))
+    return np.unique(np.concatenate([*keys, np.setdiff1d(later, known)]))
+
+
 def extra(directory, m, want):
-    """(keys, parameters, names) for entries that no journal holds: every four hours, and those of the hypotheses. Only missing ones are calculated."""
+    """(keys, parameters, names) for the entries ``wanted``. Only missing ones are calculated."""
     file = folder(directory) / "extra.npz"
     key, x, names = np.zeros(0, "i8"), None, None
     if file.exists():
@@ -269,11 +277,11 @@ class World:
                     self.methods[f"MATH_{name}"] = {"source": ("math_hypotheses", "1.0"), "fill": fill[ok], "side": z["side"][q][ok].astype("i8"), "enter": z["enter"][q][ok], "leave": z["leave"][q][ok],
                                                     "net": z["net"][q][ok], "variant": np.zeros(n, "i8"), "variants": np.array([f"{name}_BASE"]), "id": np.arange(n)}
                     self.words[f"FORMULA.{name}"] = (z["when"], z["values"][k])
-        want = np.unique(np.concatenate([q["fill"] * 2 + (q["side"] > 0) for q in self.methods.values() if q["source"][0] in ("clock", "math_hypotheses")]))
-        key, x, names = extra(directory, m, want)
         with np.load(d / "winners-inputs.npz") as z:
-            self.tables = [(z["key"], z["x"]), (key, x)]
+            first = z["key"], z["x"]
             self.inputs = z["names"].tolist()
+        key, x, names = extra(directory, m, wanted(self.methods, first[0]))
+        self.tables = [first, (key, x)]
         if names != self.inputs:
             raise ValueError("parameters of two versions")
         self.conditions = [*self.inputs, *self.words, *(f"{w}*" for w in self.words)]       # "*": signed to the trade
