@@ -25,6 +25,7 @@ import numpy as np
 
 VARIANTS = ("unit", "body", "volume", "buy")
 WINDOWS = (60, 240, 1440, 10080)
+BLOCK = 60                               # candles of a block of N2; windows up to this length cannot tell it from the data
 STATS = ("turn_over_pi", "phase_mod_pi", "sinuosity", "rayleigh_2theta", "first_pass_pi", "mean_abs_theta",
          "mean_diagonal", "isoperimetric")
 
@@ -109,7 +110,7 @@ def summary(ws):
     return out
 
 
-def null_steps(dx, dy, colour, kind, rng, block=60):
+def null_steps(dx, dy, colour, kind, rng, block=BLOCK):
     """Steps of a null model: N1 shuffled candles, N2 shuffled blocks, N3 random walk (same sigma of dy,
     share of green, lengths of green drawn from the data), N4 colours and lengths permuted, dy kept."""
     ok = np.isfinite(dx) & np.isfinite(dy)

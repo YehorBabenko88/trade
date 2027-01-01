@@ -32,7 +32,7 @@ from math_backtest.research import candle_pi as cp
 from math_backtest.research import level_gravity as lg
 from math_backtest.research import phase_sphere as ps
 
-from . import data, engine, evaluate, stats
+from . import data, engine, evaluate, sphere_book, stats
 
 DAY = data.DAY
 
@@ -46,18 +46,21 @@ HYPOTHESES = (
     {"id": "GRAVITY_ACCRETION", "family": "чёрные дыры", "requires": ("book",), "what": "аккреция: рост глубины у уровня перед касанием"},
     {"id": "GRAVITY_EVAPORATION", "family": "чёрные дыры", "requires": ("book",), "what": "испарение плотности против поглощения (конкурирующие риски)"},
     {"id": "GRAVITY_LIQUIDATIONS", "family": "чёрные дыры", "requires": ("liquidations",), "what": "каскад по настоящей ленте ликвидаций"},
+    {"id": "GRAVITY_BITFINEX", "family": "чёрные дыры", "requires": ("forced",), "what": "каскад по принудительным закрытиям на Bitfinex (другая биржа)"},
     {"id": "PI_1", "family": "π", "requires": ("trades",), "what": "полуоборот: при |Φ_N| = π вход против движения N свечей"},
     {"id": "PI_2", "family": "π", "requires": ("trades",), "what": "низкая извилистость = тренд: вход по движению N свечей"},
 )
-REFUSALS = {"book": "NO_BOOK_HISTORY", "liquidations": "NO_LIQUIDATION_HISTORY", "oi": "NO_DERIVATIVES_HISTORY",
+REFUSALS = {"book": "NO_BOOK_HISTORY", "liquidations": "NO_LIQUIDATION_HISTORY", "forced": "NO_LIQUIDATION_HISTORY", "oi": "NO_DERIVATIVES_HISTORY",
             "trades": "NO_TRADE_HISTORY"}
 STOP = .01
 
 
-def available(markets, directory_has_book=False):
+def available(markets, cache=None):
+    """``liquidations`` means Bybit's own: neither the database nor the exchange has a history of them."""
+    records = [(cache or {}).get(s, {}) for s in markets]
     have = {"trades": all(np.isfinite(m["buy"]).any() for m in markets.values()),
             "oi": all(np.isfinite(m.get("oi", np.full(1, np.nan))).any() for m in markets.values()),
-            "book": directory_has_book, "liquidations": False}
+            "book": all(c.get("book") for c in records), "forced": all(c.get("forced") for c in records), "liquidations": False}
     return have
 
 
@@ -264,6 +267,29 @@ def _take(x, k):
     return {kk: v[k] for kk, v in x.items()}
 
 
+def _random(markets, x, runs, seed):
+    """Random entries in the time of the trades ``x``, as many, with the same sides, distances and holding times."""
+    ctrl = []
+    for j, sym in enumerate(markets):
+        k = x["sym"] == j
+        if k.sum() < 2:
+            continue
+        m = markets[sym]
+        rows_e = np.searchsorted(m["t"], x["entry_ms"][k])
+        rows_x = np.searchsorted(m["t"], x["exit_ms"][k])
+        n_ = int(k.sum())
+        tr = engine.Trades(rows_e, rows_x, x["side"][k].astype("i8"), np.zeros(n_, "i8"), x["gross"][k], x["net"][k],
+                           np.zeros(n_), np.zeros(n_), np.zeros(n_), rows_e, x["stop_dist"][k], x["tp_dist"][k],
+                           x["hold"][k].astype("i8"))
+        rc = engine.random_control(m, tr, int(rows_e[0]), int(rows_e[-1]) + 1, runs, seed + j)
+        ctrl.append((k.sum(), rc[:, 0]))
+    if not ctrl:
+        return {}
+    w = np.array([c[0] for c in ctrl], "f8")
+    means = (np.array([c[1] for c in ctrl]) * w[:, None]).sum(0) / w.sum()
+    return {"random_control_net_bps": float(means.mean() * 1e4), "random_control_share_not_worse": float((means >= x["net"].mean()).mean())}
+
+
 def protocol(markets, variants, g, trials, runs=40, seed=0, keep=None):
     """``variants``: {name: {symbol: Trades}}. The whole record of one hypothesis. ``keep``: a dict that receives the trades for the
     journal: BASE, the first variant of the grid over the whole history, and WF, the choices on the past, those of the sealed span included."""
@@ -328,26 +354,7 @@ def protocol(markets, variants, g, trials, runs=40, seed=0, keep=None):
             n_eff = wf["days"]
             wf["mde_bps"] = ps.mde(s, n_eff) * 1e4 if n_eff else None
             wf["n_eff_days"] = n_eff
-            ctrl = []
-            for j, sym in enumerate(markets):
-                k = oos["sym"] == j
-                if k.sum() < 2:
-                    continue
-                m = markets[sym]
-                rows_e = np.searchsorted(m["t"], oos["entry_ms"][k])
-                rows_x = np.searchsorted(m["t"], oos["exit_ms"][k])
-                n_ = int(k.sum())
-                tr = engine.Trades(rows_e, rows_x, oos["side"][k].astype("i8"), np.zeros(n_, "i8"), oos["gross"][k], oos["net"][k],
-                                   np.zeros(n_), np.zeros(n_), np.zeros(n_), rows_e, oos["stop_dist"][k], oos["tp_dist"][k],
-                                   oos["hold"][k].astype("i8"))
-                rc = engine.random_control(m, tr, int(rows_e[0]), int(rows_e[-1]) + 1, runs, seed + j)
-                ctrl.append((k.sum(), rc[:, 0]))
-            if ctrl:
-                w = np.array([c[0] for c in ctrl], "f8")
-                mat = np.array([c[1] for c in ctrl])
-                means = (mat * w[:, None]).sum(0) / w.sum()
-                wf["random_control_net_bps"] = float(means.mean() * 1e4)
-                wf["random_control_share_not_worse"] = float((means >= oos["net"].mean()).mean())
+            wf.update(_random(markets, oos, runs, seed))
         rec["walk_forward"] = wf
     many = [v for v in pooled.values() if (v["exit_ms"] < sealed).sum() >= 50]
     if many:
@@ -361,6 +368,9 @@ def protocol(markets, variants, g, trials, runs=40, seed=0, keep=None):
         late = _take(x, x["entry_ms"] >= sealed)
         rec["holdout"] = dict(_describe(late), variant=k)
         parts.append((k, late))
+        for name, lo, hi in sp.get("sealed_parts", ()):
+            year = _take(late, (late["entry_ms"] >= evaluate.ms(lo)) & (late["entry_ms"] < evaluate.ms(hi)))
+            rec.setdefault("holdout_parts", {})[name] = {**_describe(year), **_random(markets, year, runs, seed)}
     if keep is not None:
         keep["BASE"] = [(names[0], pooled[names[0]])]
         keep["WF"] = [p for p in parts if len(p[1]["net"])]
@@ -382,17 +392,18 @@ def verdict(rec):
     return v
 
 
-def run_all(markets, cache, g, has_book=False, runs=40, keep=None):
-    have = available(markets, has_book)
+def run_all(markets, cache, g, runs=40, keep=None):
+    have = available(markets, cache)
     built = {}
     for f in (build_b, build_g, build_pi):
         built.update(f(markets, cache, g))
+    built.update(sphere_book.build(markets, cache, g, _sim))
     trials = evaluate.TRIALS + sum(len(v) for v in built.values())
     out = []
     for h in HYPOTHESES:
         miss = [REFUSALS[r] for r in h["requires"] if not have.get(r)]
         row = {"id": h["id"], "family": h["family"], "what": h["what"], "requires": list(h["requires"]),
-               "grid": g["hypotheses"].get(h["id"], {}).get("grid")}
+               "grid": (g["hypotheses"] | g.get("book_hypotheses", {})).get(h["id"], {}).get("grid")}
         if miss or h["id"] not in built:
             row.update(refused=miss or ["NOT_BUILT"], verdict=stats.VERDICTS[2])
             out.append(row)

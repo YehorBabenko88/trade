@@ -1,0 +1,48 @@
+{
+ "about": "The grid of sphere_grid.json, unchanged (52 variants, all thresholds), with training and walk-forward from 2021 and the sealed span from 2025 (run_sphere --grid full2021). Written and committed BEFORE the first run with this split. What is NOT new: sphere_grid_full.json was run on BTCUSDT on 2027-01-01 with a walk-forward of 2022-2025 and the sealed 2026, so the trades of these hypotheses in 2025 and 2026 were already seen once; April to November 2026 was also seen during development. No rule was changed after those looks. Added here: checks and hypotheses on the order book and on forced closings, which had no data before (book_checks, book_hypotheses; 12 variants of their own).",
+ "registered": "2027-01-01",
+ "data": {"source": "minutes of every symbol of the stand's database that begins in 2020 (Bybit public trades, 1m), up to the end of 2026; OI: Binance proxy, from August 2020; order book: Bybit's archive from 2023-01-18 (depth within 5 bps known until about September 2025); forced closings: Bitfinex, another exchange; no history of Bybit's liquidations", "symbols": ["BTCUSDT"]},
+ "split": {"first_test": "2021-01-01", "fold_months": 1, "holdout_from": "2025-01-01", "embargo_days": 2,
+           "sealed_parts": [["2025", "2025-01-01", "2026-01-01"], ["2026", "2026-01-01", "2027-01-01"]],
+           "note": "the variant traded in the whole sealed span is chosen once, on trades before 2025; 2025 and 2026 are reported apart"},
+ "periods": [["2020", null, "2021-01-01"], ["2021", "2021-01-01", "2022-01-01"], ["2022", "2022-01-01", "2023-01-01"], ["2023", "2023-01-01", "2024-01-01"],
+             ["2024", "2024-01-01", "2025-01-01"], ["отложенный", "2025-01-01", "2026-01-01"], ["отложенный 2026", "2026-01-01", null]],
+ "sphere": {"half_life": 60, "whiten_days": 30, "cloud": 15, "spark": 5, "hold_compression": 30, "declust": 60},
+ "forecast": {"m_gap": [0, 5], "main_gap": 5, "q_lo": 0.2, "q_hi": 0.995, "horizons": [5, 15, 60, 240], "least_events": 10, "analogue_bandwidth": 1.0},
+ "symmetry": {"lags": [1, 2, 5, 15, 60, 240], "scales": [1, 5, 15, 60], "scale_lags": [1, 2, 5], "clip_z": 10,
+              "surrogates": 19, "fdr": "BY", "q": 0.05},
+ "hypotheses": {
+  "SPHERE_B1": {"what": "directed explosion after compression: enter on the side of the sparks",
+                "grid": {"q_lo": [0.1, 0.2], "q_hi": [0.995, 0.999], "kappa_min": [10, 20], "hold_min": [240, 1440]},
+                "stop_pct": 1.0},
+  "SPHERE_B2": {"what": "enter along the M forecast (mean pre-window of opposite explosions read backwards) when it promises at least the 1 % net target",
+                "grid": {"q_hi": [0.995, 0.999], "hold_min": [240, 1440]}, "q_lo": 0.2,
+                "tp": "forecast end (never below the exit_policy minimum)", "sl": "same distance as the TP"},
+  "SPHERE_B3": {"what": "control: fade an undirected explosion (spark kappa below kappa_max)",
+                "grid": {"q_hi": [0.995, 0.999], "hold_min": [240, 1440]}, "q_lo": 0.2, "kappa_max": 10, "stop_pct": 1.0},
+  "GRAVITY_G1": {"what": "attraction: enter towards a heavy level (top mass tercile of its day) at distance r in the band; TP at the level, never below the 1 % net minimum; stop at the same distance away",
+                 "grid": {"kind": ["HVN", "LIQ"], "r_band": [[1.0, 2.0], [2.0, 3.0]], "hold_min": [240, 1440]}, "step_min": 60},
+  "GRAVITY_G2": {"what": "escape: enter away from a level within r < 1 when the 5 min momentum away (in sigma) exceeds v",
+                 "grid": {"v": [1.5, 2.5], "hold_min": [240, 1440]}, "kind": "HVN", "stop_pct": 1.0, "step_min": 60},
+  "GRAVITY_G3": {"what": "cascade: after price crosses a liquidation cluster (proxy), enter in the crossing direction; optionally only when the branching ratio of the burst minutes of the last 60 min is above its past median",
+                 "grid": {"branching": ["any", "high"], "hold_min": [240, 1440]}, "stop_pct": 1.0},
+  "PI_1": {"what": "half-turn: when the total turning of the last N candles crosses |Phi| = pi, enter against the move of those N candles",
+           "grid": {"N": [60, 240], "length": ["unit", "body"], "hold_min": [240, 1440]}, "stop_pct": 1.0},
+  "PI_2": {"what": "sinuosity filter: low sinuosity (below its past 20 % quantile) = trend: enter with the move of the last N candles, at most once per N minutes",
+           "grid": {"N": [60, 240], "hold_min": [240, 1440]}, "stop_pct": 1.0}
+ },
+ "book_checks": {
+  "accretion": {"what": "depth within 5 bps on the level's side at the last close before the first touch of a volume level, against its mean over the minutes before; the control is the mirror level", "before_min": [15, 60], "band_bps": 5},
+  "evaporation": {"what": "walls at least least_bps from the price: eaten or pulled as competing risks (Aalen-Johansen, Fine-Gray), and the move through their place afterwards", "least_bps": 2, "minutes": [1, 5, 15, 60], "after_min": [30, 240]},
+  "cascade": {"what": "five minutes of forced closings on Bitfinex above the q quantile of the last 30 days, against moves of the same size in the same year without any", "q": 0.995, "after_min": [30, 240], "match_sigma": [0.5, 1, 2, 3, 5, 8], "controls": 5}
+ },
+ "book_hypotheses": {
+  "GRAVITY_ACCRETION": {"what": "a level where the depth grew before the touch (above the q quantile of earlier touches) holds: enter away from it after the touch minute",
+                        "grid": {"before_min": [15, 60], "hold_min": [240, 1440]}, "q": 0.8, "least_touches": 50, "stop_pct": 1.0},
+  "GRAVITY_EVAPORATION": {"what": "one side lost more walls in a minute (pulled, or eaten) than in the q share of the minutes of the last 30 days: enter through that side",
+                          "grid": {"cause": ["pulled", "eaten"], "hold_min": [240, 1440]}, "q": 0.995, "stop_pct": 1.0},
+  "GRAVITY_BITFINEX": {"what": "cascade: after a burst of forced closings on Bitfinex enter in the direction of the closing orders",
+                       "grid": {"q": [0.995, 0.999], "hold_min": [240, 1440]}, "late_min": 1, "stop_pct": 1.0}
+ },
+ "trials_note": "16 + 4 + 4 + 8 + 4 + 4 + 8 + 4 = 52 variants as before, and 4 + 4 + 4 = 12 on the book and forced closings; DSR uses evaluate.TRIALS + 64"
+}

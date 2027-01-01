@@ -37,7 +37,7 @@ def test_grid_is_registered_and_every_hypothesis_has_its_grid():
     ids = {h["id"] for h in sh.HYPOTHESES}
     assert {"SPHERE_B1", "SPHERE_B2", "SPHERE_B3", "GRAVITY_G1", "GRAVITY_G2", "GRAVITY_G3", "PI_1", "PI_2"} <= ids
     for h in sh.HYPOTHESES:
-        if "book" not in h["requires"] and "liquidations" not in h["requires"]:
+        if not {"book", "liquidations", "forced"} & set(h["requires"]):
             assert h["id"] in g["hypotheses"], h["id"]
 
 

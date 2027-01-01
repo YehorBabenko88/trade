@@ -4,6 +4,10 @@ The file stays on the machine that holds the database; the repository contains
 only aggregates. ``POSTGRES_DSN`` names the database.
 
     python -m strategy_audit.data export <directory> [SYMBOL]
+    python -m strategy_audit.data export-since <directory> <first year> <end day>
+
+The second writes ``<directory>/<SYMBOL>/minutes.npz`` of every symbol whose minutes begin in that year or before, up to the day
+(not included), so that the input of a long study stays the same.
 
 ``minutes.npz`` has one row per stored exchange minute (``ohlcv_1m``), NaN where
 a source has nothing:
@@ -85,7 +89,15 @@ def funding_settlements(t, times, rates):
     return out
 
 
-def export(directory, symbol="BTCUSDT"):
+def symbols_since(year):
+    """Symbols of the database whose minutes begin in ``year`` or before."""
+    import psycopg
+    with psycopg.connect(os.environ["POSTGRES_DSN"], options="-c default_transaction_read_only=on") as con:
+        rows = con.execute("SELECT symbol,min(ts) FROM ohlcv_1m GROUP BY symbol ORDER BY symbol").fetchall()
+    return [s for s, first in rows if first.year <= year], [s for s, first in rows if first.year > year]
+
+
+def export(directory, symbol="BTCUSDT", end=None):
     import psycopg
     if not symbol.isalnum():
         raise ValueError("symbol")
@@ -104,6 +116,8 @@ def export(directory, symbol="BTCUSDT"):
         bars, der = read(BARS_SQL, 10), read(DERIVATIVES_SQL, 5)
     t = bars[:, 0].astype("i8")
     dt = der[:, 0].astype("i8")
+    if end is not None:
+        bars, t = bars[t < end], t[t < end]
     if not (np.diff(t) > 0).all():
         raise ValueError("minutes are not in order")
     out = dict(zip(("o", "h", "l", "c", "v", "buy", "sell", "n", "poc"), bars[:, 1:].T), t=t,
@@ -159,6 +173,14 @@ def resample(m, tf_min):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "export-since":
+        from datetime import datetime, timezone
+        cut = int(datetime.fromisoformat(sys.argv[4]).replace(tzinfo=timezone.utc).timestamp() * 1000)
+        take, late = symbols_since(int(sys.argv[3]))
+        print("symbols", take, "begin later", late, flush=True)
+        for s in take:
+            print(s, {k: int(np.isfinite(v).sum()) for k, v in export(Path(sys.argv[2]) / s, s, cut).items()}, flush=True)
+        raise SystemExit
     if len(sys.argv) < 3 or sys.argv[1] != "export":
         raise SystemExit(__doc__)
     z = export(*sys.argv[2:4])

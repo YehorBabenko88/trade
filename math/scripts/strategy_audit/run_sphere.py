@@ -1,12 +1,15 @@
 """The phase sphere, the mirror M, the symmetry catalogue, level gravity and the candle projection.
 
-    python -m strategy_audit.run_sphere <directory> [--symbols A,B] [--parts a,b] [--out DIR] [--grid full]
+    python -m strategy_audit.run_sphere <directory> [--symbols A,B] [--parts a,b] [--out DIR] [--grid full|full2021] [--records DIR]
 
 ``<directory>/<SYMBOL>/minutes.npz`` as written by ``strategy_audit.bybit_cache`` (or ``data export``); for a
-single symbol also ``<directory>/minutes.npz``. ``--grid full``: the split of the whole history (sphere_grid_full.json).
+single symbol also ``<directory>/minutes.npz``. ``--grid full``: the split of the whole history (sphere_grid_full.json);
+``full2021``: walk-forward from 2021, 2025 and 2026 sealed, and the order book (sphere_grid_full2021.json). ``--records``: where
+``book-minutes`` and ``outside`` of BTCUSDT lie (default: the directory of its minutes).
 Parts (default: all): ``symmetry`` (catalogue and attacks), ``forecast`` (H-M out of sample),
 ``reverse`` (the audit's strategies on the forward, T and M series), ``gravity`` (levels as masses),
-``pi`` (the candle projection), ``hypotheses`` (B1-B3, G1-G3, PI_1, PI_2 through the protocol).
+``pi`` (the candle projection), ``book`` (accretion, evaporation, forced closings; needs a grid with ``book_checks``),
+``hypotheses`` (B1-B3, G1-G3, PI_1, PI_2 through the protocol).
 Each part writes ``<out>/sphere-<part>.json``; ``sphere_report`` turns them into docs/PHASE-SPHERE.md.
 Research only: no order is ever sent (trading_authorized = false).
 """
@@ -35,7 +38,7 @@ from strategy_audit import data, engine, evaluate, levels as lv, signals, stats 
 
 GRID_FILE = Path(__file__).with_name("sphere_grid.json")
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "DOGEUSDT", "XRPUSDT")
-PARTS = ("symmetry", "forecast", "reverse", "gravity", "pi", "hypotheses")
+PARTS = ("symmetry", "forecast", "reverse", "gravity", "pi", "book", "hypotheses")
 AUTHORITY = {"trading_authorized": False, "execution_authority": False}
 
 
@@ -419,8 +422,8 @@ def gravity_analysis(markets, cache, K, runs=100, seed=0):
         lam[sym] = {"near_bp": 1e4 * lg.kyle_lambda(c["r"], sv / med, near), "far_bp": 1e4 * lg.kyle_lambda(c["r"], sv / med, far),
                     "minutes_near": int(near.sum()), "minutes_far": int(far.sum())}
     out["kyle_lambda"] = lam
-    out["refused"] = {"accretion": "NO_BOOK_HISTORY", "evaporation_vs_eaten (Fine-Gray)": "NO_BOOK_HISTORY",
-                      "liquidations (real)": "NO_LIQUIDATION_HISTORY: в кэше нет ленты ликвидаций, масса LIQ — прокси по OI"}
+    out["refused"] = {"book": "аккреция, испарение и принудительные закрытия — в части book; масса LIQ здесь — прокси по OI",
+                      "liquidations (Bybit)": "NO_LIQUIDATION_HISTORY"}
     return out
 
 
@@ -438,6 +441,8 @@ def part_pi(markets, cache, reps=20, seed=0, periods=None):
                 real = cp.window_stats(dx, dy, N)
                 rs = cp.summary(real)
                 for nk, sims in nulls.items():
+                    if nk == "N2" and N <= cp.BLOCK:          # whole windows change places: the same numbers, not a null
+                        continue
                     vals = [cp.summary(cp.window_stats(x, y, N)) for x, y in sims]
                     for st in cp.STATS:
                         nv = np.array([v[st] for v in vals], "f8")
@@ -522,6 +527,12 @@ def main(argv):
     t0 = time.time()
     cache = {s: prepare(m, g) for s, m in markets.items()}
     print("prepared", round(time.time() - t0), "s", flush=True)
+    home = Path(opts.get("--records", place(directory, "BTCUSDT", symbols)))
+    if "book_checks" in g and "BTCUSDT" in markets:           # the records are of BTC only
+        from strategy_audit import sphere_book
+        t = markets["BTCUSDT"]["t"]
+        cache["BTCUSDT"].update(book=sphere_book.load_book(home, t), forced=sphere_book.load_forced(home, t))
+        print("records", {k: cache["BTCUSDT"][k] is not None for k in ("book", "forced")}, flush=True)
     meta = {"grid_sha256_16": digest, "symbols": list(markets), **AUTHORITY,
             "span": {s: [str(np.datetime64(int(m["t"][0]), "ms")), str(np.datetime64(int(m["t"][-1]), "ms"))] for s, m in markets.items()}}
     for part in parts:
@@ -538,6 +549,11 @@ def main(argv):
             res = {f"K{K}": gravity_analysis(markets, cache, K) for K in (60, 240)}
         elif part == "pi":
             res = part_pi(markets, cache, periods=g.get("periods"))
+        elif part == "book":
+            if "book_checks" not in g:
+                continue
+            from strategy_audit import sphere_book
+            res = sphere_book.part(markets, cache, g)
         elif part == "hypotheses":
             from strategy_audit import sphere_hypotheses as sh
             kept = {} if len(markets) == 1 else None
