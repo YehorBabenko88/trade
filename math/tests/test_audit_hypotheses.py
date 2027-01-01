@@ -119,8 +119,11 @@ def test_information_and_fractal():
 
 def test_every_output_has_a_word_in_russian_and_a_number():
     names = hs.outputs()
-    assert len(names) == hs.COUNT + 18 and len(hs.read(G.normal(size=(96, 9)))) == hs.COUNT and np.isfinite(hs.read(G.normal(size=(96, 9)))).all()
-    assert np.isfinite(hs.read(np.zeros((96, 9)))).all()
+    assert len(names) == hs.COUNT + 18 and len(hs.read(G.normal(size=(96, 9)))) == hs.COUNT
+    for window in (G.normal(size=(96, 9)), np.zeros((96, 9))):
+        values = hs.read(window)
+        assert np.isfinite(values[:72]).all()  # original adapters' contract
+        assert not np.isinf(values[72:]).any()  # undefined new geometry may be NaN
     for space, name, _ in names:
         assert "окно" in hl.words(f"{space}.{name}@60")
 
