@@ -64,7 +64,7 @@ SCALPER = ("second_scalper", "1.0")
 RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk", "1.0"), ("math_hypotheses", "1.0"),
             ("moving_exits", "1.0"), ("learned_filter", "1.0"), ("smart_money", "1.0"), ("known_methods", "1.0"),
             ("footprint_scalp", "1.0"), ("flow_scalp", "1.0"), ("level_liquidation", "1.0"), ("trader_rules", "1.0"),
-            ("winners_losers", "1.0"), ("hedge_pairs", "1.0"), ("auto_search", "1.0"), ("tape_patterns", "1.0"), ("market_models", "1.0"))
+            ("winners_losers", "1.0"), ("hedge_pairs", "1.0"), ("auto_search", "1.0"), ("tape_patterns", "1.0"), ("market_models", "1.0"), ("phase_sphere", "1.0"))
 VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER, *RESEARCH))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
