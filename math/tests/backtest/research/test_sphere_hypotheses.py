@@ -99,3 +99,22 @@ def test_the_omori_p_agrees_with_its_interval():
     if math.isfinite(ci[0]) and ci[0] <= 0 <= ci[1]:
         assert p >= .05
     assert p > .01                        # no law in noise
+
+
+def test_the_grid_of_the_whole_history_changes_only_the_split():
+    from strategy_audit import evaluate, run_sphere
+    (a, one), (b, two) = run_sphere.grid(), run_sphere.grid("full")
+    assert one != two
+    assert all(a[k] == b[k] for k in ("sphere", "forecast", "symmetry", "hypotheses"))
+    assert b["split"]["first_test"] == evaluate.FIRST_TEST and b["split"]["holdout_from"] == evaluate.HOLDOUT
+    ends = [p[2] for p in b["periods"]]
+    assert [p[1] for p in b["periods"]] == [None, *ends[:-1]] and ends[-1] is None and b["periods"][-1][0] == "отложенный"
+
+
+def test_a_single_symbol_may_lie_in_the_directory_itself(tmp_path):
+    from strategy_audit import run_sphere
+    assert run_sphere.place(tmp_path, "BTCUSDT", ["BTCUSDT"]) == tmp_path
+    assert run_sphere.place(tmp_path, "BTCUSDT", ["BTCUSDT", "ETHUSDT"]) == tmp_path / "BTCUSDT"
+    (tmp_path / "BTCUSDT").mkdir()
+    (tmp_path / "BTCUSDT" / "minutes.npz").write_bytes(b"")
+    assert run_sphere.place(tmp_path, "BTCUSDT", ["BTCUSDT"]) == tmp_path / "BTCUSDT"

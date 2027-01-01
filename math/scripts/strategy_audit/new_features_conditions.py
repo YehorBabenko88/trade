@@ -1,7 +1,7 @@
 """The condition search (``conditions.search``) of every strategy with the sphere, mirror, gravity and pi
 features added to the usual ones. ``conditions.py`` is not changed: ``search`` takes any {feature: values}.
 
-    python -m strategy_audit.new_features_conditions <directory> [--symbols A,B] [--out DIR] [--only TEXT]
+    python -m strategy_audit.new_features_conditions <directory> [--symbols A,B] [--out DIR] [--only TEXT] [--grid full]
 
 Trades and the usual features come from ``run_conditions`` (every signal is a trade, overlap allowed);
 the new features are read at the minute BEFORE the fill row:
@@ -141,9 +141,10 @@ def main(argv):
     out = Path(opts.get("--out", Path(directory) / "sphere" / "conditions"))
     out.mkdir(parents=True, exist_ok=True)
     only = opts.get("--only")
-    g, _ = run_sphere.grid()
+    g, _ = run_sphere.grid(opts.get("--grid", ""))
     cfg = cs.Config(holdout_from_ms=run_sphere.evaluate.ms(g["split"]["holdout_from"]), runs=200)
-    markets = {s: rc.Market(Path(directory) / s, s) for s in symbols if (Path(directory) / s / "minutes.npz").exists()}
+    places = {s: run_sphere.place(directory, s, symbols) for s in symbols}
+    markets = {s: rc.Market(p, s) for s, p in places.items() if (p / "minutes.npz").exists()}
     extra = {s: Minutewise(mk.m, run_sphere.prepare(mk.m, g), g) for s, mk in markets.items()}
     names = [n for n, _ in strategies(next(iter(markets.values())))]
     summary = []

@@ -1,8 +1,9 @@
 """The phase sphere, the mirror M, the symmetry catalogue, level gravity and the candle projection.
 
-    python -m strategy_audit.run_sphere <directory> [--symbols A,B] [--parts a,b] [--out DIR]
+    python -m strategy_audit.run_sphere <directory> [--symbols A,B] [--parts a,b] [--out DIR] [--grid full]
 
-``<directory>/<SYMBOL>/minutes.npz`` as written by ``strategy_audit.bybit_cache`` (or ``data export``).
+``<directory>/<SYMBOL>/minutes.npz`` as written by ``strategy_audit.bybit_cache`` (or ``data export``); for a
+single symbol also ``<directory>/minutes.npz``. ``--grid full``: the split of the whole history (sphere_grid_full.json).
 Parts (default: all): ``symmetry`` (catalogue and attacks), ``forecast`` (H-M out of sample),
 ``reverse`` (the audit's strategies on the forward, T and M series), ``gravity`` (levels as masses),
 ``pi`` (the candle projection), ``hypotheses`` (B1-B3, G1-G3, PI_1, PI_2 through the protocol).
@@ -38,8 +39,8 @@ PARTS = ("symmetry", "forecast", "reverse", "gravity", "pi", "hypotheses")
 AUTHORITY = {"trading_authorized": False, "execution_authority": False}
 
 
-def grid():
-    raw = GRID_FILE.read_bytes()
+def grid(name=""):
+    raw = (GRID_FILE.with_name(f"sphere_grid_{name}.json") if name else GRID_FILE).read_bytes()
     return json.loads(raw), hashlib.sha256(raw).hexdigest()[:16]
 
 
@@ -315,12 +316,12 @@ def gravity_analysis(markets, cache, K, runs=100, seed=0):
         Xd = _design(r, lmz)
         w = _logit(Xd, hit)
         rng = np.random.default_rng(seed)
-        days = np.unique(S["day"])
+        days, which = np.unique(S["day"], return_inverse=True)
+        rows_of_day = dict(zip(days, np.split(np.argsort(which, kind="stable"), np.cumsum(np.bincount(which))[:-1])))
         boot = []
         for _ in range(runs):
             pick = rng.choice(days, len(days))
-            idx = np.concatenate([np.flatnonzero(S["day"] == d) for d in pick[:200]]) if len(days) > 200 else \
-                np.concatenate([np.flatnonzero(S["day"] == d) for d in pick])
+            idx = np.concatenate([rows_of_day[d] for d in pick])
             boot.append(_logit(Xd[idx], hit[idx])[4])
         boot = np.array(boot)
         wd = _logit(Xd, hm)
@@ -390,7 +391,7 @@ def gravity_analysis(markets, cache, K, runs=100, seed=0):
             for col, store in (("when", counts), ("when_mirror", countsm)):
                 kk = (s["kind"] == kind) & (s[col] <= K)
                 at = s["row"][kk].astype("i8") + s[col][kk].astype("i8")
-                for a in at[:20000]:
+                for a in at:
                     seg = z[a:a + 60]
                     if len(seg) == 60 and np.isfinite(seg).all():
                         store.append((seg.reshape(6, 10) > 2).sum(1))
@@ -425,7 +426,7 @@ def gravity_analysis(markets, cache, K, runs=100, seed=0):
 
 # ------------------------------------------------------------------ pi
 
-def part_pi(markets, cache, reps=20, seed=0):
+def part_pi(markets, cache, reps=20, seed=0, periods=None):
     rows = []
     for sym, m in markets.items():
         sig = cache[sym]["sig"]
@@ -457,7 +458,7 @@ def part_pi(markets, cache, reps=20, seed=0):
         r["q_by"] = float(v)
     # attacks on what survives: drift (dy less its mean of the day before) and the three periods
     from strategy_audit.sphere_symmetry import PERIODS
-    steps_of = {}
+    periods, steps_of = periods or PERIODS, {}
     for r in rows:
         if r["q_by"] >= .05:
             r["verdict"] = "не отличается от нулевой модели"
@@ -476,7 +477,7 @@ def part_pi(markets, cache, reps=20, seed=0):
             nv = [cp.summary(cp.window_stats(*cp.null_steps(x, y, colour, r["null"], rng), r["N"]))[r["stat"]] for _ in range(5)]
             return rs - float(np.nanmean(nv))
         att = {"дрейф": diff_of(dx, dyd)}
-        for name, lo, hi in PERIODS:
+        for name, lo, hi in periods:
             k = np.ones(len(dx), bool)
             if lo:
                 k &= m["t"] >= evaluate.ms(lo)
@@ -492,12 +493,18 @@ def part_pi(markets, cache, reps=20, seed=0):
 
 # ------------------------------------------------------------------ main
 
+def place(directory, symbol, symbols):
+    """Directory of a symbol's minutes: its own, or for a single symbol the directory itself."""
+    own = Path(directory) / symbol
+    return Path(directory) if len(symbols) == 1 and not (own / "minutes.npz").exists() else own
+
+
 def load(directory, symbols):
     out = {}
     for s in symbols:
-        f = Path(directory) / s / "minutes.npz"
-        if f.exists():
-            out[s] = data.load(Path(directory) / s)
+        home = place(directory, s, symbols)
+        if (home / "minutes.npz").exists():
+            out[s] = data.load(home)
     return out
 
 
@@ -510,7 +517,7 @@ def main(argv):
     parts = opts.get("--parts", ",".join(PARTS)).split(",")
     out = Path(opts.get("--out", Path(directory) / "sphere"))
     out.mkdir(parents=True, exist_ok=True)
-    g, digest = grid()
+    g, digest = grid(opts.get("--grid", ""))
     markets = load(directory, symbols)
     t0 = time.time()
     cache = {s: prepare(m, g) for s, m in markets.items()}
@@ -522,7 +529,7 @@ def main(argv):
         if part == "symmetry":
             from strategy_audit import sphere_symmetry as sy
             rows = sy.catalogue(markets, g["symmetry"] | {"q": g["symmetry"]["q"]}, cache)
-            res = sy.attack(markets, g["symmetry"], cache, rows, g["symmetry"]["surrogates"])
+            res = sy.attack(markets, g["symmetry"], cache, rows, g["symmetry"]["surrogates"], periods=g.get("periods"))
         elif part == "forecast":
             res = part_forecast(markets, cache, g)
         elif part == "reverse":
@@ -530,7 +537,7 @@ def main(argv):
         elif part == "gravity":
             res = {f"K{K}": gravity_analysis(markets, cache, K) for K in (60, 240)}
         elif part == "pi":
-            res = part_pi(markets, cache)
+            res = part_pi(markets, cache, periods=g.get("periods"))
         elif part == "hypotheses":
             from strategy_audit import sphere_hypotheses as sh
             res = sh.run_all(markets, cache, g)

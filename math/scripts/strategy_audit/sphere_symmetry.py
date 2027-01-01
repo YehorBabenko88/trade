@@ -11,7 +11,7 @@ attack that applies to it:
    return before) separately: the sign must stay;
 3. data: minutes within an hour after a hole, days with fewer than 1380 minutes and minutes without volume
    removed: the sign must stay and p < .05;
-4. stability: the same sign before 2026, in 2026 before the sealed span, and in the sealed span;
+4. stability: the same sign in every period (``PERIODS``, or those of the grid), the sealed one included;
 5. placebo: the lead of the moment shifted by a random offset (moments), or event dates shifted at random
    (events): the effect must exceed the 95 % quantile of the placebo.
 """
@@ -192,9 +192,9 @@ def catalogue(markets, grid, cache):
     return rows
 
 
-def attack(markets, grid, cache, rows, surrogates=19, seed=0):
+def attack(markets, grid, cache, rows, surrogates=19, seed=0, periods=None):
     """Attacks on every entry with q_by < .05; fills ``rows[i]["attacks"]`` and ``rows[i]["verdict"]``."""
-    by_symbol = {}
+    by_symbol, periods = {}, periods or PERIODS
     for r in rows:
         if r["q_by"] < grid["q"]:
             by_symbol.setdefault(r["symbol"], []).append(r)
@@ -216,7 +216,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
             drift = moment_means(demeaned, grid)
             regime = _regime(m)
             clean_means = moment_entries(_mask_minutes(m, r1), grid)
-            per = {name: moment_entries(np.where(_period_mask(m, lo, hi), r1, np.nan), grid) for name, lo, hi in PERIODS}
+            per = {name: moment_entries(np.where(_period_mask(m, lo, hi), r1, np.nan), grid) for name, lo, hi in periods}
             placebo = _placebo_moments(r1, entries, surrogates, seed)
         for row in todo:
             att = {}
@@ -238,7 +238,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                 att["данные"] = {"effect": ce["mean"], "p": ce["p"], "passed": bool(np.sign(ce["mean"]) == sign and ce["p"] < .05)}
                 with np.errstate(invalid="ignore"):
                     vals = {name: float(np.nanmean(per[name][k][1])) if np.isfinite(per[name][k][1]).sum() >= 100 else math.nan
-                            for name, _, _ in PERIODS}
+                            for name, _, _ in periods}
                 att["устойчивость"] = {"periods": vals, "passed": _stable(vals, sign)}
                 lim = float(np.quantile(np.abs(placebo[k]), .95))
                 att["плацебо"] = {"limit": lim, "passed": bool(abs(eff) > lim)}
@@ -249,7 +249,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                 att["дрейф"] = {"demeaned": eff - 2 * base, "passed": bool(np.sign(eff - 2 * base) == sign)}
                 tms = m["t"][fr]
                 vals = {}
-                for name, lo, hi in PERIODS:
+                for name, lo, hi in periods:
                     msk = np.ones(len(fr), bool)
                     if lo:
                         msk &= tms >= evaluate.ms(lo)
@@ -281,7 +281,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                     att["плацебо"] = {"limit": lim, "passed": bool(abs(eff) > lim)}
                     tms = m["t"][ex]
                     vals = {}
-                    for name, lo, hi in PERIODS:
+                    for name, lo, hi in periods:
                         msk = np.ones(len(ex), bool)
                         if lo:
                             msk &= tms >= evaluate.ms(lo)
@@ -295,7 +295,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                     x = level_entry(s)
                     tms = m["t"][s["row"].astype("i8")]
                     vals = {}
-                    for name, lo, hi in PERIODS:
+                    for name, lo, hi in periods:
                         msk = np.ones(len(x), bool)
                         if lo:
                             msk &= tms >= evaluate.ms(lo)
@@ -318,7 +318,7 @@ def attack(markets, grid, cache, rows, surrogates=19, seed=0):
                     att["размещение плацебо (ход за сутки)"] = {**cells, "passed": bool(len(fin) == 2 and all(np.sign(v) == sign for v in fin))}
                 else:
                     vals = {}
-                    for name, lo, hi in PERIODS:
+                    for name, lo, hi in periods:
                         zz = np.where(_period_mask(m, lo, hi), c["z"], np.nan)
                         vals[name] = ps.block_energy(zz, 10, k.split("|")[1], size=200, runs=49, seed=3)[1]
                     att["устойчивость"] = {"periods_p": vals, "passed": bool(all(v < .05 for v in vals.values()))}
