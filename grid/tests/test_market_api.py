@@ -374,7 +374,16 @@ def test_pocs_are_read_newest_first_within_the_budget_and_closed_ones_once(monke
     import asyncio
     clock, asked, step = [0.0], [], timedelta(hours=1)
     monkeypatch.setattr(market_api.time, "monotonic", lambda: clock[0])
-    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + step       # the newest hour is open
+    fixed = datetime.now(timezone.utc).replace(minute=30, second=0, microsecond=0)         # mid-hour: the wall clock must not
+                                                                                            # decide whether the last closed hour has settled
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz)
+
+    monkeypatch.setattr(market_api, "datetime", Clock)
+    end = fixed.replace(minute=0) + step                                                    # the newest hour is open
     hours = [end - step * k for k in range(24, 0, -1)]
 
     class Con:
