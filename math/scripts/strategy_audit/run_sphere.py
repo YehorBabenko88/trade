@@ -540,7 +540,11 @@ def main(argv):
             res = part_pi(markets, cache, periods=g.get("periods"))
         elif part == "hypotheses":
             from strategy_audit import sphere_hypotheses as sh
-            res = sh.run_all(markets, cache, g)
+            kept = {} if len(markets) == 1 else None
+            res = sh.run_all(markets, cache, g, keep=kept)
+            if kept:
+                from strategy_audit import sphere_journal
+                sphere_journal.save(out, *markets.values(), *cache.values(), kept)
         else:
             raise SystemExit(f"unknown part {part}")
         (out / f"sphere-{part}.json").write_text(json.dumps(_f({"meta": meta, "result": res}), ensure_ascii=False, indent=1), encoding="utf-8")

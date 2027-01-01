@@ -118,3 +118,65 @@ def test_a_single_symbol_may_lie_in_the_directory_itself(tmp_path):
     (tmp_path / "BTCUSDT").mkdir()
     (tmp_path / "BTCUSDT" / "minutes.npz").write_bytes(b"")
     assert run_sphere.place(tmp_path, "BTCUSDT", ["BTCUSDT"]) == tmp_path / "BTCUSDT"
+
+
+def test_the_trades_for_the_journal_are_those_of_the_record(tmp_path, monkeypatch):
+    from strategy_audit import data, publish_research, sphere_journal as sj
+    g, _ = run_sphere.grid()
+    m = noise_market(4, "2026-03-01")
+    cache = {"BTCUSDT": run_sphere.prepare(m, g)}
+    kept = {}
+    rows = sh.run_all({"BTCUSDT": m}, cache, g, runs=2, keep=kept)
+    (tmp_path / "sphere").mkdir()
+    sj.save(tmp_path / "sphere", m, cache["BTCUSDT"], kept)
+    (tmp_path / "sphere" / "sphere-hypotheses.json").write_text(json.dumps(run_sphere._f({"meta": {"symbols": ["BTCUSDT"]}, "result": rows})), encoding="utf-8")
+    got = {}
+
+    class Store:
+        def __init__(self, strategy, symbol, m, replace=False):
+            got["key"] = (*strategy, symbol, replace)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def write(self, rows):
+            got["rows"] = list(rows)
+
+        def explain(self, rows):
+            got["told"] = dict(rows)
+
+        def settings(self, records, configs):
+            got["records"], got["configs"] = records, configs
+    monkeypatch.setattr(publish_research, "Store", Store)
+    monkeypatch.setattr(data, "load", lambda d: m)
+    sj.publish(tmp_path)
+    assert got["key"] == ("phase_sphere", "1.0", "BTCUSDT", True)
+    assert len(got["told"]) == len(got["rows"])                                  # every trade has its own reason
+    json.dumps([got["records"], got["configs"], list(got["told"].values())], allow_nan=False)
+    for r in got["records"]:
+        mine = [x for x in got["rows"] if x[0] == r["strategy"] + "_WF"]
+        if r.get("refused"):
+            assert not mine
+            continue
+        assert len(mine) == r["walk_forward"]["trades"] + r["holdout"]["trades"]
+        past = [x[17] for x in mine if x[7].timestamp() * 1000 < evaluate.ms(g["split"]["holdout_from"])]
+        if len(past) > 1:
+            assert math.isclose(sum(past) / len(past) * 100, r["walk_forward"]["net_bps"], abs_tol=1e-3)
+    about = [got["told"][x[1]]["level"] for x in got["rows"] if x[0].startswith("GRAVITY")]
+    assert about and all(v is not None for v in about)
+    turned = [got["told"][x[1]]["values"]["turn"] for x in got["rows"] if x[0].startswith("PI_1")]
+    assert all(abs(v) >= 1 for v in turned)                                       # the half-turn was there at the signal (noise makes few)
+    bent = [got["told"][x[1]]["values"] for x in got["rows"] if x[0].startswith("PI_2")]
+    assert bent and all(v["sinuosity"] is not None and v["candles"] in (60, 240) for v in bent)
+
+
+def test_a_trade_the_minutes_do_not_know_is_refused():
+    from strategy_audit import engine, sphere_journal as sj
+    m = noise_market(5, "2026-01-01", "2026-01-03")
+    x = {"entry": np.array([100]), "exit": np.array([120]), "side": np.array([1]), "reason": np.array([engine.TIME]), "gross": np.array([m["c"][120] / m["o"][100] - 1]), "net": np.array([-.01])}
+    sj.check(m, x)
+    with pytest.raises(AssertionError):
+        sj.check(m, {**x, "gross": x["gross"] + .05})

@@ -61,8 +61,8 @@ def available(markets, directory_has_book=False):
     return have
 
 
-def _sim(m, rows, side, hold, stop_frac=STOP, target=None):
-    """Signals known at the close of ``rows`` fill at the next open."""
+def _sim(m, rows, side, hold, stop_frac=STOP, target=None, level=None):
+    """Signals known at the close of ``rows`` fill at the next open. ``level``: the price a trade is about, kept for the page."""
     rows, side = np.asarray(rows, "i8"), np.asarray(side, "i8")
     o = np.argsort(rows, kind="stable")
     rows, side = rows[o], side[o]
@@ -72,7 +72,10 @@ def _sim(m, rows, side, hold, stop_frac=STOP, target=None):
     px = m["o"][idx]
     stop = px * (1 - side * stop_frac) if np.ndim(stop_frac) == 0 else px * (1 - side * np.asarray(stop_frac)[o][keep])
     tgt = np.full(len(idx), np.nan) if target is None else np.asarray(target, "f8")[o][keep]
-    return engine.simulate(m, idx, side, stop, tgt, np.full(len(idx), hold), history=60)
+    tr = engine.simulate(m, idx, side, stop, tgt, np.full(len(idx), hold), history=60)
+    if level is not None:
+        tr.about = np.asarray(level, "f8")[o][keep][tr.signal]
+    return tr
 
 
 def build_b(markets, cache, g):
@@ -144,21 +147,21 @@ def build_g(markets, cache, g):
             rows, side, lvl = _heaviest(rows, side, lvl, mass)
             px = m["o"][np.minimum(rows + 1, len(t) - 1)]
             dist = np.abs(np.log(lvl / px))
-            out["GRAVITY_G1"].setdefault(f"{kind}/r{band[0]:g}-{band[1]:g}/{hold}m", {})[sym] = _sim(m, rows, side, hold, stop_frac=dist, target=lvl)
+            out["GRAVITY_G1"].setdefault(f"{kind}/r{band[0]:g}-{band[1]:g}/{hold}m", {})[sym] = _sim(m, rows, side, hold, stop_frac=dist, target=lvl, level=lvl)
         gb = h["GRAVITY_G2"]["grid"]
         for v, hold in itertools.product(gb["v"], gb["hold_min"]):
             s = samples[hold]
             away = -s["toward"]
             k = (s["kind"] == lg.HVN) & (s["r"] < 1) & (away >= v)
             rows, side = s["row"][k].astype("i8"), -s["side"][k].astype("i8")
-            rows, side = _first_per_row(rows, side)
-            out["GRAVITY_G2"].setdefault(f"v{v:g}/{hold}m", {})[sym] = _sim(m, rows, side, hold)
+            rows, side, lvl = _first_per_row(rows, side, s["level"][k])
+            out["GRAVITY_G2"].setdefault(f"v{v:g}/{hold}m", {})[sym] = _sim(m, rows, side, hold, level=lvl)
         gb = h["GRAVITY_G3"]["grid"]
         s = c["gravity"][60]
         k = (s["kind"] == lg.LIQ) & (s["when"] <= 60)
         cross = (s["row"][k] + s["when"][k]).astype("i8")
         side = s["side"][k].astype("i8")
-        cross, side = _first_per_row(cross, side)
+        cross, side, lvl = _first_per_row(cross, side, s["level"][k])
         z = np.abs(c["z"])
         br = np.full(len(cross), np.nan)
         for j, a in enumerate(cross):
@@ -168,7 +171,7 @@ def build_g(markets, cache, g):
         past_med = np.array([np.nanmedian(br[:j]) if j > 20 else np.nan for j in range(len(br))])
         for mode, hold in itertools.product(gb["branching"], gb["hold_min"]):
             keep = np.ones(len(cross), bool) if mode == "any" else (br > past_med)
-            out["GRAVITY_G3"].setdefault(f"{mode}/{hold}m", {})[sym] = _sim(m, cross[keep], side[keep], hold)
+            out["GRAVITY_G3"].setdefault(f"{mode}/{hold}m", {})[sym] = _sim(m, cross[keep], side[keep], hold, level=lvl[keep])
     return out
 
 
@@ -179,11 +182,10 @@ def _heaviest(rows, side, lvl, mass):
     return rows[first], side[first], lvl[first]
 
 
-def _first_per_row(rows, side):
+def _first_per_row(rows, *more):
     o = np.argsort(rows, kind="stable")
-    rows, side = rows[o], side[o]
-    first = np.r_[True, np.diff(rows) != 0]
-    return rows[first], side[first]
+    first = np.r_[True, np.diff(rows[o]) != 0][:len(rows)]
+    return [x[o][first] for x in (rows, *more)]
 
 
 def build_pi(markets, cache, g):
@@ -231,7 +233,7 @@ def _declust(rows, gap):
 # ------------------------------------------------------------------ the protocol
 
 def _pool(markets, by_sym):
-    cols = {k: [] for k in ("entry_ms", "exit_ms", "net", "gross", "sym", "side", "stop_dist", "tp_dist", "hold")}
+    cols = {k: [] for k in ("entry_ms", "exit_ms", "net", "gross", "sym", "side", "stop_dist", "tp_dist", "hold", "entry", "exit", "reason", "about")}
     for j, (sym, tr) in enumerate(by_sym.items()):
         m = markets[sym]
         cols["entry_ms"].append(m["t"][tr.entry])
@@ -239,8 +241,9 @@ def _pool(markets, by_sym):
         cols["net"].append(tr.net)
         cols["gross"].append(tr.gross)
         cols["sym"].append(np.full(len(tr), j))
-        for f in ("side", "stop_dist", "tp_dist", "hold"):
+        for f in ("side", "stop_dist", "tp_dist", "hold", "entry", "exit", "reason"):
             cols[f].append(getattr(tr, f))
+        cols["about"].append(getattr(tr, "about", np.full(len(tr), np.nan)))
     out = {k: np.concatenate(v) if v else np.zeros(0) for k, v in cols.items()}
     o = np.argsort(out["entry_ms"], kind="stable")
     return {k: v[o] for k, v in out.items()}
@@ -261,8 +264,9 @@ def _take(x, k):
     return {kk: v[k] for kk, v in x.items()}
 
 
-def protocol(markets, variants, g, trials, runs=40, seed=0):
-    """``variants``: {name: {symbol: Trades}}. The whole record of one hypothesis."""
+def protocol(markets, variants, g, trials, runs=40, seed=0, keep=None):
+    """``variants``: {name: {symbol: Trades}}. The whole record of one hypothesis. ``keep``: a dict that receives the trades for the
+    journal: BASE, the first variant of the grid over the whole history, and WF, the choices on the past, those of the sealed span included."""
     sp = g["split"]
     first, sealed = evaluate.ms(sp["first_test"]), evaluate.ms(sp["holdout_from"])
     emb = sp["embargo_days"] * DAY
@@ -354,7 +358,12 @@ def protocol(markets, variants, g, trials, runs=40, seed=0):
     if max(s) > -np.inf:
         k = names[int(np.argmax(s))]
         x = pooled[k]
-        rec["holdout"] = dict(_describe(_take(x, x["entry_ms"] >= sealed)), variant=k)
+        late = _take(x, x["entry_ms"] >= sealed)
+        rec["holdout"] = dict(_describe(late), variant=k)
+        parts.append((k, late))
+    if keep is not None:
+        keep["BASE"] = [(names[0], pooled[names[0]])]
+        keep["WF"] = [p for p in parts if len(p[1]["net"])]
     rec["verdict"] = verdict(rec)
     return rec
 
@@ -373,7 +382,7 @@ def verdict(rec):
     return v
 
 
-def run_all(markets, cache, g, has_book=False, runs=40):
+def run_all(markets, cache, g, has_book=False, runs=40, keep=None):
     have = available(markets, has_book)
     built = {}
     for f in (build_b, build_g, build_pi):
@@ -388,7 +397,7 @@ def run_all(markets, cache, g, has_book=False, runs=40):
             row.update(refused=miss or ["NOT_BUILT"], verdict=stats.VERDICTS[2])
             out.append(row)
             continue
-        row.update(protocol(markets, built[h["id"]], g, trials, runs))
+        row.update(protocol(markets, built[h["id"]], g, trials, runs, keep=None if keep is None else keep.setdefault(h["id"], {})))
         row["trials_counted"] = trials
         if h["id"] == "GRAVITY_G3":
             row["proxy"] = "масса ликвидаций — прокси по росту OI (Binance), настоящей ленты ликвидаций нет"
