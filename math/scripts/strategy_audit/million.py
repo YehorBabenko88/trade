@@ -38,24 +38,33 @@ except ImportError:                                                     # pragma
 
 LEVERAGES, WINS = (2, 3, 5, 10, 20, 50, 100), (10, 5, 3, 2, 1)
 DIRECTIONS = ("LONG", "SHORT", "COIN", "MONTH", "DAY", "BURST")
-GOAL, STEP, MAINTENANCE, SPLIT = 1000.0, 240, .005, "2024-01-01"
+GOAL, STEP, MAINTENANCE, SPLIT, BLOCK = 1000.0, 240, .005, "2024-01-01", 480
 
 
 @njit(cache=True)
-def outcomes(o, h, l, fund, idx, side, lev, goal, taker, maker, slip, mm):
-    """Per entry: (won 1 / liquidated 0 / cut short by the data -1, row of the end). Inside a minute the liquidation comes first."""
+def outcomes(o, h, l, fund, idx, side, lev, goal, taker, maker, slip, mm, high=None, low=None, first=0):
+    """Per entry: (won 1 / liquidated 0 / cut short by the data -1, row of the end). Inside a minute the liquidation comes first.
+    ``high``, ``low``: extremes of blocks of ``BLOCK`` minutes from row ``first``, funding only at their first minutes; a block that
+    touches nothing is passed at once."""
     won, end = np.full(len(idx), -1, np.int64), np.full(len(idx), len(o) - 1, np.int64)
     for a in range(len(idx)):
         i, s = idx[a], side[a]
         if s == 0:
             continue
         px, paid = o[i], 0.0                                            # account per unit of margin: 1 + lev * (move - costs - paid)
-        for j in range(i, len(o)):
+        j = i - 1
+        while j + 1 < len(o):
+            j += 1
             if j > i and fund[j] == fund[j]:
                 paid += s * fund[j] * o[j] / px
             # liquidated where what is left covers only the maintenance margin; won where the account nets the goal
             lose = -(1 / lev - mm - taker - slip - paid)
             win = (goal - 1) / lev + taker + slip + maker * (1 + (goal - 1) / lev) + paid
+            if high is not None and low is not None and j >= first and (j - first) % BLOCK == 0 and (j - first) // BLOCK < len(high):
+                b = (j - first) // BLOCK
+                if (((low[b] if s > 0 else high[b]) / px - 1) * s > lose) and (((high[b] if s > 0 else low[b]) / px - 1) * s <= win):
+                    j += BLOCK - 1
+                    continue
             worst = ((l[j] if s > 0 else h[j]) / px - 1) * s
             best = ((h[j] if s > 0 else l[j]) / px - 1) * s
             if worst <= lose:
@@ -124,15 +133,26 @@ def span(m, idx, won, end, state, wins, last, lo, hi):
             "independent": n, "independent_reached": good, "days_per_trade": float(np.median((end - idx)[done]) / 1440) if done.any() else None}
 
 
+def blocks(m, fund):
+    """(high, low, first row) of the whole blocks between two settlements of the funding."""
+    t = m["t"]
+    if (np.diff(t) != data.MIN).any() or (t[np.isfinite(fund)] % (BLOCK * data.MIN)).any():
+        raise ValueError("a hole in the minutes, or funding between the blocks")
+    first = int(-(t[0] // data.MIN) % BLOCK)
+    n = (len(t) - first) // BLOCK
+    return m["h"][first:first + n * BLOCK].reshape(n, BLOCK).max(1), m["l"][first:first + n * BLOCK].reshape(n, BLOCK).min(1), first
+
+
 def plans(m, found):
     C, out = engine.COSTS, []
     fund = np.asarray(m["funding"], "f8")
+    fast = blocks(m, fund)
     marks = {"before": (0, evaluate.ms(SPLIT)), "after": (evaluate.ms(SPLIT), int(m["t"][-1]) + 1)}
     for name, (idx, side) in found.items():
         for lev in LEVERAGES:
             for k in WINS:
                 goal = GOAL ** (1 / k)
-                won, end = outcomes(m["o"], m["h"], m["l"], fund, idx, side, float(lev), goal, C.taker, C.maker, C.slip_bps / 1e4, MAINTENANCE)
+                won, end = outcomes(m["o"], m["h"], m["l"], fund, idx, side, float(lev), goal, C.taker, C.maker, C.slip_bps / 1e4, MAINTENANCE, *fast)
                 state, wins, last = attempts(idx, won, end, k)
                 out.append({"direction": name, "leverage": lev, "wins_needed": k, "times": round(goal, 2),
                             **{w: span(m, idx, won, end, state, wins, last, *x) for w, x in marks.items()}})
