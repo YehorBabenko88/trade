@@ -70,6 +70,8 @@ def unit(strategy, variant):
         return "_".join(p[2:])
     if strategy == "price_action":                          # the trigger: the contexts are conditions, and those are learned here
         return p[2]
+    if strategy == "news_trading":
+        return "_".join(p[2:])
     if strategy == "smart_money":
         return "_".join([p[0], *p[2:]])
     if strategy == "footprint_scalp":
@@ -105,9 +107,9 @@ def by_lot(enter, side, seed=20261231):
     return k[np.argsort(enter[k], kind="stable")]
 
 
-def trades_of(directory, m, cuts=()):
+def trades_of(directory, m, cuts=(), skip=None):
     """{name: columns}, every entry once per method, in order of time. ``cuts``: lots are drawn apart in the periods between these times,
-    so that later entries do not change which trades stand for the earlier ones."""
+    so that later entries do not change which trades stand for the earlier ones. ``skip(strategy, variant)``: settings left out."""
     journal, out = journal_export.load(directory), {}
     for key in newest(journal):
         a, j = key[0], journal[key]
@@ -118,6 +120,8 @@ def trades_of(directory, m, cuts=()):
         leave, gross, net, reason = L.at_horizon(m, j, a not in L.WITHOUT_FUNDING)
         names = [unit(a, v) for v in j["variants"].tolist()]
         which = np.array([sorted(set(names)).index(n) for n in names])[j["variant"]]
+        if skip:
+            ok &= ~np.array([bool(skip(a, v)) for v in j["variants"].tolist()])[j["variant"]]
         tp, sl = L.distances(a, j)
         for k, name in enumerate(sorted(set(names))):
             q = np.flatnonzero(ok & (which == k))
