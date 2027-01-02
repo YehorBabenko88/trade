@@ -178,6 +178,19 @@ def test_candles_match_old_query_and_bound_is_an_index_condition():
     with_schema(scenario)
 
 
+def test_candle_bounds_do_not_follow_the_clock_changes_of_the_session():
+    async def scenario(pool):
+        async with pool.acquire() as con:
+            async with con.transaction():
+                await con.execute("SET LOCAL timezone='Europe/Berlin'")
+                for latest in (datetime(2026, 11, 10, tzinfo=timezone.utc), datetime(2026, 4, 10, tzinfo=timezone.utc),
+                               datetime(2026, 10, 25, tzinfo=timezone.utc)):
+                    lo, hi = await con.fetchrow(
+                        f"SELECT {market_api._LO}, {market_api._HI} WHERE $1::text<>''", "x", timedelta(days=1), 61, latest)
+                    assert (lo, hi) == (latest - timedelta(days=60), latest + timedelta(days=1))
+    with_schema(scenario)
+
+
 def test_feature_hydration_matches_window_query_without_sorting_all_rows():
     sql = hydrate_sql()
 

@@ -44,9 +44,12 @@ MAX_POC_MINUTES = 7 * 1440
 LATEST_CANDLE_SQL = minute_source.LATEST_SQL  # $2: upper bound (inclusive)
 _FAR_FUTURE = datetime(9999, 12, 31, tzinfo=timezone.utc)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# The step counts as seconds: a "1 day" follows the clock changes of the session's
+# time zone, and the oldest candle would gain or lose an hour.
+_STEP = "make_interval(secs => extract(epoch FROM $2::interval)::float8)"
 _LO = ("date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00')"
-       " - $2::interval * ($3::int - 1)")
-_HI = "date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') + $2::interval"
+       f" - {_STEP} * ($3::int - 1)")
+_HI = f"date_bin($2::interval, $4::timestamptz, TIMESTAMPTZ '1970-01-01 00:00:00+00') + {_STEP}"
 
 CANDLES_SQL = f"""
 WITH rows AS (
@@ -71,11 +74,13 @@ def _bucket_start(ts, step):
     return _EPOCH + ((ts - _EPOCH) // step) * step
 
 
-async def fetch_candle_rows(con, symbol, step, count, end=None):
+async def fetch_candle_rows(con, symbol, step, count, end=None, latest=None):
     """Aggregated buckets ending at the symbol's newest minute, or at the
     newest minute at or before ``end`` ([] if none), with confirmed quiet
-    minutes folded in (grid.minute_source.apply_quiet_to_buckets)."""
-    latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE if end is None else end)
+    minutes folded in (grid.minute_source.apply_quiet_to_buckets).
+    ``latest`` names the last minute itself, for a part of a longer history."""
+    if latest is None:
+        latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE if end is None else end)
     if latest is None:
         return []
     rows = [dict(r) for r in await con.fetch(CANDLES_SQL, symbol, step, count, latest)]
@@ -98,35 +103,44 @@ async def fetch_candle_rows(con, symbol, step, count, end=None):
 
 
 CLOSED_BUCKETS_TTL = 600.0
+CLOSED_BUCKETS_OLD_TTL = 6 * 3600.0
 CLOSED_BUCKETS_STEP = timedelta(hours=4)
+CLOSED_BUCKETS_PART = timedelta(days=60)
 
 
 async def fetch_candle_rows_cached(con, symbol, step, count, cache):
     """``fetch_candle_rows`` up to the newest minute, with the closed buckets of
-    long timeframes kept for ``CLOSED_BUCKETS_TTL`` seconds: 1000 days are 1.4M
-    minutes and take several seconds to roll up. The newest two buckets are
-    always read, so only a late correction of an older day shows up delayed.
-    One request rolls up at a time: a client that gave up and asks again waits
-    for the first answer instead of starting the same work beside it."""
+    long timeframes kept in parts of ``CLOSED_BUCKETS_PART``: 1000 days are 1.4M
+    minutes, and rolled up in one statement they outlast a busy disk's reader,
+    who then starts from nothing. The newest two buckets are always read, the
+    part before them every ``CLOSED_BUCKETS_TTL`` seconds and older ones, which
+    only a late correction changes, after some hours, not all at once. Requests
+    for the same part wait for one reading of it."""
     if step < CLOSED_BUCKETS_STEP or count <= 2:
         return await fetch_candle_rows(con, symbol, step, count)
     latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE)
     if latest is None:
         return []
     cut = _bucket_start(latest, step) - step
-    key = (symbol, step, count)
-    if len(cache) >= 128:
+    first = cut - step * (count - 2)
+    if len(cache) >= 512:
         cache.clear()
-    async with cache.setdefault(("lock", *key), asyncio.Lock()):
-        hit = cache.get(key)
-        if hit is None or hit[0] != cut or hit[1] < time.monotonic():
-            last_closed = cut - minute_source.MINUTE
-            if await con.fetchval(LATEST_CANDLE_SQL, symbol, last_closed) != last_closed:
-                return await fetch_candle_rows(con, symbol, step, count)  # a gap at the seam: one pass decides
-            hit = cut, time.monotonic() + CLOSED_BUCKETS_TTL, await fetch_candle_rows(
-                con, symbol, step, count - 2, last_closed)
-            cache[key] = hit
-    return hit[2] + await fetch_candle_rows(con, symbol, step, 2)
+    parts, top = [], cut
+    while top > first:
+        start = _bucket_start(top - step, CLOSED_BUCKETS_PART)
+        key = (symbol, step, start)
+        async with cache.setdefault(("lock", *key), asyncio.Lock()):
+            hit = cache.get(key)
+            if hit is None or hit[0] != top or hit[1] < time.monotonic():
+                number = (start - _EPOCH) // CLOSED_BUCKETS_PART
+                ttl = CLOSED_BUCKETS_TTL if top == cut else CLOSED_BUCKETS_OLD_TTL * (1 + number % 16 / 16)
+                hit = top, time.monotonic() + ttl, await fetch_candle_rows(
+                    con, symbol, step, (top - start) // step, latest=top - minute_source.MINUTE)
+                cache[key] = hit
+        parts.append(hit[2])
+        top = start
+    rows = [r for part in reversed(parts) for r in part if r["bucket"] >= first]
+    return rows + await fetch_candle_rows(con, symbol, step, 2)
 
 
 # Both queries return one row per bucket: its price of the largest volume, the

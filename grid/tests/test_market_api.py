@@ -408,29 +408,52 @@ def test_pocs_are_read_newest_first_within_the_budget_and_closed_ones_once(monke
     assert all(list(stale[b]) == [Decimal(hours.index(b) + 1)] for b in stale)
 
 
-def test_requests_for_the_same_long_candles_roll_up_once(monkeypatch):
-    step, latest, rolled = timedelta(days=1), T0 + timedelta(hours=5), []
+def test_long_candles_are_read_in_parts_once_and_a_broken_reading_keeps_what_it_has(monkeypatch):
+    day, clock, read, broken = timedelta(days=1), [0.0], [], [True]
+    latest = [T0 + timedelta(hours=5)]
+    monkeypatch.setattr(market_api.time, "monotonic", lambda: clock[0])
 
     class Con:
         async def fetchval(self, sql, symbol, bound):
-            return min(latest, bound)
+            return min(latest[0], bound)
 
-    async def rows(con, symbol, step, count, end=None):
-        rolled.append(count)
-        await asyncio.sleep(0.01)
-        return [count]
+    async def rows(con, symbol, step, count, end=None, latest=None):
+        if latest is None:
+            latest = await con.fetchval("", symbol, market_api._FAR_FUTURE)
+        last = market_api._bucket_start(latest, step)
+        await asyncio.sleep(0)
+        if broken[0] and len(read) == 3:
+            raise TimeoutError
+        if count != 2:
+            read.append(count)
+        return [{"bucket": last - step * k} for k in range(count - 1, -1, -1)]
 
     monkeypatch.setattr(market_api, "fetch_candle_rows", rows)
+    cache = {}
+    ask = lambda count: market_api.fetch_candle_rows_cached(Con(), "BTCUSDT", day, count, cache)
 
-    async def go():
-        cache = {}
-        ask = lambda count: market_api.fetch_candle_rows_cached(Con(), "BTCUSDT", step, count, cache)
-        answers = await asyncio.gather(ask(1000), ask(1000), ask(1000), ask(300))
-        return answers, await ask(1000)
+    async def together(*counts):
+        return await asyncio.gather(*map(ask, counts))
 
-    answers, again = asyncio.run(go())
-    assert answers == [[998, 2]] * 3 + [[298, 2]] and again == [998, 2]
-    assert rolled.count(998) == 1 and rolled.count(298) == 1
+    def whole(answers, *counts):
+        last = market_api._bucket_start(latest[0], day)
+        assert [[r["bucket"] for r in a] for a in answers] == [[last - day * k for k in range(n - 1, -1, -1)] for n in counts]
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(ask(1000))
+    broken[0] = False
+    cache = {k: v for k, v in cache.items() if k[0] != "lock"}
+    whole(asyncio.run(together(1000, 1000, 300, 3)), 1000, 1000, 300, 3)
+    assert sum(read) >= 998 and len(read) == (998 + 59) // 60 + (sum(read) > 60 * ((998 + 59) // 60))   # every part once
+    done = len(read)
+    cache = {k: v for k, v in cache.items() if k[0] != "lock"}
+    clock[0] += market_api.CLOSED_BUCKETS_TTL + 1
+    whole(asyncio.run(together(1000)), 1000)
+    assert len(read) == done + 1                              # only the newest part is read again
+    latest[0] += day
+    cache = {k: v for k, v in cache.items() if k[0] != "lock"}
+    whole(asyncio.run(together(1000)), 1000)
+    assert len(read) == done + 2
 
 
 def test_profiles_are_left_for_the_next_request_when_the_time_is_spent():
