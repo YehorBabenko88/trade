@@ -160,6 +160,8 @@ def test_exits():
     y, last = p.result(("FIX", 0, 0, 60), fill, side, None)
     assert last[0] == 70 and y[0] == pytest.approx(m["c"][70] / m["o"][11] - 1 - P.MARKET * (1 + m["c"][70] / m["o"][11]), abs=1e-4)
     y, last = p.result(("TRAIL", .01, 1440), fill[:1], side[:1], None)
+    _, j, left = p.closed(("TRAIL", .01, 1440), fill[:1], side[:1])                                     # the price shown is one the minute traded at
+    assert j[0] == last[0] and m["l"][j[0]] <= left[0] <= m["h"][j[0]]
     best, j = m["o"][11], 11
     while m["l"][j] > best * .99:
         best, j = max(best, m["h"][j]), j + 1

@@ -203,6 +203,10 @@ class Prices:
         self.t, self.o, self.h, self.l, self.c = (m[k] for k in "tohlc")
         self.paid = np.cumsum(np.nan_to_num(m["funding"]) * m["o"]) if "funding" in m else np.zeros(len(self.t))
 
+    def knows(self, when):
+        """A live strategy trades on after the last minute of the research copy: such a trade is judged once the copy is renewed."""
+        return when.timestamp() * 1000 < self.t[-1] + MIN
+
     def at(self, ms):
         k = int(np.searchsorted(self.t, ms // MIN * MIN))
         return k if k < len(self.t) and self.t[k] == ms // MIN * MIN else -1
@@ -290,8 +294,10 @@ def judge_row(p, key, r, told):
     if told.get("legs"):
         return pair_faults(p, r, told["legs"])
     origin = told.get("source") or key[0]
-    r = (told.get("source_variant") or r[0], *r[1:])
-    return faults(p, r, told.get("signal_ms"), origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"))
+    variant, r = r[0], (told.get("source_variant") or r[0], *r[1:])
+    # a moved exit is a new trade with its own stop and all costs, whatever journal its entry comes from
+    moving = key[0] == "moving_exits" or key[0] == "learned_filter" and variant.endswith("_MOVING")
+    return faults(p, r, told.get("signal_ms"), moving or origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), True if moving else None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"))
 
 
 def of_trades(con, p, symbol, rng):
@@ -300,7 +306,7 @@ def of_trades(con, p, symbol, rng):
         variants = [r[0] for r in _distinct(con, "variant", "(strategy_id,strategy_version,symbol)=(%s,%s,%s)", (*key, symbol))]
         if not variants:
             continue
-        rows = [r for r in drawn(con, key, symbol, variants, rng) if r[8] is not None and r[9] is not None and r[11] is not None]
+        rows = [r for r in drawn(con, key, symbol, variants, rng) if r[8] is not None and r[9] is not None and r[11] is not None and p.knows(r[8])]
         ids = [r[1] for r in rows]
         told = dict(con.execute("""SELECT signal_id,jsonb_build_object('signal_ms',detail->'signal_ms','setting',detail->'setting','source',detail->'source','source_variant',detail->'source_variant',
                                    'legs',detail->'legs','free_ms',detail->'free_ms') FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'""",

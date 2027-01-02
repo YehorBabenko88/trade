@@ -82,7 +82,7 @@ def around(e):
 
 @njit(cache=True)
 def _trail(t, o, h, l, c, fund, i, side, far, hold, market):
-    out, last = np.full(len(i), np.nan), np.zeros(len(i), np.int64)
+    out, last, left = np.full(len(i), np.nan), np.zeros(len(i), np.int64), np.full(len(i), np.nan)
     n = len(c)
     for k in range(len(i)):
         s, a = side[k], i[k]
@@ -102,12 +102,12 @@ def _trail(t, o, h, l, c, fund, i, side, far, hold, market):
                 price = c[j]
             if price > 0:
                 out[k] = (price / px - 1) * s - market * (1 + price / px) - paid
-                last[k] = j
+                last[k], left[k] = j, price
                 break
             best = max(best, h[j]) if s > 0 else min(best, l[j])
             stop = best * (1 - s * far)
             j += 1
-    return out, last
+    return out, last, left
 
 
 class Prices:
@@ -142,8 +142,10 @@ class Prices:
 
     def result(self, e, fill, side, own):
         """(net result, last minute row) of the exit for entries whose minute is ``fill``."""
-        if e[0] == "OWN":
-            return own
+        return own if e[0] == "OWN" else self.closed(e, fill, side)[:2]
+
+    def closed(self, e, fill, side):
+        """(net result, last minute row, exit price) of an exit that is not the strategy's own; a pair has no single price."""
         i = np.minimum(fill + 1, len(self.m["t"]) - 1)                            # the entry of the strategy is known by then, whatever its journal called it
         if e[0] == "TRAIL":
             m = self.m
@@ -154,14 +156,14 @@ class Prices:
             ok = k < len(net)
             k = np.minimum(k, len(net) - 1)
             ok &= self.m["t"][self.quarters[k]] - self.m["t"][i] < QUARTER * data.MIN        # no pair over a gap of the data
-            return np.where(ok, net[k], np.nan), last[k]
+            return np.where(ok, net[k], np.nan), last[k], None
         q = {"fill": i, "side": side.astype("i8"), "px": self.m["o"][i], "rests": False}
         tp, stop, hold = (e[1] or 100.0), (1 / e[2] - rp.MAINTENANCE if e[0] == "LIQ" else e[2]), e[3]
         j, why, price = self.market.exits(q, ((tp, stop, hold),))
         j, why, price = j[:, 0].astype("i8"), why[:, 0], price[:, 0]
         if e[0] == "LIQ":
             price = np.where(why == engine.SL, q["px"] * (1 - q["side"] / e[2]), price)
-        return self.market.result(q, j, why, price)[1], j
+        return self.market.result(q, j, why, price)[1], j, price
 
 
 # ------------------------------------------------------------------ what there is
@@ -784,6 +786,7 @@ def publish(directory, symbol="BTCUSDT", world=None):
             records.append(rec)
             configs[one["name"]] = [{"config": k, **{c: now[k].get(c) for c in ("trades", "win_rate", "net_bps")}} for k in ("search", "check", "sealed", "fresh")]
             x = world.values(r, [c[0] for c in one["conditions"]])
+            left = None if one["exit"][0] in ("OWN", "PAIR") else world.prices.closed(tuple(one["exit"]), r["fill"], r["side"])[2]
             own, kept = one["exit"][0] == "OWN", one["exit"][0] == "OWN" and "price" in q
             shown, pair = range(max(0, len(y) - STORED), len(y)), one["exit"][0] == "PAIR"
             began = world.prices.quarters[np.searchsorted(world.prices.quarters, r["fill"][shown.start:] + 1)] if pair else None
@@ -793,9 +796,9 @@ def publish(directory, symbol="BTCUSDT", world=None):
                 if pair:
                     i = int(began[k - shown.start])
                 j = max(i, j)
-                # of the strategy's own exit the journal knows the gross result; elsewhere both orders are counted as market orders
+                # of the strategy's own exit the journal knows the gross result; the price of any other is simulated, its fees and funding are the rest
                 px = float(q["price"][r["at"][k]]) if kept else float(m["o"][i])
-                gross = float(q["gross"][r["at"][k]]) if kept else sum(g["gross"] for g in legs[k - shown.start]) if pair else float(y[k]) + 2 * rp.MARKET
+                gross = float(q["gross"][r["at"][k]]) if kept else sum(g["gross"] for g in legs[k - shown.start]) if pair else s * (float(left[k]) / px - 1) if left is not None else float(y[k]) + 2 * rp.MARKET
                 key = signal(one["name"], str(int(r["id"][k])), int(r["enter"][k]))
                 told_[key] = {"signal_ms": int(r["enter"][k]), "side": s, "method": one["method"], "exit": one["exit"], "because": [[c[0], c[1], number(x[k, z], 4), say(c[0])] for z, c in enumerate(one["conditions"])],
                               "values": {}, "checks": ["past_only", "closed_before_taught"], **({"source": q["source"][0], "source_variant": str(q["variants"][int(q["variant"][r["at"][k]])])} if own else {}),

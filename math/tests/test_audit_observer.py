@@ -110,10 +110,19 @@ def test_the_legs_of_a_pair_must_be_possible_and_give_the_row():
     assert "costs" in O.judge_row(P, ("auto_search", "1.0"), (*row[:12], 0., row[11]), told)
 
 
+def test_a_trade_after_the_copy_of_the_minutes_waits():
+    last = datetime.fromtimestamp(P.t[-1] / 1000, timezone.utc)
+    assert P.knows(last) and not P.knows(last + timedelta(minutes=1))
+
+
 def test_a_chosen_trade_is_judged_by_the_rules_of_its_own_journal():
     row = trade(a=1, b=6, tp=10050., out=10200.)
     assert "passed" in O.judge_row(P, ("winners_losers", "1.0"), row, {"source": "level_situations"})
     assert O.judge_row(P, ("winners_losers", "1.0"), row, {"source": "grid_baskets"}) == []
+    told = {"source": "level_situations", "source_variant": "SIT_X"}                # its entry, but the stop moved: judged as a moved one
+    assert O.judge_row(P, ("moving_exits", "1.0"), row, told) == []
+    assert O.judge_row(P, ("learned_filter", "1.0"), ("SIT1_LEARNED_MOVING", *row[1:]), told) == []
+    assert "passed" in O.judge_row(P, ("learned_filter", "1.0"), ("SIT1_LEARNED", *row[1:]), told)
 
 
 class Parts:
