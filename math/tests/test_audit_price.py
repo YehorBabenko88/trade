@@ -152,6 +152,8 @@ def test_neighbours():
     x = kn.Frame(M, 240)
     a, b = pa.signals(x, "MARUBOZU", "ANY"), pa.signals(x, "MARUBOZU", "ANY", 1.25)
     assert 0 < len(b["i"]) < len(a["i"])                                                              # a larger bar is rarer
+    wf, none = pc.measure(M, x, "EXHAUST", "ZONE2")
+    assert wf is None and none["net_bps"] is None
     good = {"net_bps": 1.0, "in_2026": [5, 1.0]}
     row = {"itself": good, "sizes": {"a": good}, "shifts": {"b": good}, "parts": {"long": [3, 1.0], "short": [3, 1.0]}, "chance": {"p": .01}}
-    assert pc.holds(row) and not pc.holds({**row, "shifts": {"b": {**good, "net_bps": -1.0}}}) and not pc.holds({**row, "chance": {"p": .2}})
+    assert pc.holds(row) and not pc.holds({**row, "shifts": {"b": {**good, "net_bps": -1.0}}}) and not pc.holds({**row, "sizes": {"a": none}}) and not pc.holds({**row, "chance": {"p": .2}})

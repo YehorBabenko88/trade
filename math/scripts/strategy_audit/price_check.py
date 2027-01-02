@@ -3,6 +3,7 @@ Written before any result of the suite was looked at.
 
     python -m strategy_audit.price_check adds <directory>     (price-adds.json)
     python -m strategy_audit.price_check best <directory>     (price-best.json; after ``run_price report``)
+    python -m strategy_audit.price_check table <directory>    (the default setting by trigger, context and bars; only shows, chooses nothing)
 
 ADDS. Per bars and context: the move in the direction of the signal 4, 16 and 64 bars after all triggers together, with the
 context less without it (one trigger and side count once per bar), before 2026 and in it; and per trigger the same move alone.
@@ -71,7 +72,10 @@ def adds(directory):
 
 
 def measure(m, x, trigger, context, size=1.0):
-    wf = evaluate.walk_forward(m, {k: t for k, (t, _) in rk.variants(x.m, x, pa.signals(x, trigger, context, size)).items()}, int(m["t"][-1]) + 1)
+    v = {k: t for k, (t, _) in rk.variants(x.m, x, pa.signals(x, trigger, context, size)).items()}
+    wf = evaluate.walk_forward(m, v, int(m["t"][-1]) + 1) if v else None
+    if wf is None:                                          # too few trades to choose by the past: a neighbour that does not hold
+        return None, {"trades": 0, "net_bps": None, "in_2026": [0, None]}
     a, b = wf["oos"], wf["holdout"]
     return wf, {"trades": len(a), "net_bps": round(float(a.net.mean()) * 1e4, 1) if len(a) else None, "in_2026": [len(b), round(float(b.net.mean()) * 1e4, 1) if len(b) else None]}
 
@@ -101,7 +105,20 @@ def best(directory):
     (Path(directory) / "price-best.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
+def table(directory):
+    records = json.loads((Path(directory) / "audit-price.json").read_text(encoding="utf-8"))["records"]
+    for part in (2, 3, 1):
+        groups = {}
+        for r in records:
+            groups.setdefault(r["strategy"].split("_")[part], []).append(r)
+        print("name, trades, net bp, gross bp, positive by the past, chosen by the past")
+        for name, rows in sorted(groups.items(), key=lambda g: -np.average([r["whole_history"]["net_bps"] for r in g[1]], weights=[r["whole_history"]["trades"] for r in g[1]])):
+            w = [r["whole_history"]["trades"] for r in rows]
+            past = [r["walk_forward"]["net_bps"] for r in rows if r.get("walk_forward")]
+            print(name, sum(w), *(round(float(np.average([r["whole_history"][k] for r in rows], weights=w)), 1) for k in ("net_bps", "gross_bps")), sum(v > 0 for v in past), len(past))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("adds", "best"):
+    if len(sys.argv) != 3 or sys.argv[1] not in ("adds", "best", "table"):
         raise SystemExit(__doc__)
-    {"adds": adds, "best": best}[sys.argv[1]](sys.argv[2])
+    {"adds": adds, "best": best, "table": table}[sys.argv[1]](sys.argv[2])
