@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import adapter_maker as am, adapter_parts as ap, auto_search, hypothesis_language as hl, knowledge, market_models, observer, outside
+from . import adapter_maker as am, adapter_parts as ap, auto_search, economy, hypothesis_language as hl, knowledge, market_models, observer, outside
 
 ORDER, SILENT, KEEP = ("FIX", "DATA", "IDEA", "CODE", "WAIT"), 60, 200
 DAY, OLD_LOOK = 86_400_000, 3
@@ -79,6 +79,9 @@ def of_knowledge(state):
     z = state.get("zbmath")
     if z and z["tried"] - z["updated"] > 2 * 24 * 3600:
         yield "zbmath", "FIX", "чтение статей", "zbMATH Open не отвечает больше двух суток.", "; ".join(z["errors"][:1]), 50
+    r = state.get("repec")
+    if r and r["tried"] - r["updated"] > 4 * 24 * 3600:
+        yield "repec", "FIX", "чтение статей", "Выпуски RePEc (экономика) не читаются больше четырёх суток.", "; ".join(r["errors"][:1]), 50
 
 
 def of_translators(state, made):
@@ -110,6 +113,20 @@ def of_data(atoms, until_ms, now_ms, outside_ms=None):
     short = [k for k, v in share.items() if .01 <= v < .7]
     if short:
         yield "short", "DATA", "данные рынка", "Часть величин (в основном стакан) известна меньше чем на 70 % истории: гипотезы о них проверяются на коротком сроке.", f"величин: {len(short)}, в среднем известно {np.mean([share[k] for k in short]):.0%}", 20
+
+
+def of_economy(seen):
+    """``seen``: ``economy.state``."""
+    if seen is None:
+        yield "economy", "DATA", "данные экономики", "Экономические показатели (ставки, доллар, индекс страха, ликвидность) не загружены.", "нет файла", 50
+        return
+    failed, age = seen
+    if failed:
+        yield "economy:" + ",".join(f.split(":")[0] for f in failed), "FIX", "данные экономики", "Часть источников экономических показателей не ответила.", "; ".join(failed)[:300], 50
+    if age > 21:
+        yield "economy:old", "DATA", "данные экономики", "Экономические показатели перестали обновляться.", f"дней: {age:.0f}", 50
+    yield ("economy:calendar", "DATA", "данные экономики", "Нет точного времени выхода инфляции и занятости в США: сайт статистики не отвечает программам. Нужен файл с датами выпусков или другой открытый источник.",
+           "дни решений ФРС есть, дней инфляции и занятости нет", 30)
 
 
 def of_loading(directory, now_ms):
@@ -157,7 +174,7 @@ def collect(directory, world, records, state, now=None):
     """The board as it is now: new wishes are added, those whose cause is gone are closed."""
     now_ms, board, made = int((now or time.time()) * 1000), load(directory), am.load(directory)
     seen = {}
-    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_observer(observer.load(directory), now_ms), of_search(records), auto_search.wishes(directory), market_models.wishes(directory), of_translators(state, made), of_knowledge(state)):
+    for source in (of_failures(board, now_ms), of_data(world.lang.atoms, int(world.m["t"][-1]), now_ms, outside.until(directory)), of_loading(directory, now_ms), of_economy(economy.state(directory)), of_observer(observer.load(directory), now_ms), of_search(records), auto_search.wishes(directory), market_models.wishes(directory), of_translators(state, made), of_knowledge(state)):
         for key, kind, who, text, why, weight in source:
             seen[key] = {"kind": kind, "who": who, "text": text, "why": why, "weight": weight}
     for key, w in seen.items():

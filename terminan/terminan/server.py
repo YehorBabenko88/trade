@@ -403,6 +403,7 @@ STATIC_FILES = {
     "/static/more_words.js": ("static/more_words.js", _JS, "no-cache"),
     "/static/price_words.js": ("static/price_words.js", _JS, "no-cache"),
     "/static/news_words.js": ("static/news_words.js", _JS, "no-cache"),
+    "/static/economy_words.js": ("static/economy_words.js", _JS, "no-cache"),
     "/static/conductor_reason.js": ("static/conductor_reason.js", _JS, "no-cache"),
     "/static/accounts_reason.js": ("static/accounts_reason.js", _JS, "no-cache"),
     "/static/sphere_reason.js": ("static/sphere_reason.js", _JS, "no-cache"),

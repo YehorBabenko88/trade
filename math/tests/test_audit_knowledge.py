@@ -10,6 +10,10 @@ from strategy_audit import adapter_maker as am, adapter_parts as ap, hypothesis_
 ENTRY = """<entry><id>http://arxiv.org/abs/{id}</id><title>{title}</title><summary>{text}</summary><published>{date}T00:00:00Z</published><category term="{cat}"/></entry>"""
 
 
+def EMPTY(report):
+    return b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rss="http://purl.org/rss/1.0/"><rss:channel/></rdf:RDF>'
+
+
 def NOTHING(question):
     return b'{"result":null,"status":{"internal_code":"successful access. No results found."}}'
 
@@ -28,7 +32,7 @@ def test_a_paper_gives_fields_links_and_wishes(tmp_path):
     def get(category):
         calls.append(category)
         return feed(A, B) if category == "q-fin.ST" else feed()
-    state = kn.refresh(tmp_path, get, now=1e9, sleep=lambda s: calls.append(s), log=lambda *a, **k: None, look=NOTHING)
+    state = kn.refresh(tmp_path, get, now=1e9, sleep=lambda s: calls.append(s), log=lambda *a, **k: None, look=NOTHING, ask=EMPTY)
     del calls[2 * len(kn.CATEGORIES) - 1:]                       # the pauses of zbMATH
     assert [c for c in calls if isinstance(c, str)] == list(kn.CATEGORIES) and calls.count(kn.GAP) == len(kn.CATEGORIES) - 1
     assert state["papers"]["2612.00001"]["fields"] == ["ROUGH", "TOPOLOGY", "TRANSPORT"] and state["papers"]["2612.00001"]["title"] == "Persistent homology of rough paths"
@@ -36,12 +40,12 @@ def test_a_paper_gives_fields_links_and_wishes(tmp_path):
     assert kn.wanted(state)[0]["field"] == "Теория пучков и категорий"
     assert [p["id"] for p in kn.about(state, ("ROUGH", "TOPOLOGY", "MARKET"))] == ["2612.00001"]
     n = len(calls)
-    kn.refresh(tmp_path, get, now=1e9 + 3600, sleep=calls.append, look=NOTHING)
+    kn.refresh(tmp_path, get, now=1e9 + 3600, sleep=calls.append, look=NOTHING, ask=EMPTY)
     assert len(calls) == n                                       # once a day
 
 
 def test_no_network_keeps_what_is_known(tmp_path):
-    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None, look=NOTHING)
+    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None, look=NOTHING, ask=EMPTY)
     kn.refresh(tmp_path, lambda c: feed(A), now=1e9, **quiet)
     tried = []
 
@@ -69,7 +73,7 @@ def test_works_of_zbmath_get_the_fields_of_their_codes(tmp_path):
         if "60G55" in q and "91G" in q:
             return shelf(work(7, "Order arrivals", ["60G55", "91G15"], keywords=["Wasserstein distance"]), work(8, "Rough paths", ["60L20"], arxiv="2612.00001", text="A review of path signatures"), work(9, "", []), total=338)
         return NOTHING(q)
-    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None)
+    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None, ask=EMPTY)
     state = kn.refresh(tmp_path, lambda c: feed(A), now=1.7e9, look=look, **quiet)
     p = state["papers"]
     assert p["zb:7"]["fields"] == ["TRANSPORT", "HAWKES", "MARKET"] and p["zb:7"]["market"] and not p["zb:7"]["text"] and "zb:9" not in p
@@ -83,7 +87,7 @@ def test_works_of_zbmath_get_the_fields_of_their_codes(tmp_path):
 
 
 def test_a_dead_zbmath_is_asked_three_times_and_loses_nothing(tmp_path):
-    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None)
+    quiet = dict(sleep=lambda s: None, log=lambda *a, **k: None, ask=EMPTY)
     tried = []
 
     def dead(q):
@@ -115,7 +119,7 @@ def test_a_strange_answer_is_refused():
 
 
 def test_every_field_has_phrases_and_sentences_cross_the_links():
-    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE", "LADDER", "NEWS", *outside.FIELDS}
+    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE", "LADDER", "NEWS", "ECON", *outside.FIELDS}
     assert set(kn.PHRASES) == fields == set(hl.FIELD_WORDS)
     lang = hl.Language({f"{f}.x@{w}": np.zeros(3) for f in ("ROUGH", "TOPOLOGY", "ZETA") for w in (5, 60)}, (5, 60))
     rng = np.random.default_rng(0)

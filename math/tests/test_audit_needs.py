@@ -15,7 +15,8 @@ def world(until=NOW, **atoms):
     return NS(lang=NS(atoms={k.replace("__", "."): v for k, v in atoms.items()}), m={"t": np.array([int(until * 1000)])})
 
 
-def test_wishes_age_close_and_stay_answered(tmp_path):
+def test_wishes_age_close_and_stay_answered(tmp_path, monkeypatch):
+    monkeypatch.setattr(needs, "of_economy", lambda seen: ())
     am.file_of(tmp_path).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside/forced.json").write_text('{"at": 9e15}')

@@ -76,6 +76,24 @@ def test_results_that_were_not_over_do_not_change_a_forecast():
     assert (f[now] == g[now]).all() and (f[enter >= FOLDS[1]] != g[enter >= FOLDS[1]]).any()
 
 
+def test_the_lesson_hears_every_source(tmp_path):
+    """Words of the news, the economy, other places, the footprint and the made translators reach the model, each at the last hour that was over."""
+    (tmp_path / "hypotheses").mkdir()
+    (tmp_path / "outside").mkdir()
+    np.savez(tmp_path / "minutes.npz", t=np.arange(1000) * 60_000)
+    fill = np.arange(0, 1000, 30)
+    for k, (file, names) in enumerate({"hypotheses/atoms.npz": ["ROUGH.price_delta@60", "ROUGH.price_delta@5", "TABLE.funding"], "hypotheses/made-atoms.npz": ["GAME.a7@60"], "outside/atoms.npz": ["FORCED.size_late@60"],
+                                       "footprint-atoms.npz": ["LADDER.poc_late@60"], "news-atoms.npz": ["NEWS.crypto_late@240", "NEWS.crypto_late@60"], "economy-atoms.npz": ["ECON.fear_place_whole@60"]}.items()):
+        np.savez(tmp_path / file, words=np.array(names), fill=fill, atoms=np.stack([100 * k + 10 * i + np.arange(len(fill)) / 100 for i in range(len(names))]).astype("f4"))
+    t = np.array([0, 59 * 60_000, 60 * 60_000, 999 * 60_000, 2000 * 60_000])
+    names, x = L.words(tmp_path, t)
+    assert names == ["ROUGH.price_delta", "GAME.a7", "FORCED.size_late", "LADDER.poc_late", "NEWS.crypto_late", "ECON.fear_place_whole"]
+    assert np.allclose(x[:4], np.array([0, 100, 200, 300, 410, 500]) + np.array([0, .01, .02, .33])[:, None]) and np.isnan(x[4]).all()
+    was = L.recipe(tmp_path)
+    (tmp_path / "economy-atoms.npz").unlink()
+    assert was != L.recipe(tmp_path) and was[1] == ["ECON", "FORCED", "LADDER", "NEWS", "ROUGH"]
+
+
 def test_distances_that_were_known_only_later_are_hidden():
     j = {"price": np.array([100.0, 100.0]), "tp": np.array([101.0, 102.0]), "sl": np.array([99.0, 99.0]), "variant": np.array([0, 1]), "variants": np.array(["BO_BREAK_ALL_BASE", "RV_GRID_ALL_BASE"])}
     tp, sl = L.distances("second_scalper", j)

@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import data, engine, evaluate, known as kn, known_classic, more_methods, news_methods, price_action, stats               # noqa: F401 (known_classic adds its methods)
+from . import data, economy_methods, engine, evaluate, known as kn, known_classic, more_methods, news_methods, price_action, stats               # noqa: F401 (known_classic adds its methods)
 from .engine import njit
 
 STRATEGY = ("known_methods", "1.0")
@@ -50,7 +50,8 @@ KNOWN = Suite(STRATEGY, kn.METHODS, "KNOWN", "known")
 MORE = Suite(("more_methods", "1.0"), more_methods.METHODS, "MORE", "more")                       # ``run_more``
 PRICE = Suite(("price_action", "1.0"), price_action.METHODS, "PA", "price")                       # ``run_price``
 NEWS = Suite(("news_trading", "1.0"), news_methods.METHODS, "NEWS", "news")                       # ``run_news``
-SUITES = (KNOWN, MORE, PRICE, NEWS)                                                                     # in the order they ran
+ECONOMY = Suite(("economy_trading", "1.0"), economy_methods.METHODS, "ECON", "economy")              # ``run_economy``
+SUITES = (KNOWN, MORE, PRICE, NEWS, ECONOMY)                                                                     # in the order they ran
 FRAMES = {"15M": 15, "1H": 60, "4H": 240, "1D": 1440}
 HOLD, LONG, WAIT, PAD, LEAST = 96, 300, 5, .1, .002
 ENTRIES, STOPS, TARGETS = ("now", "confirm", "pullback"), ("own", "atr"), ("1r", "2r", "3r", "own", "flip")

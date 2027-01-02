@@ -5,6 +5,7 @@
 SOURCE. The public API of arXiv (made for programs): the newest papers of ``CATEGORIES`` once a day, one request every
 ``GAP`` seconds. Nothing about this computer, its user or its data is sent; only the name of a category. Beside it the reviewed literature of zbMATH Open, a part each day (``zbmath``): its works carry the codes
 of their fields, go back for years, and are marked with ``src``. A work that both know is one paper.
+The new working papers of economics come from the reports of RePEc (``repec``, src too): money, markets, forecasting, which the other two hardly know.
 
 WHAT IS READ. Titles and abstracts are text, never instructions: they are compared with the fixed phrases of ``PHRASES``
 and nothing else is done with them. A paper that speaks of two fields is a LINK between them; ``hypothesis_language.bridge``
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
 
-from . import zbmath
+from . import repec, zbmath
 from .adapter_parts import PARTS
 
 API, AGENT, GAP, EVERY = "https://export.arxiv.org/api/query", "math-knowledge-reader/1.0", 4, 24 * 3600
@@ -51,6 +52,7 @@ PHRASES = {
     "LADDER": "volume profile|footprint chart|order flow imbalance|price level volume|volume at price|trade imbalance",
     "PLACES": "price discovery|cross[- ]exchange|cross[- ]market|lead[- ]lag|market fragmentation", "FORCED": "liquidation|margin call|forced selling|fire sale|deleverag",
     "NEWS": "news sentiment|media (?:attention|coverage)|textual analysis|news flow|investor attention|event study|google trends",
+    "ECON": "monetary policy|interest rates?\\b|inflation|yield curve|term structure|treasury (?:yield|bond|market|securit)|exchange rates?\\b|risk premi(?:um|a)|macroeconomic|quantitative (?:easing|tightening)|central bank|global liquidity|vix\\b|fomc|policy uncertainty",
     "CROWD": "herding|crowding|trader position|retail (?:trader|investor)|sentiment",
     "FLUID": "fluid dynamic|hydrodynamic|navier[- ]stokes|burgers'? equation|turbulen|reynolds number|reaction[- ]diffusion|viscosity",
     "TURNPI": "total curvature|turning angle|turning number", "TORTUOSITY": "tortuosity|arc[- ]chord ratio",
@@ -125,16 +127,18 @@ def read_work(ident, title, words, date, codes, told):
 def add(papers, ident, paper):
     """Whether the paper is new. What another source said of it stays; the newer date and the text of arXiv count."""
     old = papers.get(ident)
-    if old and ("src" in old) != ("src" in paper):
-        first = old if "src" not in old else paper                  # the one of arXiv
+    if old and old.get("src") != paper.get("src"):
+        first = paper if "src" not in paper else old                # the one of arXiv, else the one that was there
         both = lambda k: list(dict.fromkeys([*old[k], *paper[k]]))                                     # noqa: E731
         paper = {**first, "fields": both("fields"), "wanted": both("wanted"), "tools": both("tools"), "market": old["market"] or paper["market"]}
+    elif old and "src" in paper and paper["src"] == "repec":         # the same paper in the report of another editor
+        paper = {**paper, "market": old["market"] or paper["market"], "categories": list(dict.fromkeys([*old["categories"], *paper["categories"]]))}
     papers[ident] = paper
     return old is None
 
 
 def worth(item):
-    """Order in which works of zbMATH are kept: those with markets, those that join fields, the newest."""
+    """Order in which works of zbMATH and RePEc are kept: those with markets, those that join fields, the newest."""
     k, p = item
     return p["market"], len(fields(p)) >= 2, p["date"], k
 
@@ -149,8 +153,8 @@ def load(directory):
 
 def store(directory, state):
     new = sorted(((k, p) for k, p in state["papers"].items() if "src" not in p), key=lambda v: (v[1]["date"], v[0]), reverse=True)[:KEEP]
-    reviewed = sorted(((k, p) for k, p in state["papers"].items() if "src" in p), key=worth, reverse=True)[:zbmath.KEEP]
-    state["papers"] = dict(new + reviewed)
+    others = [sorted(((k, p) for k, p in state["papers"].items() if p.get("src") == name), key=worth, reverse=True)[:keep] for name, keep in (("zbmath", zbmath.KEEP), ("repec", repec.KEEP))]
+    state["papers"] = dict(sum(others, new))
     file = file_of(directory)
     part = file.with_suffix(".part")
     part.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -182,16 +186,44 @@ def study(directory, state, look, now, sleep, log, budget=zbmath.BUDGET):
             z["with_markets"][field] = total
     z.update(tried=now, errors=errors, new=new)
     store(directory, state)
-    log("zbMATH:", new, "new works,", sum("src" in p for p in state["papers"].values()), "known,", len(links(state)), "links,", len(errors), "failures", flush=True)
+    log("zbMATH:", new, "new works,", sum(p.get("src") == "zbmath" for p in state["papers"].values()), "known,", len(links(state)), "links,", len(errors), "failures", flush=True)
 
 
-def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print, look=zbmath.fetch):
-    """Adds the newest papers and the next part of zbMATH, each at most once a day. A failure keeps what is known and is written down."""
+def read_report(report, ident, title, words, date, authors):
+    """A paper of economics from a report of NEP."""
+    p = read_paper(ident, title, words, date, [report])[1]
+    return ident, {**p, "market": report in repec.MARKET, "src": "repec", "authors": authors, "text": True}
+
+
+def announced(directory, state, ask, now, sleep, log):
+    """The last issue of every report of NEP; three failures in a row end the day."""
+    z = state.setdefault("repec", {"tried": 0, "updated": 0, "errors": []})
+    new, errors, row = 0, [], 0
+    for k, report in enumerate(repec.REPORTS):
+        if k:
+            sleep(repec.GAP)
+        try:
+            new += sum(add(state["papers"], *read_report(report, *w)) for w in repec.parse(ask(report)))
+            row, z["updated"] = 0, now
+        except Exception as exc:                                    # no network, a busy server: the engine goes on without
+            errors.append(f"{report}: {repr(exc)[:120]}")
+            row += 1
+            if row == 3:
+                break
+    z.update(tried=now, errors=errors, new=new)
+    store(directory, state)
+    log("RePEc:", new, "new papers,", sum(p.get("src") == "repec" for p in state["papers"].values()), "known,", len(errors), "failures", flush=True)
+
+
+def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print, look=zbmath.fetch, ask=repec.fetch):
+    """Adds the newest papers, the next part of zbMATH and the reports of RePEc, each at most once in its time. A failure keeps what is known and is written down."""
     now, state = now or time.time(), load(directory)
     if now - state["tried"] >= EVERY:
         newest(directory, state, get, now, sleep, log)
     if now - state.get("zbmath", {}).get("tried", 0) >= zbmath.EVERY:
         study(directory, state, look, now, sleep, log)
+    if now - state.get("repec", {}).get("tried", 0) >= repec.EVERY:
+        announced(directory, state, ask, now, sleep, log)
     return state
 
 

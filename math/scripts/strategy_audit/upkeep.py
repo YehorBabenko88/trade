@@ -5,6 +5,7 @@
 ``book``      once a day: the minutes and seconds of the days whose archives have arrived since, and the table of the order book
 ``history``   every ``HISTORY`` days: the export of the minutes and of the hourly footprint, on which all calculations stand
 ``news``      once a day: the files of GDELT that are missing, and all days as one table (``gdelt``); the chart is fed by the service ``news``
+``economy``   once a day: yields, dollar, VIX, liquidity from their offices (``economy``)
 ``observer``  once a day: ``observer.look``
 ``traders``   once a day, ten minutes: public positions of other traders (``traders``)
 ``winners``   every ``WINNERS`` days, twenty minutes: winners laid over losers for every strategy again (``winners_losers``)
@@ -35,6 +36,7 @@ def steps(directory):
     return {"history": (HISTORY * DAY, [("data", "export", d), ("footprint_bars", "export", d, "1H")]),
             "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
             "news": (DAY, [("gdelt", "fetch", d), ("gdelt", "join", d)]),
+            "economy": (DAY, [("economy", "fetch", d)]),
             "observer": (DAY, [("observer", "look", d)]),
             "traders": (DAY, [("traders", "collect", d, "10")]),
             "copying": (7 * DAY, [("run_traders", "assess", d)]),

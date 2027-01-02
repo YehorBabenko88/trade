@@ -39,7 +39,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, monte_carlo, needs, news_words, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
+from . import adapter_maker, angles, auto_search, books, data, economy_words, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, monte_carlo, needs, news_words, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -468,6 +468,7 @@ def open_world(directory, wait=pace):
     words.update(outside.atoms(directory, m, fill))
     words.update(footprint_words.atoms(directory, m, fill))
     words.update(news_words.atoms(directory, m, fill))
+    words.update(economy_words.atoms(directory, m, fill))
     world = World(m, fill, words, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
     world.lang.hints = hints_of(directory, world.lang.atoms)
@@ -575,7 +576,8 @@ def map_of(directory, world, done, records, state):
     newest = sorted(((x["date"], k) for k, x in state["papers"].items() if len(x["fields"]) >= 2 and "src" not in x), reverse=True)
     first = [k for _, k in newest if state["papers"][k]["market"]][:20]
     rest = [k for _, k in newest if k not in first][:20]
-    shelf = sorted(((len(knowledge.fields(x)), x["date"], k) for k, x in state["papers"].items() if "src" in x and x["market"] and len(knowledge.fields(x)) >= 2), reverse=True)[:25]
+    shelf = sorted(((len(knowledge.fields(x)), x["date"], k) for k, x in state["papers"].items() if x.get("src") == "zbmath" and x["market"] and len(knowledge.fields(x)) >= 2), reverse=True)[:25]
+    told = sorted(((x["market"], x["date"], k) for k, x in state["papers"].items() if x.get("src") == "repec" and knowledge.fields(x)), reverse=True)[:25]
     reviewed = state.get("zbmath", {})
     return {"strategy": "ENGINE", "verdict": "карта движка", "made_ms": int(time.time() * 1000), "minutes_until": int(world.m["t"][-1]),
             "fields": [{"id": f, "name": hl.FIELD_WORDS[f], "words": len(w), "papers": count.get(f, 0), "tested": tested.count(f), "made": f in knowledge.WANTED_IDS.values()} for f, w in sorted(world.lang.fields.items())],
@@ -588,9 +590,10 @@ def map_of(directory, world, done, records, state):
                          "needed_p": r["walk_forward"]["needed_p"], "sealed_bps": r["holdout"].get("net_bps"), **seen[r["strategy"]]} for r in closest],
             "needs": needs.listed(needs.collect(directory, world, records, state)), "observer": observer.told(directory),
             "hints": [{"word": hl.words(w), "weight": v} for w, v in sorted(world.lang.hints.items(), key=lambda x: -x[1]) if w.endswith("@60") or w.startswith("TABLE.")][:12],
-            "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "reviewed": sum("src" in x for x in state["papers"].values()), "reviewed_ms": int(reviewed.get("updated", 0) * 1000), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": [{**w, "made": sum(a["field"] == knowledge.WANTED_IDS[w["field"]] for a in made["adapters"])} for w in knowledge.wanted(state) if w["field"] in knowledge.WANTED_IDS],
+            "knowledge": {"updated_ms": int(state["updated"] * 1000), "papers": len(state["papers"]), "reviewed": sum(x.get("src") == "zbmath" for x in state["papers"].values()), "economics": sum(x.get("src") == "repec" for x in state["papers"].values()), "reviewed_ms": int(reviewed.get("updated", 0) * 1000), "new": state.get("new", 0), "errors": state["errors"][:3], "wanted": [{**w, "made": sum(a["field"] == knowledge.WANTED_IDS[w["field"]] for a in made["adapters"])} for w in knowledge.wanted(state) if w["field"] in knowledge.WANTED_IDS],
                           "recent": [{"id": k, **{f: state["papers"][k][f] for f in ("title", "date", "market")}, "fields": [hl.FIELD_WORDS[f] for f in state["papers"][k]["fields"]]} for k in first + rest],
-                          "shelf": [{"id": k, "title": state["papers"][k]["title"], "date": d, "fields": [hl.FIELD_WORDS[f] for f in knowledge.fields(state["papers"][k])]} for _, d, k in shelf]}}
+                          "shelf": [{"id": k, "title": state["papers"][k]["title"], "date": d, "fields": [hl.FIELD_WORDS[f] for f in knowledge.fields(state["papers"][k])]} for _, d, k in shelf],
+                          "reports": [{"id": k, "title": state["papers"][k]["title"], "authors": state["papers"][k]["authors"][:3], "date": d, "fields": [hl.FIELD_WORDS[f] for f in knowledge.fields(state["papers"][k])]} for _, d, k in told]}}
 
 
 def entries(directory, world, market, all_):

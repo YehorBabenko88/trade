@@ -5,6 +5,7 @@ import {METHODS, parse, reason, setting, shape, settingRows, summary} from '../.
 import {MORE} from '../../terminan/static/more_words.js';
 import {TRIGGERS, CONTEXTS} from '../../terminan/static/price_words.js';
 import {NEWS_LINES, NEWS_RULES} from '../../terminan/static/news_words.js';
+import {ECONOMY_LINES, ECONOMY_OWN, ECONOMY_RULES, ECONOMY_TOLD} from '../../terminan/static/economy_words.js';
 import {LINES as CHART_LINES} from '../../terminan/static/news_events.js';
 import '../../terminan/static/strategy_reason.js';
 
@@ -72,6 +73,18 @@ test('levels, circles, fan and figures are drawn where the rules put them', () =
   assert.equal(R.shape('KNOWN_1H_TREND_MACD_WF', {...d, points: []}), null);
 });
 
+test('the economy has words for every method, and no other', () => {
+  const read = f => readFileSync(new URL('../../../math/scripts/strategy_audit/' + f, import.meta.url), 'utf8'), source = read('economy_methods.py');
+  const names = (text, at) => [...text.match(at)[1].matchAll(/"([A-Z0-9]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...names(read('economy.py'), /^GOOD = \{(.*)\}/m), 'MACRO'], Object.keys(ECONOMY_LINES));
+  assert.deepEqual(names(source, /^RULES = \((.*)\)/m).flatMap(r => [r, r + 'FADE']), Object.keys(ECONOMY_RULES));
+  assert.deepEqual(names(source, /^TOLD, FELT = \((.*?)\)/m), Object.keys(ECONOMY_TOLD));
+  assert.deepEqual(names(source, /^for _k in \((.*)\):/m).flatMap(k => ['MATH_' + k, `MATH_${k}_FADE`]), Object.keys(ECONOMY_OWN).filter(k => k.startsWith('MATH')));
+  assert.equal(R.title('ECON_4H_FEAR_SHOCK_WF'), 'Индекс страха VIX: по резкому изменению · 4ч · параметры по прошлому');
+  assert.equal(R.title('ECON_1D_FED_RATE2_WITH_BASE'), 'Новости о ставках и центробанках и доходность США на 2 года · 1д · заданные параметры');
+  assert.equal(R.title('ECON_1H_FOMC_DRIFT_WF'), 'Лонг перед решением ФРС · 1ч · параметры по прошлому'); assert.equal(R.title('WL_ECON_MATH_FAIR'), 'экономика: Биткоин против экономики: возврат · отбор по прошлым сделкам');
+  for (const bad of ['ECON_1H_RATE2_WF', 'ECON_1H_toString_SHOCK_WF', 'ECON_1H_RATE2_valueOf_WF', 'ECON_1H_FED_RATE2_SHOCK_WF']) assert.equal(parse(bad), null);
+});
 test('the news have words for every line and rule, and no other', () => {
   const source = readFileSync(new URL('../../../math/scripts/strategy_audit/news_methods.py', import.meta.url), 'utf8');
   const rules = [...source.match(/^RULES = \((.+)\)/m)[1].matchAll(/"([A-Z]+)"/g)].map(m => m[1]);

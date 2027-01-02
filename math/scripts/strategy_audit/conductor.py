@@ -1,4 +1,4 @@
-"""All strategies at once, and at every moment the one that suits the market now: by regime, place of the price, flow, crowd, news.
+"""All strategies at once, and at every moment the one that suits the market now: by regime, place of the price, flow, crowd, news, economy.
 
     python -m strategy_audit.conductor offers <directory>      (conductor-offers.npz: every entry of every method with its surroundings)
     python -m strategy_audit.conductor choose <directory>      (conductor-choice.npz, audit-conductor.json: the rules)
@@ -16,6 +16,7 @@ SURROUNDINGS (``CONTEXTS``), each cut by bounds written here, signed to the trad
     VOL volatility of the day    TREND move of the day    REGIME both    PLACE nearest thing to the price: an untouched level in front or behind, an untouched
     POC in front or behind, the mean price of the day, nothing    REGIME_PLACE both    FLOW delta of 15 minutes and speed of the tape    SESSION    CROWD how many methods
     fired in this direction within half an hour less those against it    DERIV funding and open interest    NEWS, NEWS_REGIME ``news_methods``
+    ECON the month of the economy (``economy``, line MACRO) for or against the trade (added on 2 January 2027, before the first run)
     NONE no surroundings: who has earned lately    ALL the sum of what each of them adds    RULES by hand (``allowed``): at a level methods of levels, at a
     POC those of POCs, in a trend those of trend, in a calm market those of return, on a fast tape those of the tape; among them who has earned lately
 SCORE. Mean past net result of the method in these surroundings, drawn towards the method's own mean, which is drawn towards zero, each as if by ``K`` more
@@ -23,7 +24,7 @@ trades; older trades count half every ``HALF`` days. Less ``Z`` standard errors.
 SETTINGS. HALF x K x Z x BOUND x SLOTS (one position, or three of a third) for every surrounding: ``settings()``. For each half year from July 2021 the
 setting with the best t of weekly results over all time before (its trades over a week before) is used: ``COND_<SURROUNDING>`` among its own settings, ``COND_BEST``
 among all, ``COND_CAREFUL`` the same but it stands aside for the half year when that t is below ``CARE``.
-MODEL. Gradient boosting (``run_learning.teach``) on everything ``winners_losers`` knows, the past of the method in all surroundings, and the news:
+MODEL. Gradient boosting (``run_learning.teach``) on everything ``winners_losers`` knows, the past of the method in all surroundings, the economy, and the news:
 ``COND_MODEL``; ``COND_MODEL_NONEWS`` without the news, so that one sees what they are worth; a share ``TAUGHT`` of the trades, drawn by lot, teaches.
 LUCK. ``COND_LUCK``: the same procedure as BEST where every method is judged by the past of another one; ``COND_RANDOM``: any offer when a place is free;
 ``COND_MODEL_LUCK``: taught on results moved along their time. 2026 is sealed: reported once, chooses nothing.
@@ -39,23 +40,24 @@ from pathlib import Path
 
 import numpy as np
 
-from . import data, evaluate, news_methods as nm, run_learning as L, stats, winners_losers as W
+from . import data, economy, evaluate, news_methods as nm, run_learning as L, stats, winners_losers as W
 from .engine import njit
 from .moving_report import bp
 
 STRATEGY = ("conductor", "1.0")
 SEALED, FOLDS, WEEK, HORIZON = L.SEALED, L.FOLDS, L.WEEK, L.HORIZON
 HALVES, KS, ZS, BOUNDS, SLOTS = (30, 90, 180, 365), (50, 200), (0, 1, 2), (0, 5, 10, 20), (1, 3)
-NEAR, CARE, LEAST, TAUGHT = .15, 2.0, 100, .25
+NEAR, CARE, LEAST, TAUGHT, MONTH = .15, 2.0, 100, .25, .75
 FOUND_IN = {"math_hypotheses": evaluate.ms("2024-01-01")}
-CONTEXTS = {"NONE": 1, "VOL": 3, "TREND": 3, "REGIME": 9, "PLACE": 6, "REGIME_PLACE": 54, "FLOW": 6, "SESSION": 5, "CROWD": 5, "DERIV": 6, "NEWS": 6, "NEWS_REGIME": 54}
+CONTEXTS = {"NONE": 1, "VOL": 3, "TREND": 3, "REGIME": 9, "PLACE": 6, "REGIME_PLACE": 54, "FLOW": 6, "SESSION": 5, "CROWD": 5, "DERIV": 6, "NEWS": 6, "NEWS_REGIME": 54, "ECON": 4}
 POLICIES = (*CONTEXTS, "ALL", "RULES")
 WORDS = {"VOL": ("тихо", "обычно", "бурно"), "TREND": ("день против сделки", "день без направления", "день по направлению сделки"),
          "PLACE": ("у нетронутого уровня впереди", "у нетронутого уровня позади", "у POC впереди", "у POC позади", "у средней цены дня", "вдали от уровней"),
          "FLOW": ("дельта против", "дельта ровная", "дельта за", "быстрая лента, дельта против", "быстрая лента, дельта ровная", "быстрая лента, дельта за"),
          "SESSION": ("Азия", "Европа", "США", "ночь", "выходные"), "CROWD": ("многие против", "больше против", "поровну", "больше за", "многие за"),
          "DERIV": ("фандинг платит сделке, ОИ падает", "фандинг платит сделке, ОИ растёт", "фандинг ровный, ОИ падает", "фандинг ровный, ОИ растёт", "сделка платит фандинг, ОИ падает", "сделка платит фандинг, ОИ растёт"),
-         "NEWS": ("новости неизвестны", "новостей не больше обычного", "всплеск новостей о крипте, тон за сделку", "всплеск новостей о крипте, тон против", "всплеск новостей о крипте без тона", "всплеск мировых новостей")}
+         "NEWS": ("новости неизвестны", "новостей не больше обычного", "всплеск новостей о крипте, тон за сделку", "всплеск новостей о крипте, тон против", "всплеск новостей о крипте без тона", "всплеск мировых новостей"),
+         "ECON": ("экономика неизвестна", "экономический фон против сделки", "экономический фон ровный", "экономический фон за сделку")}
 GROUPS = {  # of methods, for RULES
     "LEVEL": r"^(LEV|UT_LVL|UR_LVL|SIT|SMC|DENS|TAPE)_|^KNOWN_(FIB|DAY|FRACTAL|FIGURE)|^PA_|^AUD_.*(LEVEL|STOP|SWEEP)", "POC": r"POC|VALUE|PROFILE|VWAP",
     "TREND": r"TREND|BREAK|MOMENT|DONCH|TURTLE|SUPER|IMPULSE|FOLLOW", "RETURN": r"^(GRID|VOL)_|REVERS|FADE|BOUNCE|RECLAIM|MEAN|RSI|BOLL|AGAINST|DIVERG|EXHAUST|CLIMAX",
@@ -69,7 +71,7 @@ def cut(x, *bounds):
     return np.where(np.isfinite(x), np.searchsorted(bounds, np.nan_to_num(x), side="right"), (len(bounds) + 1) // 2 if len(bounds) % 2 == 0 else 0)
 
 
-def surroundings(x, names, side, when, news):
+def surroundings(x, names, side, when, news, eco=None):
     """{context: number of the cell} of every (moment, direction); ``x`` holds the parameters of ``winners_losers``."""
     at = {n: x[:, k] for k, n in enumerate(names)}
     out = {"NONE": np.zeros(len(x), "i8"), "VOL": np.clip(np.nan_to_num(at["volatility_rank"], nan=1), 0, 2).astype("i8")}
@@ -88,7 +90,15 @@ def surroundings(x, names, side, when, news):
     out["REGIME_PLACE"] = 6 * out["REGIME"] + out["PLACE"]
     out["NEWS"] = news_cells(news, when, side)
     out["NEWS_REGIME"] = 9 * out["NEWS"] + out["REGIME"]
+    out["ECON"] = economy_cells(eco, when, side)
     return out
+
+
+def economy_cells(eco, when, side):
+    if eco is None:
+        return np.zeros(len(when), "i8")
+    z = eco.lines["MACRO"].at("month", when) * side
+    return np.where(np.isfinite(z), 1 + np.searchsorted((-MONTH, MONTH), np.nan_to_num(z), side="right"), 0).astype("i8")
 
 
 def news_cells(table, when, side):
@@ -165,7 +175,7 @@ def offers(directory):
     q, at = {k: v[there] for k, v in q.items()}, at[there]
     side, when = np.where(key % 2 == 1, 1, -1), m["t"][key // 2]
     table = nm.use(directory) if (Path(directory) / "news.npz").exists() else None
-    cells = {k: v[at].astype("i2") for k, v in surroundings(x, columns, side, when, table).items()}
+    cells = {k: v[at].astype("i2") for k, v in surroundings(x, columns, side, when, table, economy.load(directory)).items()}
     cells["CROWD"] = cut(crowd_of(q["enter"] // data.MIN, q["unit"], q["side"], len(names), 30).astype("f8"), -10, -2.5, 2.5, 10).astype("i2")
     part = Path(directory) / "conductor-offers.part.npz"
     np.savez(part, names=np.array(names), sources=np.array(["|".join(trades[n]["source"]) for n in names]), at=at, allowed=allowed(names, q["unit"], cells),
@@ -270,7 +280,7 @@ class Offers:
             mean, error, _, own = past_of(self.enter, self.over, self.by_over, unit, self.cells[c], self.net, len(self.names), count, half * data.DAY, k)
             if c == "NONE":
                 first, total = (mean, error), mean.copy()
-            elif first and c in ("VOL", "TREND", "PLACE", "FLOW", "SESSION", "CROWD", "DERIV", "NEWS"):
+            elif first and c in ("VOL", "TREND", "PLACE", "FLOW", "SESSION", "CROWD", "DERIV", "NEWS", "ECON"):
                 total = total + (mean - own)
             yield c, mean, error
         if first and only in (None, "ALL"):
@@ -444,7 +454,7 @@ def choose(directory):
 # ------------------------------------------------------------------ learning
 
 NEWS_LINES = ("CRYPTO", "RULES", "CRIME", "MONEY", "FED", "INFLATION", "MARKETS", "TRADE", "WAR", "WORLD", "CONFLICT")
-MEMORY = ("NONE", "REGIME", "PLACE", "FLOW", "CROWD", "NEWS")
+MEMORY = ("NONE", "REGIME", "PLACE", "FLOW", "CROWD", "NEWS", "ECON")
 
 
 def teach(directory):
@@ -460,8 +470,11 @@ def teach(directory):
         burst, tone, _ = table.at(line, when, 4)
         news += [burst, tone * side]
     news_names = [f"news_{line.lower()}_{w}" for line in NEWS_LINES for w in ("burst", "tone")]
-    features = np.column_stack([*news, x]).astype("f4")
-    del x, news
+    eco = economy.load(directory)
+    told = [] if eco is None else [eco.lines[n].at(what, when) * (economy.GOOD.get(n, 1) * side if what == "month" else 1) for n in economy.LINES for what in ("month", "place")]
+    columns = [*(f"econ_{n.lower()}_{w}" for n in economy.LINES for w in ("month", "place") if told), *columns]
+    features = np.column_stack([*news, *told, x]).astype("f4")
+    del x, news, told
     own = [o.unit, o.q["side"], o.q["tp"], o.q["sl"]]
     for c in MEMORY:
         mean, error, many, _ = past_of(o.enter, o.over, o.by_over, o.unit, o.cells[c], o.net, len(o.names), CONTEXTS[c], 90 * data.DAY, 50)

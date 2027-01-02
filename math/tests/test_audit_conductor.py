@@ -93,9 +93,9 @@ def test_surroundings():
     row = dict.fromkeys(names, 1.0) | {"volatility_rank": 2, "ret_1d": .03, "volatility_1d": .03, "delta_15m": -.3, "speed_x": 2, "hour": 14, "weekday": 2, "funding": -1e-4, "oi_1d": .01, "POC_1D_back": .05}
     x = np.array([[row[n] for n in names], [np.nan] * len(names)])
     c = {k: v[0] for k, v in co.surroundings(x, names, np.array([1, 1]), np.array([START, START]), None).items()}
-    told = {k: co.WORDS[k][c[k]] for k in ("VOL", "TREND", "PLACE", "FLOW", "SESSION", "DERIV", "NEWS")}
+    told = {k: co.WORDS[k][c[k]] for k in ("VOL", "TREND", "PLACE", "FLOW", "SESSION", "DERIV", "NEWS", "ECON")}
     assert told == {"VOL": "бурно", "TREND": "день по направлению сделки", "PLACE": "у POC позади", "FLOW": "быстрая лента, дельта против", "SESSION": "США",
-                    "DERIV": "фандинг платит сделке, ОИ растёт", "NEWS": "новости неизвестны"}
+                    "DERIV": "фандинг платит сделке, ОИ растёт", "NEWS": "новости неизвестны", "ECON": "экономика неизвестна"}
     assert c["REGIME"] == 8 and all(0 <= c[k] < n for k, n in co.CONTEXTS.items() if k in c)
     assert all(len(w) == co.CONTEXTS[k] for k, w in co.WORDS.items())
 

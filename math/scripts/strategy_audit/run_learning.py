@@ -11,6 +11,9 @@ A strategy counts as a whole: its weight is the same whether it made ten thousan
 INPUTS. What was known before the minute of the entry: tape, order book, clusters, candles, derivatives (``run_untouched.Known``, signed
 to the trade), the words of the mathematical adapters on hourly bars (``hypothesis_spaces``; the last half hour that was
 complete), which strategy it is, its side and the distances to its take-profit and stop. No price, no date.
+SINCE 2 JANUARY 2027 (``RECIPE`` 2, written before its first run): also the words of the other places (Binance, Coinbase, forced closings, large traders), of the footprint,
+of the news (GDELT), of the economy, and those of the translators the engine made itself (``MORE_WORDS``); all on hourly bars. Before it the learning knew none of them.
+A word that is missing for a file's years is unknown, not zero. Another ``RECIPE`` or another set of words teaches anew even when no journal changed.
 THE SETTING AND THE STATISTICS (added on 30 December 2026, before its first run). What the same setting of the strategy (its variant) and the strategy
 as a whole earned on average in the ``RECORD`` days before the entry, by trades whose 30 days were over by then, drawn towards zero as if by
 ``DOUBT`` more trades without a result; and how many such trades of the setting there were. Always the results of the kind that is being taught.
@@ -65,22 +68,46 @@ PARAMS = {"objective": "regression", "num_leaves": 63, "learning_rate": .05, "mi
 STORED = 5_000                       # trades per strategy on the page; the results use all
 PAST = ("setting_past_bp", "setting_past_trades", "strategy_past_bp")
 OWN = ("strategy", "side", "take_profit_bp", "stop_bp", *PAST)
+RECIPE = 2
+MORE_WORDS = ("hypotheses/made-atoms.npz", "outside/atoms.npz", "footprint-atoms.npz", "news-atoms.npz", "economy-atoms.npz")
 WITHOUT_FUNDING = ("legacy_grid", "volatility_harvest", "poc_reversion")     # these journals never counted it
 
 
 # ------------------------------------------------------------------ inputs
 
+def spoken(directory):
+    """[(file, its words that are taught, their rows)]: mathematics first, then ``MORE_WORDS`` as far as they are there."""
+    out = []
+    for name in ("hypotheses/atoms.npz", *MORE_WORDS):
+        file = Path(directory) / name
+        if file.exists():
+            with np.load(file) as f:
+                names = f["words"].tolist()
+            pick = [k for k, w in enumerate(names) if w.endswith("@60") and (name in MORE_WORDS or w.split(".")[0] in hs.SPACES)]
+            out.append((file, [names[k].split("@")[0] for k in pick], pick))
+    return out
+
+
 def words(directory, t):
-    """Mathematical words on hourly bars at the last moment not later than ``t`` (at most an hour old)."""
-    from .run_hypotheses import folder
-    with np.load(folder(directory) / "atoms.npz") as f:
-        names, fill, atoms = f["words"].tolist(), f["fill"], f["atoms"]
-    pick = [k for k, w in enumerate(names) if w.endswith("@60") and w.split(".")[0] in hs.SPACES]
+    """The words on hourly bars at the last moment not later than ``t`` (at most an hour old)."""
     with np.load(Path(directory) / "minutes.npz") as f:
-        when = f["t"][fill]
-    k = np.searchsorted(when, t, side="right") - 1
-    ok = (k >= 0) & (t - when[np.maximum(k, 0)] <= 3_600_000)
-    return [names[q].split("@")[0] for q in pick], np.where(ok, atoms[pick][:, np.maximum(k, 0)], np.nan).astype("f4").T
+        minutes = f["t"]
+    plan = spoken(directory)
+    out, names = np.empty((len(t), sum(len(p) for _, _, p in plan)), "f4"), []
+    for file, some, pick in plan:
+        with np.load(file) as f:
+            when, atoms = minutes[f["fill"]], f["atoms"]
+        k = np.searchsorted(when, t, side="right") - 1
+        ok, k = (k >= 0) & (t - when[np.maximum(k, 0)] <= 3_600_000), np.maximum(k, 0)
+        for q in pick:                                                           # one by one: millions of moments
+            out[:, len(names) + pick.index(q)] = np.where(ok, atoms[q][k], np.nan)
+        names += some
+    return names, out
+
+
+def recipe(directory):
+    """What the lesson is made of, apart from the trades. Words that the engine itself makes every day do not call for a new lesson."""
+    return [RECIPE, sorted({w.split(".")[0] for file, some, _ in spoken(directory) if file.name != "made-atoms.npz" for w in some})]
 
 
 def known(directory, m, fill, side):
@@ -317,7 +344,7 @@ def record(name, rows, offers, y, enter, leave, trials, extra):
 
 
 def learn(directory):
-    began, m = time.time(), data.load(directory)
+    began, m, made_of = time.time(), data.load(directory), recipe(directory)
     x, names, variants, fill, side, at = rows_of(directory, m)
     print(len(x), "trades of", len(names), "strategies,", len(fill), "different moments", round(time.time() - began), "s", flush=True)
     market, a = known(directory, m, fill, side)
@@ -389,7 +416,7 @@ def learn(directory):
     np.savez_compressed(part, **arrays)
     os.replace(part, part.with_name("learning-trades.npz"))
     out["hints"] = hints(columns, early["REAL"], early["SHUFFLED"])
-    out |= {"names": names, "variants": variants, "marks": marks(directory), "seconds": round(time.time() - began)}
+    out |= {"names": names, "variants": variants, "marks": marks(directory), "recipe": made_of, "seconds": round(time.time() - began)}
     part = Path(directory) / "audit-learning.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(part, part.with_name("audit-learning.json"))
@@ -490,7 +517,8 @@ def refresh(directory):
     began = time.time()
     step("journal_export", str(directory))
     file = Path(directory) / "audit-learning.json"
-    if file.exists() and json.loads(file.read_text(encoding="utf-8"))["marks"] == marks(directory):
+    last = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+    if last.get("marks") == marks(directory) and last.get("recipe") == recipe(directory):
         print("learning: nothing new", flush=True)
         return False
     for module, what in (("run_moving", "minutes"), ("run_moving", "assess"), ("run_moving", "publish"), ("run_learning", "learn"), ("run_learning", "publish")):
