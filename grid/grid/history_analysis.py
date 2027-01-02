@@ -15,7 +15,8 @@ instances of the same builders, from a durable cursor
 - archive discovery for the symbol finished (``done`` or ``unavailable``);
 - no archive day at or after the cursor is still ``queued``/``retry``/``running``
   (the replay never runs ahead of a day that may still change: features are
-  stateful, and a consumed minute is immutable for the archive materializer);
+  stateful, and the archive materializer replaces a consumed minute only when
+  the live stream had missed trades of it);
 - the first live (non-archive) minute: from there the live pipeline owns the
   symbol, with the state the replay persisted.
 
