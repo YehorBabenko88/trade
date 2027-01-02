@@ -721,11 +721,14 @@ export function createCurtain(host) {
   // ------------------------------------------------------------ public
   return {
     // The chart's price range that puts prices on the ladder's rows, or null (not tied / no ladder).
-    priceFrame(ph) {
+    // With the curtain closed the candles come first: hours and days do not fit the ladder's rows and keep their own scale.
+    priceFrame(ph, candles = null) {
       if (!V.settings.tie) return null;
       const f = host.ladderFrame(); if (!f) return null;
       const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.offset});
-      return C.chartRangeFor(scale, ph);
+      const range = C.chartRangeFor(scale, ph);
+      if (!V.settings.open && candles) { V.holds = C.frameHolds(range, candles, V.holds); if (!V.holds) return null; }
+      return range;
     },
     tied: () => V.settings.tie,
     // Width kept for the running candle beside the tape: the curtain is open and its rows are the ladder's rows.

@@ -175,3 +175,13 @@ test('cell colours follow the dominant side with intensity by share', () => {
   assert.ok(C.easeOutCubic(0) === 0 && C.easeOutCubic(1) === 1 && C.easeOutCubic(0.5) > 0.5);
   assert.equal(C.tweenAt({from: 0, to: 10, t0: 0, dur: 100}, 100), 10);
 });
+
+test('the ladder lends its price range only to candles it can show', () => {
+  const frame = {hi: 101, lo: 99};
+  assert.equal(C.frameHolds(frame, {hi: 100.5, lo: 99.5}), true);   // minutes
+  assert.equal(C.frameHolds(frame, {hi: 110, lo: 90}), false);      // hours
+  assert.equal(C.frameHolds(frame, {hi: 120, lo: 110}), false);     // the ladder stands elsewhere
+  const near = {hi: 101.3, lo: 99};                                 // 87 % shown: as it was
+  assert.equal(C.frameHolds(frame, near, true), true);
+  assert.equal(C.frameHolds(frame, near, false), false);
+});

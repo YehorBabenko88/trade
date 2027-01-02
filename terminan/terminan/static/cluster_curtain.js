@@ -218,6 +218,17 @@ export function chartRangeFor(scale, ph, top = 6) {
 }
 
 /**
+ * May the ladder's price range (frame) serve candles that span lo..hi? Only while it
+ * shows nearly all of them; `was` keeps the answer from flickering at the border.
+ */
+export function frameHolds(frame, candles, was = false) {
+  const span = candles.hi - candles.lo;
+  if (!(span > 0)) return true;
+  const shown = Math.min(frame.hi, candles.hi) - Math.max(frame.lo, candles.lo);
+  return shown / span >= (was ? 0.8 : 0.9);
+}
+
+/**
  * Display step in ticks: the smallest multiple of `base` that is >= minMult
  * and, while it is not too coarse, tall enough for text. When even `maxMult`
  * is too low the levels show colour only (`text: false`).

@@ -634,7 +634,7 @@ function drawChart() {
   for (const v of extra) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
   const pad = Math.max(hi - lo, span0) * 0.06; hi += pad; lo -= pad;
   // Ladder tied to the chart (cluster curtain): the ladder's rows set the price scale.
-  const tied = CURTAIN && CURTAIN.priceFrame(ph); if (tied) { hi = tied.hi; lo = tied.lo; }
+  const tied = CURTAIN && CURTAIN.priceFrame(ph, {hi, lo}); if (tied) { hi = tied.hi; lo = tied.lo; }
   const y = p => 6 + (hi - p) / (hi - lo) * (ph - 12), py = Y => hi - (Y - 6) / (ph - 12) * (hi - lo);
   const xAt = i => lane && i === end - 1 ? pw - lane / 2 : (i - start + 0.5) * dx;
   S.chartBox = {pw, ph, start, end, dx, lane, tied: !!tied, y, py, xAt, hi, lo, rowCount: rows.length, lastTime: rows.at(-1)?.t};
