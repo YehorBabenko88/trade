@@ -66,7 +66,7 @@ RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk"
             ("footprint_scalp", "1.0"), ("flow_scalp", "1.0"), ("level_liquidation", "1.0"), ("trader_rules", "1.0"),
             ("winners_losers", "1.0"), ("hedge_pairs", "1.0"), ("auto_search", "1.0"), ("tape_patterns", "1.0"), ("market_models", "1.0"), ("phase_sphere", "1.0"),
             ("more_methods", "1.0"), ("price_action", "1.0"), ("accounts", "1.0"), ("news_trading", "1.0"), ("conductor", "1.0"), ("economy_trading", "1.0"),
-            ("channel_sweep", "1.0"))
+            ("channel_sweep", "1.0"), ("pattern_timeframes", "1.0"))
 VERSIONS = dict((*WALKED, *BOOK_STRATEGIES, AUDIT, UNTOUCHED, SCALPER, *RESEARCH))
 LOCK_KEY = 0x534A4E31          # one walk at a time across the fleet
 STEP_MINUTES = 60 * 1440
