@@ -10,7 +10,7 @@ const pc = v => fin(v) ? (v > 0 ? '+' : '') + num(v, 1) + ' %' : '—';
 export const chance = p => p == null ? '—' : p < 1e-4 ? '< 0,01 %' : num(p * 100, p < .01 ? 3 : 1) + ' %';
 const FAMILY = {level_situations: 'Ситуации у уровней', grid_baskets: 'Сетки и усреднение', neural_walk: 'Нейросети', math_hypotheses: 'Гипотезы матдвижка', moving_exits: 'Подвижные стоп и цель',
   learned_filter: 'Обучение на всех сделках', second_scalper: 'Скальпинг', smart_money: 'Смарт-мани и гэпы', known_methods: 'Известные методы: дельта, OI, Фибоначчи, индикаторы',
-  more_methods: 'Известные методы, вторая часть', accounts: 'Ведение позиции',
+  more_methods: 'Известные методы, вторая часть', price_action: 'Прайс экшн', accounts: 'Ведение позиции',
   footprint_scalp: 'Футпринт', flow_scalp: 'Поток ордеров и волатильность', level_liquidation: 'Уровни без стопа, с ликвидацией', trader_rules: 'Правила из сделок других трейдеров', winners_losers: 'Удачные сделки против неудачных', hedge_pairs: 'Лонг и шорт одновременно', auto_search: 'Автопоиск условий', tape_patterns: 'Лента: ускорение и рисунки', market_models: 'Цена как жидкость', phase_sphere: 'Шар, притяжение уровней и число π'};
 const ROLE = {second_scalper: ['_WF', '_BASE'], grid_baskets: ['_BEST'], math_hypotheses: ['_BASE'], moving_exits: [''], learned_filter: [''], winners_losers: [''], auto_search: [''], market_models: ['']};
 export const familyName = id => FAMILY[id] || id;

@@ -2,6 +2,7 @@
 // strategy_reason.js; the rules are those of math/scripts/strategy_audit/known.py and known_classic.py (known_methods 1.0);
 // tests/js/known_reason.test.mjs compares the names with the Python file.
 import {MORE} from './more_words.js';
+import {price as priceAction} from './price_words.js';
 
 const TF = {'15M': ['15м', 9e5], '1H': ['1ч', 36e5], '4H': ['4ч', 144e5], '1D': ['1д', 864e5]};
 /** method: [name, why the trade is entered]; «long / short» are mirrored, the text tells the long side. */
@@ -90,16 +91,18 @@ export const METHODS = Object.freeze({
   DAY_ASIA: ['азиатский диапазон', 'закрытие за диапазоном 00:00–07:00 UTC в часы Лондона: вход по пробою'],
   DAY_ROUND: ['круглая цена', 'первое за день касание круглой тысячи и возврат: вход на отбой'],
 });
-const NAME = /^(KNOWN|MORE)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/, ALL = {...METHODS, ...MORE};
+const NAME = /^(KNOWN|MORE|PA)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
+const of = (suite, method) => suite === 'PA' ? priceAction(method) : Object.hasOwn(suite === 'MORE' ? MORE : METHODS, method) ? (suite === 'MORE' ? MORE : METHODS)[method] : null;
+const words = p => of(p.suite, p.method);
 const num = (v, d) => v.toFixed(d).replace('.', ','), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + num(v / 100, 3) + ' %' : '—', count = v => (v || 0).toLocaleString('ru-RU');
 const price = v => v.toLocaleString('ru-RU', {maximumFractionDigits: 1}), when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export function parse(run) {
   const m = NAME.exec(run || '');
-  return m && Object.hasOwn(m[1] === 'MORE' ? MORE : METHODS, m[3]) ? {known: true, name: run.slice(0, -m[4].length - 1), tf: m[2], method: m[3], role: m[4]} : null;
+  return m && of(m[1], m[3]) ? {known: true, suite: m[1], name: run.slice(0, -m[4].length - 1), tf: m[2], method: m[3], role: m[4]} : null;
 }
-export const levelName = p => `${ALL[p.method][0]} ${TF[p.tf][0]}`;
-export const title = p => `${ALL[p.method][0]} · ${TF[p.tf][0]} · ${p.role === 'BASE' ? 'заданные параметры' : 'параметры по прошлому'}`;
+export const levelName = p => `${words(p)[0]} ${TF[p.tf][0]}`;
+export const title = p => `${words(p)[0]} · ${TF[p.tf][0]} · ${p.role === 'BASE' ? 'заданные параметры' : 'параметры по прошлому'}`;
 const ENTRY = {now: 'вход сразу', confirm: 'вход после подтверждающей свечи', pullback: 'вход на откате в половину ATR'};
 const STOP = {own: 'стоп по методу', atr: 'стоп 2 ATR'};
 const GOAL = {'1r': 'цель 1 стоп', '2r': 'цель 2 стопа', '3r': 'цель 3 стопа', own: 'цель по методу', flip: 'выход по обратному сигналу'};
@@ -107,7 +110,7 @@ export const setting = text => { const [a, b, c] = String(text).split('/'); retu
 const CHECKS = {signal_before_fill: 'сигнал известен до входа', fill_is_next_open: 'вход по открытию следующей минуты', exit_matches_prices: 'выход совпал с ценами минут', result_adds_up: 'результат сходится'};
 
 export function reason(p, d) {
-  const text = ALL[p.method][1], seen = (d.points || []).map(([t, y]) => `${price(y)} (${when(t)})`).join(' → ');
+  const text = words(p)[1], seen = (d.points || []).map(([t, y]) => `${price(y)} (${when(t)})`).join(' → ');
   return {setup: `${text[0].toUpperCase() + text.slice(1)}. ${d.side > 0 ? 'Лонг' : 'Шорт'}, свечи ${TF[p.tf][0]}, сигнал ${when(d.signal_ms)}.${seen ? ` Точки: ${seen}.` : ''}`,
     rule: `${ENTRY[d.entry] || 'вход сразу'}; стоп выставлен при входе`, conditions: [], met: true, checks: (d.checks || []).length, checkNames: (d.checks || []).map(c => CHECKS[c] || c), others: []};
 }
@@ -119,7 +122,10 @@ export function shape(p, d) {
   const out = [], [A, B] = q, line = (points, text = '', main = true) => out.push({points, text, main});
   const level = (y, from, text, main) => line([[from, y], [end, y]], text, main), of = m => num(m, 3).replace(/0+$/, '').replace(/,$/, '');
   const kind = p.method.split('_');
-  if (kind[0] === 'FIB' && kind[1] !== 'TIME' && B) {
+  if (p.suite === 'PA') {
+    level(A[1], A[0], 'край фигуры', !B);
+    if (B) level(B[1], B[0], 'уровень');
+  } else if (kind[0] === 'FIB' && kind[1] !== 'TIME' && B) {
     const value = Number(kind.at(-1)) / 1000, tall = B[1] - A[1], wide = B[0] - A[0];
     line(kind[1] === 'EXT' ? q : [A, B]);
     if (kind[1] === 'CIRCLE') {
@@ -140,7 +146,7 @@ export function shape(p, d) {
     line(q);
     if (p.method === 'FIGURE_HEAD' && q.length === 5) line([q[1], q[3]], 'шея', false);
   }
-  return {name: ALL[p.method][0], lines: out};
+  return {name: words(p)[0], lines: out};
 }
 
 export function summary(p, r) {

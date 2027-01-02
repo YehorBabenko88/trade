@@ -68,6 +68,8 @@ def unit(strategy, variant):
     p = v.split("_")
     if strategy in ("known_methods", "more_methods"):
         return "_".join(p[2:])
+    if strategy == "price_action":                          # the trigger: the contexts are conditions, and those are learned here
+        return p[2]
     if strategy == "smart_money":
         return "_".join([p[0], *p[2:]])
     if strategy == "footprint_scalp":

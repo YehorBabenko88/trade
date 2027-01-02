@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {METHODS, parse, reason, setting, shape, settingRows, summary} from '../../terminan/static/known_reason.js';
 import {MORE} from '../../terminan/static/more_words.js';
+import {TRIGGERS, CONTEXTS} from '../../terminan/static/price_words.js';
 import '../../terminan/static/strategy_reason.js';
 
 const R = globalThis.TerminanStrategyReason, T = 1.7e12, H = 36e5;
@@ -25,6 +26,19 @@ test('the second suite has words, and no other', () => {
   assert.equal(R.title('MORE_4H_CHART_KAGI_WF'), 'Каги · 4ч · параметры по прошлому');
   assert.equal(parse('MORE_4H_FIB_618_WF'), null);
   assert.match(R.reason('MORE_1H_OSC_KST_BASE', {signal_ms: T, side: -1, points: [], entry: 'now', values: {}}).setup, /KST.*Шорт/);
+});
+
+test('price action has words for every trigger and context, and no other', () => {
+  const source = readFileSync(new URL('../../../math/scripts/strategy_audit/price_action.py', import.meta.url), 'utf8');
+  const names = kind => [...source.matchAll(new RegExp(`^@${kind}\\("([A-Z0-9]+)"`, 'gm'))].map(m => m[1]);
+  assert.deepEqual(names('trigger'), Object.keys(TRIGGERS)); assert.deepEqual(names('context'), Object.keys(CONTEXTS));
+  assert.equal(R.title('PA_4H_PIN_ZONE_WF'), 'Пин-бар, у поддержки · 4ч · параметры по прошлому');
+  assert.equal(R.title('PA_4H_PIN_ANY_BASE'), 'Пин-бар · 4ч · заданные параметры');
+  for (const bad of ['PA_4H_PIN_WF', 'PA_4H_PIN_NOTHING_WF', 'PA_4H_PIN_ZONE_X_WF', 'PA_4H_toString_ZONE_WF', 'KNOWN_4H_PIN_ZONE_WF']) assert.equal(parse(bad), null);
+  const d = {signal_ms: T + 30 * H, side: -1, points: [[T + 29 * H, 110], [T, 109]], entry: 'now', values: {}};
+  assert.match(R.reason('PA_1H_PIN_ZONE_WF', d).setup, /Нижняя тень.*ни разу не пробит.*Шорт, свечи 1ч/);
+  const lines = R.shape('PA_1H_PIN_ZONE_WF', d).lines;
+  assert.deepEqual(lines.map(l => l.text), ['край фигуры', 'уровень']); assert.deepEqual(lines[1].points, [[T, 109], [d.signal_ms, 109]]);
 });
 
 test('names, settings and reasons', () => {

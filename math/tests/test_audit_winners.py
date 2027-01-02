@@ -86,7 +86,8 @@ def test_methods_and_versions():
     names = {("known_methods", "KNOWN_1H_DIVERGENCE_MACD_WF"): "DIVERGENCE_MACD", ("smart_money", "SMC_5M_SWEEPEQ_BASE"): "SMC_SWEEPEQ", ("footprint_scalp", "FP_VOL_UNFIN_OFF_WF"): "UNFIN",
              ("flow_scalp", "FL_ABSORB_ALL_BASE"): "ABSORB", ("level_situations", "LS_POC_4H_RETESTOK_T_BASE"): "RETESTOK_T", ("grid_baskets", "GRID_L_WAIT_TREND_BEST"): "GRID_L_WAIT",
              ("untouched_levels", "UR_LVL_1D_BOUNCE_BIG_TRADES_WF"): "UR_LVL_1D_BOUNCE", ("untouched_levels", "UT_POC_4H_YOUNG_BASE"): "UT_POC_4H", ("second_scalper", "RV_TURN_WALL_WF"): "RV_TURN",
-             ("strategy_audit", "BOOK_FLOW_2026"): "BOOK_FLOW", ("legacy_grid", "LOW_TP20"): "LOW_TP20"}
+             ("strategy_audit", "BOOK_FLOW_2026"): "BOOK_FLOW", ("legacy_grid", "LOW_TP20"): "LOW_TP20",
+             ("price_action", "PA_15M_PIN_ZONE2_WF"): "PIN"}
     assert {k: W.unit(*k) for k in names} == names
     assert W.newest([("a", "1.0"), ("a", "2.0"), ("a", "10.0"), ("b", "1.0")]) == [("a", "10.0"), ("b", "1.0")]
 
