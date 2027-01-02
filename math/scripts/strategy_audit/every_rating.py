@@ -62,20 +62,23 @@ def ranks(x):
 
 
 def choice(names):
-    """What the setting with the best years before 2026 made in 2026, one per name; beside it all settings."""
-    able = [r for v in names.values() for r in v if r["account"]["trades"] >= LEAST and r["account"]["trades_2026"] >= LEAST_NEW]
-    if len(able) < 3:
+    """Compare settings with at least LEAST closed trades before 2026, including those inactive afterward."""
+    able = [r for v in names.values() for r in v if r["account"]["trades"] - r["account"]["trades_2026"] >= LEAST]
+    if not able:
         return None
     of = {}
+    order = lambda row: (-row["account"]["before_2026"], row["config"])  # noqa: E731
     for r in able:
         key = r["strategy"], r["name"]
-        if key not in of or r["account"]["before_2026"] > of[key]["account"]["before_2026"]:
+        if key not in of or order(r) < order(of[key]):
             of[key] = r
     told = lambda v: {"accounts": len(v), "in_profit_2026": int(sum(x > 0 for x in v)), "median_2026": round(float(np.median(v)), 2), "mean_2026": round(float(np.mean(v)), 2)} if v else None      # noqa: E731
     old, new = (np.array([r["account"][k] for r in able]) for k in ("before_2026", "in_2026"))
     won = [r["account"]["in_2026"] for r in of.values() if r["account"]["before_2026"] > 0]
-    with np.errstate(invalid="ignore", divide="ignore"):
-        like = float(np.corrcoef(ranks(old), ranks(new))[0, 1])
+    like = math.nan
+    if len(able) >= 3:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            like = float(np.corrcoef(ranks(old), ranks(new))[0, 1])
     return {"chosen": told([r["account"]["in_2026"] for r in of.values()]), "chosen_with_profit_before": told(won), "all": told(new.tolist()), "rank_correlation": round(like, 4) if math.isfinite(like) else None}
 
 

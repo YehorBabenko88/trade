@@ -34,6 +34,14 @@ def test_the_choice_on_the_past_sees_only_the_past():
     assert x["chosen_with_profit_before"]["accounts"] == 1 and x["chosen_with_profit_before"]["median_2026"] == -5.0
 
 
+def test_future_activity_neither_qualifies_nor_disqualifies_a_setting():
+    x = er.rating([row("A", "1", 0.0, new=0, before=10.0, after=0.0),
+                   row("A", "2", 0.0, before=5.0, after=99.0),
+                   row("B", "1", 0.0, trades=120, new=40, before=100.0, after=500.0)])["choice"]
+    assert x["chosen"] == {"accounts": 1, "in_profit_2026": 0, "median_2026": 0.0, "mean_2026": 0.0}
+    assert x["all"]["accounts"] == 2 and x["rank_correlation"] is None
+
+
 def test_totals_add_up_and_the_record_is_plain_json():
     x = er.rating([row("A", "1", 3000.0, burnt=2), row("B", "1", 10.0, ruined="2023-05-01", burnt=10, tf="5m"), row("CH_1H_COIN", "1", 900.0, strategy="chaos_trading")])
     assert (x["total"]["liquidations"], x["total"]["ruined"], x["total"]["in_profit"]) == (12, 1, 1)
