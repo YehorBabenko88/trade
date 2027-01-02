@@ -88,7 +88,8 @@ def turns(m, table):
                 if one.sum() < 20:
                     continue
                 lo, hi = stats.ratio_interval(t[one] // WEEK, d[one], confidence=.6827, runs=1000, block=1)
-                se = (hi - lo) / 2
+                rate = float(usual[one].mean())                           # never less than the chance of a count: no hit at all has no spread of its own
+                se = max((hi - lo) / 2, math.sqrt(rate * (1 - rate) / one.sum()))
                 out[str(k)]["lines"][f"{line}|{name}"] = {"with_news": round(float(hit[one].mean()), 4), "usually": round(float(usual[one].mean()), 4), "more": round(float(d[one].mean()), 4), "error": round(float(se), 4),
                                                          "p": math.erfc(abs(d[one].mean() / se) / math.sqrt(2)) if se > 0 else 1.0,
                                                          "in_2026": round(float(d[ok & ~old].mean()), 4) if (ok & ~old).any() else None}
