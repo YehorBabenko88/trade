@@ -13,6 +13,8 @@ const FAMILY = {level_situations: 'Ситуации у уровней', grid_bas
   more_methods: 'Известные методы, вторая часть', price_action: 'Прайс экшн', accounts: 'Ведение позиции',
   footprint_scalp: 'Футпринт', flow_scalp: 'Поток ордеров и волатильность', level_liquidation: 'Уровни без стопа, с ликвидацией', trader_rules: 'Правила из сделок других трейдеров', winners_losers: 'Удачные сделки против неудачных', hedge_pairs: 'Лонг и шорт одновременно', auto_search: 'Автопоиск условий', tape_patterns: 'Лента: ускорение и рисунки', market_models: 'Цена как жидкость', phase_sphere: 'Шар, притяжение уровней и число π'};
 const ROLE = {second_scalper: ['_WF', '_BASE'], grid_baskets: ['_BEST'], math_hypotheses: ['_BASE'], moving_exits: [''], learned_filter: [''], winners_losers: [''], auto_search: [''], market_models: ['']};
+/** Where a paper can be read: works known only to zbMATH Open are marked in their id. */
+export const paperLink = id => String(id).startsWith('zb:') ? 'https://zbmath.org/' + encodeURIComponent(id.slice(3)) : 'https://arxiv.org/abs/' + encodeURI(id);
 export const familyName = id => FAMILY[id] || id;
 /** The chart page of a strategy, with the run that its verdict speaks about. */
 export const link = (symbol, strategy, name) => '/strategies?' + new URLSearchParams({symbol, source: 'journal:' + strategy, run: name + (ROLE[strategy] || ['_WF'])[0]});
@@ -59,7 +61,7 @@ export function cards(d) {
   if (e) {
     const tested = e.rounds.reduce((s, r) => s + r.tested, 0), confirmed = e.rounds.reduce((s, r) => s + r.confirmed, 0);
     out.push(['Областей математики', String(e.fields.length)], ['Раундов поиска', String(e.rounds.length)], ['Формул перебрано', count(e.rounds.reduce((s, r) => s + r.tried, 0))],
-      ['Гипотез проверено', count(tested)], ['Гипотез подтверждено', count(confirmed)], ['Статей прочитано', count(e.knowledge.papers)]);
+      ['Гипотез проверено', count(tested)], ['Гипотез подтверждено', count(confirmed)], ['Статей прочитано', count(e.knowledge.papers)], ['Из них в zbMATH', count(e.knowledge.reviewed)]);
   }
   out.push(['Стратегий с выводом', count(sum('total'))], ['Доказанных стратегий', count(sum('proven'))]);
   return out;
@@ -98,7 +100,7 @@ function drawMap(e) {
     const only = on => drawn.forEach(([l, line]) => line.setAttribute('stroke-opacity', !on ? .6 : l.a === f.id || l.b === f.id ? 1 : .05));
     for (const k of ['mouseenter', 'focus']) g.addEventListener(k, () => only(true));
     for (const k of ['mouseleave', 'blur']) g.addEventListener(k, () => only(false));
-    tip(g, `${f.name}${f.made ? '\nпереводчик собран движком' : ''}\nвеличин: ${f.words}\nв проверенных гипотезах: ${f.tested}\nупоминается в новых статьях: ${f.papers}`); box.append(g);
+    tip(g, `${f.name}${f.made ? '\nпереводчик собран движком' : ''}\nвеличин: ${f.words}\nв проверенных гипотезах: ${f.tested}\nупоминается в статьях: ${f.papers}`); box.append(g);
   }
   $('mv-map').replaceChildren(box);
 }
@@ -134,9 +136,10 @@ function render(d) {
     $('mv-needs').replaceChildren(table(['Что нужно', 'Нужда', 'Почему', 'Кто просит', 'С какого дня'], wishes(e.needs).map(([kind, text, why, who, day]) => [kind, {text, cls: 'words'}, {text: why, cls: 'words'}, who, day])));
     const seen = looks(e.observer); $('mv-look').textContent = seen.line;
     $('mv-observer').replaceChildren(table(['Что', 'Проверка', 'Просмотрено', 'Не сходится', 'Итог', 'Подробности'], seen.rows.map(([kind, text, all, bad, end, why]) => [kind, {text, cls: 'words'}, n(count(all)), n(count(bad)), end, {text: why, cls: 'words'}])));
-    $('mv-papers').replaceChildren(...(e.knowledge.recent.length ? e.knowledge.recent.slice(0, 25).map(p => { const li = el('li'), a = el('a', p.title); a.href = 'https://arxiv.org/abs/' + encodeURI(p.id); a.target = '_blank'; a.rel = 'noopener noreferrer';
-      li.append(a, el('div', `${p.date} · ${p.fields.join(' + ')}`, 'sv-muted')); return li; }) : [el('li', 'Пока нет.', 'sv-muted')]));
-    $('mv-wanted').replaceChildren(table(['Область', 'Статей', 'Из них о рынках', 'Собрано величин'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets)), n(w.made ? count(w.made) : 'пока нет')])));
+    const list = (papers, day) => (papers.length ? papers.slice(0, 25).map(p => { const li = el('li'), a = el('a', p.title); a.href = paperLink(p.id); a.target = '_blank'; a.rel = 'noopener noreferrer';
+      li.append(a, el('div', `${day(p.date)} · ${p.fields.join(' + ')}`, 'sv-muted')); return li; }) : [el('li', 'Пока нет.', 'sv-muted')]);
+    $('mv-papers').replaceChildren(...list(e.knowledge.recent, d => d)); $('mv-shelf').replaceChildren(...list(e.knowledge.shelf || [], d => d.slice(0, 4)));
+    $('mv-wanted').replaceChildren(table(['Область', 'Новых статей', 'Из них о рынках', 'Работ о рынках в zbMATH', 'Собрано величин'], e.knowledge.wanted.map(w => [w.field, n(count(w.papers)), n(count(w.with_markets)), n(w.ever == null ? '—' : count(w.ever)), n(w.made ? count(w.made) : 'пока нет')])));
     const made = translators(e.adapters);
     $('mv-exams').textContent = made.line;
     $('mv-made').replaceChildren(table(['Область', 'Как история переводится', 'Что показывает величина', 'В проверенных гипотезах', 'Собран'], made.rows.map(([field, words, says, tested, day]) => [field, {text: words, cls: 'words'}, {text: says, cls: 'words'}, n(count(tested)), day])));

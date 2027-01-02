@@ -1,9 +1,10 @@
-"""New knowledge from the internet for the engine of hypotheses: which fields of mathematics do new papers join?
+"""Knowledge from the internet for the engine of hypotheses: which fields of mathematics do papers join?
 
     python -m strategy_audit.knowledge refresh <directory>        (hypotheses/knowledge.json)
 
 SOURCE. The public API of arXiv (made for programs): the newest papers of ``CATEGORIES`` once a day, one request every
-``GAP`` seconds. Nothing about this computer, its user or its data is sent; only the name of a category.
+``GAP`` seconds. Nothing about this computer, its user or its data is sent; only the name of a category. Beside it the reviewed literature of zbMATH Open, a part each day (``zbmath``): its works carry the codes
+of their fields, go back for years, and are marked with ``src``. A work that both know is one paper.
 
 WHAT IS READ. Titles and abstracts are text, never instructions: they are compared with the fixed phrases of ``PHRASES``
 and nothing else is done with them. A paper that speaks of two fields is a LINK between them; ``hypothesis_language.bridge``
@@ -24,9 +25,11 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
+from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
 
+from . import zbmath
 from .adapter_parts import PARTS
 
 API, AGENT, GAP, EVERY = "https://export.arxiv.org/api/query", "math-knowledge-reader/1.0", 4, 24 * 3600
@@ -109,6 +112,32 @@ def read_paper(ident, title, abstract, date, categories):
                    "market": any(c.startswith("q-fin") for c in categories)}
 
 
+def read_work(ident, title, words, date, codes, told):
+    """A work of zbMATH: the fields its codes name, and those its words speak of."""
+    p = read_paper(ident, title, words, date, [])[1]
+    named = zbmath.fields_of(codes)
+    p["fields"] = [k for k in PHRASES if k in p["fields"] or k in named]
+    p["wanted"] = [k for k in WANTED if k in p["wanted"] or WANTED_IDS[k] in named]
+    return ident, {**p, "market": zbmath.market(codes), "src": "zbmath", "text": told}
+
+
+def add(papers, ident, paper):
+    """Whether the paper is new. What another source said of it stays; the newer date and the text of arXiv count."""
+    old = papers.get(ident)
+    if old and ("src" in old) != ("src" in paper):
+        first = old if "src" not in old else paper                  # the one of arXiv
+        both = lambda k: list(dict.fromkeys([*old[k], *paper[k]]))                                     # noqa: E731
+        paper = {**first, "fields": both("fields"), "wanted": both("wanted"), "tools": both("tools"), "market": old["market"] or paper["market"]}
+    papers[ident] = paper
+    return old is None
+
+
+def worth(item):
+    """Order in which works of zbMATH are kept: those with markets, those that join fields, the newest."""
+    k, p = item
+    return p["market"], len(fields(p)) >= 2, p["date"], k
+
+
 def load(directory):
     file = file_of(directory)
     state = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"papers": {}, "tried": 0, "updated": 0, "errors": []}
@@ -117,33 +146,71 @@ def load(directory):
     return state
 
 
-def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print):
-    """Adds the newest papers, at most once a day. A failure keeps what is known and is written down."""
+def store(directory, state):
+    new = sorted(((k, p) for k, p in state["papers"].items() if "src" not in p), key=lambda v: (v[1]["date"], v[0]), reverse=True)[:KEEP]
+    reviewed = sorted(((k, p) for k, p in state["papers"].items() if "src" in p), key=worth, reverse=True)[:zbmath.KEEP]
+    state["papers"] = dict(new + reviewed)
+    file = file_of(directory)
+    part = file.with_suffix(".part")
+    part.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    part.replace(file)
+
+
+def study(directory, state, look, now, sleep, log, budget=zbmath.BUDGET):
+    """The next part of zbMATH. The step of a question that failed is asked again the next day; three failures in a row end the day."""
+    z = state.setdefault("zbmath", {"tried": 0, "updated": 0, "steps": {}, "with_markets": {}, "errors": []})
+    new, errors, row, year = 0, [], 0, datetime.fromtimestamp(now, timezone.utc).year
+    for k, (field, step) in enumerate(zbmath.plan(z["steps"], budget)):
+        if field in {e.split(":")[0] for e in errors}:
+            continue
+        if k:
+            sleep(zbmath.GAP)
+        try:
+            total, works = zbmath.parse(look(zbmath.question(field, step, year)))
+        except Exception as exc:                                    # no network, a busy server: the engine goes on without
+            errors.append(f"{field}: {repr(exc)[:120]}")
+            row += 1
+            if row == 3:
+                break
+            continue
+        row = 0
+        new += sum(add(state["papers"], *read_work(*w)) for w in works)
+        z["steps"][field] = z["steps"].get(field, 0) + 1
+        z["updated"] = now
+        if step == 0:
+            z["with_markets"][field] = total
+    z.update(tried=now, errors=errors, new=new)
+    store(directory, state)
+    log("zbMATH:", new, "new works,", sum("src" in p for p in state["papers"].values()), "known,", len(links(state)), "links,", len(errors), "failures", flush=True)
+
+
+def refresh(directory, get=fetch, now=None, sleep=time.sleep, log=print, look=zbmath.fetch):
+    """Adds the newest papers and the next part of zbMATH, each at most once a day. A failure keeps what is known and is written down."""
     now, state = now or time.time(), load(directory)
-    if now - state["tried"] < EVERY:
-        return state
+    if now - state["tried"] >= EVERY:
+        newest(directory, state, get, now, sleep, log)
+    if now - state.get("zbmath", {}).get("tried", 0) >= zbmath.EVERY:
+        study(directory, state, look, now, sleep, log)
+    return state
+
+
+def newest(directory, state, get, now, sleep, log):
     new, errors = 0, []
     for k, category in enumerate(CATEGORIES):
         if k:
             sleep(GAP)
         try:
             for ident, paper in (read_paper(*x) for x in parse(get(category))):
-                new += ident not in state["papers"]
-                state["papers"][ident] = paper
+                new += add(state["papers"], ident, paper)
         except Exception as exc:                                    # no network, a busy server: the engine goes on without
             errors.append(f"{category}: {repr(exc)[:120]}")
             if len(errors) == 3 and not new:
                 break
-    newest = sorted(state["papers"].items(), key=lambda v: (v[1]["date"], v[0]), reverse=True)[:KEEP]
-    state.update(papers=dict(newest), tried=now, errors=errors, new=new)
+    state.update(tried=now, errors=errors, new=new)
     if len(errors) < len(CATEGORIES) // 2:
         state["updated"] = now
-    file = file_of(directory)
-    part = file.with_suffix(".part")
-    part.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    part.replace(file)
+    store(directory, state)
     log("knowledge:", new, "new papers,", len(state["papers"]), "known,", len(links(state)), "links,", len(errors), "failures", flush=True)
-    return state
 
 
 def fields(paper):
@@ -172,8 +239,12 @@ def about(state, names, most=3):
 
 
 def wanted(state):
-    count = Counter(w for p in state["papers"].values() for w in p["wanted"])
-    return [{"field": w, "papers": n, "with_markets": sum(p["market"] and w in p["wanted"] for p in state["papers"].values())} for w, n in count.most_common()]
+    """Fields without a hand-written translator. ``papers`` are the new ones of arXiv: zbMATH is asked about every field equally often, so the
+    works read there tell nothing of fame. ``ever``: all works of zbMATH that carry a code of the field and one of the markets (None: no code)."""
+    count, sold = (Counter(w for p in state["papers"].values() if "src" not in p and (p["market"] or not only) for w in p["wanted"]) for only in (False, True))
+    ever = state.get("zbmath", {}).get("with_markets", {})
+    rows = [{"field": w, "papers": count[w], "with_markets": sold[w], "ever": ever.get(WANTED_IDS[w])} for w in WANTED if count[w] or ever.get(WANTED_IDS[w])]
+    return sorted(rows, key=lambda r: -r["papers"])
 
 
 if __name__ == "__main__":

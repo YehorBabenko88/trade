@@ -23,6 +23,7 @@ no sentence of the archive uses make room. A word is never changed; its number i
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 from datetime import datetime, timezone
@@ -224,7 +225,7 @@ def values(market, programs, fill, width, step=2000, wait=pace):
 def order(state, papers, rng):
     """Fields in the order in which they get their next words: those with fewer than ``FIRST`` first, much written about before others."""
     have = {i: sum(a["field"] == i for a in state["adapters"]) for i in knowledge.WANTED_IDS.values()}
-    fame = {knowledge.WANTED_IDS[w["field"]]: w["papers"] + knowledge.MARKETS * w["with_markets"] for w in knowledge.wanted(papers) if w["field"] in knowledge.WANTED_IDS}
+    fame = {knowledge.WANTED_IDS[w["field"]]: w["papers"] + knowledge.MARKETS * w["with_markets"] + math.sqrt(w["ever"] or 0) for w in knowledge.wanted(papers) if w["field"] in knowledge.WANTED_IDS}
     ids = sorted(have, key=lambda i: -fame.get(i, 0))
     short = [(i, FIRST - have[i]) for i in ids if have[i] < FIRST]
     if short:

@@ -76,6 +76,9 @@ def of_knowledge(state):
         yield f"topic:{name}", "CODE", "чтение статей", f"Тема «{name}» повторяется в новых статьях, но движок её не узнаёт.", f"статей: {n}", n
     if state["updated"] and len(state["errors"]) > len(knowledge.CATEGORIES) // 2:
         yield "arxiv", "FIX", "чтение статей", "Большая часть разделов arXiv не прочитана.", f"сбоев: {len(state['errors'])}", 50
+    z = state.get("zbmath")
+    if z and z["tried"] - z["updated"] > 2 * 24 * 3600:
+        yield "zbmath", "FIX", "чтение статей", "zbMATH Open не отвечает больше двух суток.", "; ".join(z["errors"][:1]), 50
 
 
 def of_translators(state, made):
@@ -85,7 +88,7 @@ def of_translators(state, made):
         if asked[f] and have[f] < am.FIRST:
             yield f"part:{f}", "CODE", "сборка переводчиков", f"Для области «{name}» не хватает математических действий: цепочки не проходят экзамен.", f"проверено цепочек: {asked[f]}, принято: {have[f]}", 10 + about[f]
         own = {k for k, p in ap.PARTS.items() if f in p.of}
-        read = [p for p in state["papers"].values() if f in knowledge.fields(p) and "tools" in p]
+        read = [p for p in state["papers"].values() if f in knowledge.fields(p) and "tools" in p and p.get("text", True)]           # a bare title cannot name a tool
         known = sum(bool(own & set(p["tools"])) for p in read)
         if len(read) >= 10 and known < len(read) / 5:
             yield f"tools:{f}", "CODE", "сборка переводчиков", f"Статьи об области «{name}» почти не говорят о тех действиях, которые движок для неё знает: нужны новые.", f"статей: {len(read)}, со знакомыми действиями: {known}", len(read)

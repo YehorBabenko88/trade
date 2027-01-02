@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layout, edges, nearest, verdicts, cards, translators, looks, wishes, short, link, chance, bp} from '../../terminan/static/math_view.js';
+import {layout, edges, nearest, verdicts, cards, translators, looks, wishes, short, link, chance, bp, paperLink} from '../../terminan/static/math_view.js';
 
 const engine = {fields: [{id: 'A', name: 'а'}, {id: 'B', name: 'б'}, {id: 'C', name: 'в'}], links: [{a: 'A', b: 'B', tested: 2, papers: 1, best_t: -1}, {a: 'A', b: 'C', tested: 1, papers: 0, best_t: 2}, {a: 'B', b: 'C', tested: 0, papers: 9, best_t: null}],
   rounds: [{tried: 16000, tested: 10, confirmed: 0}, {tried: 16000, tested: 10, confirmed: 1}], knowledge: {papers: 5}};
@@ -36,4 +36,10 @@ test('links lead to the run of the verdict', () => {
   assert.match(link('BTCUSDT', 'learned_filter', 'PORTFOLIO_ONE'), /run=PORTFOLIO_ONE$/);
   assert.deepEqual(nearest([{p: .5}, {p: .01}, {p: null}]).map(x => x.p), [.01, .5, null]);
   assert.equal(chance(.00005), '< 0,01 %'); assert.equal(bp(-12), '-0,12 %');
+});
+
+test('a paper opens where it can be read', () => {
+  assert.equal(paperLink('zb:7388305'), 'https://zbmath.org/7388305');
+  assert.equal(paperLink('2003.01027'), 'https://arxiv.org/abs/2003.01027');
+  assert.equal(paperLink('math.AG/0601001'), 'https://arxiv.org/abs/math.AG/0601001');
 });
