@@ -110,6 +110,34 @@ def test_the_legs_of_a_pair_must_be_possible_and_give_the_row():
     assert "costs" in O.judge_row(P, ("auto_search", "1.0"), (*row[:12], 0., row[11]), told)
 
 
+def test_a_quarrel_of_the_exchange_with_itself_is_not_our_fault():
+    ours = {0: (5., 10., 4., 6., 2.), O.MIN: (6., 9., 5., 7., 1.)}
+    asked = []
+
+    def file(symbol, day, whole={0: (10., 4., 2.), O.MIN: (9., 5., 1.)}):
+        asked.append(day)
+        return whole
+    known = {}
+    assert O.told_apart(ours, "BTCUSDT", "2021-02-06", [0, O.MIN], known, file) == [] and known == {"2021-02-06": 2}
+    assert O.told_apart(ours, "BTCUSDT", "2021-02-06", [0, O.MIN], known, file) == [] and len(asked) == 1      # remembered
+    missed = lambda symbol, day: {0: (10., 4., 2.5), O.MIN: (9., 5., 1.)}       # noqa: E731
+    assert O.told_apart(ours, "BTCUSDT", "2021-02-07", [0, O.MIN], known, missed) == [0] and "2021-02-07" not in known
+
+    def silent(symbol, day):
+        raise OSError
+    assert O.told_apart(ours, "BTCUSDT", "2021-02-08", [0], known, silent) == [0]
+
+
+def test_only_a_trade_cut_at_the_horizon_may_keep_the_fee_of_its_real_exit():
+    n = 30 * 1440 + 3
+    flat = O.Prices({"t": np.arange(n) * O.MIN + int(T0.timestamp() * 1000), **{k: np.full(n, 10000.) for k in "ohlc"}})
+    row = lambda b: trade(a=1, b=b, out=10000., fees=.40)                        # noqa: E731
+    told = {"source": "level_situations"}
+    assert O.judge_row(flat, ("auto_search", "1.0"), row(1 + 30 * 1440), told) == []
+    assert "costs" in O.judge_row(flat, ("auto_search", "1.0"), row(30 * 1440), told)
+    assert "costs" in O.judge_row(flat, ("level_situations", "1.0"), row(1 + 30 * 1440), None)
+
+
 def test_an_entry_dearer_than_the_market_is_allowed_up_to_a_bound():
     m = {"t": np.arange(6) * O.MIN + int(T0.timestamp() * 1000), "o": np.array([10000., 10000., 10000., 9700., 9700., 9700.]), "h": np.array([10000., 10000., 10000., 9700., 9700., 9700.]),
          "l": np.array([10000., 10000., 9700., 9700., 9700., 9700.]), "c": np.array([10000., 10000., 9700., 9700., 9700., 9700.])}

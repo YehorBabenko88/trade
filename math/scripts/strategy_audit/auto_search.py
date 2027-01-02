@@ -259,7 +259,7 @@ def pools(methods, until=SEARCH_END - HORIZON - GAP):
         if len(names) < 2:
             continue
         parts = [methods[n] for n in names]
-        q = {k: np.concatenate([p[k] for p in parts]) for k in ("fill", "side", "enter", "leave", "net", "variant", "id")}
+        q = {k: np.concatenate([p[k] for p in parts]) for k in ("fill", "side", "enter", "leave", "net", "variant", "id", "price", "gross", "reason") if all(k in p for p in parts)}
         cut = np.searchsorted(np.sort(q["enter"]), (SEARCH_END, CHECK_END))
         order = np.lexsort((q["id"], q["variant"], q["side"], q["enter"]))                       # later entries must not change which ones stand for the earlier
         pieces = np.split(order, cut)
@@ -770,6 +770,7 @@ def legs_of(m, e, rows, net):
 
 def publish(directory, symbol="BTCUSDT", world=None):
     from .publish_research import NOTIONAL, Store, number
+    from .journal_export import REASONS
     from .moving_report import signal
     state, tests, world = load(directory), tests_of(directory), world or World(directory)
     m, told_, records, configs = world.m, {}, [summary(state, tests)], {}
@@ -803,7 +804,7 @@ def publish(directory, symbol="BTCUSDT", world=None):
                 told_[key] = {"signal_ms": int(r["enter"][k]), "side": s, "method": one["method"], "exit": one["exit"], "because": [[c[0], c[1], number(x[k, z], 4), say(c[0])] for z, c in enumerate(one["conditions"])],
                               "values": {}, "checks": ["past_only", "closed_before_taught"], **({"source": q["source"][0], "source_variant": str(q["variants"][int(q["variant"][r["at"][k]])])} if own else {}),
                               **({"legs": legs[k - shown.start]} if pair else {})}
-                yield (one["name"], key, "1m", "SEARCH", px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL, None, None, store.at(j), px * (1 + s * gross) if one["exit"][0] != "PAIR" else float(m["c"][j]), "TIME",
+                yield (one["name"], key, "1m", "SEARCH", px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL, None, None, store.at(j), px * (1 + s * gross) if one["exit"][0] != "PAIR" else float(m["c"][j]), REASONS[int(q["reason"][r["at"][k]])] if kept else "TIME",
                        NOTIONAL * gross, NOTIONAL * (gross - float(y[k])), NOTIONAL * float(y[k]))
     with Store(STRATEGY, symbol, m, replace=True) as store:
         store.write(rows())

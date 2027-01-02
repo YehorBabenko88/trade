@@ -16,6 +16,8 @@ A check that fails becomes a wish FIX on the board (``needs``) and stands on the
 """
 from __future__ import annotations
 
+import csv
+import gzip
 import json
 import os
 import sys
@@ -29,6 +31,7 @@ import numpy as np
 from .data import DAY, MIN
 
 KLINE = "https://api.bybit.com/v5/market/kline?category=linear&symbol={}&interval=1&start={}&end={}&limit=1000"
+TRADES_FILE = "https://public.bybit.com/trading/{0}/{0}{1}.csv.gz"
 AGENT = {"User-Agent": "market-data-reader/1.0"}
 DAYS, TRADES, NAMES = 6, 1500, 6
 TICK, NEAR, CENT = .5, 3e-4, .011                         # a tick of early years; slippage inside a price; rounding of 100 USD
@@ -37,6 +40,7 @@ WORSE = .02
 GONE = {"2020-03-28": 3}                                  # minutes the archive of trades does not hold: only the exchange's candle is left, without buyers and sellers
 PARTLY = {"moving_exits", "learned_filter"}               # of their trades only a part is stored: the page shows examples, the table counts all
 NO_FUNDING = {"legacy_grid", "volatility_harvest", "poc_reversion"}        # the first journals never counted it (under 1 bp per trade on average); all later ones must
+CUT, CUT_COSTS = 30 * DAY, .0055                          # a trade of another journal valued after 30 days keeps the fee of its real exit: up to 0.53 % apart, 0.002 % on average
 CHEAPEST, DEAREST = .0003, .0021                          # both sides together: maker twice; taker and slippage twice, on a price that moved
 MOVED = {"moving_exits", "learned_filter"}                # their stop is not where it was set at the entry
 BASKET = {"grid_baskets"}                                 # one row is one order of a grid: target and stop are those of the basket
@@ -81,7 +85,33 @@ def klines(symbol, start, end, sleep=time.sleep):
     return out
 
 
+def traded(symbol, day):
+    """{minute: (high, low, volume)} of the exchange's own file of trades of a finished day."""
+    out = {}
+    with urllib.request.urlopen(urllib.request.Request(TRADES_FILE.format(symbol, day), headers=AGENT), timeout=120) as r, gzip.open(r, "rt", encoding="ascii") as f:
+        for row in csv.DictReader(f):
+            k, px, size = int(float(row["timestamp"]) // 60) * MIN, float(row["price"]), float(row["size"])
+            h, l, v = out.get(k, (px, px, 0.0))                                  # noqa: E741
+            out[k] = max(h, px), min(l, px), v + size
+    return out
+
+
 # ------------------------------------------------------------------ data
+
+def told_apart(ours, symbol, day, off, known, get=traded):
+    """The minutes of ``off`` that are our fault. The exchange's candles and its file of trades contradict each other on some days (February to
+    April 2021 above all); ours come from the file. Asked once per day: ``known`` keeps {day: minutes in which the two differ}."""
+    if not off or known.get(day) == len(off):
+        return []
+    try:
+        file = get(symbol, day)
+    except OSError:                                                              # no answer is no excuse: the difference stands
+        return off
+    bad = [t for t in off if t not in file or abs(ours[t][1] - file[t][0]) > .01 or abs(ours[t][2] - file[t][1]) > .01 or abs(ours[t][4] - file[t][2]) > .001 * file[t][2] + .01]
+    if not bad:
+        known[day] = len(off)
+    return bad
+
 
 def same_minutes(ours, theirs):
     """Minutes of ours that contradict theirs in price (a tick) or volume (one per thousand and one unit).
@@ -121,7 +151,7 @@ def lost(con, symbol, last, known, get=klines):
     return {k: v for k, v in known.items() if k in names}
 
 
-def of_data(con, directory, symbol, rng, old, get=klines):
+def of_data(con, directory, symbol, rng, old, get=klines, file=traded):
     one = lambda sql, *a: con.execute(sql, a).fetchone()                         # noqa: E731
     now = int(time.time() * 1000)
     last = now // DAY * DAY - DAY                                                # yesterday may still be loading: days before it are finished
@@ -136,10 +166,10 @@ def of_data(con, directory, symbol, rng, old, get=klines):
     with np.load(Path(directory) / "minutes.npz") as f:
         t, copy = f["t"], {k: f[k] for k in "ohlcv"}
     count = differ = prints = wrong = rows = apart = 0
-    where, where2, where3 = [], [], []
+    where, where2, where3, own = [], [], [], dict(old.get("own") or {})
     for d in days:
         ours, theirs = minutes_of(con, symbol, d, d + DAY), get(symbol, d, d + DAY)
-        off = same_minutes(ours, theirs)
+        off = told_apart(ours, symbol, day_text(d), same_minutes(ours, theirs), own, file)
         count, differ = count + len(ours), differ + len(off)
         where += [f"{day_text(d)}: {len(off)}"] if off else []
         # the levels of an hour are stored as single precision; an hour with a minute the live collection knows only in part is left out
@@ -156,7 +186,7 @@ def of_data(con, directory, symbol, rng, old, get=klines):
             off = sum(x not in mine or any(abs(copy[c][mine[x]] - v[q]) > (TICK if c != "v" else .001 * v[q] + .01) for q, c in enumerate("ohlcv")) for x, v in theirs.items())
             rows, apart = rows + len(theirs), apart + off
             where3 += [f"{day_text(d)}: {off}"] if off else []
-    yield check("DATA", "exchange", f"Свечи совпадают с биржей ({len(days)} случайных дней)", count, differ, "; ".join(where))
+    yield check("DATA", "exchange", f"Свечи совпадают с биржей ({len(days)} случайных дней)", count, differ, "; ".join(where)) | {"own": own}
     yield check("DATA", "footprint", "Кластеры часа дают объём и дельту своих минут (те же дни)", prints, wrong, "; ".join(where2))
     yield check("DATA", "copy", "Копия для расчётов совпадает с биржей (те же дни)", rows, apart, "; ".join(where3))
     n, bad = one("SELECT count(*),count(*) FILTER (WHERE status NOT IN ('done','complete','completed','loaded','imported')) FROM trade_archive_backfill WHERE symbol=%s AND archive_date<to_timestamp(%s)::date", symbol, (last - DAY) / 1000)
@@ -169,7 +199,7 @@ def of_data(con, directory, symbol, rng, old, get=klines):
     n, holes, late = one("""SELECT count(*),count(*) FILTER (WHERE gap>interval '2 hours'),extract(epoch FROM now()-max(ts))/3600 FROM
                             (SELECT ts,ts-lag(ts) OVER (ORDER BY ts) gap FROM derivatives_metrics WHERE symbol=%s) x""", symbol)
     yield check("DATA", "derivatives", "Открытый интерес и фандинг без дыр длиннее двух часов", n, holes + (late > 3), f"последняя запись {late:.1f} ч назад")
-    n, bad, late = one("""SELECT count(*),count(*) FILTER (WHERE quality_status<>'GOOD'),extract(epoch FROM now()-max(ts))/60 FROM candles_1m
+    n, bad, late = one("""SELECT count(*),count(*) FILTER (WHERE quality_status NOT IN ('GOOD','ARCHIVE')),extract(epoch FROM now()-max(ts))/60 FROM candles_1m
                           WHERE symbol=%s AND ts>now()-interval '24 hours'""", symbol)
     yield check("DATA", "live", "Живой сбор: последние сутки", n, late > 10 or bad > .02 * n, f"не полных минут {bad}, последняя {late:.0f} мин назад")
 
@@ -216,11 +246,12 @@ FAULTS = {"minute": "минуты входа или выхода нет в ис�
           "sides": "тейк или стоп не на своей стороне", "passed": "цена прошла тейк или стоп раньше выхода", "result": "результат не равен ценам", "costs": "издержки не сходятся"}
 
 
-def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=None, free_ms=None):
+def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=None, free_ms=None, cut=False):
     """What is impossible about one closed trade, a row of ``COLUMNS``.
 
     ``half``: one half may have been taken earlier at a better price. ``funded``: the journal counts funding (True), does not (False), or
-    mixes journals of both kinds (None). ``free_ms``: from then on the rule was allowed to move target and stop (the other leg of a pair was gone)."""
+    mixes journals of both kinds (None). ``free_ms``: from then on the rule was allowed to move target and stop (the other leg of a pair was gone).
+    ``cut``: may have been valued before its real exit."""
     variant, _, direction, enter, px, usd, tp, sl, leave, out, reason, gross, fees, net = r
     a, b, s = int(enter.timestamp() * 1000), int(leave.timestamp() * 1000), 1 if direction in ("LONG", "BUY", "long") else -1
     if b < a:
@@ -269,6 +300,8 @@ def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=N
     funding = usd * s * (p.paid[j] - p.paid[i]) / px
     least, most = CHEAPEST * usd, DEAREST * usd * max(1, out / px)
     slack = CENT * usd / 100 + abs(funding) * .02 + usd * 1e-3 * (abs(p.paid[min(j + 1, len(p.t) - 1)] - p.paid[j - 1]) > 0 or p.paid[i] != p.paid[i - 1])          # at the very minute of a payment either is right
+    if cut and b - a == CUT:
+        slack += CUT_COSTS * usd
     if abs(net - (gross - fees)) > CENT * usd / 100 or not any(least - slack <= fees - x <= most + slack for x in {True: (funding,), False: (0,), None: (funding, 0)}[funded]):
         bad.append("costs")
     return bad
@@ -298,7 +331,7 @@ def judge_row(p, key, r, told):
     variant, r = r[0], (told.get("source_variant") or r[0], *r[1:])
     # a moved exit is a new trade with its own stop and all costs, whatever journal its entry comes from
     moving = key[0] == "moving_exits" or key[0] == "learned_filter" and variant.endswith("_MOVING")
-    return faults(p, r, told.get("signal_ms"), moving or origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), True if moving else None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"))
+    return faults(p, r, told.get("signal_ms"), moving or origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), True if moving else None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"), "source" in told)
 
 
 def of_trades(con, p, symbol, rng):
@@ -436,7 +469,8 @@ def look(directory, seed=None, symbol="BTCUSDT", dsn=None, log=print):
             except Exception as exc:                                             # one part that cannot look does not blind the others
                 found.append(check("LINKS", f"observer {len(found)}", "Наблюдатель не смог проверить часть", 0, 1, repr(exc)[:200]))
                 log("BAD  observer", repr(exc)[:400], flush=True)
-    out = {"made_ms": int(time.time() * 1000), "seconds": round(time.time() - began), "seed": seed, "lost": next((c.pop("lost") for c in found if "lost" in c), old.get("lost") or {}), "checks": found}
+    out = {"made_ms": int(time.time() * 1000), "seconds": round(time.time() - began), "seed": seed, "lost": next((c.pop("lost") for c in found if "lost" in c), old.get("lost") or {}),
+           "own": next((c.pop("own") for c in found if "own" in c), old.get("own") or {}), "checks": found}
     part = file_of(directory).with_suffix(".part")
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     data.replace(part, file_of(directory))
