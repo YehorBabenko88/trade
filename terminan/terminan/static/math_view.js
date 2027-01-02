@@ -47,8 +47,9 @@ export function translators(a) {
   return {rows: (a?.made || []).map(m => [m.field, m.words, m.says, m.tested, new Date(m.made_ms).toLocaleDateString('ru-RU')]),
     line: all ? `Экзаменов: ${count(all)}. ` + Object.keys(EXAM).filter(k => x[k]).map(k => `${EXAM[k]} — ${count(x[k])}`).join('; ') + '.' : 'Экзаменов ещё не было.'};
 }
-/** Hypotheses nearest to being confirmed: the least chance of luck in the check. */
-export const nearest = (best, most = 10) => [...best].sort((a, b) => (a.p ?? 1) - (b.p ?? 1)).slice(0, most);
+/** Hypotheses nearest to their own round's confirmation threshold. */
+const thresholdRatio = r => r.p == null || !(r.needed_p > 0) ? Infinity : r.p / r.needed_p;
+export const nearest = (best, most = 10) => [...best].sort((a, b) => thresholdRatio(a) - thresholdRatio(b)).slice(0, most);
 export function verdicts(journals) {
   const words = ['доказана', 'преимущество не доказано', 'убыточна', 'мало данных'];
   return journals.map(j => ({...j, title: familyName(j.strategy), proven: Object.entries(j.verdicts).filter(([k]) => !words.slice(1).includes(k) && k !== 'контроль').reduce((s, [, n]) => s + n, 0),

@@ -436,7 +436,9 @@ class Method:
         if e not in self.y:
             if e not in self.shared:                                             # the look at luck needs the same results, in another order
                 pace()
-                self.shared[e] = self.w.prices.result(e, self.r["fill"], self.r["side"], (self.r["net"], None))[0]
+                result, last = self.w.prices.result(e, self.r["fill"], self.r["side"], (self.r["net"], None))
+                settled = self.r["leave"] if e[0] == "OWN" else self.w.m["t"][last] + data.MIN
+                self.shared[e] = np.where(settled <= SEARCH_END - GAP, result, np.nan)
             self.y[e] = np.roll(self.shared[e], self.shift)
         return self.y[e]
 
@@ -540,7 +542,8 @@ def fresh_memory(signature):
 
 def signature(world, name):
     r = world.rows(name, hi=SEARCH_END - HORIZON - GAP)
-    return hashlib.sha256(np.column_stack([r["enter"], r["side"], np.nan_to_num(r["net"]) * 1e6]).astype("i8").tobytes()).hexdigest()[:16], len(r["enter"]), len(np.unique(r["enter"] // WEEK))
+    data_rows = np.column_stack([r["enter"], r["leave"], r["side"], np.nan_to_num(r["net"]) * 1e6]).astype("i8")
+    return hashlib.sha256(b"closed-before-boundary-v1" + data_rows.tobytes()).hexdigest()[:16], len(r["enter"]), len(np.unique(r["enter"] // WEEK))
 
 
 def finished(mem, state):
@@ -550,7 +553,7 @@ def finished(mem, state):
 
 # ------------------------------------------------------------------ the test
 
-def chosen(world, name, e, given, lo=None, hi=None):
+def chosen(world, name, e, given, lo=None, hi=None, settled_by=None):
     """Entries of a combination in [lo, hi) with result and last minute."""
     r = world.rows(name, lo, hi)
     ok = np.ones(len(r["fill"]), bool)
@@ -563,6 +566,9 @@ def chosen(world, name, e, given, lo=None, hi=None):
     leave = np.minimum(np.searchsorted(world.m["t"], r["leave"], side="right") - 1, len(world.m["t"]) - 1)
     y, last = world.prices.result(tuple(e), r["fill"], r["side"], (r["net"], leave)) if len(r["fill"]) else (np.zeros(0), np.zeros(0, "i8"))
     ok = np.isfinite(y)
+    if settled_by is not None:
+        settled = r["leave"] if e[0] == "OWN" else world.m["t"][last] + data.MIN
+        ok &= settled <= settled_by
     return {k: v[ok] for k, v in r.items()}, y[ok], last[ok]
 
 
@@ -591,14 +597,16 @@ def needed(k):
 def judged(world, one):
     """Periods of a stored combination on the newest data. The look at 2024-2025 that counts is the first one: it is kept."""
     e, given = one["exit"], one["conditions"]
-    parts = {"search": (None, SEARCH_END - HORIZON - GAP), "check": (SEARCH_END, CHECK_END - HORIZON - GAP), "sealed": (CHECK_END, None), "fresh": (one["made_ms"], None)}
+    parts = {"search": (None, SEARCH_END - HORIZON - GAP, SEARCH_END - GAP),
+             "check": (SEARCH_END, CHECK_END - HORIZON - GAP, CHECK_END - GAP),
+             "sealed": (CHECK_END, None, None), "fresh": (one["made_ms"], None, None)}
     out = {}
-    for part, (lo, hi) in parts.items():
-        r, y, _ = chosen(world, one["method"], e, given, lo, hi)
+    for part, (lo, hi, settled_by) in parts.items():
+        r, y, _ = chosen(world, one["method"], e, given, lo, hi, settled_by)
         out[part] = told(r, y)
         if part == "check":
             p, t = weekly_p(r, y, lo, hi)
-            out[part] |= {"p": float(f"{p:.3g}"), "t": round(t, 2)}
+            out[part] |= {"p": p, "t": round(t, 2)}
     return out
 
 
@@ -705,7 +713,7 @@ def run(directory, minutes=25, log=print):
         last = state["campaigns"][-1]
         new = candidates(world, state, before)
         number = max((x["test"] for x in before), default=0) + 1
-        made = world.last + data.MIN
+        made = max(time.time_ns() // 1_000_000, world.last + data.MIN)
         for place, one in enumerate(new, 1):
             one |= {"name": f"AS_{number:03d}_{place:02d}", "test": number, "made_ms": made, "needed_p": needed(number)}
             one |= judged(world, one)

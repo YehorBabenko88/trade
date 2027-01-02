@@ -54,6 +54,7 @@ FRAMES = {"15M": 15, "1H": 60, "4H": 240, "1D": 1440}
 HOLD, LONG, WAIT, PAD, LEAST = 96, 300, 5, .1, .002
 ENTRIES, STOPS, TARGETS = ("now", "confirm", "pullback"), ("own", "atr"), ("1r", "2r", "3r", "own", "flip")
 DEFAULT = "now/own/2r"
+EXECUTION_REVISION = 2
 FEWEST = 30                                                                                       # trades of the default setting
 CHECKS = ("signal_before_fill", "fill_is_next_open", "exit_matches_prices", "result_adds_up")
 HORIZONS = (4, 16, 64)
@@ -108,8 +109,8 @@ def turning(x, z):
     return out
 
 
-def variants(m, x, z):
-    """{setting: (Trades, index of the signal of each trade)}."""
+def variants(m, x, z, settings=None):
+    """{setting: (Trades, signal index)} for all or selected settings."""
     out, turn = {}, turning(x, z)
     has_goal = np.isfinite(z["goal"]).any()
     for entry in ENTRIES:
@@ -124,10 +125,15 @@ def variants(m, x, z):
             risk = np.maximum(np.where(ok, (px - place) * s, 0), LEAST * px)
             stop = np.where(ok, np.round(px - s * risk, 1), np.nan)
             for goal in TARGETS:
+                setting = f"{entry}/{kind}/{goal}"
+                if settings is not None and setting not in settings:
+                    continue
                 hold, target, sl = np.full(len(k), HOLD * x.width), np.full(len(k), np.nan), stop
+                open_exit = None
                 if goal == "flip":
-                    hold = np.minimum(turn[k] - i + 1, LONG * x.width)
-                    sl = np.where(hold > 0, stop, np.nan)                                            # the opposite signal came before the entry
+                    hold = np.full(len(k), LONG * x.width)
+                    open_exit = turn[k] + 1
+                    sl = np.where(open_exit > i, stop, np.nan)                        # cancel if the opposite signal is already known
                 elif goal == "own":
                     if not has_goal:
                         continue
@@ -135,14 +141,14 @@ def variants(m, x, z):
                     sl = np.where((target - px) * s >= LEAST * px, stop, np.nan)
                 else:
                     target = np.round(px + s * int(goal[0]) * risk, 1)
-                tr = engine.simulate(m, i, s, sl, target, np.maximum(hold, 1), floor=False)
+                tr = engine.simulate(m, i, s, sl, target, hold, floor=False, exit_at_open=open_exit)
                 if len(tr):
-                    out[f"{entry}/{kind}/{goal}"] = tr, k[tr.signal]
+                    out[setting] = tr, k[tr.signal]
     return out
 
 
 @njit(cache=True)
-def _reread(o, h, l, c, entry, exit_, side, reason, gross, stop, goal, hold):
+def _reread(o, h, l, c, entry, exit_, side, reason, gross, stop, goal, hold, open_exit=None):
     """Trades whose exit does not follow from the minutes, found by asking each minute, not by walking to an end."""
     bad = 0
     for k in range(len(entry)):
@@ -151,6 +157,10 @@ def _reread(o, h, l, c, entry, exit_, side, reason, gross, stop, goal, hold):
         out = px * (1 + s * gross[k])
         lost, won = -1, -1
         for j in range(b, a - 1, -1):                                                              # backwards: the last found is the first
+            if open_exit is not None and j == open_exit[k]:
+                if (o[j] - stop[k]) * s <= eps:
+                    lost = j
+                continue
             if (l[j] <= stop[k] + eps) if s > 0 else (h[j] >= stop[k] - eps):
                 lost = j
             if goal[k] == goal[k] and ((h[j] > goal[k] + eps) if s > 0 else (l[j] < goal[k] - eps)):
@@ -160,7 +170,9 @@ def _reread(o, h, l, c, entry, exit_, side, reason, gross, stop, goal, hold):
         elif reason[k] == 1:
             fine = lost < 0 and won == b and abs(out - goal[k]) <= 2 * eps
         elif reason[k] == 3:
-            fine = lost < 0 and won < 0 and abs(out - c[b]) <= 2 * eps and (b - a + 1 == hold[k] or b == len(c) - 1)
+            at_open = open_exit is not None and b == open_exit[k]
+            fine = (lost < 0 and won < 0 and abs(out - (o[b] if at_open else c[b])) <= 2 * eps
+                    and (at_open or b - a + 1 == hold[k] or b == len(c) - 1))
         else:
             fine = lost < 0 and won < 0 and abs(out - c[b]) <= 2 * eps
         bad += not fine
@@ -177,7 +189,7 @@ def _paid(m):
     return _PAID["sum"]
 
 
-def verify(m, x, z, tr, signal, setting):
+def verify(m, x, z, tr, signal, setting, turn=None):
     """Every trade read again from the raw minutes with other code: {check: failures}."""
     i, j, s = tr.entry, tr.exit, tr.side
     px, at = m["o"][i], x.b["i1"][z["i"][signal]]                                                   # the first minute after the bar of the signal
@@ -190,7 +202,10 @@ def verify(m, x, z, tr, signal, setting):
     else:
         want = x.c[z["i"][signal]] - s * .5 * x.atr[z["i"][signal]]
         bad["fill_is_next_open"] = int((~np.where(s > 0, m["l"][i - 1] <= want, m["h"][i - 1] >= want)).sum())
-    bad["exit_matches_prices"] = int(_reread(m["o"], m["h"], m["l"], m["c"], i, j, s, tr.reason, tr.gross, px * (1 - s * tr.stop_dist), px * (1 + s * tr.tp_dist), tr.hold))
+    open_exit = np.full(len(i), -1, "i8")
+    if setting.endswith("/flip"):
+        open_exit = (turning(x, z) if turn is None else turn)[signal] + 1
+    bad["exit_matches_prices"] = int(_reread(m["o"], m["h"], m["l"], m["c"], i, j, s, tr.reason, tr.gross, px * (1 - s * tr.stop_dist), px * (1 + s * tr.tp_dist), tr.hold, open_exit))
     c, F = engine.COSTS, _paid(m)
     slip = c.slip_bps / 1e4
     fee = c.taker + slip + np.where(tr.reason == engine.TP, c.maker, c.taker + slip) * (1 + s * tr.gross) + s * (F[j] - F[i]) / px
@@ -215,8 +230,9 @@ def assess(directory, *frames, suite=KNOWN):
                 continue
             kept, signal_of = {}, {}
             rec = evaluate.assess(m, name, {k: t for k, (t, _) in v.items()}, DEFAULT, evaluate.TRIALS + most, labels, runs=20, keep=kept)
+            turn = turning(x, z)
             for k, (tr, signal) in v.items():
-                for c, count in verify(m, x, z, tr, signal, k).items():
+                for c, count in verify(m, x, z, tr, signal, k, turn).items():
                     failed[f"{name}|{k}|{c}"] = count
                 checked += len(tr)
                 signal_of[k] = dict(zip(tr.entry.tolist(), signal.tolist()))
@@ -242,7 +258,8 @@ def assess(directory, *frames, suite=KNOWN):
             save[f"{name}|settings"] = np.array(settings)
             print(evaluate.line(rec), flush=True)
         np.savez_compressed(Path(directory) / f"{suite.file}-{frame}-trades.npz", **save)
-        out = {"records": records, "configs": configs, "checked": checked, "failed_checks": failed, "minutes_until": int(m["t"][-1])}
+        out = {"records": records, "configs": configs, "checked": checked, "failed_checks": failed,
+               "minutes_until": int(m["t"][-1]), "execution_revision": EXECUTION_REVISION}
         (Path(directory) / f"{suite.file}-{frame}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
         print(frame, checked, "trades read again; failed:", failed or "none", flush=True)
 
@@ -398,13 +415,16 @@ def patterns(directory, suite=KNOWN):
 def report(directory, suite=KNOWN):
     sys.stdout.reconfigure(encoding="utf-8")
     parts = {k: json.loads((Path(directory) / f"{suite.file}-{k}.json").read_text(encoding="utf-8")) for k in FRAMES}
+    if any(p.get("execution_revision") != EXECUTION_REVISION for p in parts.values()):
+        raise SystemExit("replay all frames with the current execution rules before building the report")
     until = {p["minutes_until"] for p in parts.values()}
     if len(until) != 1:
         raise SystemExit("the bars were assessed on different minutes")
     every = [r for p in parts.values() for r in p["records"]]
     records = [r for r in every if r["verdict"]]
     out = {"records": records, "too_few": {r["strategy"]: r["signals"] for r in every if not r["verdict"]}, "configs": {k: v for p in parts.values() for k, v in p["configs"].items()},
-           "checked": sum(p["checked"] for p in parts.values()), "failed_checks": {k: v for p in parts.values() for k, v in p["failed_checks"].items()}, "minutes_until": until.pop()}
+           "checked": sum(p["checked"] for p in parts.values()), "failed_checks": {k: v for p in parts.values() for k, v in p["failed_checks"].items()},
+           "minutes_until": until.pop(), "execution_revision": EXECUTION_REVISION}
     (Path(directory) / f"audit-{suite.file}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(len(records), "strategies,", sum(len(v) for v in out["configs"].values()), "settings,", out["checked"], "trades read again, failed:", out["failed_checks"] or "none")
     verdicts = {}
@@ -426,6 +446,8 @@ def publish(directory, symbol="BTCUSDT", suite=KNOWN):
     from .publish_research import NOTIONAL, WHY, Store, number
     m = data.load(directory)
     found = json.loads((Path(directory) / f"audit-{suite.file}.json").read_text(encoding="utf-8"))
+    if found.get("execution_revision") != EXECUTION_REVISION:
+        raise SystemExit("replay with the current execution rules before publishing")
     if found["failed_checks"] or found["minutes_until"] != int(m["t"][-1]):
         raise SystemExit("failed checks or other minutes: nothing stored")
     order = {r["strategy"]: k for k, r in enumerate(found["records"])}

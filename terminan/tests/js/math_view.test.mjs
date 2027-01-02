@@ -34,6 +34,6 @@ test('links lead to the run of the verdict', () => {
   assert.match(link('BTCUSDT', 'math_hypotheses', 'HY_001_01'), /run=HY_001_01_BASE$/);
   assert.match(link('BTCUSDT', 'smart_money', 'SMC_1H_BOS'), /source=journal%3Asmart_money&run=SMC_1H_BOS_WF$/);
   assert.match(link('BTCUSDT', 'learned_filter', 'PORTFOLIO_ONE'), /run=PORTFOLIO_ONE$/);
-  assert.deepEqual(nearest([{p: .5}, {p: .01}, {p: null}]).map(x => x.p), [.01, .5, null]);
+  assert.deepEqual(nearest([{p: .003, needed_p: .0025}, {p: .001, needed_p: .0001}, {p: null}]).map(x => x.p), [.003, .001, null]);
   assert.equal(chance(.00005), '< 0,01 %'); assert.equal(bp(-12), '-0,12 %');
 });

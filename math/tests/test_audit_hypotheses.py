@@ -206,6 +206,24 @@ def test_nothing_is_confirmed_where_nothing_is(periods):
     assert not any(r["confirmed"] for r in out["records"])
 
 
+def test_reported_exam_uses_the_same_closed_positions_as_the_p_value(periods):
+    m, fill, atoms = world_of()
+    world = rh.World(m, fill, atoms, wait=lambda: None)
+    market = rs.Market(m)
+    formula = "ROUGH.price_delta@60"
+    how = {"low": -.7, "high": .7, "shape": "BOTH", "way": 1, "hold": 1440}
+    lo, hi = world.check
+    k, sides = rh.taken(world, formula, how, lo, hi)
+    report, _ = rh.record(world, market, 2, 1, formula, how, int(m["t"][-1]))
+    exam = report["walk_forward"]
+    expected = world.net[(sides < 0).astype(int), rh.HOLDS.index(how["hold"]), k]
+    assert exam["trades"] == len(k)
+    assert exam["net_bps"] == round(expected.mean() * 1e4, 2)
+    assert exam["p"] == rh.weekly_p(world, k, sides, how, lo, hi)[0]
+    assert exam["needed_p"] == rh.confirmed_below(2)
+    assert all(world.done[rh.HOLDS.index(how["hold"]), k] < rh.evaluate.ms(rh.CHECK_END))
+
+
 def test_the_fast_score_is_the_simulated_strategy():
     m, fill, atoms = world_of(9000)
     w = rh.World(m, fill, atoms, wait=lambda: None)

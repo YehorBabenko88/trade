@@ -63,7 +63,7 @@ def min_target(side, fill, stop, hold_min, costs=COSTS):
 
 
 @njit(cache=True)
-def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, taker, maker, slip, overlap, least):
+def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, exit_at_open, taker, maker, slip, overlap, least):
     n, m = len(t), len(idx)
     out = np.full((m, 9), np.nan)
     free = -1
@@ -90,6 +90,8 @@ def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, taker, maker, slip, overl
                         goal = need
             if j > i and (o[j] - stop) * s <= 0:
                 reason, out_px = 2, o[j]
+            elif j == exit_at_open[k]:
+                reason, out_px = 3, o[j]
             elif ((l[j] if s > 0 else h[j]) - stop) * s <= 0:
                 reason, out_px = 2, stop
             elif goal == goal and ((h[j] if s > 0 else l[j]) - goal) * s > 0:
@@ -154,14 +156,15 @@ def unbroken(t, idx, least=1):
     return (start == 0) | (idx - start >= least)
 
 
-def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False, floor=True, max_reach=None, history=1):
+def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False, floor=True, max_reach=None, history=1, exit_at_open=None):
     """Trades of signals that may fill at minute rows ``idx`` (ascending).
 
     ``target`` NaN: the minimum itself. ``floor=False`` leaves targets where they
     are (NaN: none), for event statistics. ``max_reach``: the farthest target
     distance (fraction) that is attainable; a signal whose minimum is beyond it
     is skipped, a level beyond it is replaced by the minimum. ``history``: minutes
-    before the fill that must be stored without a hole."""
+    before the fill that must be stored without a hole. An optional exit_at_open
+    gives the minute index for a market exit known at that open."""
     idx = np.asarray(idx, "i8")
     k = np.flatnonzero(idx < len(m["t"]))
     if (np.diff(idx) < 0).any():
@@ -169,6 +172,7 @@ def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False
     idx = idx[k]
     side = np.broadcast_to(np.asarray(side, "i8"), (max(len(k), k.max() + 1 if len(k) else 0),))[k] if np.ndim(side) == 0 else np.asarray(side, "i8")[k]
     stop, hold = np.asarray(stop, "f8")[k], np.broadcast_to(np.asarray(hold_min, "i8"), np.shape(target))[k]
+    open_rows = np.full(len(k), -1, "i8") if exit_at_open is None else np.asarray(exit_at_open, "i8")[k]
     goal = np.asarray(target, "f8")[k].copy()
     raw = m["o"][idx]
     stop = np.where(unbroken(m["t"], idx, max(history, 1)), stop, np.nan)      # a NaN stop opens nothing
@@ -180,7 +184,7 @@ def simulate(m, idx, side, stop, target, hold_min, costs=COSTS, *, overlap=False
             reach = np.asarray(max_reach, "f8")[k]
             stop = np.where((least / raw - 1) * side > reach, np.nan, stop)
             goal = np.where((goal / raw - 1) * side > reach, least, goal)
-    r = _run(m["t"], m["o"], m["h"], m["l"], m["c"], m["funding"], idx, side, stop, goal, hold,
+    r = _run(m["t"], m["o"], m["h"], m["l"], m["c"], m["funding"], idx, side, stop, goal, hold, open_rows,
              costs.taker, costs.maker, costs.slip_bps / 1e4, overlap, costs.min_net if floor else 0.0)
     ok = np.isfinite(r[:, 0])
     r = r[ok]

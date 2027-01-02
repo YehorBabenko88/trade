@@ -367,8 +367,10 @@ def weekly_p(world, k, side, how, lo, hi):
     from scipy.stats import t as student
     net = world.net[(side < 0).astype("i8"), HOLDS.index(how["hold"]), k]
     w = world.week[lo:hi]
+    if not len(w) or len(k) < 20:
+        return 1.0, 0.0
     x = np.bincount(world.week[k] - w[0], net, int(w[-1] - w[0]) + 1)
-    if len(k) < 20 or x.std() == 0:
+    if x.std() == 0:
         return 1.0, 0.0
     value = x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))
     return float(student.sf(value, len(x) - 1)), float(value)
@@ -401,6 +403,14 @@ def confirmed_below(number):
     return LEVEL / (number * (number + 1)) / FINAL
 
 
+def exam_trades(world, market, moments, sides, hold):
+    """The exact positions used by the hypothesis exam and its weekly p-value."""
+    i = world.fill[moments]
+    j = i + hold - 1
+    q = {"fill": i, "side": sides, "px": world.m["o"][i], "rests": False}
+    return rn.trades_of(market, q, j, np.full(len(i), engine.TIME), world.m["c"][j], moments)
+
+
 def record(world, market, number, place, s, how, made):
     """Everything known about one finalist."""
     m, tr = world.m, trades(world, market, s, how)
@@ -408,12 +418,13 @@ def record(world, market, number, place, s, how, made):
     lo, hi = world.check
     k, side = taken(world, s, how, lo, hi)
     p, t = weekly_p(world, k, side, how, lo, hi)
-    a, b, start = evaluate.ms(SEARCH_END), evaluate.ms(CHECK_END), int(world.t[world.sealed]) if world.sealed < len(world.t) else 0
+    exam = evaluate.describe(m, exam_trades(world, market, k, side, how["hold"]))
+    b = evaluate.ms(CHECK_END)
     part = lambda ok: evaluate.describe(m, tr.take(ok))                                                    # noqa: E731
     rec = {"strategy": f"HY_{number:03d}_{place:02d}", "formula": hl.write(s), "words": hl.words(s), "fields": [hl.FIELD_WORDS[f] for f in hl.fields(s)], "round": number, "made_ms": made,
-           "rule": how, "search": part(when < int(world.t[world.search])), "walk_forward": dict(part((when >= a) & (when < b)), p=float(f"{p:.3g}"), t=round(t, 2), needed_p=float(f"{confirmed_below(number):.2g}"),
+           "rule": how, "search": part(when < int(world.t[world.search])), "walk_forward": dict(exam, p=p, t=round(t, 2), needed_p=confirmed_below(number),
                                                                                                usual_bps=round(usual(world, how, side, lo, hi) * 1e4, 2)),
-           "holdout": part(when >= start) if start else {"trades": 0}, "fresh": part(when >= made)}
+           "holdout": part(when >= b), "fresh": part(when >= made)}
     check, sealed = rec["walk_forward"], rec["holdout"]
     if check["trades"] < 50:
         rec["verdict"] = stats.VERDICTS[2]
@@ -476,7 +487,6 @@ def hints_of(directory, atoms):
 def one_round(world, market, before, state, budget=BUDGET, log=print):
     """The next round: search, control, test. ``state``: archives of the search and of the control."""
     number, began = len(before) + 1, time.time()
-    made = int(world.m["t"][-1]) + data.MIN
     earlier = [restore(r) for x in before for r in x["records"]]
     out = {}
     for name, w in (("control", world.mixed(1000 + number)), ("search", world)):
@@ -491,13 +501,14 @@ def one_round(world, market, before, state, budget=BUDGET, log=print):
         state[name] = archive
         out[name] = {"tried": budget, "alive": alive, "meetings": len(archive), "best_t": sorted((round(v[1]["t"], 2) for v in archive.values()), reverse=True)[:FINAL]}
     chosen = finalists(world, state["search"], earlier)
+    made = max(int(time.time_ns() // 1_000_000), int(world.m["t"][-1]) + data.MIN)
     found = [record(world, market, number, i, s, how, made) for i, (s, how) in enumerate(chosen, 1)]
     # The control's finalists take the same test: with the real results they are sentences chosen by luck.
     luck = []
     for s, how in finalists(world, state["control"], []):
         k, side = taken(world, s, how, *world.check)
         luck.append(round(weekly_p(world, k, side, how, *world.check)[1], 2))
-    return {"round": number, "made_ms": made, "seconds": round(time.time() - began), "ways_per_sentence": WAYS, **out, "control_check_t": luck, "needed_p": confirmed_below(number),
+    return {"round": number, "made_ms": made, "selection_timestamp": "wall_clock", "seconds": round(time.time() - began), "ways_per_sentence": WAYS, **out, "control_check_t": luck, "needed_p": confirmed_below(number),
             "records": [r for r, _ in found], "configs": {r["strategy"]: c for r, c in found}}
 
 
@@ -535,6 +546,11 @@ def seen_from(world, r):
     return {"views": len(seen), "views_keep": sum(t >= how["t"] / 2 for _, t in seen)}
 
 
+def significance_ratio(record):
+    exam = record["walk_forward"]
+    return exam["p"] / exam["needed_p"]
+
+
 def map_of(directory, world, done, records, state):
     """What the engine is and has done, for Terminan's page «Матдвижок»: fields, links, rounds, papers."""
     link = {}
@@ -551,7 +567,7 @@ def map_of(directory, world, done, records, state):
     for x in state["papers"].values():
         for f in knowledge.fields(x):
             count[f] = count.get(f, 0) + 1
-    made, closest = adapter_maker.load(directory), sorted(records, key=lambda r: r["walk_forward"]["p"])[:12]
+    made, closest = adapter_maker.load(directory), sorted(records, key=significance_ratio)[:12]
     seen = {r["strategy"]: seen_from(world, r) for r in closest}
     speak = [w.split("@")[0] for r in records for w in hl.leaves(hl.read(r["formula"]))]
     tested = [f for r in records for f in hl.fields(hl.read(r["formula"]))]
@@ -593,14 +609,22 @@ def publish(directory, world=None, symbol="BTCUSDT"):
              "false_expected": round(sum(x["needed_p"] * FINAL for x in done), 3)}
     records, configs, kept, state, all_ = [], {}, [], knowledge.load(directory), []
     for x in done:
+        made = x["made_ms"]
+        if x.get("selection_timestamp") != "wall_clock":
+            # Old rounds used the last market minute as a timestamp. The persisted
+            # file time is a conservative lower bound for minutes eligible as fresh.
+            file = folder(directory) / f"round-{x['round']:04d}.json"
+            made = max(made, file.stat().st_mtime_ns // 1_000_000)
         for place, old in enumerate(x["records"], 1):
             s, how = restore(old)
-            rec, rows = record(world, market, x["round"], place, s, how, x["made_ms"])
+            rec, rows = record(world, market, x["round"], place, s, how, made)
             if not np.isclose(rec["walk_forward"]["t"], old["walk_forward"]["t"], atol=.011):
                 if abs(rec["walk_forward"]["t"] - old["walk_forward"]["t"]) > CORRECTED:
                     raise ValueError(f"{rec['strategy']}: the history changed, t {old['walk_forward']['t']} became {rec['walk_forward']['t']}")
                 # a gap of the data was closed since: the one look that counts stays as it was, the new number stands beside it
-                rec |= {k: old[k] for k in ("walk_forward", "confirmed", "verdict")} | {"after_correction": rec["walk_forward"]}
+                rec["original_examination"] = {k: old["walk_forward"][k] for k in ("p", "t", "needed_p")} | {"confirmed": old["confirmed"]}
+                if not old["confirmed"] and rec["confirmed"]:
+                    rec["confirmed"], rec["verdict"] = False, stats.VERDICTS[3]
             rec["engine"] = {**total, "best_t": x["search"]["best_t"][0], "control_best_t": (x["control"]["best_t"] or [0])[0], "control_check_t": x["control_check_t"]}
             rec["papers"] = knowledge.about(state, hl.fields(s))
             records.append(rec)
