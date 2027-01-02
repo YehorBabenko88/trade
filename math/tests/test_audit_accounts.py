@@ -96,6 +96,5 @@ def test_a_pair_earns_the_payments():
 def test_references():
     r = {x["strategy"]: x for x in A.references(M)}
     d = data.resample(M, 1440)
-    paid = np.nansum(M["funding"] * M["o"]) / d["c"][0]
-    assert r["PF_HOLD"]["put_in"] == 1 and abs(r["PF_HOLD"]["end"] - d["c"][-1] / d["c"][0] + paid) < .03
+    assert r["PF_HOLD"]["put_in"] == 1 and abs(r["PF_HOLD"]["end"] - d["c"][-1] / d["c"][0]) < .03
     assert r["PF_DCA"]["put_in"] == pytest.approx(len(d["t"]) / 7, abs=1.01) and r["PF_DCA_DIP"]["put_in"] < r["PF_DCA"]["put_in"]

@@ -3,12 +3,13 @@
 // Pure, used by strategy_reason.js and results.js; tests/js/winners_reason.test.mjs checks it.
 import * as Research from './research_reason.js';
 import {METHODS} from './known_reason.js';
+import {MORE} from './more_words.js';
 import {SETUPS} from './smart_reason.js';
 import {FOOTPRINT, FLOW} from './flow_reason.js';
 import {TAPE, WAY} from './tape_reason.js';
 
 const FROM = {SIT: 'уровни без стопов', GRID: 'сетки', NN: 'нейросеть', MATH: 'гипотеза движка', AUD: 'ранний аудит', LEV: 'вход у уровней', VOL: 'сбор волатильности', DENS: 'отскок от крупной заявки',
-  POC: 'возврат к главной цене', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани', KNOWN: 'классический метод', FOOT: 'кластеры', FLOW: 'поток заявок', PRINTS: 'лента'};
+  POC: 'возврат к главной цене', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани', KNOWN: 'классический метод', MORE: 'классический метод', FOOT: 'кластеры', FLOW: 'поток заявок', PRINTS: 'лента'};
 const TF = {'1M': '1м', '15M': '15м', '1H': '1ч', '4H': '4ч', '1D': '1д', '1W': '1н'}, SCALP = {BO_BREAK: 'пробой уровня', BO_EATEN: 'пробой разъеденной заявки', RV_TURN: 'возврат после рывка', RV_GRID: 'возврат после рывка, вход частями'};
 const UNTOUCHED = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)(?:_(BOUNCE|BREAK))?$/, NAME = new RegExp(`^WL_(?:(${Object.keys(FROM).join('|')})_([A-Z0-9_]+)|(U[TR]_[A-Z0-9_]+))$`);
 const num = (v, d) => v.toFixed(d).replace('.', ','), count = v => (v || 0).toLocaleString('ru-RU'), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v) / 100, 3) + ' %' : '—';
@@ -27,6 +28,7 @@ function method(p) {
   }
   if (p.winners === 'SIT') { const m = /^([A-Z]+[123]?)_([FT])$/.exec(c), s = m && Research.SITUATIONS[m[1]]; return s?.[2][m[2]] ? `${s[0]}, вход ${s[2][m[2]]}` : c; }
   if (p.winners === 'KNOWN') return METHODS[c]?.[0] || c;
+  if (p.winners === 'MORE') return MORE[c]?.[0] || c;
   if (p.winners === 'SMC') return SETUPS[c.replace(/^(SMC|GAP)_/, '')]?.[0] || c;
   if (p.winners === 'FOOT') return FOOTPRINT[c]?.[0] || c;
   if (p.winners === 'FLOW') return FLOW[c]?.[0] || c;

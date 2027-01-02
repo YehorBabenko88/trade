@@ -13,6 +13,7 @@ import * as Winners from './winners_reason.js';
 import * as Search from './search_reason.js';
 import * as Sphere from './sphere_reason.js';
 import * as Tape from './tape_reason.js';
+import * as Accounts from './accounts_reason.js';
 
 const pct = (v, d = 1) => (v > 0 ? '+' : '') + (v * 100).toFixed(d).replace('.', ',') + ' %';
 const x = v => '×' + v.toFixed(2).replace('.', ',');
@@ -79,19 +80,20 @@ const NAME = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)_(?:(BOUNCE|BREAK)_)?([A-Z0
 
 /** Parts of a variant's name, or null when it is not one of these strategies. */
 export function parse(run) {
-  const other = Sphere.parse(run) || Tape.parse(run) || Search.parse(run) || Winners.parse(run) || Learned.parse(run) || Smart.parse(run) || Known.parse(run) || Flow.parse(run) || Scalper.parse(run) || Research.parse(run);
+  const other = Accounts.parse(run) || Sphere.parse(run) || Tape.parse(run) || Search.parse(run) || Winners.parse(run) || Learned.parse(run) || Smart.parse(run) || Known.parse(run) || Flow.parse(run) || Scalper.parse(run) || Research.parse(run);
   if (other) return other;
   const m = NAME.exec(run || '');
   if (!m || !Object.hasOwn(RULES, m[5]) || (m[1] === 'UR') !== !!m[4]) return null;
   return {mode: m[1] === 'UT' ? 'TOWARD' : m[4], kind: m[2], tf: m[3], rule: m[5], role: m[6]};
 }
-export const levelName = p => p.sphere ? Sphere.levelName(p) : p.tape ? Tape.levelName(p) : p.search ? Search.levelName(p) : p.learned || p.winners ? 'цена решения' : p.smart ? Smart.levelName(p) : p.known ? Known.levelName(p) : p.flow ? Flow.levelName(p) : p.research ? Research.levelName(p) : p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
+export const levelName = p => p.account ? Accounts.levelName(p) : p.sphere ? Sphere.levelName(p) : p.tape ? Tape.levelName(p) : p.search ? Search.levelName(p) : p.learned || p.winners ? 'цена решения' : p.smart ? Smart.levelName(p) : p.known ? Known.levelName(p) : p.flow ? Flow.levelName(p) : p.research ? Research.levelName(p) : p.scalp ? Scalper.levelName(p) : 'неперебитый ' + targetName(p);
 const targetName = p => (p.kind === 'POC' ? 'POC ' : 'экстремум ') + TF[p.tf];
 
 /** The variant in words, for the list of runs. */
 export function title(run) {
   const p = parse(run);
   if (!p) return null;
+  if (p.account) return Accounts.title(p);
   if (p.sphere) return Sphere.title(p);
   if (p.tape) return Tape.title(p);
   if (p.search) return Search.title(p);
@@ -119,6 +121,7 @@ export function reason(run, d) {
   if (p.learned) return Learned.reason(p, d, FEATURES);
   if (p.smart) return Smart.reason(p, d);
   if (p.known) return Known.reason(p, d);
+  if (p.account) return Accounts.reason(p, d);
   if (p.sphere) return Sphere.reason(p, d);
   if (p.tape) return Tape.reason(p, d);
   if (p.flow) return Flow.reason(p, d);
@@ -150,7 +153,7 @@ export function statRows(rows) {
     kept: Number.isFinite(r.sealed_net_bps) && Number.isFinite(r.rest_bps) ? Math.sign(r.sealed_net_bps) === Math.sign(r.net_bps) : null}))
     .sort((a, b) => a.q - b.q || b.net_bps - a.net_bps);
 }
-const module = p => p.sphere ? Sphere : p.tape ? Tape : p.search ? Search : p.winners ? Winners : p.learned ? Learned : p.smart ? Smart : p.known ? Known : p.flow ? Flow : p.scalp ? Scalper : Research;
+const module = p => p.account ? Accounts : p.sphere ? Sphere : p.tape ? Tape : p.search ? Search : p.winners ? Winners : p.learned ? Learned : p.smart ? Smart : p.known ? Known : p.flow ? Flow : p.scalp ? Scalper : Research;
 /** The price zone of an entry (order block, gap), for the chart; null when the trade has none. */
 export const zone = (run, d) => { const p = parse(run); return p?.smart ? Smart.zone(p, d) : p?.flow ? Flow.zone(p, d) : null; };
 /** The lines an entry was read from (Fibonacci, figures, fractals); null when the trade has none. */

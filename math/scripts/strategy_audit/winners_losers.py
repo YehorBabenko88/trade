@@ -66,7 +66,7 @@ def unit(strategy, variant):
     """The method a setting belongs to."""
     v = ROLE.sub("", variant)
     p = v.split("_")
-    if strategy == "known_methods":
+    if strategy in ("known_methods", "more_methods"):
         return "_".join(p[2:])
     if strategy == "smart_money":
         return "_".join([p[0], *p[2:]])

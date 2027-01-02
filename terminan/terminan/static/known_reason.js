@@ -1,6 +1,8 @@
 // Well-known methods (delta, open interest, Fibonacci, fractals, figures, indicators) in words and lines. Pure, used by
 // strategy_reason.js; the rules are those of math/scripts/strategy_audit/known.py and known_classic.py (known_methods 1.0);
 // tests/js/known_reason.test.mjs compares the names with the Python file.
+import {MORE} from './more_words.js';
+
 const TF = {'15M': ['15м', 9e5], '1H': ['1ч', 36e5], '4H': ['4ч', 144e5], '1D': ['1д', 864e5]};
 /** method: [name, why the trade is entered]; «long / short» are mirrored, the text tells the long side. */
 export const METHODS = Object.freeze({
@@ -88,16 +90,16 @@ export const METHODS = Object.freeze({
   DAY_ASIA: ['азиатский диапазон', 'закрытие за диапазоном 00:00–07:00 UTC в часы Лондона: вход по пробою'],
   DAY_ROUND: ['круглая цена', 'первое за день касание круглой тысячи и возврат: вход на отбой'],
 });
-const NAME = /^KNOWN_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
+const NAME = /^(KNOWN|MORE)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/, ALL = {...METHODS, ...MORE};
 const num = (v, d) => v.toFixed(d).replace('.', ','), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + num(v / 100, 3) + ' %' : '—', count = v => (v || 0).toLocaleString('ru-RU');
 const price = v => v.toLocaleString('ru-RU', {maximumFractionDigits: 1}), when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export function parse(run) {
   const m = NAME.exec(run || '');
-  return m && Object.hasOwn(METHODS, m[2]) ? {known: true, name: run.slice(0, -m[3].length - 1), tf: m[1], method: m[2], role: m[3]} : null;
+  return m && Object.hasOwn(m[1] === 'MORE' ? MORE : METHODS, m[3]) ? {known: true, name: run.slice(0, -m[4].length - 1), tf: m[2], method: m[3], role: m[4]} : null;
 }
-export const levelName = p => `${METHODS[p.method][0]} ${TF[p.tf][0]}`;
-export const title = p => `${METHODS[p.method][0]} · ${TF[p.tf][0]} · ${p.role === 'BASE' ? 'заданные параметры' : 'параметры по прошлому'}`;
+export const levelName = p => `${ALL[p.method][0]} ${TF[p.tf][0]}`;
+export const title = p => `${ALL[p.method][0]} · ${TF[p.tf][0]} · ${p.role === 'BASE' ? 'заданные параметры' : 'параметры по прошлому'}`;
 const ENTRY = {now: 'вход сразу', confirm: 'вход после подтверждающей свечи', pullback: 'вход на откате в половину ATR'};
 const STOP = {own: 'стоп по методу', atr: 'стоп 2 ATR'};
 const GOAL = {'1r': 'цель 1 стоп', '2r': 'цель 2 стопа', '3r': 'цель 3 стопа', own: 'цель по методу', flip: 'выход по обратному сигналу'};
@@ -105,7 +107,7 @@ export const setting = text => { const [a, b, c] = String(text).split('/'); retu
 const CHECKS = {signal_before_fill: 'сигнал известен до входа', fill_is_next_open: 'вход по открытию следующей минуты', exit_matches_prices: 'выход совпал с ценами минут', result_adds_up: 'результат сходится'};
 
 export function reason(p, d) {
-  const text = METHODS[p.method][1], seen = (d.points || []).map(([t, y]) => `${price(y)} (${when(t)})`).join(' → ');
+  const text = ALL[p.method][1], seen = (d.points || []).map(([t, y]) => `${price(y)} (${when(t)})`).join(' → ');
   return {setup: `${text[0].toUpperCase() + text.slice(1)}. ${d.side > 0 ? 'Лонг' : 'Шорт'}, свечи ${TF[p.tf][0]}, сигнал ${when(d.signal_ms)}.${seen ? ` Точки: ${seen}.` : ''}`,
     rule: `${ENTRY[d.entry] || 'вход сразу'}; стоп выставлен при входе`, conditions: [], met: true, checks: (d.checks || []).length, checkNames: (d.checks || []).map(c => CHECKS[c] || c), others: []};
 }
@@ -138,7 +140,7 @@ export function shape(p, d) {
     line(q);
     if (p.method === 'FIGURE_HEAD' && q.length === 5) line([q[1], q[3]], 'шея', false);
   }
-  return {name: METHODS[p.method][0], lines: out};
+  return {name: ALL[p.method][0], lines: out};
 }
 
 export function summary(p, r) {

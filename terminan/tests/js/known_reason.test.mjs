@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {METHODS, parse, reason, setting, shape, settingRows, summary} from '../../terminan/static/known_reason.js';
+import {MORE} from '../../terminan/static/more_words.js';
 import '../../terminan/static/strategy_reason.js';
 
 const R = globalThis.TerminanStrategyReason, T = 1.7e12, H = 36e5;
@@ -14,6 +15,16 @@ test('every method of the audit has words, and no other', () => {
   for (const m of source.matchAll(/"(FIB_[A-Z0-9_]+)": /g)) names.add(m[1]);
   for (const n of ['GARTLEY', 'BAT', 'BUTTERFLY', 'CRAB']) names.add('HARMONIC_' + n);
   assert.deepEqual([...names].sort(), Object.keys(METHODS).sort());
+});
+
+test('the second suite has words, and no other', () => {
+  const source = readFileSync(new URL('../../../math/scripts/strategy_audit/more_methods.py', import.meta.url), 'utf8');
+  const names = [...source.matchAll(/^@method\("([A-Z0-9_]+)"\)|^METHODS\["([A-Z0-9_]+)"\]/gm)].map(m => m[1] || m[2]);
+  assert.equal(names.length, 65);
+  assert.deepEqual(names.sort(), Object.keys(MORE).sort());
+  assert.equal(R.title('MORE_4H_CHART_KAGI_WF'), 'Каги · 4ч · параметры по прошлому');
+  assert.equal(parse('MORE_4H_FIB_618_WF'), null);
+  assert.match(R.reason('MORE_1H_OSC_KST_BASE', {signal_ms: T, side: -1, points: [], entry: 'now', values: {}}).setup, /KST.*Шорт/);
 });
 
 test('names, settings and reasons', () => {

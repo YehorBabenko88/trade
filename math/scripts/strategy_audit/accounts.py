@@ -353,27 +353,27 @@ def carry(m, spot):
             paid = -(F[b] - F[a]) / p
             net = gross - paid - (SPOT_FEE + SLIP) * (1 + np.exp(spot[b]) / q) - (TAKER + SLIP) * (1 + m["o"][b] / p)
             tr = trades(m, a, b, np.full(len(a), -1))
-            tr.gross, tr.net, tr.funding = gross, net, paid
+            tr.gross, tr.net, tr.funding, tr.mfe, tr.mae = gross, net, paid, np.maximum(gross, 0), np.minimum(gross, 0)
             out[f"{n}/{bound:g}"] = tr
     return out
 
 
 def references(m):
-    """What needs no skill: [name, years, money put in, money at the end, deepest fall of the account]. Market orders, the funding is paid."""
+    """What needs no skill: [name, years, money put in, money at the end, deepest fall of the account]. Coins are bought on the spot market
+    (at the price here, the fee there): on the perpetual the funding of six years would take most of it."""
     d, at, ok = midnight(m)
     at, c = at[ok], d["c"][ok]
     px, t = m["o"][at], d["t"][ok]
-    F = np.cumsum(np.nan_to_num(m["funding"]) * m["o"])[at]
     monday = (t // data.DAY - 4) % 7 == 6                                                            # the day that ended was a Sunday
     mean = np.full(len(c), np.nan)
     mean[199:] = np.lib.stride_tricks.sliding_window_view(c, 200).mean(1)
     plans = {"HOLD": np.arange(len(c)) == 0, "DCA": monday, "DCA_DIP": monday & (c < mean)}
-    cost, out = TAKER + SLIP, []
+    cost, out = SPOT_FEE + SLIP, []
     years = (t[-1] - t[0]) / data.DAY / 365.25
     for name, buy in plans.items():
         q = np.cumsum(buy / px)
         put = np.cumsum(buy.astype("f8"))
-        value = q * px - cost * put - np.cumsum(np.r_[0, q[:-1] * np.diff(F)])
+        value = q * px - cost * put
         worth = value - put                                                                          # the gain; what was put in is no gain
         whole = put[-1] + worth
         out.append({"strategy": f"PF_{name}", "years": round(years, 2), "put_in": round(float(put[-1]), 2), "end": round(float(value[-1] - cost * q[-1] * px[-1]), 2),
@@ -381,8 +381,6 @@ def references(m):
     cash, coins, track = .5, .5 / px[0], []
     cash -= .5 * cost
     for i in range(len(px)):
-        if i:
-            cash -= coins * (F[i] - F[i - 1])
         value = cash + coins * px[i]
         if value > 0 and abs(coins * px[i] / value - .5) > .05:
             move = .5 * value / px[i] - coins
@@ -474,7 +472,7 @@ def publish(directory, symbol="BTCUSDT"):
                 for i, j, s, why, gross, net, stop, away in f[key].tolist() if name != "PF_CARRY" else ():
                     number, i, j, s = number + 1, int(i), int(j), int(s)
                     px = float(m["o"][i]) * (1 + (away if away == away else 0))
-                    told[number] = {"signal_ms": int(m["t"][i]), "side": s, "method": name[3:], "part": role, "checks": list(CHECKS)}
+                    told[number] = {"signal_ms": int(m["t"][i]), "side": s, "method": name[3:], "part": role, "values": {}, "checks": list(CHECKS)}
                     yield (f"{name}_{'BASE' if role == 'BASE' else 'WF'}", number, "-", name[3:].split("_")[0], px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL,
                            None, None if stop >= .9 else px * (1 - s * stop), store.at(j), px * (1 + s * gross), WHY[int(why)], NOTIONAL * gross, NOTIONAL * (gross - net), NOTIONAL * net)
         store.write(rows())

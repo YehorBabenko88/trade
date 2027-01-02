@@ -12,7 +12,7 @@ import numpy as np
 from . import data, engine, evaluate, journal_export, run_moving as M, stats
 
 SHORT = {"level_situations": "SIT", "untouched_levels": "UT", "grid_baskets": "GRID", "neural_walk": "NN", "math_hypotheses": "MATH", "strategy_audit": "AUD",
-         "legacy_grid": "LEV", "volatility_harvest": "VOL", "density_bounce": "DENS", "poc_reversion": "POC", "book_tape_scalp": "TAPE", M.SECONDS: "SCALP", "smart_money": "SMC", "known_methods": "KNOWN", "footprint_scalp": "FOOT", "flow_scalp": "FLOW", "tape_patterns": "PRINTS"}
+         "legacy_grid": "LEV", "volatility_harvest": "VOL", "density_bounce": "DENS", "poc_reversion": "POC", "book_tape_scalp": "TAPE", M.SECONDS: "SCALP", "smart_money": "SMC", "known_methods": "KNOWN", "more_methods": "MORE", "footprint_scalp": "FOOT", "flow_scalp": "FLOW", "tape_patterns": "PRINTS"}
 SHOWN_PER_SOURCE = 3                 # variants of each strategy whose trades are stored: the best before 2026
 MOST_STORED = 5_000                  # trades per stored variant; more would only slow the page down
 SEALED = evaluate.ms(evaluate.HOLDOUT)
