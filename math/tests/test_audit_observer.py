@@ -110,6 +110,14 @@ def test_the_legs_of_a_pair_must_be_possible_and_give_the_row():
     assert "costs" in O.judge_row(P, ("auto_search", "1.0"), (*row[:12], 0., row[11]), told)
 
 
+def test_an_entry_dearer_than_the_market_is_allowed_up_to_a_bound():
+    m = {"t": np.arange(6) * O.MIN + int(T0.timestamp() * 1000), "o": np.array([10000., 10000., 10000., 9700., 9700., 9700.]), "h": np.array([10000., 10000., 10000., 9700., 9700., 9700.]),
+         "l": np.array([10000., 10000., 9700., 9700., 9700., 9700.]), "c": np.array([10000., 10000., 9700., 9700., 9700., 9700.])}
+    wild = O.Prices(m)                                                           # minute 2 fell by three per cent
+    bought = lambda px: "entry" in O.faults(wild, (*trade(a=2, b=4)[:4], px, *trade(a=2, b=4)[5:]))             # noqa: E731
+    assert not bought(10100.) and bought(10300.) and bought(9500.)
+
+
 def test_a_trade_after_the_copy_of_the_minutes_waits():
     last = datetime.fromtimestamp(P.t[-1] / 1000, timezone.utc)
     assert P.knows(last) and not P.knows(last + timedelta(minutes=1))

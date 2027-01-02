@@ -237,7 +237,8 @@ def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=N
         return min(p.l[k].min(), p.c[first - 1]) * (1 - NEAR) - TICK <= x <= max(p.h[k].max(), p.c[first - 1]) * (1 + NEAR) + TICK
     averaged = moved or variant.startswith("RV_GRID")                            # the mean price of several orders filled one after the other
     # a waiting order filled at its own price when the market was already better costs us money: allowed up to WORSE. Never a price better than there was
-    if not inside(px, i, j if averaged else i) and not (s * (px - p.c[i]) > 0 and abs(px / p.c[i] - 1) < WORSE):
+    nearest = max(p.h[i], p.c[i - 1]) if s > 0 else min(p.l[i], p.c[i - 1])       # not the close: a wild minute ends far from where it was
+    if not inside(px, i, j if averaged else i) and not 0 < s * (px / nearest - 1) < WORSE:
         bad.append("entry")
     if reason == "LIQ":                                                          # the liquidation price must be met; the result is the whole margin
         if not inside(sl, j) or s * (sl - out) < -TICK:
