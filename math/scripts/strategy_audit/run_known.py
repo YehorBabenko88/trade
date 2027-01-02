@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import data, economy_methods, engine, evaluate, known as kn, known_classic, more_methods, news_methods, price_action, stats               # noqa: F401 (known_classic adds its methods)
+from . import chaos_methods, data, economy_methods, engine, evaluate, known as kn, known_classic, more_methods, news_methods, price_action, stats               # noqa: F401 (known_classic adds its methods)
 from .engine import njit
 
 STRATEGY = ("known_methods", "1.0")
@@ -51,8 +51,11 @@ MORE = Suite(("more_methods", "1.0"), more_methods.METHODS, "MORE", "more")     
 PRICE = Suite(("price_action", "1.0"), price_action.METHODS, "PA", "price")                       # ``run_price``
 NEWS = Suite(("news_trading", "1.0"), news_methods.METHODS, "NEWS", "news")                       # ``run_news``
 ECONOMY = Suite(("economy_trading", "1.0"), economy_methods.METHODS, "ECON", "economy")              # ``run_economy``
-SUITES = (KNOWN, MORE, PRICE, NEWS, ECONOMY)                                                                     # in the order they ran
+CHAOS = Suite(("chaos_trading", "1.0"), chaos_methods.METHODS, "CHAOS", "chaos")                  # ``run_chaos``
+SUITES = (KNOWN, MORE, PRICE, NEWS, ECONOMY, CHAOS)                                                                     # in the order they ran
 FRAMES = {"15M": 15, "1H": 60, "4H": 240, "1D": 1440}
+MORE_FRAMES = {"1M": 1, "3M": 3, "5M": 5, "30M": 30}                                        # added on 2 January 2027: the other bars of the chart
+ALL_FRAMES = FRAMES | MORE_FRAMES
 HOLD, LONG, WAIT, PAD, LEAST = 96, 300, 5, .1, .002
 ENTRIES, STOPS, TARGETS = ("now", "confirm", "pullback"), ("own", "atr"), ("1r", "2r", "3r", "own", "flip")
 DEFAULT = "now/own/2r"
@@ -69,7 +72,7 @@ def title(frame, name, suite=KNOWN):
 
 def looks(suite):
     """Every look is counted: those of the other bars, and of the suites that ran before."""
-    return sum(len(s.methods) for s in SUITES[:SUITES.index(suite) + 1]) * len(FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)
+    return sum(len(s.methods) for s in SUITES[:SUITES.index(suite) + 1]) * len(ALL_FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)
 
 
 # ------------------------------------------------------------------ trades
@@ -215,21 +218,45 @@ def verify(m, x, z, tr, signal, setting, turn=None):
     return {a: b for a, b in bad.items() if b}
 
 
+def note(file, book, record, configs, failed, checked):
+    with open(file, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"until": book.until, "record": record, "configs": configs, "failed": failed, "checked": checked}, ensure_ascii=False) + "\n")
+
+
 def assess(directory, *frames, suite=KNOWN):
+    """The bars of ``MORE_FRAMES`` go with all their trades into ``strategy_every_trade`` (POSTGRES_DSN), not into the journal; an interrupted run goes on."""
     from .run_neural import settings_row
     sys.stdout.reconfigure(encoding="utf-8")
     m = data.load(directory)
     labels = stats.regimes(m)
     most = looks(suite)
     for frame in frames or FRAMES:
-        x = kn.Frame(m, FRAMES[frame])
+        x = kn.Frame(m, ALL_FRAMES[frame])
         records, configs, save, failed, checked = [], {}, {}, {}, 0
+        book, notes = None, Path(directory) / f"{suite.file}-{frame}.part.jsonl"
+        if frame in MORE_FRAMES:
+            from .every_trade import Book
+            book, told = Book(suite.strategy, m), {}
+            if notes.exists():
+                told = {q["record"]["strategy"]: q for q in map(json.loads, notes.read_text(encoding="utf-8").splitlines()) if q["until"] == book.until}
         for number, (method, f) in enumerate(suite.methods.items()):
-            name, z = title(frame, method, suite), f(x)
+            name = title(frame, method, suite)
+            if book and name in told:
+                q = told[name]
+                records.append(q["record"])
+                configs.update({name: q["configs"]} if q["configs"] else {})
+                failed, checked = failed | q["failed"], checked + q["checked"]
+                continue
+            z = f(x)
             v = variants(m, x, z) if len(z["i"]) else {}
+            if book:
+                book.write(name, frame.lower(), {k: t for k, (t, _) in v.items()})
             if DEFAULT not in v or len(v[DEFAULT][0]) < FEWEST:
                 records.append({"strategy": name, "signals": len(z["i"]), "verdict": None})
+                if book:
+                    note(notes, book, records[-1], [], {}, 0)
                 continue
+            before = checked
             kept, signal_of = {}, {}
             rec = evaluate.assess(m, name, {k: t for k, (t, _) in v.items()}, DEFAULT, evaluate.TRIALS + most, labels, runs=20, keep=kept)
             turn = turning(x, z)
@@ -241,6 +268,10 @@ def assess(directory, *frames, suite=KNOWN):
             rec["signals"] = len(z["i"])
             records.append(rec)
             configs[name] = [settings_row(m, k, t, evaluate.ms(evaluate.HOLDOUT)) for k, (t, _) in v.items()]
+            if book:
+                note(notes, book, rec, configs[name], {k: c for k, c in failed.items() if k.startswith(name + "|")}, checked - before)
+                print(evaluate.line(rec), flush=True)
+                continue
             periods = [(evaluate.ms(q["from"]), q["variant"]) for q in (rec.get("walk_forward") or {}).get("folds", [])]
             settings = list(v)
             for role, tr in kept.get(name, {}).items():
@@ -259,7 +290,8 @@ def assess(directory, *frames, suite=KNOWN):
                                                           [settings.index(u) for u in used], q, shown, xy[..., 1]]).astype("f8")
             save[f"{name}|settings"] = np.array(settings)
             print(evaluate.line(rec), flush=True)
-        np.savez_compressed(Path(directory) / f"{suite.file}-{frame}-trades.npz", **save)
+        if not book:
+            np.savez_compressed(Path(directory) / f"{suite.file}-{frame}-trades.npz", **save)
         out = {"records": records, "configs": configs, "checked": checked, "failed_checks": failed,
                "minutes_until": int(m["t"][-1]), "execution_revision": EXECUTION_REVISION}
         (Path(directory) / f"{suite.file}-{frame}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

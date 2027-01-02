@@ -37,7 +37,7 @@ def test_no_method_uses_the_future(width):
 def test_names_fit_the_journal_and_are_new():
     assert not set(mm.METHODS) & set(kn.METHODS)
     assert all(len(f"{rk.title('15M', n, rk.MORE)}_BASE") <= 40 for n in mm.METHODS)
-    assert rk.looks(rk.KNOWN) == len(kn.METHODS) * 120 and rk.looks(rk.MORE) == (len(kn.METHODS) + len(mm.METHODS)) * 120
+    assert rk.looks(rk.KNOWN) == len(kn.METHODS) * 240 and rk.looks(rk.MORE) == (len(kn.METHODS) + len(mm.METHODS)) * 240
 
 
 def test_trades_are_read_again():

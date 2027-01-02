@@ -112,7 +112,7 @@ def test_no_rule_uses_the_future(width, monkeypatch):
 
 def test_names_are_counted_and_silent_without_news(monkeypatch):
     assert len(nm.METHODS) == len(nm.LINES) * len(nm.RULES) + 2 and not set(nm.METHODS) & {*rk.KNOWN.methods, *rk.MORE.methods, *rk.PRICE.methods}
-    assert all(len(f"{rk.title('15M', n, rk.NEWS)}_BASE") <= 40 for n in nm.METHODS) and rk.looks(rk.NEWS) == rk.looks(rk.PRICE) + len(nm.METHODS) * 120
+    assert all(len(f"{rk.title('15M', n, rk.NEWS)}_BASE") <= 40 for n in nm.METHODS) and rk.looks(rk.NEWS) == rk.looks(rk.PRICE) + len(nm.METHODS) * 240
     monkeypatch.setattr(nm, "TABLE", None)
     x = kn.Frame({k: v[:60_000] for k, v in M.items()}, 60)
     assert all(len(f(x)["i"]) == 0 for f in nm.METHODS.values())

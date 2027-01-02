@@ -119,7 +119,7 @@ def test_pairs_are_opposites_and_unknown_numbers_say_nothing(eco, monkeypatch):
     for name in ("RATE2_SHOCK", "FEAR_BREAK", "FOMC_DRIFT", "MATH_NEXT", "MATH_SWITCH"):
         a, b = em.METHODS[name](x), em.METHODS[name + "FADE" if name[:4] != "MATH" else name + "_FADE"](x)
         assert np.array_equal(a["i"], b["i"]) and np.array_equal(a["side"], -b["side"]) and len(a["i"]), name
-    assert all(re.fullmatch(r"[A-Z0-9_]+", k) for k in em.METHODS) and len(em.METHODS) == 122 and rk.SUITES[-1] is rk.ECONOMY
+    assert all(re.fullmatch(r"[A-Z0-9_]+", k) for k in em.METHODS) and len(em.METHODS) == 122 and rk.SUITES[-2:] == (rk.ECONOMY, rk.CHAOS)
     monkeypatch.setattr(em, "ECONOMY", None)
     assert not any(len(f(x)["i"]) for f in em.METHODS.values())
 

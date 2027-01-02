@@ -65,7 +65,7 @@ def test_names_fit_the_journal_and_are_counted():
     assert len(pa.METHODS) == len(pa.TRIGGERS) * len(pa.CONTEXTS) == 500
     assert not set(pa.METHODS) & {*kn.METHODS, *rk.MORE.methods}
     assert all(len(f"{rk.title('15M', n, rk.PRICE)}_BASE") <= 40 and n.count("_") == 1 for n in pa.METHODS)
-    assert rk.looks(rk.PRICE) == rk.looks(rk.MORE) + 500 * 120
+    assert rk.looks(rk.PRICE) == rk.looks(rk.MORE) + 500 * 240
 
 
 PICTURES = {

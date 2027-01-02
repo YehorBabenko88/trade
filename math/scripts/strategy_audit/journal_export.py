@@ -42,6 +42,20 @@ def mark(con, strategy, version, symbol):
     return f"{row[0]}|{row[1]:%Y-%m-%d}" if (row[2] - row[1]).total_seconds() < 86_400 else f"{row[0]}|{row[2]}"
 
 
+def read(con, strategy, version, symbol):
+    """(names of the variants, rows of ``COLUMNS`` in order of entry) of one journal; ``variant`` counts from 1."""
+    where = "strategy_id=%s AND strategy_version=%s AND symbol=%s"
+    names = sorted(v for v, in _distinct(con, "variant", where, (strategy, version, symbol)))
+    sql = f"""COPY (SELECT v.k::float8,t.level_id::float8,(extract(epoch FROM t.entry_ts)*1000)::float8,(extract(epoch FROM t.exit_ts)*1000)::float8,
+     (CASE WHEN upper(t.direction)='LONG' THEN 1 ELSE -1 END)::float8,t.entry_price,coalesce(t.gross_pnl/t.notional,'NaN')::float8,(t.net_pnl/t.notional)::float8,
+     (CASE t.exit_reason WHEN 'TP' THEN 0 WHEN 'SL' THEN 1 WHEN 'TIME' THEN 2 WHEN 'END' THEN 4 ELSE 3 END)::float8,coalesce(t.take_profit,'NaN')::float8,coalesce(t.stop_loss,'NaN')::float8
+     FROM strategy_journal_trades t JOIN unnest(%s::text[]) WITH ORDINALITY v(variant,k) USING(variant)
+     WHERE t.strategy_id=%s AND t.strategy_version=%s AND t.symbol=%s AND t.exit_ts IS NOT NULL AND t.net_pnl IS NOT NULL AND t.notional>0) TO STDOUT (FORMAT binary)"""
+    with con.cursor().copy(sql, (names, strategy, version, symbol)) as copy:
+        x = data.parse_copy(b"".join(bytes(b) for b in copy), len(COLUMNS))
+    return names, x[np.lexsort((x[:, 0], x[:, 1], x[:, 2]))]
+
+
 def export(directory, symbol="BTCUSDT"):
     import psycopg
     home = Path(directory) / "journal"
@@ -56,16 +70,7 @@ def export(directory, symbol="BTCUSDT"):
                 with np.load(file) as z:
                     if str(z["mark"]) == now:
                         continue
-            where = "strategy_id=%s AND strategy_version=%s AND symbol=%s"
-            names = sorted(v for v, in _distinct(con, "variant", where, (strategy, version, symbol)))
-            sql = f"""COPY (SELECT v.k::float8,t.level_id::float8,(extract(epoch FROM t.entry_ts)*1000)::float8,(extract(epoch FROM t.exit_ts)*1000)::float8,
-             (CASE WHEN upper(t.direction)='LONG' THEN 1 ELSE -1 END)::float8,t.entry_price,coalesce(t.gross_pnl/t.notional,'NaN')::float8,(t.net_pnl/t.notional)::float8,
-             (CASE t.exit_reason WHEN 'TP' THEN 0 WHEN 'SL' THEN 1 WHEN 'TIME' THEN 2 WHEN 'END' THEN 4 ELSE 3 END)::float8,coalesce(t.take_profit,'NaN')::float8,coalesce(t.stop_loss,'NaN')::float8
-             FROM strategy_journal_trades t JOIN unnest(%s::text[]) WITH ORDINALITY v(variant,k) USING(variant)
-             WHERE t.strategy_id=%s AND t.strategy_version=%s AND t.symbol=%s AND t.exit_ts IS NOT NULL AND t.net_pnl IS NOT NULL AND t.notional>0) TO STDOUT (FORMAT binary)"""
-            with con.cursor().copy(sql, (names, strategy, version, symbol)) as copy:
-                x = data.parse_copy(b"".join(bytes(b) for b in copy), len(COLUMNS))
-            x = x[np.lexsort((x[:, 0], x[:, 1], x[:, 2]))]
+            names, x = read(con, strategy, version, symbol)
             part = file.with_suffix(".part.npz")
             np.savez(part, mark=now, variants=np.array(names), **{c: x[:, i].astype("i8" if c in ("id", "entry_ms", "exit_ms") else "i4" if c in ("variant", "side", "reason") else "f8")
                                                                    for i, c in enumerate(COLUMNS)})

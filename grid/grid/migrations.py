@@ -602,6 +602,15 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 # Totals of each journal as last counted: after a restart a page need not wait until millions of trades are read again.
 (90,"strategy_journal_summaries",["""CREATE TABLE IF NOT EXISTS strategy_journal_summaries(strategy_id text NOT NULL,strategy_version text NOT NULL,symbol text NOT NULL,
   mark text NOT NULL,variants jsonb NOT NULL,counted_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(strategy_id,strategy_version,symbol))"""]),
+(91,"strategy_every_trade",["""CREATE TABLE IF NOT EXISTS strategy_every_trade(strategy_id text NOT NULL,strategy_version text NOT NULL,symbol text NOT NULL,name text NOT NULL,config text NOT NULL,
+  timeframe text NOT NULL,trades integer NOT NULL,until_ms bigint NOT NULL,net_bps double precision,balance double precision,liquidations integer,account jsonb,
+  entry_s integer[],exit_s integer[],side_reason smallint[],entry_price real[],gross real[],net real[],stored_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(strategy_id,strategy_version,symbol,name,config))""",
+"CREATE INDEX IF NOT EXISTS strategy_every_trade_balance ON strategy_every_trade(symbol,balance DESC NULLS LAST)",
+"""CREATE OR REPLACE VIEW strategy_every_trade_rows AS SELECT e.strategy_id,e.strategy_version,e.symbol,e.name,e.config,e.timeframe,to_timestamp(t.entry_s) AS entry_ts,
+  to_timestamp(t.exit_s) AS exit_ts,CASE WHEN t.side_reason>0 THEN 'LONG' ELSE 'SHORT' END AS direction,(ARRAY['TP','SL','TIME','END'])[abs(t.side_reason)] AS exit_reason,
+  t.entry_price,t.entry_price*(1+sign(t.side_reason)*t.gross) AS exit_price,t.gross,t.net FROM strategy_every_trade e,
+  LATERAL unnest(e.entry_s,e.exit_s,e.side_reason,e.entry_price,e.gross,e.net) AS t(entry_s,exit_s,side_reason,entry_price,gross,net)"""]),
 ]
 
 async def apply_migrations(pool):
