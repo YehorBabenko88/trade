@@ -42,6 +42,7 @@ import json
 import logging
 import multiprocessing
 import os
+import time
 import zlib
 from datetime import datetime, timedelta, timezone
 
@@ -709,11 +710,13 @@ async def iter_orderbook_snapshots(pool, symbol, start, end):
 
 # ---------------------------------------------------------------- scheduler
 
+CPU_PATIENCE, CPU_TURN = 55.0, 60.0
+_turn: dict = {}  # since when packing waits for the processor
 DISK_REASONS = {"disk_soft", "disk_hard", "disk_emergency"}
 
 
 async def pack_allowed(pool):
-    """Runtime gate, operator stop/pause and CPU/RAM/DB load (``background_guard``).
+    """Runtime gate, operator stop/pause and RAM/DB load (``background_guard``); CPU load only slows packing down.
 
     Disk pressure does not stop packing: packing is what lets retention delete
     live rows and what pruning frees; stopping it on a full disk would only
@@ -722,7 +725,24 @@ async def pack_allowed(pool):
     if not await market_work_allowed(pool):
         return False
     ok, reasons = await background_work_allowed(pool)
-    return ok or set(reasons) <= DISK_REASONS
+    if ok or set(reasons) <= DISK_REASONS:
+        _turn.clear()
+        return True
+    if not set(reasons) <= DISK_REASONS | {"cpu"}:
+        _turn.clear()
+        return False
+    # Other programs may keep the processor busy for days. Waiting for them without an
+    # end leaves the minutes of the order book unbuilt and the live rows undeletable:
+    # after CPU_PATIENCE seconds packing gets a turn of CPU_TURN seconds.
+    now = time.monotonic()
+    if "until" in _turn:
+        if now < _turn["until"]:
+            return True
+        _turn.clear()
+    if now - _turn.setdefault("since", now) < CPU_PATIENCE:
+        return False
+    _turn["until"] = now + CPU_TURN  # begins when it is used, not by the clock
+    return True
 
 
 def data_disk_state(settings):

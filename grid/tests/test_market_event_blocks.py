@@ -368,3 +368,32 @@ def test_without_the_packer_book_snapshots_still_wait_for_the_exchange_archive(p
     assert run(pg, pg.fetchval("SELECT count(*) FROM market_events")) == 0
     start, end = meb.from_us(OLD_MS * 1000), meb.from_us((OLD_MS + 60_000) * 1000)
     assert len(run(pg, read_back(pg, "BTCUSDT", start, end))) == books
+
+
+def test_a_processor_busy_for_days_slows_packing_down_but_never_stops_it(monkeypatch):
+    from grid import background_guard
+    clock, reasons = [1000.0], ["cpu"]
+
+    async def background(pool):
+        return not reasons, list(reasons)
+
+    async def active(pool):
+        return True
+    monkeypatch.setattr(background_guard, "background_work_allowed", background)
+    monkeypatch.setattr(meb, "market_work_allowed", active)
+    monkeypatch.setattr(meb.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(meb, "_turn", {})
+
+    def at(second):
+        clock[0] = 1000.0 + second
+        return asyncio.run(meb.pack_allowed(None))
+    assert not at(0) and not at(30)
+    assert at(200) and at(200 + meb.CPU_TURN - 1)  # a late question still gets its whole turn
+    assert not at(200 + meb.CPU_TURN)  # then others go first again
+    assert at(200 + meb.CPU_TURN + meb.CPU_PATIENCE)
+    reasons[:] = ["cpu", "db"]
+    assert not at(900) and not at(2000)  # a busy database, memory or an operator's stop is never overruled
+    reasons[:] = ["cpu"]
+    assert not at(2001)
+    reasons[:] = []
+    assert at(2002)
