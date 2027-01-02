@@ -169,7 +169,7 @@ def one(file, volume, span, target):
     out = bars_of(x, volume, span)
     part = f"{target}.{os.getpid()}.npz"
     np.savez_compressed(part, total=np.array([x[x[:, 2] > 0, 2].sum(), -x[x[:, 2] < 0, 2].sum(), len(x)]), **out)
-    os.replace(part, target)
+    data.replace(part, target)
     return Path(file).stem, len(x), len(out["VOL_rows"]), len(out["RANGE_rows"])
 
 
@@ -211,7 +211,7 @@ def export(directory, only=None, symbol="BTCUSDT"):
                     sells.append(np.array(s, "f4"))
             part = Path(directory) / f"footprint-{frame}.part.npz"
             np.savez(part, rows=np.array(rows, "f8"), ends=np.array(ends, "i8"), buys=np.concatenate(buys), sells=np.concatenate(sells))
-            os.replace(part, Path(directory) / f"footprint-{frame}.npz")
+            data.replace(part, Path(directory) / f"footprint-{frame}.npz")
             print(frame, len(rows), "bars,", total, "levels", flush=True)
 
 

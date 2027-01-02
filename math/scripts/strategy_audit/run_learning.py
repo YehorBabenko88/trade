@@ -36,7 +36,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import shutil
 import subprocess
 import sys
@@ -413,7 +412,7 @@ def learn(directory):
             models.mkdir(parents=True, exist_ok=True)
             part = models / f"{kind}.part"
             model.save_model(str(part))
-            os.replace(part, models / f"{kind}.txt")
+            data.replace(part, models / f"{kind}.txt")
             out.setdefault("checkpoints", {})[kind] = {"fold": report[-1]["from"], "path": f"{out['made_ms']}/{kind}.txt"}
         truth, tables[kind] = y[kind], table
         there = np.isfinite(f) & np.isfinite(truth)
@@ -450,12 +449,12 @@ def learn(directory):
         raise RuntimeError("Learning inputs changed during training; the last completed result is preserved")
     part = Path(directory) / "learning.part.npz"
     np.savez_compressed(part, **arrays)
-    os.replace(part, part.with_name("learning-trades.npz"))
+    data.replace(part, part.with_name("learning-trades.npz"))
     out["hints"] = hints(columns, early["REAL"], early["SHUFFLED"])
     out |= {"names": names, "variants": variants, "marks": snapshot, "recipe": made_of, "seconds": round(time.time() - began)}
     part = Path(directory) / "audit-learning.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(part, part.with_name("audit-learning.json"))
+    data.replace(part, part.with_name("audit-learning.json"))
     shutil.rmtree(memory, ignore_errors=True)                                    # everything is written: the next calculation starts anew
     for r in out["records"]:
         w, h = r["walk_forward"], r["holdout"]
@@ -549,7 +548,7 @@ def marks(directory):
 def write_receipt(directory, made_ms):
     part = Path(directory) / "learning-published.part.json"
     part.write_text(json.dumps({"made_ms": made_ms}), encoding="utf-8")
-    os.replace(part, part.with_name("learning-published.json"))
+    data.replace(part, part.with_name("learning-published.json"))
 
 
 def refresh(directory):
@@ -560,6 +559,7 @@ def refresh(directory):
         subprocess.run([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True)
     began = time.time()
     step("journal_export", str(directory))
+    step("run_hypotheses", "words", str(directory))                              # else a new source waits for the lesson after this one
     file = Path(directory) / "audit-learning.json"
     last = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     if last.get("marks") == marks(directory) and last.get("recipe") == recipe(directory):

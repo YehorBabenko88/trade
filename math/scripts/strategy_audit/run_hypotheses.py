@@ -1,6 +1,7 @@
 """A mathematical engine that invents hypotheses about the price and tests them as simulated strategies.
 
     python -m strategy_audit.run_hypotheses translate <directory>       (hypotheses/atoms.npz: the adapter)
+    python -m strategy_audit.run_hypotheses words <directory>           (the same for all other sources: made translators, other places, footprint, news, economy)
     python -m strategy_audit.run_hypotheses rounds <directory> [count]  (hypotheses/round-NNNN.json)
     python -m strategy_audit.run_hypotheses publish <directory>         (all rounds -> strategy journal, POSTGRES_DSN)
     python -m strategy_audit.run_hypotheses work <directory>            (all of it, for ever; the service of the stand)
@@ -456,7 +457,8 @@ def unpack(rows):
     return {(*hl.fields(hl.read(text)), how["hold"]): (hl.read(text), how) for text, how in rows}
 
 
-def open_world(directory, wait=pace):
+def words(directory):
+    """Every source in words of the language, kept as files: (minutes, rows, {word: values}). Nothing new costs only the reading."""
     m = translate(directory)
     with np.load(folder(directory) / "atoms.npz") as f:
         fill, words = f["fill"], dict(zip(f["words"].tolist(), f["atoms"]))
@@ -468,7 +470,12 @@ def open_world(directory, wait=pace):
     words.update(footprint_words.atoms(directory, m, fill))
     words.update(news_words.atoms(directory, m, fill))
     words.update(economy_words.atoms(directory, m, fill))
-    world = World(m, fill, words, wait)
+    return m, fill, words
+
+
+def open_world(directory, wait=pace):
+    m, fill, said = words(directory)
+    world = World(m, fill, said, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
     world.lang.hints = hints_of(directory, world.lang.atoms)
     return world
@@ -707,7 +714,7 @@ def work(directory):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    todo = {"translate": translate, "rounds": rounds, "publish": publish, "work": work}
+    todo = {"translate": translate, "words": words, "rounds": rounds, "publish": publish, "work": work}
     if len(sys.argv) < 3 or sys.argv[1] not in todo:
         raise SystemExit(__doc__)
     todo[sys.argv[1]](*sys.argv[2:])

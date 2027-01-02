@@ -18,8 +18,9 @@ def test_steps_are_done_when_due_and_a_failure_waits(tmp_path):
         if called[-1] == "books":
             raise subprocess.CalledProcessError(1, command)
     go = lambda at: upkeep.run(tmp_path, now=lambda: at, call=call, tell=lambda *a: told.append(a[1]))                # noqa: E731
-    assert go(1e9) == ["history", "channels", "learning", "news", "economy", "observer", "traders", "copying", "winners"]
-    assert called == ["data", "footprint_bars", "run_channel_sweep", "run_learning", "books", "gdelt", "gdelt", "economy", "observer", "traders", "run_traders"] + ["winners_losers"] * 3
+    assert go(1e9) == ["history", "channels", "learning", "news", "economy", "observer", "traders", "copying", "sources", "conductor", "winners"]
+    assert called == ["data", "footprint_bars", "run_channel_sweep", "run_learning", "books", "gdelt", "gdelt", "economy", "observer", "traders", "run_traders"] \
+        + ["run_news"] * 5 + ["run_economy"] * 4 + ["journal_export", "winners_losers"] + ["conductor"] * 4 + ["winners_losers"] * 3
     assert told == ["обслуживание: book"]
     called.clear()
     assert go(1e9 + 3600) == [] and called == []

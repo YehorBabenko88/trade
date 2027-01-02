@@ -28,7 +28,6 @@ sides, holding times and costs at random moments of his own period: how many of 
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -230,7 +229,7 @@ def assess(directory):
 def write(directory, name, what):
     part = Path(directory) / (name + ".part")
     part.write_text(json.dumps(what, ensure_ascii=False, indent=1, default=lambda v: v.item()), encoding="utf-8")
-    os.replace(part, Path(directory) / name)
+    data.replace(part, Path(directory) / name)
 
 
 # ------------------------------------------------------------------ why

@@ -34,7 +34,6 @@ orders, measured from the mean price of the orders filled later, and "earned" 14
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import time
@@ -175,7 +174,7 @@ def inputs(directory, key=None, target=None):
     x = np.column_stack([np.concatenate(parts), *(far[n] for n in names[parts[0].shape[1]:])])
     part = target.with_name(target.stem + ".part.npz")
     np.savez(part, key=key, x=x, names=np.array(names), last=m["t"][-1])
-    os.replace(part, target)
+    data.replace(part, target)
     print(x.shape, names, round(time.time() - began), "s", flush=True)
 
 
@@ -455,12 +454,12 @@ def assess(directory, only=""):
         return records
     part = Path(directory) / "winners.part.npz"
     np.savez_compressed(part, **stored)
-    os.replace(part, part.with_name("winners-trades.npz"))
+    data.replace(part, part.with_name("winners-trades.npz"))
     out = {"records": records, "inputs": names, "variants": {f"{a}-{b}": v for (a, b), v in {q["source"]: q["variants"].tolist() for q in units.values()}.items()}, "marks": L.marks(directory),
            "made_ms": int(time.time() * 1000), "seconds": round(time.time() - began)}
     part = Path(directory) / "audit-winners.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(part, part.with_name("audit-winners.json"))
+    data.replace(part, part.with_name("audit-winners.json"))
     return records
 
 

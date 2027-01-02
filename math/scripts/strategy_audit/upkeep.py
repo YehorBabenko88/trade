@@ -9,6 +9,8 @@
 ``observer``  once a day: ``observer.look``
 ``traders``   once a day, ten minutes: public positions of other traders (``traders``)
 ``winners``   every ``WINNERS`` days, twenty minutes: winners laid over losers for every strategy again (``winners_losers``)
+``sources``   every ``WINNERS`` days, a quarter of an hour: news at the turning points, the strategies on news and on economics (``run_news``, ``run_economy``)
+``conductor`` every ``WINNERS`` days, some hours: the choice among all strategies and its lessons again (``conductor``); a lesson cut off goes on where it was
 ``copying``   once a week: ``run_traders.assess`` again; only the days after a trader was first seen are an honest test, and they accumulate
 
 Each step is a process of its own at low priority, one after another. A step that fails is told to the board and tried again after
@@ -42,6 +44,8 @@ def steps(directory):
             "observer": (DAY, [("observer", "look", d)]),
             "traders": (DAY, [("traders", "collect", d, "10")]),
             "copying": (7 * DAY, [("run_traders", "assess", d)]),
+            "sources": (WINNERS * DAY, [("run_news", "study", d), *((module, what, d) for module in ("run_news", "run_economy") for what in ("assess", "patterns", "report", "publish"))]),
+            "conductor": (WINNERS * DAY, [("journal_export", d), ("winners_losers", "inputs", d), *(("conductor", what, d) for what in ("offers", "choose", "teach", "publish"))]),
             "winners": (WINNERS * DAY, [("winners_losers", "inputs", d), ("winners_losers", "assess", d), ("winners_losers", "publish", d)])}
 
 
@@ -61,7 +65,7 @@ def run(directory, now=time.time, call=subprocess.run, tell=None):
             continue
         try:
             for module, *args in commands:
-                call([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True, timeout=(12 if name == "learning" else 3) * 3600)
+                call([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True, timeout=(24 if name == "learning" else 3) * 3600)
             state[name] = {"done": now()}
             done.append(name)
         except (subprocess.SubprocessError, OSError) as exc:

@@ -28,7 +28,6 @@ earned (t > 2) are followed through their second half: all others are ignored. T
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -268,7 +267,7 @@ def assess(directory):
     out["seconds"] = round(time.time() - began)
     part = Path(directory) / "audit-traders.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(part, part.with_name("audit-traders.json"))
+    data.replace(part, part.with_name("audit-traders.json"))
     for group, g in out["groups"].items():
         print(group, {k: v for k, v in g.items() if k not in ("inputs", "strategies")}, "\n  inputs", [q for q in g["inputs"] if q["p"] < .05][:14], "\n  strategies", [q for q in g["strategies"] if q["p"] < .05][:14], flush=True)
     return out

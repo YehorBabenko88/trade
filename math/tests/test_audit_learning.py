@@ -153,3 +153,16 @@ def test_the_table_repeats_the_shared_inputs():
     table, *_ = world(100)
     x = table.take(np.array([3, 7]))
     assert x.shape == (2, 3 + len(L.OWN)) and (x[1, :3] == table.features[table.at[7]]).all()
+
+
+def test_a_new_source_is_put_into_words_before_it_is_asked_whether_a_lesson_is_due(tmp_path, monkeypatch):
+    done = []
+    monkeypatch.setattr(L.subprocess, "run", lambda command, check: done.append(command[2].split(".")[1] + " " + command[3]))
+    monkeypatch.setattr(L, "marks", lambda d: {})
+    monkeypatch.setattr(L, "recipe", lambda d: [3, ["NEWS"] if "run_hypotheses words" in done else []])
+    (tmp_path / "audit-learning.json").write_text('{"marks": {}, "recipe": [3, []], "made_ms": 1}', encoding="utf-8")
+    assert L.refresh(tmp_path) and done[-2:] == ["run_learning learn", "run_learning publish"]
+    done.clear()
+    (tmp_path / "audit-learning.json").write_text('{"marks": {}, "recipe": [3, ["NEWS"]], "made_ms": 1}', encoding="utf-8")
+    (tmp_path / "learning-published.json").write_text('{"made_ms": 1}', encoding="utf-8")
+    assert not L.refresh(tmp_path) and done[-1] == "run_hypotheses words"

@@ -31,7 +31,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import sys
 import time
@@ -203,7 +202,7 @@ def minutes(directory):
     np.savez(part, last=m["t"][-1], entry=entry, side=side, price=price, unit=unit, opened=opened, **out,
              **{f"r_{k}": luck[k] for k in ("leave", "gross", "net")}, r_entry=at,
              **{f"b_{a}-{b}": np.where(v >= 0, place[v], -1) for (a, b), v in back.items()})
-    os.replace(part, part.with_name("moving.npz"))
+    data.replace(part, part.with_name("moving.npz"))
     print("done", round(time.time() - began), "s", flush=True)
 
 
@@ -300,7 +299,7 @@ def seconds(directory, processes=4):
             all_.setdefault(k, []).append(v)
     part = Path(directory) / "moving-seconds.part.npz"
     np.savez(part, **{k: np.concatenate(v) for k, v in all_.items()})
-    os.replace(part, part.with_name("moving-seconds.npz"))
+    data.replace(part, part.with_name("moving-seconds.npz"))
     print("done", first, "signals", flush=True)
 
 

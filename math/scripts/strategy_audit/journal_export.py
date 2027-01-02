@@ -69,7 +69,7 @@ def export(directory, symbol="BTCUSDT"):
             part = file.with_suffix(".part.npz")
             np.savez(part, mark=now, variants=np.array(names), **{c: x[:, i].astype("i8" if c in ("id", "entry_ms", "exit_ms") else "i4" if c in ("variant", "side", "reason") else "f8")
                                                                    for i, c in enumerate(COLUMNS)})
-            os.replace(part, file)
+            data.replace(part, file)
             changed.append(f"{strategy}-{version}")
             print(json.dumps([strategy, version, len(x), len(names)]), flush=True)
     return changed
