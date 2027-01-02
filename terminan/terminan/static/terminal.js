@@ -408,7 +408,7 @@ function setAuto(on) {
 function autoStep() {
   const st = S.dom.settings;
   if (!st.autoStep || S.tf !== '1m') return;
-  const lane = CURTAIN?.lane() > 0, shown = lane ? Math.min(visibleRows(), $('chart').clientHeight / ROW_H * .7) : visibleRows();
+  const lane = Boolean(CURTAIN?.wide()), shown = lane ? Math.min(visibleRows(), $('chart').clientHeight / ROW_H * .7) : visibleRows();
   const rows = S.liveRows.slice(-31, -1), near = rows.slice(-8);
   const span = near.length ? Math.max(...near.map(r => num(r.h))) - Math.min(...near.map(r => num(r.l))) : 0;
   const common = curtainAggs().filter(s => s % (CURTAIN?.step() || 1) === 0);   // one price stands on one row in the clusters too
@@ -617,6 +617,12 @@ function drawChart() {
   S.drawn = {candles: 0, fills: 0, trips: 0, orders: 0, backtest: 0, journal: 0, levels: 0, wideDays:0};
   const latest = $('chart-latest'); if (latest) latest.hidden = !S.historical && Math.round(S.offset) === 0;
   const rows = S.rows; if (!rows.length) { x.fillStyle = '#55677a'; x.fillText('Нет свечей', 12, 20); S.chartBox = null; return; }
+  // Can the ladder's rows show the candles in view? Counted as if they could, so that the answer does not depend on itself.
+  if (CURTAIN) {
+    const end = visible().end, count = !S.autoCount ? S.count : CURTAIN.wide() ? Math.max(12, Math.round((w - 70) / 34)) : 120;
+    const seen = rows.slice(Math.max(0, end - count), end);
+    if (seen.length) CURTAIN.fit(h - 18, {hi: Math.max(...seen.map(r => num(r.h))), lo: Math.min(...seen.map(r => num(r.l)))});
+  }
   // With the clusters open the running candle has a lane of its own beside the tape;
   // prices are then read from the ladder, which shares the rows, so the axis steps aside.
   const open = CURTAIN?.lane() || 0, wide = !S.historical && Math.round(S.offset) === 0 ? open : 0;
@@ -634,7 +640,7 @@ function drawChart() {
   for (const v of extra) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
   const pad = Math.max(hi - lo, span0) * 0.06; hi += pad; lo -= pad;
   // Ladder tied to the chart (cluster curtain): the ladder's rows set the price scale.
-  const tied = CURTAIN && CURTAIN.priceFrame(ph, {hi, lo}); if (tied) { hi = tied.hi; lo = tied.lo; }
+  const tied = CURTAIN && CURTAIN.priceFrame(ph); if (tied) { hi = tied.hi; lo = tied.lo; }
   const y = p => 6 + (hi - p) / (hi - lo) * (ph - 12), py = Y => hi - (Y - 6) / (ph - 12) * (hi - lo);
   const xAt = i => lane && i === end - 1 ? pw - lane / 2 : (i - start + 0.5) * dx;
   S.chartBox = {pw, ph, start, end, dx, lane, tied: !!tied, y, py, xAt, hi, lo, rowCount: rows.length, lastTime: rows.at(-1)?.t};

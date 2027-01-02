@@ -121,6 +121,7 @@ export function createCurtain(host) {
     t.querySelector('#curtain-walls').checked = s.walls;
     t.querySelector('#curtain-patterns').checked = s.patterns; t.querySelector('#curtain-zones').checked = s.zones;
   }
+  const tying = () => V.settings.tie && V.holds !== false;   // wished, and the ladder can show the candles in view
   function setTie(on) { V.settings.tie = on; save(); toolsUI(); V.staticKey = ''; host.redrawChart(); schedule(); }
 
   // ------------------------------------------------------------ splitter
@@ -367,7 +368,7 @@ export function createCurtain(host) {
     const box = st.box;
     if (!box) return null;
     const pxPerPrice = (box.ph - 12) / (box.hi - box.lo);
-    const frame = V.settings.tie ? host.ladderFrame() : null;
+    const frame = tying() ? host.ladderFrame() : null;
     const ladderAgg = frame ? frame.agg : 1;
     const base = C.lcm(d.fm, ladderAgg);
     // At most about a third of a typical candle per level, so a column keeps a few levels.
@@ -721,18 +722,22 @@ export function createCurtain(host) {
   // ------------------------------------------------------------ public
   return {
     // The chart's price range that puts prices on the ladder's rows, or null (not tied / no ladder).
-    // With the curtain closed the candles come first: hours and days do not fit the ladder's rows and keep their own scale.
-    priceFrame(ph, candles = null) {
-      if (!V.settings.tie) return null;
+    // Hours and days do not fit the ladder's rows: such candles keep their own scale instead of leaving the screen.
+    // Beside open clusters half of the candles in view is enough, since there the common rows matter more.
+    fit(ph, candles) {
+      const f = V.settings.tie ? host.ladderFrame() : null; if (!f) return;
+      const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.offset});
+      V.holds = C.frameHolds(C.chartRangeFor(scale, ph), candles, V.holds, V.settings.open ? 0.6 : 0.9);
+    },
+    priceFrame(ph) {
+      if (!tying()) return null;
       const f = host.ladderFrame(); if (!f) return null;
       const scale = C.ladderScale({topPrice: f.topPrice, rowStep: f.rowStep, rowH: f.rowH, offsetY: f.offset});
-      const range = C.chartRangeFor(scale, ph);
-      if (!V.settings.open && candles) { V.holds = C.frameHolds(range, candles, V.holds); if (!V.holds) return null; }
-      return range;
+      return C.chartRangeFor(scale, ph);
     },
     tied: () => V.settings.tie,
     // Width kept for the running candle beside the tape: the curtain is open and its rows are the ladder's rows.
-    lane: () => (V.settings.open && V.settings.tie && host.ladderFrame() ? LANE : 0),
+    lane: () => (V.settings.open && tying() && host.ladderFrame() ? LANE : 0),
     // Step in ticks at which Grid gives the clusters: the ladder's step should be a multiple of it.
     step: () => V.data?.fm || 1,
     wide: () => V.settings.open && V.settings.tie,

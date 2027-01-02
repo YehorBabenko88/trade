@@ -184,4 +184,6 @@ test('the ladder lends its price range only to candles it can show', () => {
   const near = {hi: 101.3, lo: 99};                                 // 87 % shown: as it was
   assert.equal(C.frameHolds(frame, near, true), true);
   assert.equal(C.frameHolds(frame, near, false), false);
+  assert.equal(C.frameHolds(frame, near, false, 0.6), true);        // beside open clusters
+  assert.equal(C.frameHolds(frame, {hi: 103, lo: 97}, true, 0.6), false);
 });
