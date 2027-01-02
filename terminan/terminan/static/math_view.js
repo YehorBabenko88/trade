@@ -53,8 +53,8 @@ export function translators(a) {
 const thresholdRatio = r => r.p == null || !(r.needed_p > 0) ? Infinity : r.p / r.needed_p;
 export const nearest = (best, most = 10) => [...best].sort((a, b) => thresholdRatio(a) - thresholdRatio(b)).slice(0, most);
 export function verdicts(journals) {
-  const words = ['доказана', 'преимущество не доказано', 'убыточна', 'мало данных'];
-  return journals.map(j => ({...j, title: familyName(j.strategy), proven: Object.entries(j.verdicts).filter(([k]) => !words.slice(1).includes(k) && k !== 'контроль').reduce((s, [, n]) => s + n, 0),
+  const words = ['прибыльна', 'преимущество не доказано', 'убыточна', 'мало данных'];
+  return journals.map(j => ({...j, title: familyName(j.strategy), proven: j.verdicts[words[0]] || 0,   // a run without a verdict is not a proof
     counts: [words[1], words[2], words[3]].map(w => j.verdicts[w] || 0)}));
 }
 export function cards(d) {

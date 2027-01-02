@@ -810,7 +810,7 @@
   async function entryStats() {
     const box = $('sv-entry-stats'), run = S.run;
     const known = R?.parse(run);
-    const own = known?.research || known?.winners || known?.learned || known?.smart || known?.known || known?.flow || known?.conductor;
+    const own = known?.research || known?.winners || known?.learned || known?.smart || known?.known || known?.flow || known?.conductor || known?.account || known?.sphere || known?.tape || known?.search;
     $('sv-configs').hidden = !own && !known?.scalp; $('sv-entry').hidden = !known || !!own;
     if (own) return allSettings(known, run);
     if (known?.scalp) allSettings(known, run);

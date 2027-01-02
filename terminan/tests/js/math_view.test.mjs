@@ -12,7 +12,7 @@ test('fields stand apart and links keep what was tested', () => {
   assert.equal(edges(engine.links, 2).length, 2);
 });
 test('verdicts are added up without inventing a proof', () => {
-  const j = [{strategy: 'smart_money', total: 4, unit: 'net_bps', best: [], verdicts: {'убыточна': 2, 'преимущество не доказано': 1, 'мало данных': 1}}, {strategy: 'learned_filter', total: 2, best: [], verdicts: {'контроль': 1, 'преимущество доказано': 1}}];
+  const j = [{strategy: 'smart_money', total: 4, unit: 'net_bps', best: [], verdicts: {'убыточна': 2, 'преимущество не доказано': 1, 'мало данных': 1}}, {strategy: 'learned_filter', total: 2, best: [], verdicts: {'контроль': 1, null: 2, 'прибыльна': 1}}];
   assert.deepEqual(verdicts(j).map(x => x.proven), [0, 1]);
   const c = Object.fromEntries(cards({engine, journals: j}));
   assert.equal(c['Гипотез подтверждено'], '1'); assert.equal(c['Доказанных стратегий'], '1'); assert.equal(c['Стратегий с выводом'], '6');
