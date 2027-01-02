@@ -27,7 +27,8 @@ from .news_methods import BURST, LINES, Table
 PAUSE, LEAVE, BACK, AGAIN = 300, 1.5, 46, 2                     # seconds; end of a surge; days read; days written again every time
 HOUR, TOLD, SHOWN, HURRY = 4, 6 * 60 * MIN, 5, 6 * 60 * MIN     # quarters of the window; headlines of the first six hours; how long a missing file is asked for
 EPOCH = date(1970, 1, 1)
-TELLS = {"CONFLICT": ("WAR", "TRADE"), "WORLD": ()}             # whose headlines these lines show; (): any
+TELLS = {"CONFLICT": ("WAR", "TRADE")}                          # whose headlines this line shows
+DRAWN = tuple(k for k in LINES if k != "WORLD")                 # the number of all articles follows the hour of the day, so its surges tell nothing
 
 
 def surges(burst):
@@ -45,7 +46,7 @@ def surges(burst):
 def rows(table, titles, since=0):
     """[(known, last quarter known, line, burst, tone, articles, headlines)] of the surges that began at ``since`` or later; ``titles``: day -> headlines of it."""
     found = []
-    for line in LINES:
+    for line in DRAWN:
         burst, tone, n = table.at(line, table.t + gdelt.LATE, HOUR)
         for a, b in surges(burst):
             if table.t[a] + gdelt.LATE >= since:
@@ -57,7 +58,7 @@ def rows(table, titles, since=0):
         first, last = a - (HOUR - 1) * gdelt.QUARTER, min(b, a + TOLD)
         told, had = [], set()
         for day in range(first // DAY, last // DAY + 1):
-            told += [q for q in titles(EPOCH + timedelta(days=day)) if first <= q[0] <= last and (not about or about & set(q[1]))]
+            told += [q for q in titles(EPOCH + timedelta(days=day)) if first <= q[0] <= last and about & set(q[1])]
         shown = []
         for stamp, _, mood, outlet, words, _, count in sorted(told, key=lambda q: -q[6]):
             if words not in had and len(shown) < SHOWN:
@@ -185,7 +186,7 @@ def rebuild(directory):
     found = rows(table, titles)
     with connect() as con:
         store(con, found, 0, int(table.t[-1]))
-    print(len(found), "surges of", len(LINES), "lines stored")
+    print(len(found), "surges of", len(DRAWN), "lines stored")
 
 
 if __name__ == "__main__":

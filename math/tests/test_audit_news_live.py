@@ -43,6 +43,7 @@ def test_a_surge_is_told_with_its_own_headlines():
     titles = lambda d: [q for q in told if datetime.fromtimestamp(q[0] / 1000, timezone.utc).date() == d]                        # noqa: E731
     found = [r for r in nl.rows(nm.Table(t, x, gdelt.COLUMNS), titles) if r[2] == "CRYPTO"]
     assert len(found) == 1
+    assert "WORLD" not in {r[2] for r in nl.rows(nm.Table(t, x, gdelt.COLUMNS), titles)}
     known, until, _, burst, _, articles, shown = found[0]
     assert known == t[k] + gdelt.LATE and until == t[k + 5] + gdelt.LATE and burst > 10 and articles == 182             # the window of an hour ends three quarters later
     assert [h["text"] for h in shown] == ["sec sues binance", "bitcoin falls"] and "url" not in shown[0]
