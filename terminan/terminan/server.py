@@ -317,6 +317,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/math-view':result=strategy_view.engine(symbol)
                 elif url.path == '/api/strategy-view/layers':
                     result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
+                elif url.path == '/api/news':result=data.news(_int_param(q,'start_ms'),_int_param(q,'end_ms'),_int_param(q,'bucket_ms'))
                 elif url.path == '/api/level-reactions':result=data.level_reactions(symbol,_int_param(q,'horizon',60))
                 elif url.path == '/api/strategy-journal/stats':
                     result=data.strategy_journal(symbol,'stats',strategy=journal_strategy(q),variant=q.get('variant',[''])[0])
@@ -401,10 +402,13 @@ STATIC_FILES = {
     "/static/market_model.js": ("static/market_model.js", _JS, "no-cache"),
     "/static/more_words.js": ("static/more_words.js", _JS, "no-cache"),
     "/static/price_words.js": ("static/price_words.js", _JS, "no-cache"),
+    "/static/news_words.js": ("static/news_words.js", _JS, "no-cache"),
+    "/static/conductor_reason.js": ("static/conductor_reason.js", _JS, "no-cache"),
     "/static/accounts_reason.js": ("static/accounts_reason.js", _JS, "no-cache"),
     "/static/sphere_reason.js": ("static/sphere_reason.js", _JS, "no-cache"),
     "/static/tape_reason.js": ("static/tape_reason.js", _JS, "no-cache"),
     "/static/smart_money.js": ("static/smart_money.js", _JS, "no-cache"),
+    "/static/news_events.js": ("static/news_events.js", _JS, "no-cache"),
     "/static/math_view.js": ("static/math_view.js", _JS, "no-cache"),
     "/static/winners_reason.js": ("static/winners_reason.js", _JS, "no-cache"),
     "/static/search_reason.js": ("static/search_reason.js", _JS, "no-cache"),

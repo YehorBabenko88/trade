@@ -595,6 +595,10 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (86,"simulation_learning_feedback",SIMULATION_LEARNING_SQL),
 (87,"simulation_learning_policy_backfill",SIMULATION_LEARNING_POLICY_SQL),
 (88,"simulation_learning_sampling",SIMULATION_LEARNING_SAMPLING_SQL),
+# Surges of news for the chart (math strategy_audit.news_live writes, grid.news_events reads).
+(89,"news_events",["""CREATE TABLE IF NOT EXISTS news_events(ts timestamptz NOT NULL,until_ts timestamptz NOT NULL,line text NOT NULL,
+  burst double precision NOT NULL,tone double precision,articles int NOT NULL,headlines jsonb NOT NULL DEFAULT '[]'::jsonb,PRIMARY KEY(ts,line))""",
+"CREATE TABLE IF NOT EXISTS news_reading(id int PRIMARY KEY CHECK(id=1),until_ts timestamptz NOT NULL,read_at timestamptz NOT NULL)"]),
 ]
 
 async def apply_migrations(pool):

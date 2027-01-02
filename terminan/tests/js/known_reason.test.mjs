@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import {METHODS, parse, reason, setting, shape, settingRows, summary} from '../../terminan/static/known_reason.js';
 import {MORE} from '../../terminan/static/more_words.js';
 import {TRIGGERS, CONTEXTS} from '../../terminan/static/price_words.js';
+import {NEWS_LINES, NEWS_RULES} from '../../terminan/static/news_words.js';
+import {LINES as CHART_LINES} from '../../terminan/static/news_events.js';
 import '../../terminan/static/strategy_reason.js';
 
 const R = globalThis.TerminanStrategyReason, T = 1.7e12, H = 36e5;
@@ -68,4 +70,13 @@ test('levels, circles, fan and figures are drawn where the rules put them', () =
   assert.equal(R.shape('KNOWN_1H_DAY_ASIA_WF', {...d, points: [[T, 110], [T, 100]]}).lines.length, 2);
   assert.equal(R.shape('KNOWN_1H_FRACTAL_BREAK_WF', {...d, points: [[T, 110]]}).lines[0].points[1][0], d.signal_ms);
   assert.equal(R.shape('KNOWN_1H_TREND_MACD_WF', {...d, points: []}), null);
+});
+
+test('the news have words for every line and rule, and no other', () => {
+  const source = readFileSync(new URL('../../../math/scripts/strategy_audit/news_methods.py', import.meta.url), 'utf8');
+  const rules = [...source.match(/^RULES = \((.+)\)/m)[1].matchAll(/"([A-Z]+)"/g)].map(m => m[1]);
+  assert.deepEqual(rules, Object.keys(NEWS_RULES)); assert.deepEqual(Object.keys(NEWS_LINES), Object.keys(CHART_LINES));
+  assert.equal(R.title('NEWS_1H_WAR_FADE_WF'), 'Новости о войне: вход против цены · 1ч · параметры по прошлому');
+  assert.equal(R.title('NEWS_1D_HEADLINES_WITH_BASE'), 'Заголовки о крипте · 1д · заданные параметры'); assert.equal(R.title('WL_NEWS_FED_PEAK'), 'новости: Новости о ставках и центробанках: разворот на пике новостей · отбор по прошлым сделкам');
+  for (const bad of ['NEWS_1H_WAR_WF', 'NEWS_1H_toString_FADE_WF', 'NEWS_1H_WAR_valueOf_WF', 'KNOWN_1H_WAR_FADE_WF']) assert.equal(parse(bad), null);
 });

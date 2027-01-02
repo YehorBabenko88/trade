@@ -8,6 +8,7 @@ import * as M from './minute_flow.js';
 import {createCurtain} from './cluster_view.js';
 import {create as createCandlePatterns} from './candle_patterns.js';
 import {create as createSmartMoney} from './smart_money.js';
+import {create as createNews} from './news_events.js';
 const P = window.TerminanPage;
 const $ = id => document.getElementById(id);
 const GRID = 'grid.market.v1';
@@ -597,7 +598,8 @@ function drawAverages(ctx, box, rows, settings) {
 
 const candlePatterns = createCandlePatterns({redraw: () => redraw(), fetchJSON: u => P.api(u)});
 const smartMoney = createSmartMoney();
-for (const [id, PATTERNS_KEY] of [['show-candle-patterns', 'terminan.candlePatterns'], ['show-smart-money', 'terminan.smartMoney']]) {
+const newsEvents = createNews({redraw: () => redraw(), fetchJSON: u => P.api(u)});
+for (const [id, PATTERNS_KEY] of [['show-candle-patterns', 'terminan.candlePatterns'], ['show-smart-money', 'terminan.smartMoney'], ['show-news', 'terminan.news']]) {
   const box = $(id);
   if (box) {
     try { box.checked = localStorage.getItem(PATTERNS_KEY) === '1'; } catch { /* storage off: starts unchecked */ }
@@ -685,6 +687,8 @@ function drawChart() {
   else candlePatterns.clear();
   if ($('show-smart-money')?.checked) smartMoney.draw(x, {symbol: S.symbol, tf: S.tf, tfMs: timeframeMs(S.tf), rows, start, end, dx, xAt, y, left: 0, right: pw, top: 0, bottom: ph});
   else smartMoney.clear();
+  if ($('show-news')?.checked) newsEvents.draw(x, {tfMs: timeframeMs(S.tf), rows, start, end, dx, xAt, y, left: 0, right: pw, top: 0, bottom: ph});
+  else newsEvents.clear();
   const sma = $('show-sma')?.checked && chartSma();
   if(sma){x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();drawAverages(x,S.chartBox,rows,sma);x.restore();}
   // backtest trades (research simulation, toggle)
@@ -879,7 +883,7 @@ function chartEvents() {
       const i = box.lane && X >= box.pw - box.lane ? box.end - 1 : box.start + Math.floor(X / box.dx), r = S.rows[i];
       c.style.cursor = X < box.pw && S.lines.some(l => Math.abs(l.Y - Y) <= 5) ? 'ns-resize' : 'crosshair';
       $('chart-tip').textContent = r ? utc(r.t).slice(0, 16) + '  O ' + r.o + '  H ' + r.h + '  L ' + r.l + '  C ' + r.c + (r.v != null ? '  V ' + D.plain(r.v) : '') + (r.poc != null ? '  POC ' + D.plain(r.poc) : '') : '';
-      const found = X < box.pw && (candlePatterns.hit(X, Y) || smartMoney.hit(X, Y)); c.title = found || '';
+      const found = X < box.pw && (candlePatterns.hit(X, Y) || smartMoney.hit(X, Y) || newsEvents.hit(X, Y)); c.title = found || '';
     }
     if (S.drag?.kind === 'pan' && box) {
       S.offset = Math.max(0, Math.min(Math.max(0, S.rows.length - 10), S.drag.offset0 + (X - S.drag.x0) / box.dx));
@@ -1200,7 +1204,7 @@ window.TerminanTerminal = {
   debug() {
     const r = $('chart').getBoundingClientRect();
     return {symbol: S.symbol, rows: S.rows.length, first: S.rows[0]?.t ?? null, drawn: {...S.drawn}, offset: S.offset,
-      smartMoney: smartMoney.drawn, studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]}, candlePatterns: {drawn: candlePatterns.drawn, hits: candlePatterns.hits.map(h => ({x: h.x, y: h.y, w: h.w, h: h.h})), error: candlePatterns.error},
+      smartMoney: smartMoney.drawn, news: {drawn: newsEvents.drawn, peaks: newsEvents.peaks, error: newsEvents.error}, studies:{sma:S.smaHits?.length||0,levels:S.levelHits||[]}, candlePatterns: {drawn: candlePatterns.drawn, hits: candlePatterns.hits.map(h => ({x: h.x, y: h.y, w: h.w, h: h.h})), error: candlePatterns.error},
       lines: S.lines.map(l => ({id: l.order.id, field: l.field, x: r.left + 20, y: r.top + l.Y})), mode: S.mode};
   },
   // Read-only snapshot of the cluster curtain for tests and diagnostics.

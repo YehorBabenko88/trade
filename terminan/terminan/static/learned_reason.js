@@ -2,7 +2,7 @@
 // (math/scripts/strategy_audit/run_moving.py) and the model that learns from every trade (run_learning.py).
 // Pure, used by strategy_reason.js; tests/js/learned_reason.test.mjs checks it.
 const FROM = {SIT: 'ситуации у уровней', UT: 'неперебитые уровни', GRID: 'сетки и усреднение', NN: 'нейросети', MATH: 'гипотезы матдвижка', AUD: 'аудит стратегий', LEV: 'уровни (legacy_grid)',
-  VOL: 'сбор волатильности', DENS: 'отскок от плотностей', POC: 'возврат к POC', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани и гэпы', KNOWN: 'известные методы', MORE: 'известные методы, вторая часть', PA: 'прайс экшн', FOOT: 'футпринт', FLOW: 'поток ордеров и волатильность', PRINTS: 'лента: ускорение и рисунки'};
+  VOL: 'сбор волатильности', DENS: 'отскок от плотностей', POC: 'возврат к POC', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани и гэпы', KNOWN: 'известные методы', MORE: 'известные методы, вторая часть', PA: 'прайс экшн', NEWS: 'новости', FOOT: 'футпринт', FLOW: 'поток ордеров и волатильность', PRINTS: 'лента: ускорение и рисунки'};
 export const MODES = Object.freeze({FIXED: 'неподвижные стоп и цель', TRAIL: 'стоп идёт за ценой, цели нет', TIGHT: 'стоп подтягивается вдвое ближе после первой прибыли',
   LADDER: 'стоп и цель вместе сдвигаются за ценой', MELT: 'стоп идёт за ценой, цель со временем приближается'});
 const NAME = new RegExp(`^(${Object.keys(FROM).join('|')})(\\d)_([A-Z0-9_]+)$`), PORTFOLIO = /^PORTFOLIO_(EVERY|ONE)(_MOVING)?$/;
@@ -46,7 +46,7 @@ const MATH = {RIEMANN: 'риманова геометрия', FISHER: 'геом�
   TAILS: 'хвосты распределения', SPECTRUM: 'гармоники', ZEROS: 'нули пути', ZETA: 'следы и дзета-функция переходов', GRAPH: 'графы видимости', RECUR: 'рекуррентность', WAVE: 'вейвлеты', COPULA: 'копулы', CHANGE: 'точка перелома', DIFFUSION: 'диффузия',
   TROPICAL: 'тропическая алгебра', FLUID: 'течение жидкости', TURNPI: 'поворот π', TORTUOSITY: 'извилистость',
   FIBONACCI: 'числа Фибоначчи', GOLDEN: 'золотое сечение', DIMENSION: 'размерность графика', TAKENS: 'вложение Такенса',
-  LYAPUNOV: 'конечновременное расхождение', SHANNON: 'энтропия Шеннона'};
+  NEWS: 'новости', LYAPUNOV: 'конечновременное расхождение', SHANNON: 'энтропия Шеннона'};
 export function inputName(name, features = {}) {
   if (OWN[name]) return OWN[name];
   if (features[name]) return features[name][0];

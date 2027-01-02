@@ -178,7 +178,7 @@ def sources(directory):
     """Files that hold entries, parameters, words and formulas."""
     d = Path(directory)
     return [f for f in (*sorted((d / "journal").glob("*.npz")), d / "winners-inputs.npz", d / "hypotheses/atoms.npz", d / "hypotheses/made-atoms.npz", d / "hypotheses/entries.npz",
-                        d / "outside/atoms.npz", d / "footprint-atoms.npz") if f.exists()]
+                        d / "outside/atoms.npz", d / "footprint-atoms.npz", d / "news-atoms.npz") if f.exists()]
 
 
 def print_of(directory):
@@ -295,7 +295,7 @@ class World:
         self.methods["CLOCK"] = {"source": ("clock", "1.0"), "fill": fill, "side": side, "enter": m["t"][fill], "variant": np.zeros(len(fill), "i8"), "variants": np.array(["EVERY_4H"]),
                                  "id": key, "net": np.full(len(fill), np.nan), "leave": m["t"][fill]}
         self.words = {}
-        for f, prefix in ((d / "hypotheses/atoms.npz", ""), (d / "hypotheses/made-atoms.npz", ""), (d / "outside/atoms.npz", ""), (d / "footprint-atoms.npz", "")):
+        for f, prefix in ((d / "hypotheses/atoms.npz", ""), (d / "hypotheses/made-atoms.npz", ""), (d / "outside/atoms.npz", ""), (d / "footprint-atoms.npz", ""), (d / "news-atoms.npz", "")):
             if f.exists():
                 with np.load(f) as z:
                     when, atoms = m["t"][z["fill"]], z["atoms"]

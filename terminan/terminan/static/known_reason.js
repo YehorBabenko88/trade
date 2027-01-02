@@ -3,6 +3,7 @@
 // tests/js/known_reason.test.mjs compares the names with the Python file.
 import {MORE} from './more_words.js';
 import {price as priceAction} from './price_words.js';
+import {news} from './news_words.js';
 
 const TF = {'15M': ['15м', 9e5], '1H': ['1ч', 36e5], '4H': ['4ч', 144e5], '1D': ['1д', 864e5]};
 /** method: [name, why the trade is entered]; «long / short» are mirrored, the text tells the long side. */
@@ -91,8 +92,8 @@ export const METHODS = Object.freeze({
   DAY_ASIA: ['азиатский диапазон', 'закрытие за диапазоном 00:00–07:00 UTC в часы Лондона: вход по пробою'],
   DAY_ROUND: ['круглая цена', 'первое за день касание круглой тысячи и возврат: вход на отбой'],
 });
-const NAME = /^(KNOWN|MORE|PA)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
-const of = (suite, method) => suite === 'PA' ? priceAction(method) : Object.hasOwn(suite === 'MORE' ? MORE : METHODS, method) ? (suite === 'MORE' ? MORE : METHODS)[method] : null;
+const NAME = /^(KNOWN|MORE|PA|NEWS)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
+const of = (suite, method) => suite === 'PA' ? priceAction(method) : suite === 'NEWS' ? news(method) : Object.hasOwn(suite === 'MORE' ? MORE : METHODS, method) ? (suite === 'MORE' ? MORE : METHODS)[method] : null;
 const words = p => of(p.suite, p.method);
 const num = (v, d) => v.toFixed(d).replace('.', ','), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + num(v / 100, 3) + ' %' : '—', count = v => (v || 0).toLocaleString('ru-RU');
 const price = v => v.toLocaleString('ru-RU', {maximumFractionDigits: 1}), when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';

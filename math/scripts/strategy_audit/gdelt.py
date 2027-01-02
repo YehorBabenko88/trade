@@ -36,6 +36,7 @@ from .data import MIN
 HOME = "https://data.gdeltproject.org/gdeltv2/"
 AGENT, FIRST, LARGEST, UNPACKED = "market-data-reader/1.0", date(2019, 12, 1), 20_000_000, 200_000_000
 LATE, QUARTER, GRIM = 5 * MIN, 15 * MIN, -5.0
+TOO_MANY = 4                                         # files of one day that could not be read: the day is not kept and is asked for again next time
 GREAT = frozenset("USA CHN RUS UKR ISR IRN GBR DEU FRA JPN KOR PRK TWN SAU IND".split())
 _ = lambda s: frozenset(s.split())                                                                                           # noqa: E731
 CRYPTO = _("bitcoin bitcoins btc crypto cryptos cryptocurrency cryptocurrencies ethereum ether eth blockchain stablecoin stablecoins binance coinbase tether ripple xrp solana dogecoin altcoin altcoins ftx defi nft nfts satoshi")
@@ -186,11 +187,14 @@ def one_day(home, day, sums, threads=6):
 
     with session, ThreadPoolExecutor(threads) as pool:
         got = list(pool.map(quarter, stamps(day)))
+    failed = sum(g[3] for g in got)
+    if failed > TOO_MANY:
+        return str(day), 0, failed
     x = np.array([np.full(len(COLUMNS), np.nan) if v is None else v for _, v, _, _ in got])
     part = home / f"{day}.part.npz"
     np.savez_compressed(part, t=np.array([g[0] for g in got]), x=x.astype("f4"), titles=np.array(json.dumps([t for g in got for t in g[2]], ensure_ascii=False)), columns=np.array(COLUMNS))
     os.replace(part, home / f"{day}.npz")
-    return str(day), int(np.isfinite(x[:, 0]).sum()), sum(g[3] for g in got)
+    return str(day), int(np.isfinite(x[:, 0]).sum()), failed
 
 
 def checksums(first, last):

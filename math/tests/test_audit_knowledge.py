@@ -115,7 +115,7 @@ def test_a_strange_answer_is_refused():
 
 
 def test_every_field_has_phrases_and_sentences_cross_the_links():
-    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE", "LADDER", *outside.FIELDS}
+    fields = {s.split("_")[0] for s in hs.SPACES} | {"MARKET", "TABLE", "LADDER", "NEWS", *outside.FIELDS}
     assert set(kn.PHRASES) == fields == set(hl.FIELD_WORDS)
     lang = hl.Language({f"{f}.x@{w}": np.zeros(3) for f in ("ROUGH", "TOPOLOGY", "ZETA") for w in (5, 60)}, (5, 60))
     rng = np.random.default_rng(0)

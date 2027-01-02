@@ -50,6 +50,7 @@ PHRASES = {
     "DIFFUSION": "stochastic differential|ornstein|langevin|fokker|diffusion process|mean[- ]revert", "TROPICAL": "tropical|max[- ]plus|min[- ]plus|idempotent semiring",
     "LADDER": "volume profile|footprint chart|order flow imbalance|price level volume|volume at price|trade imbalance",
     "PLACES": "price discovery|cross[- ]exchange|cross[- ]market|lead[- ]lag|market fragmentation", "FORCED": "liquidation|margin call|forced selling|fire sale|deleverag",
+    "NEWS": "news sentiment|media (?:attention|coverage)|textual analysis|news flow|investor attention|event study|google trends",
     "CROWD": "herding|crowding|trader position|retail (?:trader|investor)|sentiment",
     "FLUID": "fluid dynamic|hydrodynamic|navier[- ]stokes|burgers'? equation|turbulen|reynolds number|reaction[- ]diffusion|viscosity",
     "TURNPI": "total curvature|turning angle|turning number", "TORTUOSITY": "tortuosity|arc[- ]chord ratio",

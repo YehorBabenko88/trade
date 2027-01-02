@@ -32,7 +32,7 @@ from .retention import retention_scheduler, ensure_retention_schema
 from .footprint_compaction import compaction_scheduler
 from .market_event_blocks import pack_scheduler
 from .pattern_events import PatternJob
-from . import candle_chart, chart_layers, cluster_chart, entry_guards, footprint_candles, level_reactions, research_rules, strategy_journal
+from . import candle_chart, chart_layers, cluster_chart, entry_guards, footprint_candles, level_reactions, news_events, research_rules, strategy_journal
 from .maintenance import maintenance_scheduler
 from .ml_artifact_store import LocalArtifactStore
 from .ml_transport import claim as ml_claim,renew as ml_renew,dataset_bundle as ml_dataset_bundle,dataset_page as ml_dataset_page,publish_artifact as ml_publish_artifact,register_saved_artifact as ml_register_saved_artifact,finalize_model as ml_finalize_model
@@ -565,6 +565,7 @@ app.include_router(market_api.build_router(lambda: db.pool, lambda token: read_a
 app.include_router(strategy_journal.build_router(lambda: db.pool, lambda token: read_auth(token)))
 app.include_router(research_rules.build_router(lambda: db.pool, read_auth, operator_auth))
 app.include_router(level_reactions.build_router(lambda: db.pool, lambda token: read_auth(token)))
+app.include_router(news_events.build_router(lambda: db.pool, lambda token: read_auth(token)))
 app.include_router(chart_layers.build_router(lambda: db.pool, lambda token: read_auth(token)))
 app.include_router(footprint_candles.build_router(lambda: db.pool, lambda token: read_auth(token)))
 app.include_router(cluster_chart.build_router(lambda: db.pool, lambda token: read_auth(token)))

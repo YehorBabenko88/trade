@@ -1,6 +1,6 @@
 """Watchdog of the local stand: one bounded pass, started by Windows every 5 minutes.
 
-A pass checks PostgreSQL and the six services and repairs what is broken:
+A pass checks PostgreSQL and the seven services and repairs what is broken:
 
 * not running (reboot, crash, aborted shutdown)     -> started at once;
 * running but not answering in two passes in a row  -> stopped and started;
@@ -60,6 +60,7 @@ SERVICES = (
     Service("archive", "grid", ("-m", "grid.archive_service")),
     Service("terminan", "terminan", ("-m", "terminan"), 18785, "/api/status"),
     Service("hypotheses", "math", ("-m", "strategy_audit.run_hypotheses", "work", "../../local-state/research")),
+    Service("news", "math", ("-m", "strategy_audit.news_live", "live", "../../local-state/research")),
 )
 
 

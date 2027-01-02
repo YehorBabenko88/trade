@@ -44,6 +44,7 @@ GRID_DOCUMENT_SCHEMAS = {
     "strategy-journal/configs": "grid.strategy-journal.v1",
     "strategy-journal/records": "grid.strategy-journal.v1",
     "level-reactions": "grid.level-reactions.v1",
+    "news": "grid.news-events.v1",
     "chart-layers": "grid.chart-layers.v1",
 }
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -462,12 +463,22 @@ def level_reactions(symbol, horizon=60):
     return grid_get("level-reactions", symbol=symbol, horizon=horizon)
 
 
+def news(start_ms, end_ms, bucket_ms):
+    """Surges of news by candle (Grid, from GDELT): display only."""
+    if None in (start_ms, end_ms, bucket_ms):
+        raise ValueError("invalid window")
+    if grid_endpoint() is None:
+        return {"configured": False, "events": [], "trading_authorized": False}
+    return grid_get("news", start_ms=start_ms, end_ms=end_ms, bucket_ms=bucket_ms)
+
+
 VARIANT = re.compile(r"[A-Z0-9_]{1,40}")
 JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "poc_reversion", "book_tape_scalp",
                       "strategy_audit", "untouched_levels", "second_scalper", "level_situations", "grid_baskets", "neural_walk", "math_hypotheses",
                       "moving_exits", "learned_filter", "smart_money", "known_methods",
                       "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search",
-                      "tape_patterns", "market_models", "phase_sphere", "more_methods", "price_action", "accounts")
+                      "tape_patterns", "market_models", "phase_sphere", "more_methods", "price_action", "accounts",
+                      "news_trading", "conductor")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

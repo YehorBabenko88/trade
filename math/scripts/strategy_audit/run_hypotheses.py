@@ -39,7 +39,7 @@ from zlib import crc32
 import numpy as np
 from numba import njit
 
-from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, monte_carlo, needs, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
+from . import adapter_maker, angles, auto_search, books, data, engine, evaluate, footprint_words, hypothesis_language as hl, hypothesis_spaces as hs, knowledge, levels as lv, monte_carlo, needs, news_words, observer, outside, run_neural as rn, run_situations as rs, stats, upkeep
 from .seconds import pace
 
 STRATEGY = ("math_hypotheses", "1.0")
@@ -467,6 +467,7 @@ def open_world(directory, wait=pace):
     words.update(adapter_maker.atoms(directory, m, fill, SCALES, adapter_maker.used_words(spoken)))
     words.update(outside.atoms(directory, m, fill))
     words.update(footprint_words.atoms(directory, m, fill))
+    words.update(news_words.atoms(directory, m, fill))
     world = World(m, fill, words, wait)
     world.lang.links = knowledge.links(knowledge.load(directory))
     world.lang.hints = hints_of(directory, world.lang.atoms)

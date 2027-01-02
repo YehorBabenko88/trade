@@ -198,7 +198,7 @@ def read(text):
 
 
 FIELD_WORDS = {
-    "LADDER": "футпринт", "PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа",
+    "LADDER": "футпринт", "PLACES": "другие биржи", "FORCED": "ликвидации", "CROWD": "крупные игроки и толпа", "NEWS": "новости",
     "RIEMANN": "риманова геометрия", "FISHER": "геометрия Фишера", "ROUGH": "сигнатуры путей", "ALGEBRA": "алгебраические кривые", "TOPOLOGY": "топология",
     "OPERATOR": "оператор Купмана", "INFORMATION": "теория информации", "TRANSPORT": "оптимальный транспорт", "MATRIX": "спектр матриц", "FRACTAL": "фракталы",
     "CURVE": "геометрия кривой", "SPHERE": "углы на сфере", "HAWKES": "самовозбуждение", "TAILS": "хвосты распределения", "SPECTRUM": "гармоники (характеры)",
@@ -267,7 +267,9 @@ for _word, _text in {
         "PLACES.american": "премия Coinbase к Binance", "PLACES.american_turn": "изменение премии Coinbase", "PLACES.spot_delta": "дельта спота Binance",
         "PLACES.futures_delta": "дельта фьючерса Binance", "PLACES.spot_share": "доля спота в обороте", "PLACES.american_share": "доля Coinbase в обороте спота", "PLACES.gap": "цена Bybit против Binance",
         "FORCED.size": "объём ликвидаций", "FORCED.side": "ликвидируют шорты, а не лонги", "CROWD.large": "перевес лонгов у крупных", "CROWD.against": "крупные против толпы",
-        "CROWD.large_turn": "изменение позиций крупных", "CROWD.interest": "рост открытого интереса Binance"}.items():
+        "CROWD.large_turn": "изменение позиций крупных", "CROWD.interest": "рост открытого интереса Binance",
+        "NEWS.crypto": "всплеск статей о крипте", "NEWS.crypto_tone": "тон статей о крипте", "NEWS.headlines": "в заголовках рост, а не падение", "NEWS.rules": "всплеск статей о законах для крипты",
+        "NEWS.policy": "всплеск статей о ставках, инфляции, рынках и пошлинах", "NEWS.conflict": "всплеск статей о войне", "NEWS.world_tone": "тон всех новостей мира"}.items():
     OUTPUT_WORDS[f"{_word}_late"], OUTPUT_WORDS[f"{_word}_whole"] = f"{_text}, последняя четверть", f"{_text}, всё время"
 
 
