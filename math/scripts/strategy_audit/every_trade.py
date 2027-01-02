@@ -192,7 +192,7 @@ class Book:
         return name in self.done
 
     def write(self, name, timeframe, settings):
-        """``settings``: {setting: engine.Trades or a dict of entry, exit (rows), side, reason, gross, net and, where known, price, entry_ms, exit_ms}."""
+        """``timeframe``: a text, or a function of the setting. ``settings``: {setting: engine.Trades or a dict of entry, exit (rows), side, reason, gross, net and, where known, price, entry_ms, exit_ms}."""
         rows, t = [], self.m["t"]
         for config, tr in settings.items():
             q = tr if isinstance(tr, dict) else tr.__dict__
@@ -202,7 +202,7 @@ class Book:
             price = np.asarray(q["price"] if "price" in q else self.m["o"][a], "f8")
             r = account(self.m, a, b, s, price, q["gross"], q["net"])
             f8 = lambda x: np.array(x, ">f8").tobytes()                                                # noqa: E731
-            rows.append(_row([*(v.encode() for v in (*self.key, name, str(config), timeframe)), len(a).to_bytes(4, "big"), self.until.to_bytes(8, "big"), f8(1e4 * q["net"].mean()), f8(r["balance"]),
+            rows.append(_row([*(v.encode() for v in (*self.key, name, str(config), timeframe(config) if callable(timeframe) else timeframe)), len(a).to_bytes(4, "big"), self.until.to_bytes(8, "big"), f8(1e4 * q["net"].mean()), f8(r["balance"]),
                               r["liquidations"].to_bytes(4, "big"), b"\x01" + json.dumps(r).encode(), _array(q.get("entry_ms", t[a]) // 1000, "i4"), _array(q.get("exit_ms", t[b]) // 1000, "i4"),
                               _array(s * q["reason"].astype("i8"), "i2"), _array(price, "f4"), _array(q["gross"], "f4"), _array(q["net"], "f4")]))
             self.trades += len(a)
