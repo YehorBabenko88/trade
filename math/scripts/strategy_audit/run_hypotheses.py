@@ -51,7 +51,6 @@ WEEK = 7 * data.DAY
 STOPS = {"time": (100.0, 0), "sl1": (100.0, .01), "tp1/sl1": (.01, .01), "tp2/sl1": (.02, .01), "tp1/nosl": (.01, 0)}
 EVERY_ROUND_SHOWN = 5                # later rounds put only what earned something in the test on the chart
 CORRECTED = 1.0                      # how far corrected data may move the t-value of an old test
-LEARN_EVERY = 24 * 3600              # seconds between two lessons of ``run_learning``
 PAUSE = 4 * 3600                     # seconds between rounds of the service after the first five
 
 
@@ -667,14 +666,6 @@ def publish(directory, world=None, symbol="BTCUSDT"):
         store.settings([map_of(directory, world, done, records, state), *records], configs)
 
 
-def learn_again(directory):
-    """Once a day the model of all strategies learns from what the journals have gained; a process of its own, so that its memory is freed."""
-    import subprocess
-    file = Path(directory) / "audit-learning.json"
-    if file.exists() and time.time() - file.stat().st_mtime > LEARN_EVERY:
-        subprocess.run([sys.executable, "-m", "strategy_audit.run_learning", "refresh", str(directory)], check=True)
-
-
 def work(directory):
     """The service: publishes what is not in the journal, makes rounds, sleeps; never ends by itself."""
     from .books import low_priority
@@ -705,7 +696,6 @@ def work(directory):
                 needs.fail(directory, "данные других бирж", exc)
             knowledge.refresh(directory)
             publish(directory, rounds(directory))
-            learn_again(directory)
         except Exception as exc:                                    # a full disk or a restarting database: say so, try again later
             print(datetime.now(timezone.utc).isoformat(timespec="seconds"), "ERROR", repr(exc)[:500], file=sys.stderr, flush=True)
             try:

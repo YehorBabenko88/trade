@@ -1,6 +1,7 @@
-"""Fixed BTCUSDT experiments. Run against a local minute snapshot, without publishing trades.
+"""Fixed BTCUSDT channel experiments on a local minute snapshot.
 
 python -m strategy_audit.run_channel_sweep <snapshot-directory> <output-json>
+python -m strategy_audit.run_channel_sweep publish <research-directory>
 """
 
 from datetime import datetime, timezone
@@ -12,12 +13,15 @@ import sys
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from . import data, engine, evaluate
+from . import data, engine, evaluate, stats
 
 
 FRAMES = (1, 3, 5, 15, 30, 60, 120, 240, 360, 720, 1440, data.WEEK_MIN)
 WINDOWS = (12, 24)
 REWARDS = (1.5, 2.5)
+STRATEGY = ("channel_sweep", "1.0")
+JOURNAL_FRAMES = (15, 60, 240, 1440)
+DEFAULT = "N24_R15"
 
 
 def bars_for(m, frame):
@@ -26,7 +30,7 @@ def bars_for(m, frame):
     return data.resample(m, frame)
 
 
-def setups(bars, window, frame):
+def setups(bars, window, frame, flow=False):
     """Use a prior channel and true range, followed by one completed trigger bar."""
     high, low, close = (bars[key] for key in ("h", "l", "c"))
     if len(close) <= window + 1:
@@ -43,9 +47,19 @@ def setups(bars, window, frame):
     failed_long = (low[j] < lower - .1 * atr) & (close[j] > lower) & (close_position >= .7)
     failed_short = (high[j] > upper + .1 * atr) & (close[j] < upper) & (close_position <= .3)
     failed = np.where(failed_long & ~failed_short, 1, np.where(failed_short & ~failed_long, -1, 0))
+    if flow:
+        buy, sell = bars["buy"][j], bars["sell"][j]
+        total = buy + sell
+        delta = np.divide(buy - sell, total, out=np.full(len(j), np.nan), where=total > 0)
     for name, sides in (("channel_break", momentum), ("failed_channel_break", failed)):
         valid = continuous & (atr > 0) & (sides != 0)
         yield name, j[valid], sides[valid], atr[valid]
+        if flow:
+            # Aggressive orders confirm a breakout. Absorption is the opposite
+            # sign of aggressive flow on a candle that returns inside the range.
+            alignment = sides if name == "channel_break" else -sides
+            valid &= alignment * delta >= .10
+            yield name + "_delta", j[valid], sides[valid], atr[valid]
 
 
 def fills(m, bars, frame, j, side, atr, reward):
@@ -69,10 +83,14 @@ def utc(stamp):
     return datetime.fromtimestamp(int(stamp) / 1000, timezone.utc).isoformat()
 
 
-def metrics(m, trades):
+def complete(m, trades):
     truncated = ((trades.exit == len(m["t"]) - 1) & (trades.reason == engine.TIME)
                  & (trades.exit - trades.entry + 1 < trades.hold))
-    clean = trades.take((trades.reason != engine.GAP) & ~truncated)
+    return trades.take((trades.reason != engine.GAP) & ~truncated)
+
+
+def metrics(m, trades):
+    clean = complete(m, trades)
     return evaluate.describe(m, clean) | {"sum_usdt_at_100": float(100 * clean.net.sum()), "gap_or_end": len(trades) - len(clean)}
 
 
@@ -109,5 +127,64 @@ def main(directory, path):
                                          results=result), indent=2, allow_nan=False), encoding="utf-8")
 
 
+def research(m):
+    """Fixed baseline and parameter comparisons on the same closed minutes."""
+    for frame in JOURNAL_FRAMES:
+        bars = bars_for(m, frame)
+        variants = {}
+        for window in WINDOWS:
+            for kind, j, side, atr in setups(bars, window, frame, flow=True):
+                settings = variants.setdefault(kind, {})
+                for reward in REWARDS:
+                    name = f"N{window}_R{round(reward * 10)}"
+                    settings[name] = complete(m, fills(m, bars, frame, j, side, atr, reward))
+        for kind, settings in variants.items():
+            yield frame, kind, settings
+
+
+def publish(directory, symbol="BTCUSDT"):
+    """Publish every closed baseline trade, the selection on the past, and all four settings."""
+    from .publish_research import NOTIONAL, WHY, Store
+    from .run_neural import settings_row
+
+    m = data.load(directory)
+    labels = stats.regimes(m)
+    cutoff = evaluate.ms(evaluate.HOLDOUT)
+    records, configs, trades, details = [], {}, [], []
+    with Store(STRATEGY, symbol, m, replace=True) as store:
+        for frame, kind, settings in research(m):
+            timeframe = f"{frame}m" if frame < 60 else f"{frame // 60}h" if frame < 1440 else "1d"
+            name = f"CH_{timeframe.upper()}_{kind.replace('channel_', '').upper()}"
+            kept = {}
+            record = evaluate.assess(m, name, settings, DEFAULT, evaluate.TRIALS + len(JOURNAL_FRAMES) * 16,
+                                     labels, runs=20, keep=kept)
+            record.update(timeframe=timeframe, setup=kind, source_first_ms=int(m["t"][0]), source_through_ms=int(m["t"][-1]))
+            records.append(record)
+            configs[name] = [settings_row(m, setting, rows, cutoff) if len(rows) else
+                             {"config": setting, "trades": 0, "net_bps": None, "sealed_trades": 0, "sealed_bps": None}
+                             for setting, rows in settings.items()]
+            for role, rows in kept[name].items():
+                for entry, end, side, reason, gross, net, stop, target in zip(
+                    rows.entry, rows.exit, rows.side, rows.reason, rows.gross, rows.net, rows.stop_dist, rows.tp_dist
+                ):
+                    px = float(m["o"][entry])
+                    number = (len(records) * 10 + ("BASE", "WF", "2026").index(role)) * 10**13 + int(m["t"][entry])
+                    trades.append((f"{name}_{role}", number, timeframe, kind.upper(), px, store.at(entry),
+                                   "LONG" if side > 0 else "SHORT", store.at(entry), px, NOTIONAL,
+                                   px * (1 + side * target), px * (1 - side * stop), store.at(end),
+                                   px * (1 + side * gross), WHY[reason], NOTIONAL * gross,
+                                   NOTIONAL * (gross - net), NOTIONAL * net))
+                    details.append((number, {"signal_ms": int(m["t"][entry]), "side": int(side),
+                                             "setup": kind, "timeframe": timeframe,
+                                             "checks": ["past_only", "fill_is_next_open", "result_adds_up"]}))
+            print(name, len(settings[DEFAULT]), record["verdict"], flush=True)
+        store.write(trades)
+        store.explain(details)
+        store.settings(records, configs)
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if len(sys.argv) > 1 and sys.argv[1] == "publish":
+        publish(*sys.argv[2:])
+    else:
+        main(*sys.argv[1:])

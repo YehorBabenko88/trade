@@ -79,12 +79,13 @@ def load(directory):
     """{(strategy, version): columns}; ``variant`` counts from 0."""
     out = {}
     for f in sorted((Path(directory) / "journal").glob("*-*.npz")):
-        if ".part" in f.name:
+        key = tuple(f.stem.rsplit("-", 1))
+        if ".part" in f.name or key[0] in DERIVED:
             continue
         with np.load(f) as z:
             x = {k: z[k] for k in (*COLUMNS, "variants")}
         x["variant"] = x["variant"] - 1
-        out[tuple(f.stem.rsplit("-", 1))] = x
+        out[key] = x
     return out
 
 

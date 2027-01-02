@@ -9,7 +9,7 @@ export const bp = v => fin(v) ? (v > 0 ? '+' : '') + num(v / 100, 2) + ' %' : '�
 const pc = v => fin(v) ? (v > 0 ? '+' : '') + num(v, 1) + ' %' : '—';
 export const chance = p => p == null ? '—' : p < 1e-4 ? '< 0,01 %' : num(p * 100, p < .01 ? 3 : 1) + ' %';
 const FAMILY = {level_situations: 'Ситуации у уровней', grid_baskets: 'Сетки и усреднение', neural_walk: 'Нейросети', math_hypotheses: 'Гипотезы матдвижка', moving_exits: 'Подвижные стоп и цель',
-  learned_filter: 'Обучение на всех сделках', second_scalper: 'Скальпинг', smart_money: 'Смарт-мани и гэпы', known_methods: 'Известные методы: дельта, OI, Фибоначчи, индикаторы',
+  learned_filter: 'Обучение на сделках', channel_sweep: 'Пробои канала и возвраты', second_scalper: 'Скальпинг', smart_money: 'Смарт-мани и гэпы', known_methods: 'Известные методы: дельта, OI, Фибоначчи, индикаторы',
   more_methods: 'Известные методы, вторая часть', price_action: 'Прайс экшн', news_trading: 'Торговля на новостях', economy_trading: 'Торговля на экономике', conductor: 'Дирижёр: все стратегии сразу', accounts: 'Ведение позиции',
   footprint_scalp: 'Футпринт', flow_scalp: 'Поток ордеров и волатильность', level_liquidation: 'Уровни без стопа, с ликвидацией', trader_rules: 'Правила из сделок других трейдеров', winners_losers: 'Удачные сделки против неудачных', hedge_pairs: 'Лонг и шорт одновременно', auto_search: 'Автопоиск условий', tape_patterns: 'Лента: ускорение и рисунки', market_models: 'Цена как жидкость', phase_sphere: 'Шар, притяжение уровней и число π'};
 const ROLE = {second_scalper: ['_WF', '_BASE'], grid_baskets: ['_BEST'], math_hypotheses: ['_BASE'], moving_exits: [''], learned_filter: [''], winners_losers: [''], auto_search: [''], market_models: [''], conductor: ['']};
@@ -147,7 +147,16 @@ function render(d) {
     $('mv-made').replaceChildren(table(['Область', 'Как история переводится', 'Что показывает величина', 'В проверенных гипотезах', 'Собран'], made.rows.map(([field, words, says, tested, day]) => [field, {text: words, cls: 'words'}, {text: says, cls: 'words'}, n(count(tested)), day])));
   }
   const box = $('mv-learning'); box.replaceChildren();
-  if (d.learning.length) box.append(table(['Модель, которая учится на сделках всех стратегий', 'Сделок до 2026', 'Средняя', 'Возможный разброс', 'Сделок в 2026', '2026 год', 'Вывод'], d.learning.map(r => { const w = r.walk_forward || {}, h = r.holdout || {};
+  const lesson = d.lesson;
+  if (lesson?.made_ms) {
+    const fold = lesson.taught?.REAL?.folds?.at(-1);
+    box.append(el('p', 'Последнее обучение: ' + new Date(lesson.made_ms).toLocaleString('ru-RU') + '. Доступно модели ' + count(lesson.trades) + ' сделок из ' + count(lesson.strategies) + ' журналов.'
+      + (fold ? ' В последнем окне обучено на ' + count(fold.taught_on) + ' сделках.' : ''), 'sv-muted'));
+    if (lesson.coverage?.length) box.append(table(['Источник', 'Выгружено', 'Доступно модели', 'Сделка не завершена', 'Правило открыто позже', 'Нет данных для примера'], lesson.coverage.map(r => [
+      familyName(r.strategy) + ' ' + r.version, n(count(r.exported)), n(count(r.eligible)), n(count(r.unfinished)), n(count(r.selected_later)), n(count(r.without_matched_history_or_result)),
+    ])));
+  }
+  if (d.learning.length) box.append(table(['Исторический портфель по прогнозу', 'Сделок до 2026', 'Средняя', 'Возможный разброс', 'Сделок в 2026', '2026 год', 'Вывод'], d.learning.map(r => { const w = r.walk_forward || {}, h = r.holdout || {};
     return [{text: globalThis.TerminanStrategyReason.title(r.strategy) || r.strategy, href: link(d.symbol, 'learned_filter', r.strategy)}, n(count(w.trades)), n(bp(w.net_bps), w.net_bps), n(`${bp(w.net_ci?.[0])} … ${bp(w.net_ci?.[1])}`), n(count(h.trades)), n(bp(h.net_bps), h.net_bps), r.verdict]; })));
   if (d.models.length) box.append(el('p', 'Модели, обученные в Grid. Связь прогноза с результатом на периодах, которых модель не видела: 0 — нет связи, 1 — полная.', 'sv-muted'), table(['Обучена', 'Примеров', 'Связь по периодам', 'Средняя', 'Состояние'], d.models.map(m => { const c = m.correlations.filter(fin), mean = c.reduce((s, v) => s + v, 0) / c.length;
     return [new Date(m.created_ms).toLocaleString('ru-RU'), n(count(m.samples)), n(c.map(v => num(v, 2)).join(' · ') || '—'), n(c.length ? num(mean, 3) : '—', mean), m.status === 'CANDIDATE' ? 'кандидат, к сделкам не допущена' : m.status]; })));

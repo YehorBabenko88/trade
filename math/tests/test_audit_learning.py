@@ -76,6 +76,18 @@ def test_results_that_were_not_over_do_not_change_a_forecast():
     assert (f[now] == g[now]).all() and (f[enter >= FOLDS[1]] != g[enter >= FOLDS[1]]).any()
 
 
+def test_future_features_do_not_set_bins_for_earlier_folds():
+    table, y, enter, leave, _ = world()
+    before, *_ = teach(table, y, enter, leave)
+    after = table.own.copy()
+    after[enter >= FOLDS[1], 2] = np.arange((enter >= FOLDS[1]).sum()) * 1e4
+    changed = L.Table(table.features, table.at, after)
+    forecast, *_ = teach(changed, y, enter, leave)
+    first = (enter >= FOLDS[0]) & (enter < FOLDS[1])
+    assert np.array_equal(before[first], forecast[first])
+    assert L.rank_correlation(np.zeros(10), np.arange(10), np.ones(10)) == 0
+
+
 def test_the_lesson_hears_every_source(tmp_path):
     """Words of the news, the economy, other places, the footprint and the made translators reach the model, each at the last hour that was over."""
     (tmp_path / "hypotheses").mkdir()
@@ -109,8 +121,10 @@ def test_a_trade_without_a_stop_counts_at_the_market_after_a_month():
          "gross": np.array([.05, .02]), "net": np.array([.04, .01]), "reason": np.array([4, 0])}
     leave, gross, net, reason = L.at_horizon(m, j)
     assert leave.tolist() == [L.HORIZON, DAY] and reason.tolist() == [2, 0]
-    assert gross == pytest.approx([-.2, .02]) and net == pytest.approx([-.2 - .01 + .003, .01])
-    assert L.at_horizon(m, j, funded=False)[2] == pytest.approx([-.21, .01])
+    assert gross == pytest.approx([-.2, .02]) and net == pytest.approx([-.2 - .00135 - .001, .01])
+    assert L.at_horizon(m, j, funded=False)[2] == pytest.approx([-.20135, .01])
+    j["gross"][0], j["net"][0] = .9, .8
+    assert L.at_horizon(m, j)[2][0] == pytest.approx(net[0])
 
 
 def test_the_past_of_a_setting_ends_before_the_entry():

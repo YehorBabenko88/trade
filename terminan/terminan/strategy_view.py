@@ -105,7 +105,8 @@ JOURNAL_COSTS = {
                     "комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; параметры на каждый месяц выбраны только по прошлому",
     "moving_exits": "100 $ в сделке, каждый сигнал — своя сделка; входы взяты у остальных стратегий, заменён только выход: стоп и тейк-профит двигаются сами, сдвиг действует со следующей минуты (у скальпинга — секунды); "
                     "внутри минуты стоп проверяется первым; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 % (скальпинг 0,005 %), фандинг биржи; на графике не больше 5000 сделок варианта, в итогах — все",
-    "learned_filter": "100 $ в сделке; модель каждые полгода учится на всех закрытых сделках всех стратегий и пропускает только входы, от которых ждёт прибыль после издержек; "
+    "channel_sweep": "Пробой или возврат в диапазон закрытых свечей. Вход на открытии следующей минуты, стоп по ATR, цель от 1 % чистыми; варианты с дельтой требуют подтверждённые объёмы ленты.",
+    "learned_filter": "100 $ в сделке; модель каждые полгода учится на пригодных закрытых сделках исходных журналов и пропускает только входы, от которых ждёт прибыль после издержек; "
                       "2026 год в обучении не участвовал; на графике не больше 5000 сделок варианта, в итогах — все",
 }
 SOURCES = (
@@ -125,6 +126,7 @@ SOURCES = (
     {"id": "journal:known_methods", "kind": "journal", "label": "Журнал · Дельта, OI, Фибоначчи, фракталы, индикаторы", "mode": "SIMULATION"},
     {"id": "journal:more_methods", "kind": "journal", "label": "Журнал · Ещё индикаторы, Ренко, Вайкофф, режимы, календарь", "mode": "SIMULATION"},
     {"id": "journal:price_action", "kind": "journal", "label": "Журнал · Прайс экшн: 25 фигур в 20 условиях", "mode": "SIMULATION"},
+    {"id": "journal:channel_sweep", "kind": "journal", "label": "Журнал · Пробои канала и возвраты", "mode": "SIMULATION"},
     {"id": "journal:economy_trading", "kind": "journal", "label": "Журнал · Торговля на экономике (ставки, доллар, VIX)", "mode": "SIMULATION"},
     {"id": "journal:news_trading", "kind": "journal", "label": "Журнал · Торговля на новостях (GDELT)", "mode": "SIMULATION"},
     {"id": "journal:conductor", "kind": "journal", "label": "Журнал · Дирижёр: все стратегии сразу", "mode": "SIMULATION"},
@@ -706,7 +708,7 @@ def engine(symbol):
     """The page «Матаппарат»: the engine's own map, its hypotheses, the learning model, the verdicts of all strategies."""
     data.validate(symbol)
     base = {"schema": SCHEMA, "symbol": symbol, "trading_authorized": False, "execution_authority": False, "configured": data.grid_endpoint() is not None,
-            "engine": None, "journals": [], "models": [], "learning": []}
+            "engine": None, "journals": [], "models": [], "learning": [], "lesson": None}
     if not base["configured"]:
         return base
     found = data.strategy_journal(symbol, "records")
@@ -714,6 +716,7 @@ def engine(symbol):
         raise data.GridUnavailable("records without trading_authorized=false")
     record = lambda strategy, name: data.strategy_journal(symbol, "configs", strategy=strategy, name=name).get("record")    # noqa: E731
     return {**base, "engine": record("math_hypotheses", "ENGINE"), "journals": found.get("journals") or [], "models": found.get("models") or [],
+            "lesson": record("learned_filter", "TAUGHT"),
             "learning": [r for r in (record("learned_filter", n) for n in ("PORTFOLIO_ONE", "PORTFOLIO_ONE_MOVING")) if type(r) is dict]}
 
 

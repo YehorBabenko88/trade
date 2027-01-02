@@ -34,6 +34,8 @@ def steps(directory):
     """{name: (seconds between two times, [(module, arguments)])}."""
     d, archive = str(directory), archive_of(directory)
     return {"history": (HISTORY * DAY, [("data", "export", d), ("footprint_bars", "export", d, "1H")]),
+            "channels": (HISTORY * DAY, [("run_channel_sweep", "publish", d)]),
+            "learning": (DAY, [("run_learning", "refresh", d)]),
             "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
             "news": (DAY, [("gdelt", "fetch", d), ("gdelt", "join", d)]),
             "economy": (DAY, [("economy", "fetch", d)]),
@@ -59,7 +61,7 @@ def run(directory, now=time.time, call=subprocess.run, tell=None):
             continue
         try:
             for module, *args in commands:
-                call([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True, timeout=3 * 3600)
+                call([sys.executable, "-m", f"strategy_audit.{module}", *args], check=True, timeout=(12 if name == "learning" else 3) * 3600)
             state[name] = {"done": now()}
             done.append(name)
         except (subprocess.SubprocessError, OSError) as exc:

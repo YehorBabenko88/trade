@@ -490,8 +490,9 @@ def teach(directory):
     without = L.Table(features[:, len(news_names):], o.q["at"], own[:, [k for k, n in enumerate(own_names) if "_news_" not in n]])
     names = {"MODEL": [*news_names, *columns, *own_names], "NONEWS": [*columns, *(n for n in own_names if "_news_" not in n)]}
     out, report = {}, {}
-    for kind, t, y, n in (("MODEL", with_news, o.net, names["MODEL"]), ("MODEL_NONEWS", without, o.net, names["NONEWS"]), ("MODEL_LUCK", with_news, L.exchanged(o.net, o.unit, rng), names["MODEL"])):
-        forecast, folds, gain, _ = L.teach(t, np.where(drawn, y, np.nan), o.enter, o.leave, weight, n, memory=Path(directory) / "conductor-memory")
+    for kind, t, n in (("MODEL", with_news, names["MODEL"]), ("MODEL_NONEWS", without, names["NONEWS"]), ("MODEL_LUCK", with_news, names["MODEL"])):
+        forecast, folds, gain, _ = L.teach(t, np.where(drawn, o.net, np.nan), o.enter, o.leave, weight, n,
+                                            memory=Path(directory) / "conductor-memory", shuffle=kind == "MODEL_LUCK", balance=(1000, .5))
         out[kind] = forecast.astype("f4")
         # measured on trades that taught nothing
         quiet = np.flatnonzero(~drawn & np.isfinite(forecast) & (o.enter < SEALED) & (o.leave < SEALED))

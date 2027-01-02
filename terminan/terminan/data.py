@@ -478,7 +478,7 @@ JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "po
                       "moving_exits", "learned_filter", "smart_money", "known_methods",
                       "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search",
                       "tape_patterns", "market_models", "phase_sphere", "more_methods", "price_action", "accounts",
-                      "news_trading", "conductor")
+                      "news_trading", "conductor", "economy_trading", "channel_sweep")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

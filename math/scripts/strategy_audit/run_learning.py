@@ -1,4 +1,4 @@
-"""One model that learns from EVERY closed trade of every strategy: which of their entries are worth taking.
+"""Learn which entries from eligible source-journal trades are worth taking.
 
     python -m strategy_audit.run_learning learn <directory>     (learning.npz, audit-learning.json, learning-trades.npz)
     python -m strategy_audit.run_learning publish <directory>   (POSTGRES_DSN; ``learned_filter 1.0``)
@@ -45,7 +45,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import data, evaluate, hypothesis_spaces as hs, journal_export, run_moving as M, stats
+from . import data, engine, evaluate, hypothesis_spaces as hs, journal_export, run_moving as M, stats
 from .engine import njit
 from .moving_report import SHORT, bp
 from .seconds import pace
@@ -68,9 +68,10 @@ PARAMS = {"objective": "regression", "num_leaves": 63, "learning_rate": .05, "mi
 STORED = 5_000                       # trades per strategy on the page; the results use all
 PAST = ("setting_past_bp", "setting_past_trades", "strategy_past_bp")
 OWN = ("strategy", "side", "take_profit_bp", "stop_bp", *PAST)
-RECIPE = 2
+RECIPE = 3
 MORE_WORDS = ("hypotheses/made-atoms.npz", "outside/atoms.npz", "footprint-atoms.npz", "news-atoms.npz", "economy-atoms.npz")
 WITHOUT_FUNDING = ("legacy_grid", "volatility_harvest", "poc_reversion")     # these journals never counted it
+FOUND_BEFORE = {"math_hypotheses": HINTS_UNTIL}
 
 
 # ------------------------------------------------------------------ inputs
@@ -130,10 +131,11 @@ def at_horizon(m, j, funded=True):
     at = lambda t: np.clip(np.searchsorted(m["t"], t, side="right") - 1, 0, len(m["t"]) - 1)             # noqa: E731
     k = at(end - 1)
     gross = j["side"] * (m["c"][k] / j["price"] - 1)
-    paid = j["gross"] - j["net"]
-    if funded:                                                                   # what was paid after the horizon is not known at it
+    taker = engine.COSTS.taker + engine.COSTS.slip_bps / 1e4
+    paid = taker * (1 + m["c"][k] / j["price"])   # model a market round trip at the horizon
+    if funded:
         settled = np.cumsum(np.nan_to_num(m["funding"]) * m["o"])
-        paid = paid - j["side"] * (settled[at(j["exit_ms"])] - settled[k]) / j["price"]
+        paid += j["side"] * (settled[k] - settled[at(j["entry_ms"])]) / j["price"]
     return (np.where(long, end, j["exit_ms"]), np.where(long, gross, j["gross"]), np.where(long, gross - paid, j["net"]),
             np.where(long, journal_export.REASONS.index("TIME"), j["reason"]))
 
@@ -167,7 +169,7 @@ def distances(strategy, j):
     return tuple(np.where(late, np.nan, away(j[k])) for k in ("tp", "sl"))
 
 
-def rows_of(directory, m):
+def rows_of(directory, m, coverage=None):
     """All trades: strategy, variant, minute row, side, entry and exit time, results; and the distinct (minute, side) they share."""
     journal = journal_export.load(directory)
     with np.load(Path(directory) / "moving.npz") as f:
@@ -179,6 +181,16 @@ def rows_of(directory, m):
         ok = (fill < len(m["t"])) & (fill > 1440) & np.isfinite(j["net"]) & (j["exit_ms"] >= j["entry_ms"])
         fill = np.minimum(fill, len(m["t"]) - 1)
         ok &= m["t"][fill] == j["entry_ms"] // data.MIN * data.MIN
+        # A journal's synthetic end of data is not a completed label unless
+        # the full valuation horizon was observable.
+        unfinished = (j["reason"] == journal_export.REASONS.index("END")) & (j["exit_ms"] <= j["entry_ms"] + HORIZON)
+        selected_later = j["entry_ms"] < FOUND_BEFORE.get(a, 0)
+        if coverage is not None:
+            coverage.append({"strategy": a, "version": b, "exported": len(fill),
+                             "eligible": int((ok & ~unfinished & ~selected_later).sum()), "unfinished": int((ok & unfinished).sum()),
+                             "selected_later": int((ok & ~unfinished & selected_later).sum()),
+                             "without_matched_history_or_result": int((~ok).sum())})
+        ok &= ~unfinished & ~selected_later
         q = back.get(f"{a}-{b}")
         moving, until = np.full(len(fill), np.nan), j["exit_ms"].astype("f8")
         if q is not None and len(q) == len(fill):
@@ -220,7 +232,7 @@ def exchanged(y, strategy, rng):
     return out
 
 
-def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS, early=None, memory=None):
+def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=TREES, params=PARAMS, early=None, memory=None, shuffle=False, balance=None):
     """Forecasts for every row from the first fold on, from models that saw only trades whose horizon was over a week before.
 
     ``early``: an array to which the gains of the models taught before ``HINTS_UNTIL`` are added.
@@ -230,22 +242,22 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
     class Rows(lgb.Sequence):
         batch_size = 50_000
 
+        def __init__(self, selection):
+            self.selection = selection
+
         def __getitem__(self, k):
             if isinstance(k, slice):
-                return table.take(np.arange(*k.indices(len(table))))
-            many = np.atleast_1d(np.asarray(k))
+                return table.take(self.selection[k])
+            many = np.atleast_1d(self.selection[k])
             return table.take(many) if np.ndim(k) else table.take(many)[0]
 
         def __len__(self):
-            return len(table)
+            return len(self.selection)
     good = np.isfinite(y)
     over = np.maximum(leave, enter + HORIZON)                                    # early exits alone would be the winners
-    lo, hi = np.quantile(y[good & (over < folds[0] - WEEK)], (.005, .995))
-    target = np.where(good, np.clip(y, lo, hi), 0.0) * 100
-    whole = lgb.Dataset(Rows(), label=target, weight=weight, feature_name=names, categorical_feature=["strategy"], params=params, free_raw_data=False).construct()
     kept = None
     if memory is not None:
-        kept = Path(memory) / fingerprint(table, target, good, enter, leave, weight, names, params, trees, folds, lgb.__version__)
+        kept = Path(memory) / fingerprint(table, y, enter, leave, weight, names, params, trees, folds, lgb.__version__, RECIPE, shuffle, balance)
         kept.mkdir(parents=True, exist_ok=True)
     out, report, gain, last = np.full(len(y), np.nan, "f4"), [], np.zeros(len(names)), None
     for a, b in zip(folds, [*folds[1:], 2 ** 62]):
@@ -257,7 +269,17 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
         if model and model.exists():
             last = lgb.Booster(model_file=str(model))
         else:
-            last = lgb.train(params, whole.subset(train), trees, callbacks=[lambda _: pace()])
+            group = table.own[train, 0].astype("i4")
+            fold_weights = weight[train] if balance is None else 1 / np.maximum(np.bincount(group)[group], balance[0]) ** balance[1]
+            outcomes = y[train]
+            if shuffle:
+                outcomes = exchanged(outcomes, group, np.random.default_rng(7))
+            lo, hi = np.quantile(outcomes, (.005, .995))
+            target = np.clip(outcomes, lo, hi) * 100
+            dataset = lgb.Dataset(Rows(train), label=target, weight=fold_weights / fold_weights.mean(),
+                                  feature_name=names, categorical_feature=["strategy"], params=params).construct()
+            last = lgb.train(params, dataset, trees, callbacks=[lambda _: pace()])
+            last.free_dataset()
             if model:
                 part = model.with_suffix(".part")
                 last.save_model(str(part))
@@ -270,9 +292,9 @@ def teach(table, y, enter, leave, weight, names, log=print, folds=FOLDS, trees=T
         if early is not None and a <= HINTS_UNTIL:
             early += last.feature_importance("gain")
         ok = now[good[now]]
-        report.append({"from": str(np.datetime64(int(a), "ms"))[:10], "taught_on": len(train), "trades": len(ok), "rank_correlation": round(rank_correlation(out[ok], y[ok], weight[ok]), 4),
+        report.append({"from": str(np.datetime64(int(a), "ms"))[:10], "taught_on": len(train), "trades": len(ok), "rank_correlation": round(rank_correlation(out[ok], y[ok], weight[ok]), 4) if len(ok) else None,
                        "taken_net_bps": bp(np.average(y[ok][out[ok] > 0], weights=weight[ok][out[ok] > 0])) if (out[ok] > 0).any() else None, "all_net_bps": bp(np.average(y[ok], weights=weight[ok])),
-                       "taken_share": round(float(np.average(out[ok] > 0, weights=weight[ok])), 4)})
+                       "taken_share": round(float(np.average(out[ok] > 0, weights=weight[ok])), 4) if len(ok) else None})
         log(json.dumps(report[-1]), flush=True)
     return out / 100, report, gain, last
 
@@ -292,7 +314,8 @@ def fingerprint(table, *parts):
 
 def rank_correlation(a, b, w):
     """Spearman's, where each strategy has the same say."""
-    r = [np.argsort(np.argsort(v, kind="stable"), kind="stable").astype("f8") for v in (a, b)]
+    from scipy.stats import rankdata
+    r = [rankdata(v) for v in (a, b)]
     d = [v - np.average(v, weights=w) for v in r]
     s = math.sqrt(np.average(d[0] ** 2, weights=w) * np.average(d[1] ** 2, weights=w))
     return float(np.average(d[0] * d[1], weights=w) / s) if s > 0 else 0.0
@@ -345,7 +368,8 @@ def record(name, rows, offers, y, enter, leave, trials, extra):
 
 def learn(directory):
     began, m, made_of = time.time(), data.load(directory), recipe(directory)
-    x, names, variants, fill, side, at = rows_of(directory, m)
+    snapshot, coverage = marks(directory), []
+    x, names, variants, fill, side, at = rows_of(directory, m, coverage)
     print(len(x), "trades of", len(names), "strategies,", len(fill), "different moments", round(time.time() - began), "s", flush=True)
     market, a = known(directory, m, fill, side)
     maths, b = words(directory, m["t"][fill])
@@ -360,10 +384,11 @@ def learn(directory):
     print(len(columns), "inputs", round(time.time() - began), "s", flush=True)
     y = {"REAL": x[:, 6], "MOVING": x[:, 7]}
     y["PLAIN"] = y["REAL"]
-    y["SHUFFLED"] = exchanged(x[:, 6], strategy, np.random.default_rng(7))
+    y["SHUFFLED"] = y["REAL"]  # its training targets are shuffled inside each past-only fold
     moment = x[:, 2].astype("i8") * 2 + (x[:, 3] > 0)
     trials = evaluate.TRIALS + len(names) * 2 + 4
-    out = {"trades": len(x), "strategies": len(names), "inputs": columns, "taught": {}, "records": [], "configs": {}, "made_ms": int(time.time() * 1000)}
+    out = {"trades": len(x), "strategies": len(names), "inputs": columns, "taught": {}, "records": [], "configs": {},
+           "made_ms": int(time.time() * 1000), "coverage": coverage, "data_through_ms": int(m["t"][-1])}
     stored, forecasts, tables, early = {}, {}, {}, {}
     memory = Path(directory) / "learning-models"
     for kind in KINDS:
@@ -373,14 +398,23 @@ def learn(directory):
         if kind == "PLAIN":
             table.own[:, -len(PAST):] = np.nan
         early[kind] = np.zeros(len(columns))
-        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns, early=early[kind], memory=memory)
+        f, report, gain, model = teach(table, y[kind], enter, leave, weight, columns, early=early[kind], memory=memory,
+                                       shuffle=kind == "SHUFFLED", balance=(5000, 1))
         forecasts[kind] = f
         top = np.argsort(-gain)[:25]
-        out["taught"][kind] = {"folds": report, "importance": {columns[k]: round(float(gain[k] / gain.sum()), 4) for k in top}}
+        total_gain = gain.sum()
+        out["taught"][kind] = {"folds": report, "importance": {columns[k]: round(float(gain[k] / total_gain), 4) for k in top} if total_gain else {}}
         if kind == "SHUFFLED":                                                   # judged by the real results: it must find nothing
             out["taught"][kind]["taken_real_bps"] = bp(np.average(x[:, 6][f > 0], weights=weight[f > 0])) if (f > 0).any() else None
         if kind in ("PLAIN", "SHUFFLED"):
             continue
+        if model is not None:
+            models = Path(directory) / "learning-checkpoints" / str(out["made_ms"])
+            models.mkdir(parents=True, exist_ok=True)
+            part = models / f"{kind}.part"
+            model.save_model(str(part))
+            os.replace(part, models / f"{kind}.txt")
+            out.setdefault("checkpoints", {})[kind] = {"fold": report[-1]["from"], "path": f"{out['made_ms']}/{kind}.txt"}
         truth, tables[kind] = y[kind], table
         there = np.isfinite(f) & np.isfinite(truth)
         tag = "" if kind == "REAL" else "_MOVING"
@@ -412,11 +446,13 @@ def learn(directory):
     for name, (q, kind, why) in stored.items():
         shown = tables[kind].take(q)
         arrays[name] = np.column_stack([x[q][:, [0, 1, 3, 4, 5, 8, 9, 10, 11, 12, 13]], y[kind][q], forecasts[kind][q], why, np.take_along_axis(shown, why, 1) if len(q) else np.empty((0, 5))])
+    if marks(directory) != snapshot or recipe(directory) != made_of:
+        raise RuntimeError("Learning inputs changed during training; the last completed result is preserved")
     part = Path(directory) / "learning.part.npz"
     np.savez_compressed(part, **arrays)
     os.replace(part, part.with_name("learning-trades.npz"))
     out["hints"] = hints(columns, early["REAL"], early["SHUFFLED"])
-    out |= {"names": names, "variants": variants, "marks": marks(directory), "recipe": made_of, "seconds": round(time.time() - began)}
+    out |= {"names": names, "variants": variants, "marks": snapshot, "recipe": made_of, "seconds": round(time.time() - began)}
     part = Path(directory) / "audit-learning.part.json"
     part.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(part, part.with_name("audit-learning.json"))
@@ -490,8 +526,10 @@ def publish(directory, symbol="BTCUSDT"):
                        NOTIONAL * gross, NOTIONAL * (gross - net), NOTIONAL * net)
         store.write(rows(False))
         store.explain(rows(True))
-        taught = {"strategy": "TAUGHT", "verdict": "контроль", "taught": found["taught"], "trades": found["trades"], "strategies": found["strategies"], "inputs": len(found["inputs"]), "made_ms": found["made_ms"]}
+        taught = {"strategy": "TAUGHT", "verdict": "контроль", "taught": found["taught"], "trades": found["trades"], "strategies": found["strategies"], "inputs": len(found["inputs"]), "made_ms": found["made_ms"],
+                  "coverage": found.get("coverage"), "data_through_ms": found.get("data_through_ms")}
         store.settings([taught, *found["records"]], found["configs"])
+    write_receipt(directory, found["made_ms"])
 
 
 # ------------------------------------------------------------------ by itself
@@ -500,16 +538,22 @@ def marks(directory):
     """What each journal looked like when it was exported."""
     out = {}
     for f in sorted((Path(directory) / "journal").glob("*-*.npz")):
-        if ".part" not in f.name:
-            with np.load(f) as z:
-                # only trades before the sealed year teach anything
-                old = z["entry_ms"] < SEALED
-                out[f.stem] = [int(old.sum()), round(float(np.nansum(z["net"][old])), 6)]
+        if ".part" not in f.name and f.stem.rsplit("-", 1)[0] not in journal_export.DERIVED:
+            stamp = f.stat()
+            out[f.stem] = [stamp.st_size, stamp.st_mtime_ns]
+    stamp = (Path(directory) / "minutes.npz").stat()
+    out["minutes"] = [stamp.st_size, stamp.st_mtime_ns]
     return out
 
 
+def write_receipt(directory, made_ms):
+    part = Path(directory) / "learning-published.part.json"
+    part.write_text(json.dumps({"made_ms": made_ms}), encoding="utf-8")
+    os.replace(part, part.with_name("learning-published.json"))
+
+
 def refresh(directory):
-    """New or changed trades of any strategy before 2026: everything is calculated and published again, step by step.
+    """Refresh when either the source rows, the minutes or the learning recipe changed.
 
     Each step is a process of its own at low priority; a failure stops the chain and leaves the last publication as it is."""
     def step(module, *args):
@@ -519,6 +563,11 @@ def refresh(directory):
     file = Path(directory) / "audit-learning.json"
     last = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     if last.get("marks") == marks(directory) and last.get("recipe") == recipe(directory):
+        receipt = Path(directory) / "learning-published.json"
+        published = json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists() else {}
+        if published.get("made_ms") != last["made_ms"]:
+            step("run_learning", "publish", str(directory))
+            return True
         print("learning: nothing new", flush=True)
         return False
     for module, what in (("run_moving", "minutes"), ("run_moving", "assess"), ("run_moving", "publish"), ("run_learning", "learn"), ("run_learning", "publish")):
