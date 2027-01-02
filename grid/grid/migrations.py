@@ -599,6 +599,9 @@ FOR EACH ROW EXECUTE FUNCTION reject_provenance_mutation()"""
 (89,"news_events",["""CREATE TABLE IF NOT EXISTS news_events(ts timestamptz NOT NULL,until_ts timestamptz NOT NULL,line text NOT NULL,
   burst double precision NOT NULL,tone double precision,articles int NOT NULL,headlines jsonb NOT NULL DEFAULT '[]'::jsonb,PRIMARY KEY(ts,line))""",
 "CREATE TABLE IF NOT EXISTS news_reading(id int PRIMARY KEY CHECK(id=1),until_ts timestamptz NOT NULL,read_at timestamptz NOT NULL)"]),
+# Totals of each journal as last counted: after a restart a page need not wait until millions of trades are read again.
+(90,"strategy_journal_summaries",["""CREATE TABLE IF NOT EXISTS strategy_journal_summaries(strategy_id text NOT NULL,strategy_version text NOT NULL,symbol text NOT NULL,
+  mark text NOT NULL,variants jsonb NOT NULL,counted_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(strategy_id,strategy_version,symbol))"""]),
 ]
 
 async def apply_migrations(pool):

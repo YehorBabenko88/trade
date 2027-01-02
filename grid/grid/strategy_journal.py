@@ -467,6 +467,10 @@ def trade_view(r):
             "net_bps": None if r["net_pnl"] is None else 1e4 * r["net_pnl"] / r["notional"]}
 
 
+SUMMARY_FORMAT = "1"           # of ``summarize``; kept totals of another format are counted again
+KEPT_SQL = "SELECT mark,variants FROM strategy_journal_summaries WHERE strategy_id=$1 AND strategy_version=$2 AND symbol=$3"
+KEEP_SQL = """INSERT INTO strategy_journal_summaries(strategy_id,strategy_version,symbol,mark,variants) VALUES($1,$2,$3,$4,$5::jsonb)
+  ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET mark=EXCLUDED.mark,variants=EXCLUDED.variants,counted_at=now()"""
 RECORDS_SQL = """SELECT strategy_id,name,metrics->>'verdict' verdict,metrics->>'words' words,metrics->'walk_forward' walk,metrics->'holdout' sealed
   FROM strategy_config_stats WHERE symbol=$1 AND config='*' AND name<>'ENGINE' AND (strategy_id,strategy_version) IN (SELECT * FROM unnest($2::text[],$3::text[]))"""
 BEST = 5
@@ -520,7 +524,14 @@ def build_router(get_pool, read_auth):
 
         One computation serves everybody who asks and outlives a client that gave up waiting
         (the first read of a large journal from a cold disk). Known totals are answered at
-        once while newer ones are computed."""
+        once while newer ones are computed; they are kept in the database over a restart."""
+        mark = f"{SUMMARY_FORMAT}|{mark!r}"
+        if (key, symbol) not in cache:
+            kept = await get_pool().fetchrow(KEPT_SQL, *key, symbol)
+            if kept is not None and kept["mark"].startswith(f"{SUMMARY_FORMAT}|"):
+                found = kept["variants"]
+                cache.setdefault((key, symbol), (float("-inf"), kept["mark"], json.loads(found) if isinstance(found, str) else found))
+
         async def compute():
             async with get_pool().acquire() as con, con.transaction(readonly=True):
                 # The rows of one strategy lie together: its index beats reading the
@@ -528,6 +539,10 @@ def build_router(get_pool, read_auth):
                 await con.execute("SET LOCAL random_page_cost=1.1")
                 rows = summarize(await con.fetch(SUMMARY_SQL, symbol, *key, timeout=SUMMARY_TIMEOUT))
             cache[key, symbol] = time.monotonic(), mark, rows
+            try:
+                await get_pool().execute(KEEP_SQL, *key, symbol, mark, json.dumps(rows, default=float, allow_nan=False))
+            except Exception:                                            # the answer is there; the next start counts again
+                log.warning("journal summary not kept", exc_info=True, extra={"event": "strategy_journal_summary_not_kept", "component": key[0]})
 
         def done(task):
             running.pop((key, symbol), None)

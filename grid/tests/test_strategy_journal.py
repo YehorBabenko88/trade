@@ -232,7 +232,7 @@ def test_replay_overlap_restores_old_open_and_later_exiting_positions(env):
 
 def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
     from grid import strategy_journal
-    reads, minutes = [], [5]
+    reads, minutes, kept = [], [5], {}
 
     class Con:
         async def execute(self, sql):
@@ -256,7 +256,12 @@ def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
         def acquire(self):
             return Con()
 
+        async def execute(self, sql, *args):
+            kept[args[:3]] = {"mark": args[3], "variants": args[4]}
+
         async def fetchrow(self, sql, *args):
+            if sql == strategy_journal.KEPT_SQL:
+                return kept.get(args)
             return dict.fromkeys(("first_ts", "through", "waiting_for", "updated_at")) | {"minutes": minutes[0], "status": "CURRENT"}
 
     async def go():
@@ -275,6 +280,14 @@ def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
         await ask("BTCUSDT", STRATEGY[0], "")
         await asyncio.sleep(.1)
         assert len(reads) == 2                                           # nothing new to compute
+        again = next(r.endpoint for r in build_router(lambda: pool, lambda t: None).routes if r.path.endswith("strategy-journal"))
+        await again("BTCUSDT", STRATEGY[0], "")                          # a restarted Grid knows what was counted
+        await asyncio.sleep(.1)
+        assert len(reads) == 2
+        minutes[0] = 7
+        await asyncio.wait_for(again("BTCUSDT", STRATEGY[0], ""), .03)   # and counts behind the answer when the journal has grown
+        await asyncio.sleep(.1)
+        assert len(reads) == 3
 
     asyncio.run(go())
 
@@ -282,7 +295,7 @@ def test_simultaneous_summaries_read_the_journal_once(monkeypatch):
 def test_a_new_publication_on_the_same_minutes_is_noticed(monkeypatch):
     """The hypothesis engine adds rounds without new minutes; journals that are walked change with their minutes only."""
     from grid import strategy_journal
-    reads, changed = [], [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+    reads, changed, kept = [], [datetime(2026, 1, 1, tzinfo=timezone.utc)], {}
 
     class Con:
         async def execute(self, sql):
@@ -305,7 +318,12 @@ def test_a_new_publication_on_the_same_minutes_is_noticed(monkeypatch):
         def acquire(self):
             return Con()
 
+        async def execute(self, sql, *args):
+            kept[args[:3]] = {"mark": args[3], "variants": args[4]}
+
         async def fetchrow(self, sql, *args):
+            if sql == strategy_journal.KEPT_SQL:
+                return kept.get(args)
             return dict.fromkeys(("first_ts", "through", "waiting_for")) | {"minutes": 5, "status": "CURRENT", "updated_at": changed[0]}
 
     async def go():
