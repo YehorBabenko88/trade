@@ -7,7 +7,7 @@ from .models import Trade
 from collections import deque
 from .public_trade_validation import (decode_frame,parse_trades,MAX_FRAME_BYTES,MAX_ACK_FRAMES,
     MAX_ACK_BYTES,MAX_OPEN_MINUTES,PERSIST_TIMEOUT_SECONDS,validated_tick,preflight_footprint,preflight_tape)
-from .cluster import FootprintBuilder
+from .cluster import FootprintBuilder,stream_clock
 from .storage import Storage
 from .bybit import configured_linear_symbols as linear_symbols
 from .service import prepare_database, bootstrap_logging, health_monitor
@@ -497,6 +497,23 @@ class Worker:
         self._trade_handoff_state()
         pending_rows=self._pending_trade_rows.setdefault(symbol,deque())
         pending_quality=self._pending_trade_quality.setdefault(symbol,set())
+        def keep_minutes():
+            self._pending_trade_reservations.pop(symbol,None)
+            try:self._stash_stopped_minutes(symbol,fp,pending_rows,pending_quality)
+            except Exception:
+                log.exception("stopped collector minutes could not be retained",
+                              extra={"event":"collector_stop_minutes_lost","symbol":symbol})
+            if pending_rows:self._spawn_trade_handoff(symbol)
+            if not pending_rows:
+                self._pending_trade_rows.pop(symbol,None)
+                self._pending_trade_locks.pop(symbol,None)
+            if not pending_quality:self._pending_trade_quality.pop(symbol,None)
+        async def pause(seconds):
+            # A stop during the wait after a failure is no handler's business but ours.
+            try:await asyncio.sleep(seconds)
+            except asyncio.CancelledError:
+                keep_minutes()
+                raise
 
         while True:
             try:
@@ -627,7 +644,7 @@ class Worker:
                             # neither in its profile nor in the stored tape.
                             await capture_break('late_trade_after_finalization')
                             await capture_tick()
-                        finalize_at=int(time.time()*1000)
+                        finalize_at=stream_clock(time.time()*1000,trades,fp.finalization_delay_ms)
                         reserve=sum(start+fp.interval_ms+fp.finalization_delay_ms<=finalize_at for _,start in proposed)
                         occupied=sum(map(len,self._pending_trade_rows.values()))+sum(self._pending_trade_reservations.values())
                         if occupied+reserve>MAX_OPEN_MINUTES:
@@ -669,16 +686,7 @@ class Worker:
                     finally:
                         if recv_task is not None and not recv_task.done():recv_task.cancel()
             except asyncio.CancelledError:
-                self._pending_trade_reservations.pop(symbol,None)
-                try:self._stash_stopped_minutes(symbol,fp,pending_rows,pending_quality)
-                except Exception:
-                    log.exception("stopped collector minutes could not be retained",
-                                  extra={"event":"collector_stop_minutes_lost","symbol":symbol})
-                if pending_rows:self._spawn_trade_handoff(symbol)
-                if not pending_rows:
-                    self._pending_trade_rows.pop(symbol,None)
-                    self._pending_trade_locks.pop(symbol,None)
-                if not pending_quality:self._pending_trade_quality.pop(symbol,None)
+                keep_minutes()
                 raise
             except BufferError:
                 pending_quality.add("wal_pressure")
@@ -686,12 +694,12 @@ class Worker:
                 self.pressure.bad_ticks=max(self.pressure.bad_ticks,10)
                 log.error("local WAL pressure; draining live symbols until database catches up",
                           extra={"event":"wal_pressure","symbol":symbol})
-                await asyncio.sleep(min(5,max(.1,settings.heartbeat_seconds)))
+                await pause(min(5,max(.1,settings.heartbeat_seconds)))
             except Exception:
                 pending_quality.add("stream_failure")
                 d=next(delays)
                 log.exception("trade stream failed",extra={"event":"reconnect","symbol":symbol,"delay":d})
-                await asyncio.sleep(d)
+                await pause(d)
 
     async def run(self):
         bootstrap_logging()

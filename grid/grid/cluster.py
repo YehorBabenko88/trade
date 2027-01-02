@@ -2,6 +2,15 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from .models import Trade, PriceCluster
 
+def stream_clock(now_ms, trades, grace_ms):
+    """The time for ``pop_closed``: a minute is over when its grace has passed AND the stream shows a later minute.
+
+    On a busy PC trades wait in the queue. By the wall clock their minute is over and would be
+    closed with the few trades read so far, marked GOOD, and the rest dropped as late.
+    """
+    return min(int(now_ms), max(t.ts_ms for t in trades)+grace_ms)
+
+
 class FootprintBuilder:
     def __init__(self, tick_size: float, interval_s: int = 60, finalization_delay_ms: int = 0):
         self.tick_size = tick_size

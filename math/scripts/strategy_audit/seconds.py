@@ -39,6 +39,7 @@ from .engine import njit
 
 SECONDS = 86_400
 CPU_LIMIT = 62                        # the live collector gives its stream away at 75 % CPU; stay well below, all processes together
+PATIENCE = 5                         # seconds
 GAP_MS = 5_000
 LATENCY_MS = 200
 BINS = 20
@@ -282,11 +283,13 @@ def _trades(b, size, day, tape, st):
 
 
 def pace():
-    """Wait while the machine is busy; a load that rises while a day is read is noticed within two seconds."""
+    """Wait while the machine is busy; a load that rises while a day is read is noticed within two seconds. At most ``PATIENCE``
+    seconds each time: another program may compute for days, and the low priority of the research already gives way to it."""
     import psutil
-    if time.monotonic() - pace.at < 1:                                           # shorter looks are mostly noise
+    began = time.monotonic()
+    if began - pace.at < 1 or os.environ.get("AUDIT_PACE") == "0":               # shorter looks are mostly noise
         return
-    while psutil.cpu_percent(None) > CPU_LIMIT:
+    while psutil.cpu_percent(None) > CPU_LIMIT and time.monotonic() - began < PATIENCE:
         time.sleep(1 + os.getpid() % 7 / 7)                                      # not all processes in step
     pace.at = time.monotonic()
 

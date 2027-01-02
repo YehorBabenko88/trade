@@ -3,18 +3,39 @@ from datetime import timezone
 from .footprint_compaction import mark_stale
 from .footprint_lock import PrunedFootprintDay, lock_day, raw_day_pruned
 
+# Features made from a minute that lacked more than this share of its volume are no
+# longer fit for learning once the complete minute is known.
+MISSED_SHARE=.01
+
+
+async def _incomplete_live_minute(conn,row):
+    """Missed share of the volume when the archive holds more trades than the stored minute, else None."""
+    stored=await conn.fetchrow(
+        "SELECT trade_count,COALESCE(buy_volume,0)+COALESCE(sell_volume,0) AS volume FROM candles_1m WHERE symbol=$1 AND ts=$2",
+        row["symbol"],row["ts"])
+    if stored is None:
+        return 1.0
+    if int(row["trade_count"])<=int(stored["trade_count"] or 0):
+        return None
+    whole=float(row["buy_volume"])+float(row["sell_volume"])
+    return 1-float(stored["volume"])/whole if whole>0 else 0.0
+
+
 async def store_derived_minute(conn,row):
     day = row["ts"].astimezone(timezone.utc).date()
     await lock_day(conn, row["symbol"], day)
     if await raw_day_pruned(conn, row["symbol"], day):
         raise PrunedFootprintDay("archive day was pruned; restore the complete raw day before rewriting")
-    # Once downstream features exist, the candle is an immutable consumed
-    # source. Replacing it would desynchronize features/models from raw truth.
+    # A minute that features were made from is replaced only when the live stream
+    # had missed trades of it (the exchange's file holds more). The features then
+    # stay as they were, but are marked unfit when they missed much: models never
+    # learn from a minute that did not look like that.
     consumed=await conn.fetchval(
         "SELECT EXISTS(SELECT 1 FROM market_features_1m WHERE symbol=$1 AND ts=$2)",
         row["symbol"],row["ts"],
     )
-    if consumed:
+    missed=await _incomplete_live_minute(conn,row) if consumed else None
+    if consumed and missed is None:
         # Existing downstream consumption is valid compaction evidence only when
         # the canonical minute still has materialized footprint rows.
         return int(await conn.fetchval(
@@ -38,6 +59,10 @@ async def store_derived_minute(conn,row):
             "SELECT count(*) FROM footprint_1m WHERE symbol=$1 AND ts=$2",
             row["symbol"],row["ts"],
         ) or 0)
+    if missed is not None and missed>MISSED_SHARE:
+        await conn.execute("""UPDATE market_features_1m SET eligible=false,quality_status='DEGRADED',
+          features=features||'{"eligible":false,"data_quality":"DEGRADED","corrected_by_archive":true}'::jsonb
+          WHERE symbol=$1 AND ts=$2""",row["symbol"],row["ts"])
     # Footprint is one versioned object with its candle. Replace the complete
     # minute so levels from an older/live aggregation cannot survive as ghosts.
     await conn.execute("DELETE FROM footprint_1m WHERE symbol=$1 AND ts=$2",row["symbol"],row["ts"])

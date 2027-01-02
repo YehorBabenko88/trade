@@ -80,7 +80,7 @@ def publish(directory, symbol="BTCUSDT"):
             for v, side, enter, leave, source, px, gross, reason, net, tp, sl, *why in xs:
                 variant, enter, leave = variants[int(v)], int(enter), int(leave)
                 one = signal("WL_" + name, f"{variant}:{int(source)}:{int(side)}", enter)
-                told[one] = {"signal_ms": enter, "side": int(side), "source": r["source"], "source_version": r["source_version"], "source_variant": variant, "source_id": str(int(source)),
+                told[one] = {"signal_ms": enter, "side": int(side), "source": r["source"], "source_version": r["source_version"], "source_variant": variant, "source_id": str(int(source)), "part": "whole_history" if enter + W.HORIZON < W.SEALED else "holdout" if enter >= W.SEALED else "between",
                              "because": because(why, names), "values": {}, "checks": ["past_only", "closed_before_taught"]}
                 gross = gross if math.isfinite(gross) else net
                 # targets that the journal knew only after the exit are not shown as if they had been there

@@ -416,11 +416,13 @@ def publish(directory, symbol="BTCUSDT"):
                 if key == "starts":
                     continue
                 name, role, k = key.split("|")
-                order, seen = z[key], {}
+                order, seen, free = z[key], {}, {}                               # free: when the first leg of a pair was gone, the rule may move the exits of the other
+                for p, j in order[:, [0, 4]].tolist():
+                    free[int(p)] = min(free.get(int(p), int(j)), int(j))
                 for p, s, i, px, j, price, why, gross, net, market, stop, goal in order.tolist():
                     leg = seen[int(p)] = seen.get(int(p), -1) + 1
                     one = int(start[int(p)] // data.MIN) * 1_000_000 + int(k) * 100 + leg
-                    told[one] = {"signal_ms": int(start[int(p)]), "side": int(s), "setting": label(todo[int(k)]), "leg": leg + 1, "why": int(why), "values": {}, "checks": list(CHECKS)}
+                    told[one] = {"signal_ms": int(start[int(p)]), "side": int(s), "setting": label(todo[int(k)]), "leg": leg + 1, "why": int(why), "free_ms": int(m["t"][free[int(p)]]), "values": {}, "checks": list(CHECKS)}
                     yield (f"{name}_{role}", one, "4h", "PAIR", px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL, goal, stop, store.at(j), price, why_of[int(why)],
                            NOTIONAL * gross, NOTIONAL * (gross - net), NOTIONAL * net)
         store.write(rows())

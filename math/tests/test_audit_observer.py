@@ -78,3 +78,60 @@ def test_a_half_taken_earlier_needs_a_price_that_was_there():
     p = prices([10000, 10000, 10100, 10000, 10000, 10000])
     r = lambda gross: trade(a=1, b=4, out=10000., gross=gross)          # noqa: E731
     assert "result" in O.faults(p, r(.5)) and O.faults(p, r(.5), half=True) == [] and "result" in O.faults(p, r(1.5), half=True)
+
+
+def test_a_trade_at_the_border_of_two_minutes_may_be_in_either():
+    a, b = (1200., 2000., 1000., 1500., 18.096), (1200., 2000., 1000., 1500., 37.646)
+    moved = {0: (*a[:4], 17.954), O.MIN: (*b[:4], 37.788)}
+    assert O.same_minutes(moved, {0: a, O.MIN: b}) == []
+    assert O.same_minutes({0: (*a[:4], 17.954), O.MIN: b}, {0: a, O.MIN: b}) == [0]
+
+
+def test_a_pair_may_move_its_exits_only_after_its_first_leg():
+    row = trade(a=1, b=6, tp=10050., out=10200.)                                 # ran over its target in minute 2
+    at = lambda k: int(T0.timestamp() * 1000) + k * O.MIN                        # noqa: E731
+    assert "passed" in O.faults(P, row) and O.faults(P, row, free_ms=at(2)) == []
+    assert "passed" in O.faults(P, row, free_ms=at(5))
+
+
+def leg(side, out, gross=None, a=1, b=4):
+    at = lambda k: int(T0.timestamp() * 1000) + k * O.MIN                        # noqa: E731
+    gross = side * (out / 10000 - 1) if gross is None else gross
+    return {"side": side, "enter_ms": at(a), "price": 10000., "leave_ms": at(b), "exit": out, "why": "TIME", "gross": gross, "net": gross - .0011, "tp": None, "sl": None}
+
+
+def test_the_legs_of_a_pair_must_be_possible_and_give_the_row():
+    legs = [leg(1, 10150.), leg(-1, 10100., b=3)]
+    row = trade(out=10150., gross=100 * sum(g["gross"] for g in legs), fees=.22)
+    told = {"legs": legs, "signal_ms": None}
+    assert O.judge_row(P, ("auto_search", "1.0"), row, told) == []
+    assert "result" in O.judge_row(P, ("auto_search", "1.0"), trade(out=10150.), told)
+    assert "exit" in O.judge_row(P, ("auto_search", "1.0"), row, {"legs": [leg(1, 10900., gross=legs[0]["gross"]), legs[1]]})
+    assert "costs" in O.judge_row(P, ("auto_search", "1.0"), (*row[:12], 0., row[11]), told)
+
+
+def test_a_chosen_trade_is_judged_by_the_rules_of_its_own_journal():
+    row = trade(a=1, b=6, tp=10050., out=10200.)
+    assert "passed" in O.judge_row(P, ("winners_losers", "1.0"), row, {"source": "level_situations"})
+    assert O.judge_row(P, ("winners_losers", "1.0"), row, {"source": "grid_baskets"}) == []
+
+
+class Parts:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, *_):
+        return self
+
+    def fetchall(self):
+        return self.rows
+
+
+def test_a_record_is_compared_with_the_part_it_speaks_of():
+    told = lambda n, x: {"trades": n, "net_bps": x}                              # noqa: E731
+    look = lambda rows, a, b: O.of_parts(Parts(rows), ("winners_losers", "1.0"), "X", "A", a, b)        # noqa: E731
+    assert look([("whole_history", 308, -.44, 90), ("between", 18, 5, 90), ("holdout", 127, -6., 90)], told(308, -.44), told(127, -6.)) == []
+    assert look([("whole_history", 308, -2.44, 90)], told(308, -.44), {"trades": 0}) and look([("whole_history", 300, -.44, 90)], told(308, -.44), None)
+    assert look([("whole_history", 796, -3.76, 90), ("holdout", 204, 1., 90)], told(1542, -.93), told(400, 0.)) == []                 # a thousand of them: chance
+    assert look([("whole_history", 796, -30., 90), ("holdout", 204, 1., 90)], told(1542, -.93), told(400, 0.))
+    assert look([], told(5, 1.), None) is None

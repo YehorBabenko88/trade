@@ -17,6 +17,10 @@ def frame(*,topic='BTCUSDT',price='100',qty='2',side='Buy',stamp=600000,trade_id
     return {'topic':'publicTrade.'+topic,'data':[{'s':topic,'T':stamp,'p':price,'v':qty,'S':side,'i':trade_id}]}
 
 
+# A minute is over only when the stream shows a trade of a later one.
+LATER=frame(stamp=660000,trade_id='later-minute')
+
+
 class Socket:
     def __init__(self,frames,clock):self.frames=list(frames);self.clock=clock
     async def __aenter__(self):return self
@@ -93,7 +97,7 @@ def test_wal_refusal_keeps_finalized_row_until_durable_admission(monkeypatch,tmp
         storage.replay_done=asyncio.Event();storage.replay_done.set();storage._enqueue_lock=asyncio.Lock()
         class ActualSink:
             async def save(self,row):attempts.append(row);await storage.save(row)
-        await run(monkeypatch,[ACK,frame()],sink=ActualSink(),more_connections=[[ACK,frame()]])
+        await run(monkeypatch,[ACK,frame(),LATER],sink=ActualSink(),more_connections=[[ACK,frame(),LATER]])
         recovered=wal.recover()
         assert len(recovered)==1 and recovered[0][1]['trade_count']==1
         assert len(queue)==1 and len(attempts)==2
@@ -120,7 +124,7 @@ def test_malformed_batch_does_not_touch_aggregator_or_continuity(monkeypatch,fie
 
 def test_rejected_batch_marks_next_valid_observation_degraded(monkeypatch):
     async def scenario():
-        sink,_=await run(monkeypatch,[ACK,frame(qty='-2'),frame(trade_id='accepted')])
+        sink,_=await run(monkeypatch,[ACK,frame(qty='-2'),frame(trade_id='accepted'),LATER])
         assert len(sink.rows)==1 and sink.rows[0]['quality_status']=='DEGRADED'
         assert 'invalid_public_trade_frame' in sink.rows[0]['quality_reasons']
     asyncio.run(scenario())
@@ -131,7 +135,7 @@ def test_subscription_buffer_bounds_reconnect_without_replaying_old_epoch(monkey
     async def scenario():
         monkeypatch.setattr(module,setting,value)
         sink,connects=await run(monkeypatch,[frame(trade_id='early-1'),frame(trade_id='early-2'),ACK],
-            more_connections=[[ACK,frame(price='200',trade_id='fresh')]])
+            more_connections=[[ACK,frame(price='200',trade_id='fresh'),LATER]])
         assert len(connects)==2 and len(sink.rows)==1
         assert sink.rows[0]['trade_count']==1 and sink.rows[0]['open']==200
         assert sink.rows[0]['quality_status']=='DEGRADED'
@@ -156,7 +160,7 @@ def test_pending_wal_admission_timeout_is_cancellable_without_new_connection(mon
                 attempts.append(row)
                 if len(attempts)==2:second.set()
                 await asyncio.Event().wait()
-        clock=[663.];socket=Socket([ACK,frame()],clock)
+        clock=[663.];socket=Socket([ACK,frame(),LATER],clock)
         def connect(*args,**kwargs):connects.append(1);return socket
         async def online():pass
         async def pause(*args):pass
@@ -178,7 +182,7 @@ def test_pending_wal_admission_timeout_is_cancellable_without_new_connection(mon
 def test_ack_crossing_minute_deadline_does_not_finalize_before_buffer_tail(monkeypatch):
     async def scenario():
         sink,_=await run(monkeypatch,[frame(price='100',trade_id='early-1'),
-            frame(price='200',stamp=600200,trade_id='early-2'),(ACK,663.)],clock=[600.5])
+            frame(price='200',stamp=600200,trade_id='early-2'),(ACK,663.),LATER],clock=[600.5])
         row=next(row for row in sink.rows if row['start_ms']==600000)
         assert row['trade_count']==2 and row['open']==100 and row['close']==200
     asyncio.run(scenario())
@@ -188,7 +192,7 @@ def test_replayed_finalized_batch_cannot_clear_unpublished_quality_reason(monkey
     async def scenario():
         sink,_=await run(monkeypatch,[ACK,frame(stamp=659900,trade_id='original'),
             frame(stamp=659950,qty='-2',trade_id='invalid'),frame(stamp=659900,trade_id='original'),
-            (frame(stamp=660000,trade_id='fresh'),723.)])
+            (frame(stamp=660000,trade_id='fresh'),723.),frame(stamp=720000,trade_id='last')])
         row=next(row for row in sink.rows if row['start_ms']==660000)
         assert row['quality_status']=='DEGRADED' and 'invalid_public_trade_frame' in row['quality_reasons']
     asyncio.run(scenario())
@@ -209,7 +213,7 @@ def test_automatic_pressure_cancel_retains_minute_for_reassigned_stream(monkeypa
         storage=Storage.__new__(Storage);storage.spool=Spool();storage.write_queue=Queue()
         storage.replay_done=asyncio.Event();storage.replay_done.set();storage._enqueue_lock=asyncio.Lock()
         clock=[663.]
-        sockets=[Socket([ACK,frame()],clock),Socket([ACK,(frame(stamp=660000,trade_id='fresh'),723.)],clock)]
+        sockets=[Socket([ACK,frame(),LATER],clock),Socket([ACK,(frame(stamp=660000,trade_id='fresh'),723.),frame(stamp=720000,trade_id='last')],clock)]
         async def online():pass
         async def pause(*args):await real_sleep(0)
         monkeypatch.setattr(module,'wait_for_internet',online)
@@ -230,8 +234,10 @@ def test_automatic_pressure_cancel_retains_minute_for_reassigned_stream(monkeypa
             await worker._apply_local_pressure()
             resumed=worker.trade_tasks['BTCUSDT'];await asyncio.wait_for(asyncio.gather(resumed,return_exceptions=True),1)
             recovered=wal.recover()
-            assert len(recovered)==2 and all(row['trade_count']==1 for _,row in recovered) and len(queued)==2
-            assert recovered[1][1]['quality_status']=='DEGRADED'
+            # The refused minute, the open one cut off by the stop, and the same minute of the resumed stream.
+            assert [row['start_ms'] for _,row in recovered]==[600000,660000,660000,720000]
+            assert all(row['trade_count']==1 for _,row in recovered)
+            assert all(row['quality_status']=='DEGRADED' for _,row in recovered[1:])
         finally:
             for task in worker.trade_tasks.values():task.cancel()
             await asyncio.gather(*worker.trade_tasks.values(),return_exceptions=True)
@@ -291,12 +297,16 @@ def test_global_pending_reservation_survives_micro_await_and_blocks_other_mutati
                 # raw batch write, which happens while the reservation is held.
                 if args[2]!='public_trade_batch':return
                 entered.set();await release.wait()
-        clock=[663.];sockets=[Socket([ACK,frame()],clock),
-            Socket([{'op':'subscribe','success':True,'args':['publicTrade.ETHUSDT']},frame(topic='ETHUSDT')],clock),
+        def three_minutes(topic='BTCUSDT'):
+            message=frame(topic=topic)
+            for stamp in (660000,720000):message['data'].append(frame(topic=topic,stamp=stamp,trade_id=str(stamp))['data'][0])
+            return message
+        clock=[723.];sockets=[Socket([ACK,three_minutes()],clock),
+            Socket([{'op':'subscribe','success':True,'args':['publicTrade.ETHUSDT']},three_minutes('ETHUSDT')],clock),
             Socket([{'op':'subscribe','success':True,'args':['publicTrade.ETHUSDT']}],clock)]
         async def online():pass
         async def pause(*args):await real_sleep(0)
-        monkeypatch.setattr(module,'FootprintBuilder',Builder);monkeypatch.setattr(module,'MAX_OPEN_MINUTES',1)
+        monkeypatch.setattr(module,'FootprintBuilder',Builder);monkeypatch.setattr(module,'MAX_OPEN_MINUTES',3)
         monkeypatch.setattr(module,'wait_for_internet',online);monkeypatch.setattr(module.websockets,'connect',lambda *args,**kwargs:sockets.pop(0))
         monkeypatch.setattr(module.time,'time',lambda:clock[0]);monkeypatch.setattr(module.asyncio,'sleep',pause)
         worker=module.Worker.__new__(module.Worker);worker.meta={symbol:{'tick_size':.1} for symbol in ('BTCUSDT','ETHUSDT')}
@@ -313,10 +323,10 @@ def test_global_pending_reservation_survives_micro_await_and_blocks_other_mutati
             await asyncio.wait_for(asyncio.gather(second,return_exceptions=True),1)
             # Raw executions now reach the WAL before aggregate mutation.
             assert mutations==[]
-            assert sum(worker._pending_trade_reservations.values())==1
+            assert sum(worker._pending_trade_reservations.values())==2
             release.set();await asyncio.wait_for(asyncio.gather(first,return_exceptions=True),1)
-            assert mutations==['BTCUSDT']
-            assert len(worker.storage.rows)==1 and worker.storage.rows[0]['symbol']=='BTCUSDT'
+            assert mutations==['BTCUSDT']*3
+            assert [row['symbol'] for row in worker.storage.rows][:2]==['BTCUSDT']*2
             assert not worker._pending_trade_reservations
         finally:
             release.set()
@@ -337,12 +347,13 @@ def test_cross_minute_cvd_overflow_rejected_before_real_pipeline_mutation(monkey
         sink,_=await run(monkeypatch,[ACK,frame(qty='1e308',trade_id='first'),
             (frame(qty='1e308',stamp=660000,trade_id='second'),723.),
             (frame(qty='1e308',stamp=720000,trade_id='third'),783.),
-            (frame(qty='1',stamp=780000,trade_id='normal-recovery'),843.)],setup=setup)
+            (frame(qty='1',stamp=780000,trade_id='normal-recovery'),843.),
+            (frame(qty='1',stamp=840000,trade_id='last'),903.)],setup=setup)
         assert [row['start_ms'] for row in sink.rows]==[600000,780000]
         tape_events=[e for e in events if e[2]=='trade_tape_250ms']
-        assert len(tape_events)==1 and math.isfinite(tape_events[0][3]['cvd'])
+        assert len(tape_events)==2 and all(math.isfinite(e[3]['cvd']) for e in tape_events)
         raw=[t['id'] for e in events if e[2]=='public_trade_batch' for t in e[3]['trades']]
-        assert raw==['first','normal-recovery']
+        assert raw==['first','normal-recovery','last']
         assert sink.rows[-1]['quality_status']=='DEGRADED'
     asyncio.run(scenario())
 

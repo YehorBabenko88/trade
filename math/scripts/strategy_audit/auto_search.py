@@ -726,6 +726,21 @@ def brief(x):
     return {k: x.get(k) for k in ("trades", "net_bps", "win_rate", "p")}
 
 
+EXIT_WORDS = {rp.TP: "TP", rp.SL: "SL", rp.TIME: "TIME", rp.END: "END", rp.LIQ: "LIQ", rp.CLOSED: "TIME"}
+
+
+def legs_of(m, e, rows, net):
+    """[legs] of pairs that began at ``rows``: what was bought and sold, so that the result can be read again. They must give ``net``."""
+    _, legs = rp.run(m, rows, ("MARKET", 0.0, *e[1:]), True, cap=7 * DAYS)
+    out = [[] for _ in rows]
+    for p, s, i, px, j, price, why, gross, got, _, stop, goal in legs.tolist():
+        out[int(p)].append({"side": int(s), "enter_ms": int(m["t"][int(i)]), "price": px, "leave_ms": int(m["t"][int(j)]), "exit": price, "why": EXIT_WORDS[int(why)], "gross": gross, "net": got, "sl": stop, "tp": goal})
+    for got, want in zip(out, net):
+        if abs(sum(g["net"] for g in got) - want) > 1e-6:
+            raise ValueError("the legs of a pair do not give its result")
+    return out
+
+
 def publish(directory, symbol="BTCUSDT", world=None):
     from .publish_research import NOTIONAL, Store, number
     from .moving_report import signal
@@ -745,17 +760,21 @@ def publish(directory, symbol="BTCUSDT", world=None):
             configs[one["name"]] = [{"config": k, **{c: now[k].get(c) for c in ("trades", "win_rate", "net_bps")}} for k in ("search", "check", "sealed", "fresh")]
             x = world.values(r, [c[0] for c in one["conditions"]])
             own, kept = one["exit"][0] == "OWN", one["exit"][0] == "OWN" and "price" in q
-            for k in range(max(0, len(y) - STORED), len(y)):
+            shown, pair = range(max(0, len(y) - STORED), len(y)), one["exit"][0] == "PAIR"
+            began = world.prices.quarters[np.searchsorted(world.prices.quarters, r["fill"][shown.start:] + 1)] if pair else None
+            legs = legs_of(m, one["exit"], began, y[shown.start:]) if pair else None
+            for k in shown:
                 i, j, s = int(r["fill"][k]) + (not own), int(last[k]), int(r["side"][k])
-                if one["exit"][0] == "PAIR":
-                    i = int(world.prices.quarters[np.searchsorted(world.prices.quarters, i)])
+                if pair:
+                    i = int(began[k - shown.start])
                 j = max(i, j)
                 # of the strategy's own exit the journal knows the gross result; elsewhere both orders are counted as market orders
                 px = float(q["price"][r["at"][k]]) if kept else float(m["o"][i])
-                gross = float(q["gross"][r["at"][k]]) if kept else float(y[k]) + (0 if one["exit"][0] == "PAIR" else 2 * rp.MARKET)
+                gross = float(q["gross"][r["at"][k]]) if kept else sum(g["gross"] for g in legs[k - shown.start]) if pair else float(y[k]) + 2 * rp.MARKET
                 key = signal(one["name"], str(int(r["id"][k])), int(r["enter"][k]))
                 told_[key] = {"signal_ms": int(r["enter"][k]), "side": s, "method": one["method"], "exit": one["exit"], "because": [[c[0], c[1], number(x[k, z], 4), say(c[0])] for z, c in enumerate(one["conditions"])],
-                              "values": {}, "checks": ["past_only", "closed_before_taught"]}
+                              "values": {}, "checks": ["past_only", "closed_before_taught"], **({"source": q["source"][0], "source_variant": str(q["variants"][int(q["variant"][r["at"][k]])])} if own else {}),
+                              **({"legs": legs[k - shown.start]} if pair else {})}
                 yield (one["name"], key, "1m", "SEARCH", px, store.at(i), "LONG" if s > 0 else "SHORT", store.at(i), px, NOTIONAL, None, None, store.at(j), px * (1 + s * gross) if one["exit"][0] != "PAIR" else float(m["c"][j]), "TIME",
                        NOTIONAL * gross, NOTIONAL * (gross - float(y[k])), NOTIONAL * float(y[k]))
     with Store(STRATEGY, symbol, m, replace=True) as store:

@@ -41,6 +41,7 @@ CHEAPEST, DEAREST = .0003, .0021                          # both sides together:
 MOVED = {"moving_exits", "learned_filter"}                # their stop is not where it was set at the entry
 BASKET = {"grid_baskets"}                                 # one row is one order of a grid: target and stop are those of the basket
 FEW = .005                                                # of the trades told by the second: the book is known in steps, a thrust between two of them is not seen
+PAIRS, PARTS, CHANCE = {"hedge_pairs"}, {"winners_losers"}, 4.5
 SECONDS = {"second_scalper", "flow_scalp", "learned_filter", "book_tape_scalp", "density_bounce", "tape_patterns"}
 
 
@@ -86,13 +87,16 @@ def same_minutes(ours, theirs):
     """Minutes of ours that contradict theirs in price (a tick) or volume (one per thousand and one unit).
 
     A candle of the exchange begins at the close before it, ours at its first trade: their high and low may be that opening. The last of
-    several trades of the same instant is not known from the archive: our close must only be a price of their minute."""
-    bad = []
+    several trades of the same instant is not known from the archive: our close must only be a price of their minute. A trade at the very border
+    of two minutes may be counted in either: what one has too little its neighbour then has too much."""
+    bad, odd = [], {}
     for t, (_, h, l, c, v) in ours.items():                                      # noqa: E741
         k = theirs.get(t)
-        if k is None or abs(max(h, k[0]) - k[1]) > TICK or abs(min(l, k[0]) - k[2]) > TICK or not k[2] - TICK <= c <= k[1] + TICK or abs(v - k[4]) > .001 * k[4] + .01:
+        if k is None or abs(max(h, k[0]) - k[1]) > TICK or abs(min(l, k[0]) - k[2]) > TICK or not k[2] - TICK <= c <= k[1] + TICK:
             bad.append(t)
-    return bad
+        elif abs(v - k[4]) > .001 * k[4] + .01:
+            odd[t] = v - k[4]
+    return sorted(bad + [t for t, d in odd.items() if not any(abs(d + odd.get(t + n, np.inf)) < .01 for n in (-MIN, MIN))])
 
 
 def minutes_of(con, symbol, start, end):
@@ -208,11 +212,11 @@ FAULTS = {"minute": "минуты входа или выхода нет в ис�
           "sides": "тейк или стоп не на своей стороне", "passed": "цена прошла тейк или стоп раньше выхода", "result": "результат не равен ценам", "costs": "издержки не сходятся"}
 
 
-def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=None):
+def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=None, free_ms=None):
     """What is impossible about one closed trade, a row of ``COLUMNS``.
 
     ``half``: one half may have been taken earlier at a better price. ``funded``: the journal counts funding (True), does not (False), or
-    mixes journals of both kinds (None)."""
+    mixes journals of both kinds (None). ``free_ms``: from then on the rule was allowed to move target and stop (the other leg of a pair was gone)."""
     variant, _, direction, enter, px, usd, tp, sl, leave, out, reason, gross, fees, net = r
     a, b, s = int(enter.timestamp() * 1000), int(leave.timestamp() * 1000), 1 if direction in ("LONG", "BUY", "long") else -1
     if b < a:
@@ -244,8 +248,11 @@ def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=N
         goal, stop = out if reason == "TP" else None if half else tp, sl if reason in ("SL", "LIQ") else None
         if (tp is not None and s * (tp - px) < -TICK) or (stop is not None and s * (px - stop) < -TICK):
             bad.append("sides")
-        if j - i > 2:
-            hi, lo = p.h[i + 1:j - 1].max(), p.l[i + 1:j - 1].min()
+        end = j - 1
+        if free_ms is not None and free_ms < b:
+            end, goal, stop = min(end, p.at(free_ms)), tp, sl
+        if end > i + 1:
+            hi, lo = p.h[i + 1:end].max(), p.l[i + 1:end].min()
             good, worst = (hi, lo) if s > 0 else (lo, hi)
             beyond = px * NEAR + TICK
             if (goal is not None and s * (good - goal) > beyond) or (stop is not None and s * (stop - worst) > beyond):
@@ -262,6 +269,31 @@ def faults(p, r, signal_ms=None, moved=False, basket=False, half=False, funded=N
     return bad
 
 
+def pair_faults(p, r, legs):
+    """A result of several legs, shown as one row: each leg must be possible, and together they must give the row."""
+    bad = set()
+    at = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc)              # noqa: E731
+    over = min(g["leave_ms"] for g in legs)
+    for g in legs:
+        bad.update(faults(p, (r[0], None, "LONG" if g["side"] > 0 else "SHORT", at(g["enter_ms"]), g["price"], 100., g["tp"], g["sl"], at(g["leave_ms"]), g["exit"], g["why"],
+                              100 * g["gross"], 100 * (g["gross"] - g["net"]), 100 * g["net"]), funded=True, free_ms=over))
+    if abs(sum(g["gross"] for g in legs) * r[5] - r[11]) > CENT * r[5] / 100:
+        bad.add("result")
+    if abs(sum(g["net"] for g in legs) * r[5] - r[13]) > CENT * r[5] / 100 or abs(r[11] - r[12] - r[13]) > CENT * r[5] / 100:
+        bad.add("costs")
+    return sorted(bad)
+
+
+def judge_row(p, key, r, told):
+    """Faults of a stored row by the rules of the journal the trade comes from: a journal that only chose trades of others tells whose they are."""
+    told = told or {}
+    if told.get("legs"):
+        return pair_faults(p, r, told["legs"])
+    origin = told.get("source") or key[0]
+    r = (told.get("source_variant") or r[0], *r[1:])
+    return faults(p, r, told.get("signal_ms"), origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"))
+
+
 def of_trades(con, p, symbol, rng):
     from .journal_export import _distinct
     for key in journals(con, symbol):
@@ -270,20 +302,47 @@ def of_trades(con, p, symbol, rng):
             continue
         rows = [r for r in drawn(con, key, symbol, variants, rng) if r[8] is not None and r[9] is not None and r[11] is not None]
         ids = [r[1] for r in rows]
-        told = {k: v for k, *v in con.execute("SELECT signal_id,(detail->>'signal_ms')::float8,detail->>'setting' FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'",
-                                              (*key, symbol, ids)).fetchall()} if ids else {}
-        found, example = {}, {}
+        told = dict(con.execute("""SELECT signal_id,jsonb_build_object('signal_ms',detail->'signal_ms','setting',detail->'setting','source',detail->'source','source_variant',detail->'source_variant',
+                                   'legs',detail->'legs','free_ms',detail->'free_ms') FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'""",
+                                (*key, symbol, ids)).fetchall()) if ids else {}
+        found, example, quick = {}, {}, [0, 0]                                   # rows told by the second, and those of them that passed an exit
         for r in rows:
-            ms, setting = told.get(r[1], (None, None))
-            for f in faults(p, r, ms, key[0] in MOVED, key[0] in BASKET, (setting or "").endswith("/half"), None if key[0] == "learned_filter" else key[0] not in NO_FUNDING):
+            wrong, by_second = judge_row(p, key, r, told.get(r[1])), ((told.get(r[1]) or {}).get("source") or key[0]) in SECONDS
+            quick[0] += by_second
+            quick[1] += by_second and "passed" in wrong
+            for f in wrong:
                 found[f] = found.get(f, 0) + 1
                 example.setdefault(f, f"{r[0]} {r[3]:%Y-%m-%d %H:%M:%S}")
         why = "; ".join(f"{FAULTS[f]}: {n} ({example[f]})" for f, n in sorted(found.items(), key=lambda x: -x[1]))
-        few = {f for f, n in found.items() if f == "passed" and key[0] in SECONDS and n <= FEW * len(rows)}
-        yield check("TRADES", f"{key[0]}-{key[1]}", f"{key[0]} {key[1]}", len(rows), max((n for f, n in found.items() if f not in few), default=0), why) | {"faults": found}
+        forgiven = quick[1] if quick[1] <= max(1, FEW * quick[0]) else 0
+        yield check("TRADES", f"{key[0]}-{key[1]}", f"{key[0]} {key[1]}", len(rows), max((n - (forgiven if f == "passed" else 0) for f, n in found.items()), default=0), why) | {"faults": found}
 
 
 # ------------------------------------------------------------------ statistics
+
+def in_pairs(con, key, symbol, name):
+    """[(pairs, mean result)] of 2026 of a journal that stores every leg by itself: the record counts pairs. The number of a leg holds the minute its pair began."""
+    first = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()) // 60
+    return con.execute("""SELECT count(*),avg(net)*1e4 FROM (SELECT sum(net_pnl/notional) net FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol,variant)=(%s,%s,%s,%s)
+                          AND level_id>=%s GROUP BY level_id/100) x""", (*key, symbol, f"{name}_WF", first * 1_000_000)).fetchall()
+
+
+def of_parts(con, key, symbol, name, whole, late):
+    """[fault] of a journal that tells of each trade which part of its record it belongs to. Of more than a thousand trades it stores a thousand:
+    their mean may differ from the record by chance (``CHANCE`` standard errors)."""
+    found = {k: (int(n), float(x), float(sd or 0)) for k, n, x, sd in con.execute("""SELECT d.detail->>'part',count(*),avg(t.net_pnl/t.notional)*1e4,stddev_samp(t.net_pnl/t.notional)*1e4 FROM strategy_journal_trades t
+        JOIN strategy_signal_details d ON (d.strategy_id,d.strategy_version,d.symbol,d.signal_id)=(t.strategy_id,t.strategy_version,t.symbol,t.level_id)
+        WHERE (t.strategy_id,t.strategy_version,t.symbol,t.variant)=(%s,%s,%s,%s) GROUP BY 1""", (*key, symbol, name)).fetchall()}
+    sampled, bad = sum(v[0] for v in found.values()) >= 1000, []
+    for part, told in (("whole_history", whole), ("holdout", late)):
+        n, mean, sd = found.get(part, (0, 0., 0.))
+        if not told or not told.get("trades") and not n:
+            continue
+        slack = max(.3, .02 * abs(told.get("net_bps") or 0), CHANCE * sd / max(n, 1) ** .5 if sampled else 0)
+        if (n > told["trades"] if sampled else n != told["trades"]) or n and abs(mean - told["net_bps"]) > slack:
+            bad.append(f"{name}: в таблице {told['trades']} и {told.get('net_bps')}, по сделкам {n} и {mean:.2f}")
+    return bad if found else None
+
 
 def of_statistics(con, symbol, rng):
     """(A grid of three orders tells its result in parts of the whole budget, filled or not.) The stored trades of a strategy against its record: ``whole_history`` of the default setting or, where a journal has none, 2026."""
@@ -297,8 +356,15 @@ def of_statistics(con, symbol, rng):
             if seen == NAMES:
                 break
             name, whole, late = rows[k]
+            if key[0] in PARTS:
+                wrong = of_parts(con, key, symbol, name, whole, late)
+                if wrong is not None:
+                    seen, bad, why = seen + 1, bad + bool(wrong), why + wrong
+                continue
             told, found = whole or late, []
-            for v in (f"{name}_BASE", name, f"{name}_WF", f"{name}_BEST"):
+            if key[0] in PAIRS:
+                found += [(c, float(x)) for c, x in in_pairs(con, key, symbol, name) if c]
+            for v in () if key[0] in PAIRS else (f"{name}_BASE", name, f"{name}_WF", f"{name}_BEST"):
                 n, mean, n_old, mean_old, n_late, mean_late, budget = con.execute("""SELECT count(*),avg(net_pnl/notional)*1e4,count(*) FILTER (WHERE exit_ts<'2026-01-01Z'),avg(net_pnl/notional) FILTER (WHERE exit_ts<'2026-01-01Z')*1e4,
                     count(*) FILTER (WHERE entry_ts>='2026-01-01Z'),avg(net_pnl/notional) FILTER (WHERE entry_ts>='2026-01-01Z')*1e4,avg(net_pnl)*100
                     FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol,variant)=(%s,%s,%s,%s)""", (*key, symbol, v)).fetchone()

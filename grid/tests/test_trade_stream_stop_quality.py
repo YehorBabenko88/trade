@@ -71,3 +71,20 @@ def test_first_minute_after_subscription_is_partial(monkeypatch):
         assert "partial_first_minute" not in second["quality_reasons"]
         assert second["quality_reasons"] == ["collector_stopped"]
     asyncio.run(scenario())
+
+
+def test_queued_trades_are_not_lost_when_the_pc_is_busy(monkeypatch):
+    async def scenario():
+        # Read at 800 s, long after their minute: still all of one minute.
+        rows, _ = await _drain(monkeypatch, [
+            ACK,
+            (frame(stamp=600100, trade_id="a"), 800.),
+            frame(stamp=620100, trade_id="a2"),
+            frame(stamp=640100, trade_id="a3"),
+            frame(stamp=659900, trade_id="a4"),
+            frame(stamp=662500, trade_id="b"),
+        ], clock=[599.])
+        first = next(row for row in rows if row["start_ms"] == 600000)
+        assert first["trade_count"] == 4
+        assert first["quality_status"] == "GOOD"
+    asyncio.run(scenario())
