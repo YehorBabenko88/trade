@@ -29,13 +29,25 @@ import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
-from . import data, engine, evaluate, known as kn, known_classic, stats                             # noqa: F401 (known_classic adds its methods)
+from . import data, engine, evaluate, known as kn, known_classic, more_methods, stats               # noqa: F401 (known_classic adds its methods)
 from .engine import njit
 
 STRATEGY = ("known_methods", "1.0")
+
+
+class Suite(NamedTuple):
+    strategy: tuple
+    methods: dict
+    prefix: str                                 # of the names in the journal
+    file: str                                   # of the results
+
+
+KNOWN = Suite(STRATEGY, kn.METHODS, "KNOWN", "known")
+MORE = Suite(("more_methods", "1.0"), more_methods.METHODS, "MORE", "more")                       # ``run_more``
 FRAMES = {"15M": 15, "1H": 60, "4H": 240, "1D": 1440}
 HOLD, LONG, WAIT, PAD, LEAST = 96, 300, 5, .1, .002
 ENTRIES, STOPS, TARGETS = ("now", "confirm", "pullback"), ("own", "atr"), ("1r", "2r", "3r", "own", "flip")
@@ -46,8 +58,13 @@ HORIZONS = (4, 16, 64)
 BESIDE = {"level": (.03, .04, .05, .06), "count": (2, 3, 4)}
 
 
-def title(frame, name):
-    return f"KNOWN_{frame}_{name}"
+def title(frame, name, suite=KNOWN):
+    return f"{suite.prefix}_{frame}_{name}"
+
+
+def looks(suite):
+    """Every look is counted: those of the other bars, and of the suite that ran before."""
+    return sum(len(s.methods) for s in {KNOWN.file: KNOWN, suite.file: suite}.values()) * len(FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)
 
 
 # ------------------------------------------------------------------ trades
@@ -169,17 +186,17 @@ def verify(m, x, z, tr, signal, setting):
     return {a: b for a, b in bad.items() if b}
 
 
-def assess(directory, *frames):
+def assess(directory, *frames, suite=KNOWN):
     from .run_neural import settings_row
     sys.stdout.reconfigure(encoding="utf-8")
     m = data.load(directory)
     labels = stats.regimes(m)
-    most = len(kn.METHODS) * len(FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)                 # every look is counted, those of the other bars too
+    most = looks(suite)
     for frame in frames or FRAMES:
         x = kn.Frame(m, FRAMES[frame])
         records, configs, save, failed, checked = [], {}, {}, {}, 0
-        for number, (method, f) in enumerate(kn.METHODS.items()):
-            name, z = title(frame, method), f(x)
+        for number, (method, f) in enumerate(suite.methods.items()):
+            name, z = title(frame, method, suite), f(x)
             v = variants(m, x, z) if len(z["i"]) else {}
             if DEFAULT not in v or len(v[DEFAULT][0]) < FEWEST:
                 records.append({"strategy": name, "signals": len(z["i"]), "verdict": None})
@@ -212,9 +229,9 @@ def assess(directory, *frames):
                                                           [settings.index(u) for u in used], q, shown, xy[..., 1]]).astype("f8")
             save[f"{name}|settings"] = np.array(settings)
             print(evaluate.line(rec), flush=True)
-        np.savez_compressed(Path(directory) / f"known-{frame}-trades.npz", **save)
+        np.savez_compressed(Path(directory) / f"{suite.file}-{frame}-trades.npz", **save)
         out = {"records": records, "configs": configs, "checked": checked, "failed_checks": failed, "minutes_until": int(m["t"][-1])}
-        (Path(directory) / f"known-{frame}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        (Path(directory) / f"{suite.file}-{frame}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
         print(frame, checked, "trades read again; failed:", failed or "none", flush=True)
 
 
@@ -341,16 +358,17 @@ def numbers(frames):
     return out
 
 
-def patterns(directory):
+def patterns(directory, suite=KNOWN):
     m = data.load(directory)
     frames = {k: kn.Frame(m, w) for k, w in FRAMES.items()}
-    out = {"after": {title(k, name): after(x, f(x)) for k, x in frames.items() for name, f in kn.METHODS.items()},
-           "added": {k: added(x) for k, x in frames.items()}, "numbers": numbers([x for k, x in frames.items() if k != "1D"])}
-    for rows in ([r for v in out["after"].values() for r in v.values() if r], [r for v in out["added"].values() for q in v.values() for r in q.values()], list(out["numbers"].values())):
+    out = {"after": {title(k, name, suite): after(x, f(x)) for k, x in frames.items() for name, f in suite.methods.items()}, "added": {}, "numbers": {}}
+    if suite is KNOWN:
+        out.update(added={k: added(x) for k, x in frames.items()}, numbers=numbers([x for k, x in frames.items() if k != "1D"]))
+    for rows in filter(None, ([r for v in out["after"].values() for r in v.values() if r], [r for v in out["added"].values() for q in v.values() for r in q.values()], list(out["numbers"].values()))):
         for r, q in zip(rows, stats.benjamini_hochberg([r["p"] for r in rows])):
             r["q"] = round(float(q), 4)
             r["p"] = round(r["p"], 5)
-    (Path(directory) / "known-patterns.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    (Path(directory) / f"{suite.file}-patterns.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print("after:", sum(1 for v in out["after"].values() for r in v.values() if r and r["q"] <= .05), "of", sum(1 for v in out["after"].values() for r in v.values() if r), "at q 0.05")
     for name, v in out["after"].items():
         for k, r in v.items():
@@ -365,9 +383,9 @@ def patterns(directory):
 
 # ------------------------------------------------------------------ all bars together
 
-def report(directory):
+def report(directory, suite=KNOWN):
     sys.stdout.reconfigure(encoding="utf-8")
-    parts = {k: json.loads((Path(directory) / f"known-{k}.json").read_text(encoding="utf-8")) for k in FRAMES}
+    parts = {k: json.loads((Path(directory) / f"{suite.file}-{k}.json").read_text(encoding="utf-8")) for k in FRAMES}
     until = {p["minutes_until"] for p in parts.values()}
     if len(until) != 1:
         raise SystemExit("the bars were assessed on different minutes")
@@ -375,7 +393,7 @@ def report(directory):
     records = [r for r in every if r["verdict"]]
     out = {"records": records, "too_few": {r["strategy"]: r["signals"] for r in every if not r["verdict"]}, "configs": {k: v for p in parts.values() for k, v in p["configs"].items()},
            "checked": sum(p["checked"] for p in parts.values()), "failed_checks": {k: v for p in parts.values() for k, v in p["failed_checks"].items()}, "minutes_until": until.pop()}
-    (Path(directory) / "audit-known.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    (Path(directory) / f"audit-{suite.file}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(len(records), "strategies,", sum(len(v) for v in out["configs"].values()), "settings,", out["checked"], "trades read again, failed:", out["failed_checks"] or "none")
     verdicts = {}
     for r in records:
@@ -392,19 +410,19 @@ def report(directory):
 
 # ------------------------------------------------------------------ journal
 
-def publish(directory, symbol="BTCUSDT"):
+def publish(directory, symbol="BTCUSDT", suite=KNOWN):
     from .publish_research import NOTIONAL, WHY, Store, number
     m = data.load(directory)
-    found = json.loads((Path(directory) / "audit-known.json").read_text(encoding="utf-8"))
+    found = json.loads((Path(directory) / f"audit-{suite.file}.json").read_text(encoding="utf-8"))
     if found["failed_checks"] or found["minutes_until"] != int(m["t"][-1]):
         raise SystemExit("failed checks or other minutes: nothing stored")
     order = {r["strategy"]: k for k, r in enumerate(found["records"])}
-    with Store(STRATEGY, symbol, m, replace=True) as store:
+    with Store(suite.strategy, symbol, m, replace=True) as store:
         told = {}
 
         def rows():
             for frame, width in FRAMES.items():
-                with np.load(Path(directory) / f"known-{frame}-trades.npz") as f:
+                with np.load(Path(directory) / f"{suite.file}-{frame}-trades.npz") as f:
                     for key in f.files:
                         name, role = key.split("|")
                         if role == "settings":
