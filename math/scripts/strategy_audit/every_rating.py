@@ -10,8 +10,10 @@ Rules, written on 2 January 2027 before the table was full:
 * LEADERS: the largest balances, one setting per name, at least ``LEAST`` trades. The best of very many is large by luck, so each line also tells
   how many settings of the same name ended above the deposit, and what the account earned in 2026;
 * STEADY: at least ``LEAST`` trades, profit before 2026 and in 2026 (at least ``LEAST_NEW`` trades there), never ruined, the deepest fall at most ``DEEPEST`` per cent,
-  t of the trades at least 2, at least half of the settings of the name in profit. In order of t;
+  ``t_week`` at least 2, at least half of the settings of the name in profit. In order of ``t_week``;
 * CHOICE: in every name the setting with the largest profit before 2026, and what it made in 2026: what somebody would have got who chose on the past;
+* ``t_week`` is the t-value of the WEEKLY results. Corrected on 2 January 2027 after the first look at a tenth of the table: the rule first said t of the trades, but a position
+  that is opened in several equal steps (``accounts``, grids) gives several trades of one decision, and their t was counted as if each were independent;
 * LUCK: the largest t that as many settings without any edge are expected to reach (``sqrt(2 ln n)``, an upper bound as settings resemble each other),
   and the accounts of the coin tosses (``COIN``) of ``chaos_methods``.
 """
@@ -28,7 +30,7 @@ from .every_trade import DEPOSIT, LEVERAGE, MARGIN, SIZE
 
 STRATEGY = ("every_trade", "1.0")
 LEAST, LEAST_NEW, DEEPEST, SHOWN = 100, 20, 50.0, 100
-SHOW = ("balance", "trades", "skipped", "liquidations", "ruined", "won", "profit_factor", "drawdown", "drawdown_pct", "losing_streak", "t", "before_2026", "in_2026", "trades_2026", "costs", "hours", "years", "first", "last")
+SHOW = ("balance", "trades", "skipped", "liquidations", "ruined", "won", "profit_factor", "drawdown", "drawdown_pct", "losing_streak", "t", "t_week", "before_2026", "in_2026", "trades_2026", "costs", "hours", "years", "first", "last")
 SQL = """SELECT strategy_id,name,config,timeframe,trades,net_bps,account FROM strategy_every_trade WHERE symbol=%s"""
 
 
@@ -50,7 +52,7 @@ def summary(rows):
 def steady(r, near):
     a = r["account"]
     return (a["trades"] >= LEAST and a["before_2026"] > 0 and a["in_2026"] > 0 and a["trades_2026"] >= LEAST_NEW and a["ruined"] is None and a["drawdown_pct"] <= DEEPEST
-            and (a["t"] or 0) >= 2 and 2 * near[1] >= near[0])
+            and (a["t_week"] or 0) >= 2 and 2 * near[1] >= near[0])
 
 
 def ranks(x):
@@ -90,7 +92,7 @@ def rating(rows):
     groups = lambda key: [dict(summary(v), **{key: k}) for k, v in sorted(split(rows, key).items(), key=lambda q: -len(q[1]))]       # noqa: E731
     best = [max(v, key=lambda r: r["account"]["balance"]) for v in ([r for r in v if r["account"]["trades"] >= LEAST] for v in names.values()) if v]
     best.sort(key=lambda r: -r["account"]["balance"])
-    good = sorted((r for r in rows if steady(r, of(r))), key=lambda r: -r["account"]["t"])
+    good = sorted((r for r in rows if steady(r, of(r))), key=lambda r: -r["account"]["t_week"])
     one, seen = [], set()
     for r in good:
         if (r["strategy"], r["name"]) not in seen:
@@ -106,8 +108,8 @@ def rating(rows):
             "leaders": [line(r, of(r)) for r in best[:SHOWN]], "steady": [line(r, of(r)) for r in one[:SHOWN]], "steady_settings": len(good), "steady_names": len(one),
             "most_liquidated": [line(r, of(r)) for r in burnt],
             "walked": dict(summary(walked), leaders=[line(r, alone(r)) for r in sorted((r for r in walked if r["account"]["trades"] >= LEAST), key=lambda r: -r["account"]["balance"])[:30]]) if walked else None,
-            "choice": choice(names), "luck": {"tested": len(able), "t_by_chance": round(bar, 2), "above": int(sum((r["account"]["t"] or 0) > bar for r in able)),
-                                              "above_2026_too": int(sum((r["account"]["t"] or 0) > bar and r["account"]["in_2026"] > 0 for r in able)),
+            "choice": choice(names), "luck": {"tested": len(able), "t_by_chance": round(bar, 2), "above": int(sum((r["account"]["t_week"] or 0) > bar for r in able)),
+                                              "above_2026_too": int(sum((r["account"]["t_week"] or 0) > bar and r["account"]["in_2026"] > 0 for r in able)),
                                               "coin": dict(summary(coin), steady=int(sum(steady(r, of(r)) for r in coin))) if coin else None}}
 
 
@@ -149,11 +151,11 @@ def show(found=None):
     for k in ("leaders", "steady", "most_liquidated"):
         print(k)
         for r in found[k][:25]:
-            print("  ", {a: r[a] for a in ("name", "config", "balance", "trades", "liquidations", "ruined", "drawdown_pct", "t", "before_2026", "in_2026", "settings", "settings_in_profit")})
+            print("  ", {a: r[a] for a in ("name", "config", "balance", "trades", "liquidations", "ruined", "drawdown_pct", "t_week", "before_2026", "in_2026", "settings", "settings_in_profit")})
     w = found["walked"]
     print("walked", w and {k: v for k, v in w.items() if k != "leaders"})
     for r in (w or {}).get("leaders", [])[:12]:
-        print("  ", {a: r[a] for a in ("name", "balance", "trades", "liquidations", "drawdown_pct", "t", "before_2026", "in_2026")})
+        print("  ", {a: r[a] for a in ("name", "balance", "trades", "liquidations", "drawdown_pct", "t_week", "before_2026", "in_2026")})
 
 
 if __name__ == "__main__":

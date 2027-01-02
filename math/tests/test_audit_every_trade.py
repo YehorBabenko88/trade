@@ -102,5 +102,22 @@ def test_trades_come_back_from_the_database(monkeypatch):
     one = book.con.execute("SELECT trades,balance,liquidations,account->>'trades',net_bps FROM strategy_every_trade WHERE strategy_id='t'").fetchall()
     assert one == [(3, 1007.0, 0, "3", pytest.approx(1e4 * .007 / 3))]
     assert et.Book(("t", "1"), m).has("A")
+    was = book.con.execute("SELECT account FROM strategy_every_trade WHERE strategy_id='t'").fetchone()[0]
+    book.con.execute("UPDATE strategy_every_trade SET account=account-'t_week',balance=0 WHERE strategy_id='t'")
+    book.con.commit()
+    from strategy_audit import data
+    monkeypatch.setattr(data, "load", lambda directory: m)
+    et.recount("")
+    assert book.con.execute("SELECT account,balance FROM strategy_every_trade WHERE strategy_id='t'").fetchone() == (was, 1007.0)
     book.con.execute("DELETE FROM strategy_every_trade WHERE strategy_id='t'")
     book.con.commit()
+
+
+def test_the_week_counts_once_however_many_steps_a_position_has():
+    n = 60 * 24 * 70
+    m = {"t": np.arange(n, dtype="i8") * 60_000 + 1_700_000_000_000, **{k: np.full(n, 100.0) for k in "ohlc"}}
+    a = np.arange(0, n - 2000, 10080) + 5
+    g = np.where(np.arange(len(a)) % 3 == 0, -.01, .01)
+    one = et.account(m, a, a + 100, np.ones(len(a)), np.full(len(a), 100.0), g, g)
+    five = et.account(m, np.repeat(a, 5), np.repeat(a, 5) + 100, np.ones(5 * len(a)), np.full(5 * len(a), 100.0), np.repeat(g, 5), np.repeat(g, 5))
+    assert five["t"] > 2 * one["t"] and five["t_week"] == one["t_week"]

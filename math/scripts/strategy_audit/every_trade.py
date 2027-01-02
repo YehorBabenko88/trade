@@ -134,6 +134,8 @@ def account(m, entry, exit_, side, price, gross, net):
         streak = int((edge[1::2] - edge[::2]).max())
     year = 1970 + when.astype("datetime64[ms]").astype("datetime64[Y]").astype(int)
     sealed = when >= evaluate.ms(evaluate.HOLDOUT)
+    week = (when - m["t"][entry[0]]) // (7 * evaluate.DAY)
+    each = np.bincount(week, won, week.max() + 1)
     gain, loss = float(won[won > 0].sum()), float(-won[won < 0].sum())
     held = (out - entry + 1)[taken > 0]
     r = lambda x, k=2: round(float(x), k)                                                             # noqa: E731
@@ -141,6 +143,7 @@ def account(m, entry, exit_, side, price, gross, net):
             "ruined": day(m["t"][ruined]) if ruined >= 0 else None, "won": r((won > 0).mean(), 4), "profit_factor": r(gain / loss, 3) if loss else None,
             "drawdown": r(fall.max()), "drawdown_pct": r(100 * fall[worst] / peak[worst]), "lowest": r(line.min()), "highest": r(line.max()), "losing_streak": streak,
             "mean": r(won.mean(), 3), "best": r(won.max()), "worst": r(won.min()), "t": r(won.mean() / won.std() * len(won) ** .5) if len(won) > 1 and won.std() > 0 else None,
+            "t_week": r(each.mean() / each.std() * len(each) ** .5) if len(each) > 1 and each.std() > 0 else None,
             "costs": r(SIZE * (gross - net)[(taken > 0) & (gone < 0)].sum() + SIZE * OPENING * (gone[which] >= 0).sum()), "hours": r(np.median(held) / 60),
             "before_2026": r(won[~sealed].sum()), "in_2026": r(won[sealed].sum()), "trades_2026": int(sealed.sum()),
             "years": {int(y): [int((year == y).sum()), r(won[year == y].sum())] for y in np.unique(year)}, "first": day(m["t"][entry[0]]), "last": day(m["t"][entry[-1]])}
@@ -238,6 +241,28 @@ def suites(directory, which, *frames):
         print(which, frame, book.settings, "settings", book.trades, "trades", flush=True)
 
 
+def recount(directory, lane=0, lanes=1):
+    """Accounts again from the stored trades, where they were counted before ``t_week`` was known."""
+    import psycopg
+
+    from . import data
+    m, n, lane, lanes = data.load(directory), 0, int(lane), int(lanes)
+    key = "strategy_id,strategy_version,symbol,name,config"
+    with psycopg.connect(os.environ["POSTGRES_DSN"]) as con:
+        todo = con.execute(f"SELECT {key} FROM strategy_every_trade WHERE until_ms=%s AND NOT account ? 't_week' AND abs(hashtext(name))%%%s=%s", (int(m["t"][-1]), lanes, lane)).fetchall()
+        for k in range(0, len(todo), 200):
+            part = []
+            for one in todo[k:k + 200]:
+                a, b, s, price, gross, net = (np.array(v) for v in con.execute(
+                    f"SELECT entry_s,exit_s,side_reason,entry_price,gross,net FROM strategy_every_trade WHERE ({key})=(%s,%s,%s,%s,%s)", one, binary=True).fetchone())
+                r = account(m, rows_of(m, a.astype("i8") * 1000), rows_of(m, b.astype("i8") * 1000), np.sign(s), price, gross, net)
+                part.append((json.dumps(r), r["balance"], r["liquidations"], *one))
+            con.cursor().executemany(f"UPDATE strategy_every_trade SET account=%s,balance=%s,liquidations=%s WHERE ({key})=(%s,%s,%s,%s,%s)", part)
+            con.commit()
+            n += len(part)
+    print(n, "accounts counted again", flush=True)
+
+
 # ------------------------------------------------------------------ the strategies whose trades the journal holds
 
 def rows_of(m, ms):
@@ -283,6 +308,6 @@ def journals(directory, symbol="BTCUSDT"):
 
 if __name__ == "__main__":
     import sys
-    if len(sys.argv) < 3 or sys.argv[1] not in ("journals", "suites"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("journals", "suites", "recount"):
         raise SystemExit(__doc__)
-    {"journals": journals, "suites": suites}[sys.argv[1]](*sys.argv[2:])
+    {"journals": journals, "suites": suites, "recount": recount}[sys.argv[1]](*sys.argv[2:])

@@ -266,6 +266,12 @@ class Routes(unittest.TestCase):
             for strategy in data.JOURNAL_STRATEGIES:  # every strategy of the journal is a source here
                 self.assertIn("journal:" + strategy, ids)
             self.assertTrue({"simulation", "paper"} <= set(ids))
+            status, _, err = get("/api/strategy-view/trades?symbol=BTCUSDT&source=orders&run=V1")
+            self.assertEqual(status, 400)
+        self.assertTrue(fake.requests)
+        self.assertTrue(all(token == "read-secret" for _, token in fake.requests))
+        query = dict(q for q in fake.queries if q[0] == "strategy-journal/trades")
+        self.assertEqual(query["strategy-journal/trades"]["limit"], ["1000"])
 
     def test_the_rating_of_the_accounts_is_one_record_or_nothing(self):
         fake, asked, now = FakeGrid(), [], {}
@@ -281,12 +287,6 @@ class Routes(unittest.TestCase):
                 self.assertEqual((status, d["record"], d["trading_authorized"]), (200, shown, False))
                 self.assertEqual(asked[-1], ("strategy-journal/configs", {"symbol": "BTCUSDT", "strategy": "every_trade", "name": "RATING"}))
             self.assertGreaterEqual(get("/api/rating?symbol=bad%20one")[0], 400)
-            status, _, err = get("/api/strategy-view/trades?symbol=BTCUSDT&source=orders&run=V1")
-            self.assertEqual(status, 400)
-        self.assertTrue(fake.requests)
-        self.assertTrue(all(token == "read-secret" for _, token in fake.requests))
-        query = dict(q for q in fake.queries if q[0] == "strategy-journal/trades")
-        self.assertEqual(query["strategy-journal/trades"]["limit"], ["1000"])
 
     def test_the_maths_page_and_its_records(self):
         fake = FakeGrid()

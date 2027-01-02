@@ -5,7 +5,7 @@ from strategy_audit import every_rating as er
 
 def row(name, config, balance, *, strategy="known_methods", trades=200, new=30, before=100.0, after=50.0, t=2.5, ruined=None, fall=20.0, burnt=0, tf="1h"):
     return {"strategy": strategy, "name": name, "config": config, "timeframe": tf, "trades": trades, "net_bps": 1.0,
-            "account": {"balance": balance, "trades": trades, "trades_2026": new, "before_2026": before, "in_2026": after, "t": t, "ruined": ruined, "drawdown_pct": fall, "liquidations": burnt}}
+            "account": {"balance": balance, "trades": trades, "trades_2026": new, "before_2026": before, "in_2026": after, "t": 9.0, "t_week": t, "ruined": ruined, "drawdown_pct": fall, "liquidations": burnt}}
 
 
 def test_leaders_hold_one_setting_per_name_and_tell_about_its_neighbours():
