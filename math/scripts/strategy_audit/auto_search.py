@@ -246,26 +246,36 @@ def extra(directory, m, want):
     return key, x, names
 
 
-def pools(methods, until=SEARCH_END - HORIZON - GAP):
+def rare(enter, until=SEARCH_END - HORIZON - GAP):
+    old = enter[enter < until]
+    return len(old) < LEAST_TRADES * 2 or len(np.unique(old // WEEK)) < LEAST_WEEKS
+
+
+def pools(methods):
     """{name: columns} of the methods of one journal that are too rare to be searched alone, taken together; and the names that went in.
+    The formulas of the engine go together by the round that found them: a finished round never changes, so its pool is searched once.
     Chosen by their number of entries before the search ends, never by results. One moment and side counts once."""
-    rare = {}
+    groups = {}
     for name, q in methods.items():
-        old = q["enter"] < until
-        if q["source"][0] not in ("clock", "math_hypotheses") and (old.sum() < LEAST_TRADES * 2 or len(np.unique(q["enter"][old] // WEEK)) < LEAST_WEEKS):
-            rare.setdefault(q["source"], []).append(name)
+        if q["source"][0] != "clock" and rare(q["enter"]):
+            short = W.SHORT.get(q["source"][0], "UT" if q["source"][0] == "untouched_levels" else q["source"][0][:4].upper())
+            groups.setdefault(f"POOL_MATH_{name.split('_')[2]}" if q["source"][0] == "math_hypotheses" else f"POOL_{short}", []).append(name)
     out, used = {}, set()
-    for source, names in rare.items():
+    for pool, names in groups.items():
         if len(names) < 2:
             continue
         parts = [methods[n] for n in names]
         q = {k: np.concatenate([p[k] for p in parts]) for k in ("fill", "side", "enter", "leave", "net", "variant", "id", "price", "gross", "reason") if all(k in p for p in parts)}
+        variants = parts[0]["variants"]
+        if not all(np.array_equal(p["variants"], variants) for p in parts):      # every formula brings its own names
+            shift = np.cumsum([0] + [len(p["variants"]) for p in parts[:-1]])
+            q["variant"], variants = q["variant"] + np.repeat(shift, [len(p["enter"]) for p in parts]), np.concatenate([p["variants"] for p in parts])
         cut = np.searchsorted(np.sort(q["enter"]), (SEARCH_END, CHECK_END))
         order = np.lexsort((q["id"], q["variant"], q["side"], q["enter"]))                       # later entries must not change which ones stand for the earlier
-        pieces = np.split(order, cut)
-        k = np.concatenate([p[W.by_lot(q["enter"][p], q["side"][p])] for p in pieces])
-        out[f"POOL_{W.SHORT.get(source[0], 'UT' if source[0] == 'untouched_levels' else source[0][:4].upper())}"] = {"source": source, "variants": parts[0]["variants"], **{c: v[k] for c, v in q.items()}}
-        used.update(names)
+        k = np.concatenate([p[W.by_lot(q["enter"][p], q["side"][p])] for p in np.split(order, cut)])
+        if not rare(q["enter"][k]):
+            out[pool] = {"source": parts[0]["source"], "variants": variants, **{c: v[k] for c, v in q.items()}}
+            used.update(names)
     return out, used
 
 

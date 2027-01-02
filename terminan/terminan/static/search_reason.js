@@ -32,6 +32,7 @@ export function setting(text) {
 /** The entry of a combination: a strategy of a journal, or simply every four hours. */
 export function entry(method) {
   if (method === 'CLOCK') return 'каждые 4 часа, без сигнала';
+  if (method.startsWith('POOL_MATH_')) return `редкие формулы движка вместе, раунд ${+method.slice(10)}`;
   if (method.startsWith('POOL_')) return `редкие стратегии вместе: ${Winners.FROM[method.slice(5)] || (method === 'POOL_UT' ? 'непробитые уровни' : method.slice(5))}`;
   const p = Winners.parse('WL_' + method);
   return p ? Winners.strategy(p) : method;

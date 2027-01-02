@@ -14,6 +14,7 @@ test('settings, entries and exits in words', () => {
   assert.equal(S.setting('STOP0.2/tp1/sl0.5/TRAIL'), 'стоп-заявки по обе стороны от цены на 0,2 %, прибыль 1 %, стоп 0,5 %, после прибыли одной стороны за другой идёт стоп');
   assert.equal(S.setting('MARKET/tp0.3/10x/BOTH'), 'обе стороны сразу по рынку, прибыль 0,3 %, плечо 10x без стопа, без хеджа, каждая сторона до своего выхода');
   assert.equal(S.entry('CLOCK'), 'каждые 4 часа, без сигнала'); assert.equal(S.entry('KNOWN_FIB_618'), 'классический метод: Фибоначчи 0,618'); assert.equal(S.entry('MATH_HY_001_07'), 'гипотеза движка: 1.7');
+  assert.equal(S.entry('POOL_MATH_012'), 'редкие формулы движка вместе, раунд 12'); assert.match(S.entry('POOL_NN'), /^редкие стратегии вместе: [а-яё]/i);
   assert.equal(S.exit(['FIX', .01, .005, 240]), 'прибыль 1 %, стоп 0,5 %, не дольше 4 ч'); assert.equal(S.exit(['FIX', 0, 0, 10080]), 'не дольше 7 дн'); assert.equal(S.exit(['OWN']), 'как у самой стратегии');
   assert.equal(S.exit(['LIQ', .02, 25, 43200]), 'прибыль 2 %, без стопа, плечо 25x до ликвидации'); assert.match(S.exit(['PAIR', .01, 0, 10, 'EVEN']), /^лонг и шорт вместе, прибыль 1 %, плечо 10x без стопа/); assert.match(S.exit(['TRAIL', .007, 10080]), /на 0,7 %/);
 });

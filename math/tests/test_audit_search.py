@@ -259,17 +259,33 @@ def test_rare_methods_of_a_journal_are_searched_together():
         enter = np.sort(rng.choice(np.arange(start, A.CHECK_END + 200 * DAY, 3_600_000), n, replace=False))
         return {"source": (source, "1.0"), "fill": np.arange(n), "side": np.ones(n, "i8"), "enter": enter, "leave": enter + 60_000, "net": np.zeros(n), "variant": np.zeros(n, "i8"),
                 "variants": np.array(["A", "B"]), "id": np.arange(n)}
-    methods = {"KNOWN_A": rare(150, "known_methods", 1), "KNOWN_B": rare(120, "known_methods", 2), "KNOWN_C": rare(5_000, "known_methods", 3), "SMC_X": rare(90, "smart_money", 4), "CLOCK": rare(9, "clock", 5)}
+    methods = {"KNOWN_A": rare(260, "known_methods", 1), "KNOWN_B": rare(250, "known_methods", 2), "KNOWN_C": rare(5_000, "known_methods", 3), "SMC_X": rare(90, "smart_money", 4), "CLOCK": rare(9, "clock", 5)}
     methods["KNOWN_B"]["enter"][:3] = methods["KNOWN_A"]["enter"][:3]                                 # the same moments once
     got, used = A.pools(methods)
     assert list(got) == ["POOL_KNOWN"] and used == {"KNOWN_A", "KNOWN_B"}                              # one rare method alone is no pool
     q = got["POOL_KNOWN"]
     both = set(methods["KNOWN_A"]["enter"].tolist()) | set(methods["KNOWN_B"]["enter"].tolist())
-    assert len(both) <= 267 and q["enter"].tolist() == sorted(both)
+    assert len(both) <= 507 and q["enter"].tolist() == sorted(both)
     later = {k: {**v, **{c: v[c][v["enter"] < A.CHECK_END] for c in ("fill", "side", "enter", "leave", "net", "variant", "id")}} for k, v in methods.items()}
     old, _ = A.pools(later)
     n = len(old["POOL_KNOWN"]["enter"])
     assert np.array_equal(old["POOL_KNOWN"]["id"], q["id"][:n])
+    tiny = {"SMC_X": rare(40, "smart_money", 6), "SMC_Y": rare(50, "smart_money", 7)}
+    assert A.pools(tiny) == ({}, set())                                                               # still too few together: they stay on the list of the board
+
+
+def test_rare_formulas_of_one_round_are_searched_together():
+    def formula(name, seed):
+        enter = np.sort(np.random.default_rng(seed).choice(np.arange(START, A.SEARCH_END, 3_600_000), 130, replace=False))
+        return {"source": ("math_hypotheses", "1.0"), "fill": np.arange(130), "side": np.ones(130, "i8"), "enter": enter, "leave": enter + 60_000, "net": np.zeros(130), "variant": np.zeros(130, "i8"),
+                "variants": np.array([f"{name}_BASE"]), "id": np.arange(130)}
+    methods = {f"MATH_{n}": formula(n, k) for k, n in enumerate(("HY_001_03", "HY_001_05", "HY_001_06", "HY_002_04"))}
+    got, used = A.pools(methods)
+    assert list(got) == ["POOL_MATH_001"] and len(used) == 3 and "MATH_HY_002_04" not in used
+    q = got["POOL_MATH_001"]
+    for k in range(0, len(q["enter"]), 17):                                                           # every entry still says which formula it is of
+        whose = methods["MATH_" + q["variants"][q["variant"][k]].removesuffix("_BASE")]
+        assert whose["enter"][q["id"][k]] == q["enter"][k]
 
 
 def test_the_board_hears_why_the_search_failed(tmp_path, monkeypatch, capsys):
