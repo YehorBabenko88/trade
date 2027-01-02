@@ -64,3 +64,28 @@ def test_bounded_drain_offline_recomputes_from_full_assignment():
     drained=desired_drained_symbols(controller,full)
     wanted=full-drained
     assert wanted==assigned
+
+
+def test_processor_taken_by_other_programs_never_sheds():
+    p=PressureController()
+    for _ in range(50):
+        state=p.update({**snap(cpu=99),"system_process_cpu_pct":0.7})
+        assert state in (NORMAL,SOFT_PRESSURE)
+        assert p.symbols_to_drain(["BTCUSDT"])==[]
+    assert state==SOFT_PRESSURE
+    for _ in range(6): p.update(snap())
+    assert p.state==NORMAL
+
+
+def test_foreign_load_ends_shedding_that_had_begun():
+    p=PressureController(state=CRITICAL,bad_ticks=40)
+    p.update({**snap(cpu=99),"system_process_cpu_pct":0.7})
+    assert p.symbols_to_drain(["BTCUSDT"])==[]
+
+
+def test_own_load_and_full_queues_still_shed():
+    own=PressureController(); behind=PressureController()
+    for _ in range(3):
+        own.update({**snap(cpu=99),"system_process_cpu_pct":40})
+        behind.update({**snap(cpu=99),"system_process_cpu_pct":0.7},queue_ratio=.97)
+    assert own.state==behind.state==CRITICAL

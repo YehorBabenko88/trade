@@ -6,6 +6,13 @@ SOFT_PRESSURE="SOFT_PRESSURE"
 REDUCE_LOAD="REDUCE_LOAD"
 CRITICAL="CRITICAL"
 
+# Share of the whole machine (percent) the collector's own process tree must use before
+# a busy processor is a reason to shed symbols. Below it other programs keep the machine
+# busy: dropping our stream gives them nothing and only loses market data. When the
+# collector really falls behind, its queues tell so (queue_ratio, WAL).
+OWN_CPU_MIN=10.0
+
+
 @dataclass
 class PressureController:
     cpu_limit: float=75
@@ -26,16 +33,22 @@ class PressureController:
         ram=float(snap.get("ram_pct",0))
         disk=float(snap.get("disk_free",0))/(1024**3)
         disk_state=str(snap.get("disk_pressure_state","NORMAL"))
-        severe=(cpu>=min(95,self.cpu_limit+15) or ram>=min(95,self.ram_limit+12)
+        own=snap.get("system_process_cpu_pct")
+        ours=own is None or float(own)>=OWN_CPU_MIN
+        severe=(ours and cpu>=min(95,self.cpu_limit+15) or ram>=min(95,self.ram_limit+12)
                 or disk_state in ("HARD","EMERGENCY")
                 or disk<max(2,self.min_disk_gb*.4) or queue_ratio>=.95)
-        pressured=(cpu>=self.cpu_limit or ram>=self.ram_limit
+        busy=cpu>=self.cpu_limit
+        pressured=(busy and ours or ram>=self.ram_limit
                    or disk_state!="NORMAL"
                    or disk<self.min_disk_gb or queue_ratio>=.75)
         if severe:
             self.bad_ticks+=2; self.good_ticks=0
         elif pressured:
             self.bad_ticks+=1; self.good_ticks=0
+        elif busy:
+            # Worth telling (no new heavy work here), never worth a lost minute.
+            self.good_ticks=0; self.bad_ticks=min(3,self.bad_ticks+1)
         else:
             self.good_ticks+=1; self.bad_ticks=max(0,self.bad_ticks-1)
 
