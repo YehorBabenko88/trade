@@ -111,3 +111,17 @@ def test_days_and_openings():
     z = mm.METHODS["CALENDAR_MONTH_TURN"](x)
     d = np.array(x.t[z["i"]] + 900_000 + data.DAY, "datetime64[ms]").astype("datetime64[D]")
     assert len(d) and (d == d.astype("datetime64[M]")).all()
+
+
+def test_renko_is_asked_the_same_way():
+    from strategy_audit import renko_check as rc
+    x = kn.Frame(M, 240)
+    a, b = rc.signals(x, 1.0), mm.METHODS["CHART_RENKO"](x)
+    assert np.array_equal(a["i"], b["i"]) and np.array_equal(a["side"], b["side"])
+    late = kn.Frame(rc.later(M, 60), 240)                                                               # bars begin an hour later, the minutes stay where they are
+    first = late.b["i0"][10]
+    assert M["t"][first] % (240 * data.MIN) == 60 * data.MIN and late.o[10] == M["o"][first]
+    tr = rk.variants(M, x, a)["now/own/2r"][0]
+    p = rc.chance(M, tr, runs=30)
+    assert 0 < p["p"] <= 1 and p["best_random_bps"] >= p["random_bps"]
+    assert sum(n for n, _ in (v for k, v in rc.by(M, tr).items() if k in ("long", "short"))) == len(tr)
