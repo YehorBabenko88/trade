@@ -1,0 +1,16 @@
+/* «Сфера знаний»: the globe is the page, everything else is quiet beside it. */
+*{box-sizing:border-box}body{margin:0}main{max-width:1360px;margin:0 auto;padding:28px 24px 72px;display:grid;gap:40px}
+h1,h2,p,ul{margin:0}h1{font:600 clamp(26px,3.4vw,38px)/1.15 var(--figures);color:#fff}main h2{font-size:15px}p{max-width:76ch;font-size:15px;line-height:1.55}.muted{color:var(--muted);font-size:14px}
+button,select{font:inherit;color:var(--text);border:1px solid var(--line2);padding:7px 12px;cursor:pointer}
+#intro{display:grid;gap:10px}#desk{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:28px;align-items:start}#desk[hidden],#stack[hidden],#found[hidden]{display:none}
+#stage{position:relative;min-width:0}#view{height:min(70vh,680px);min-height:380px;border-radius:10px;overflow:hidden;background:#0a101a;touch-action:none}#view canvas{display:block}
+#marks{position:absolute;inset:0;pointer-events:none;overflow:hidden}#marks span{position:absolute;transform:translate(-50%,-50%);font:600 13px/1 var(--figures);color:var(--muted);text-shadow:0 0 6px #0a101a,0 0 3px #0a101a;white-space:nowrap}
+#tip{position:absolute;z-index:3;pointer-events:none;max-width:270px;padding:8px 11px;background:var(--panel2);border:1px solid var(--line2);border-radius:6px;font-size:13px;line-height:1.45;white-space:pre-line}
+#time{display:flex;gap:14px;align-items:center;padding-top:12px}#time input{flex:1;min-width:0;accent-color:var(--accent)}#clock{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px;min-width:17ch;text-align:right}
+aside{display:grid;gap:26px}.field{display:grid;gap:10px}.choice{display:flex;flex-wrap:wrap;gap:6px}.choice button[aria-pressed=true]{background:#2a4366;border-color:var(--accent);color:#fff}
+#layers{list-style:none;padding:0;display:grid;gap:2px}#layers li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}
+#layers i{width:14px;height:14px;border-radius:3px}#layers small{display:block;color:var(--muted);font-size:13px;line-height:1.35}#layers button{padding:4px 9px;font-size:13px}
+#adding{display:grid;gap:6px}#adding label{color:var(--muted);font-size:14px}#adding select{width:100%}
+#stack,#found{display:grid;gap:14px}#verdict{font-size:17px}#verdict.good{color:var(--buy)}#verdict.bad{color:var(--sell)}
+.wide{overflow-x:auto}table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;min-width:min(100%,560px)}#found table{width:100%}th{text-align:left;font-weight:500;color:var(--muted);font-size:13px}th,td{padding:7px 18px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}td.pos{color:var(--buy)}td.neg{color:var(--sell)}#finals td:not(:first-child){white-space:nowrap}#finals small{color:var(--muted)}#finals button{padding:4px 10px;font-size:13px}
+@media(max-width:920px){main{padding:20px 14px 56px;gap:32px}#desk{grid-template-columns:minmax(0,1fr)}#view{height:62vh;min-height:320px}#time{flex-wrap:wrap}#time input{flex-basis:100%;order:3}}

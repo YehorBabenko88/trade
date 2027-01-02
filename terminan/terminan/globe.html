@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminan · Сфера знаний · СИМУЛЯЦИЯ</title>
+<script type="importmap">{"imports":{"three":"/static/vendor/three/three.module.js"}}</script>
+<link rel="stylesheet" href="/static/shell.css"><link rel="stylesheet" href="/static/globe.css">
+<header class="shell" data-page="research"><a class="shell-brand" href="/">Terminan</a><nav class="shell-nav" aria-label="Разделы"><a href="/">Рынок</a><a href="/results">Результаты</a><a href="/strategies">Сделки на графике</a><a href="/math" aria-current="page">Исследования</a><a href="/monitor">Система</a></nav><span class="spacer"></span><span class="sim">Симуляция</span></header>
+<main>
+<section id="intro"><h1>Сфера знаний</h1>
+<p>Каждая область математики описывает рынок по-своему. Здесь все они лежат на одном глобусе: восток — цена росла, запад — падала, север — буря, юг — штиль. Добавьте несколько областей и посмотрите, где их участки совпадают.</p>
+<p id="status" role="status" class="muted">Загрузка…</p></section>
+<section id="desk" hidden>
+<div id="stage"><div id="view"></div><div id="marks" aria-hidden="true"></div><p id="tip" role="tooltip" hidden></p>
+<div id="time"><button id="play" type="button">Пустить время</button><input id="moment" type="range" min="0" step="1" aria-label="Момент истории"><output id="clock"></output></div></div>
+<aside>
+<div class="field"><h2>Слои</h2><ul id="layers"></ul><div id="adding"><label for="add">Добавить область</label><select id="add"></select></div></div>
+<div class="field"><h2>На какой срок вход</h2><div id="holds" class="choice" role="group" aria-label="Срок сделки"></div></div>
+<div class="field"><h2>Что показать</h2><div id="modes" class="choice" role="group" aria-label="Вид"></div><p id="legend" class="muted"></p></div>
+</aside></section>
+<section id="stack" hidden><h2>Что даёт это сочетание</h2><div id="kinds" class="choice" role="group" aria-label="Правило входа"></div><p id="rule" class="muted"></p>
+<p id="verdict"></p><div class="wide"><table><thead><tr><th>Период</th><th>Сделок</th><th>В среднем на сделку</th><th>t по неделям</th></tr></thead><tbody id="periods"></tbody></table></div><p id="crossed" class="muted"></p></section>
+<section id="found" hidden><h2>Что нашёл полный перебор</h2><p id="answer"></p><p id="everybody"></p>
+<div class="wide"><table><thead><tr><th>Сочетание</th><th>Правило</th><th>Срок</th><th>До 2024 года</th><th>Проверка 2024–2025</th><th>2026 год</th><th>Шанс случайности</th><th></th></tr></thead><tbody id="finals"></tbody></table></div>
+<p id="lasting" class="muted"></p></section>
+</main><script type="module" src="/static/globe.js"></script><script src="/static/shell.js" defer></script></html>

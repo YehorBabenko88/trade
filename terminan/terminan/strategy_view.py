@@ -77,6 +77,8 @@ JOURNAL_COSTS = {
                        "показатель учтён только после времени его публикации (Казначейство США, ФРБ Нью-Йорка, ЕЦБ, Cboe), исполнение по открытию следующей минуты; параметры на каждые полгода выбраны только по прошлому",
     "chaos_trading": "100 $ в сделке, одна позиция за раз; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
                      "числа считаются по 96 закрытым свечам, исполнение по открытию следующей минуты; параметры на каждые полгода выбраны только по прошлому",
+    "quantum_trading": "100 $ в сделке, одна позиция за раз; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
+                     "числа считаются по 96 закрытым свечам, исполнение по открытию следующей минуты; параметры на каждые полгода выбраны только по прошлому",
     "conductor": "100 $ в сделке; входы, выходы и издержки те же, что у выбранной стратегии; учитываются только сделки, которые к этому моменту уже закрыты; "
                  "настройки на каждые полгода выбраны только по прошлому",
     "accounts": "позиция меняется одинаковыми шагами по 100 $, одна строка — один шаг от открытия до закрытия; в конце полугодия позиция закрывается; "
@@ -133,6 +135,7 @@ SOURCES = (
     {"id": "journal:pattern_timeframes", "kind": "journal", "label": "Журнал · Фрактал и внутренний бар по таймфреймам", "mode": "SIMULATION"},
     {"id": "journal:economy_trading", "kind": "journal", "label": "Журнал · Торговля на экономике (ставки, доллар, VIX)", "mode": "SIMULATION"},
     {"id": "journal:chaos_trading", "kind": "journal", "label": "Журнал · Случайность, неопределённость и хаос", "mode": "SIMULATION"},
+    {"id": "journal:quantum_trading", "kind": "journal", "label": "Журнал · Квантовые формулы и статистика", "mode": "SIMULATION"},
     {"id": "journal:news_trading", "kind": "journal", "label": "Журнал · Торговля на новостях (GDELT)", "mode": "SIMULATION"},
     {"id": "journal:conductor", "kind": "journal", "label": "Журнал · Дирижёр: все стратегии сразу", "mode": "SIMULATION"},
     {"id": "journal:accounts", "kind": "journal", "label": "Журнал · Ведение позиции: тренд, заявки с двух сторон, другие биржи", "mode": "SIMULATION"},
@@ -707,6 +710,16 @@ def configs(symbol, source, name):
     record = found.get("record")
     return {**base, "record": record if type(record) is dict else None,
             "rows": [r for r in found.get("rows") or [] if type(r) is dict and isinstance(r.get("config"), str)]}
+
+
+def globe(symbol, layer=None):
+    """Fields of mathematics as layers on one sphere, counted by the math side (``globe``)."""
+    data.validate(symbol)
+    found = data.globe(symbol, layer)
+    if found.get("trading_authorized") is not False:
+        raise data.GridUnavailable("globe without trading_authorized=false")
+    record = found.get("record")
+    return {"schema": SCHEMA, "symbol": symbol, "record": record if type(record) is dict else None, "trading_authorized": False, "execution_authority": False}
 
 
 def rating(symbol):

@@ -288,6 +288,19 @@ class Routes(unittest.TestCase):
                 self.assertEqual(asked[-1], ("strategy-journal/configs", {"symbol": "BTCUSDT", "strategy": "every_trade", "name": "RATING"}))
             self.assertGreaterEqual(get("/api/rating?symbol=bad%20one")[0], 400)
 
+    def test_the_globe_has_one_record_and_its_layers(self):
+        fake, asked = FakeGrid(), []
+
+        def body(path, query):
+            asked.append(query["name"][0])
+            return {"schema": "grid.strategy-journal.v1", "simulation": True, "trading_authorized": False, "record": {"at": "AA=="}, "rows": []}
+        fake.body = body
+        with fake.serve(token="read-secret"), terminan_server() as get:
+            for address, name in (("/api/globe?symbol=BTCUSDT", "GLOBE"), ("/api/globe?symbol=BTCUSDT&layer=QMECH", "LAYER:QMECH")):
+                status, _, d = get(address)
+                self.assertEqual((status, d["record"], d["trading_authorized"], asked[-1]), (200, {"at": "AA=="}, False, name))
+            self.assertEqual(get("/api/globe?symbol=BTCUSDT&layer=a%27b")[0], 400)
+
     def test_the_maths_page_and_its_records(self):
         fake = FakeGrid()
         base = fake.body

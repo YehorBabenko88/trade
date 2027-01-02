@@ -277,8 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(url.path)
         if url.path == "/favicon.ico":        # browsers always ask; there is none
             self.send_response(204); return self.end_headers()
-        if url.path in ("/", "/monitor", "/strategies", "/math", "/results"):
-            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html", "/math": "math_view.html", "/results": "results.html"}[url.path]
+        if url.path in ("/", "/monitor", "/strategies", "/math", "/results", "/globe"):
+            page = {"/": "index.html", "/monitor": "monitor.html", "/strategies": "strategy_view.html", "/math": "math_view.html", "/results": "results.html", "/globe": "globe.html"}[url.path]
             body = files("terminan").joinpath(page).read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
         elif url.path.startswith("/api/"):
@@ -315,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/strategy-view/configs':
                     result=strategy_view.configs(symbol,q.get('source',[''])[0],q.get('name',[''])[0])
                 elif url.path == '/api/rating':result=strategy_view.rating(symbol)
+                elif url.path == '/api/globe':result=strategy_view.globe(symbol,q.get('layer',[None])[0])
                 elif url.path == '/api/math-view':result=strategy_view.engine(symbol)
                 elif url.path == '/api/strategy-view/layers':
                     result=strategy_view.layers(symbol,_int_param(q,'start_ms'),_int_param(q,'end_ms'),q.get('layers',[''])[0])
@@ -407,7 +408,11 @@ STATIC_FILES = {
     "/static/news_words.js": ("static/news_words.js", _JS, "no-cache"),
     "/static/economy_words.js": ("static/economy_words.js", _JS, "no-cache"),
     "/static/chaos_words.js": ("static/chaos_words.js", _JS, "no-cache"),
+    "/static/quantum_words.js": ("static/quantum_words.js", _JS, "no-cache"),
     "/static/rating.js": ("static/rating.js", _JS, "no-cache"),
+    "/static/globe.js": ("static/globe.js", _JS, "no-cache"),
+    "/static/globe_math.js": ("static/globe_math.js", _JS, "no-cache"),
+    "/static/globe.css": ("static/globe.css", "text/css; charset=utf-8", "no-cache"),
     "/static/conductor_reason.js": ("static/conductor_reason.js", _JS, "no-cache"),
     "/static/accounts_reason.js": ("static/accounts_reason.js", _JS, "no-cache"),
     "/static/sphere_reason.js": ("static/sphere_reason.js", _JS, "no-cache"),

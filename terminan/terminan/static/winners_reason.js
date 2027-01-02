@@ -8,12 +8,13 @@ import {TRIGGERS} from './price_words.js';
 import {news} from './news_words.js';
 import {economy} from './economy_words.js';
 import {chaos} from './chaos_words.js';
+import {quantum} from './quantum_words.js';
 import {SETUPS} from './smart_reason.js';
 import {FOOTPRINT, FLOW} from './flow_reason.js';
 import {TAPE, WAY} from './tape_reason.js';
 
 export const FROM = {SIT: 'уровни без стопов', GRID: 'сетки', NN: 'нейросеть', MATH: 'гипотеза движка', AUD: 'ранний аудит', LEV: 'вход у уровней', VOL: 'сбор волатильности', DENS: 'отскок от крупной заявки',
-  POC: 'возврат к главной цене', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани', KNOWN: 'классический метод', MORE: 'классический метод', PA: 'прайс экшн', NEWS: 'новости', ECON: 'экономика', CHAOS: 'случайность и хаос', FOOT: 'кластеры', FLOW: 'поток заявок', PRINTS: 'лента'};
+  POC: 'возврат к главной цене', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани', KNOWN: 'классический метод', MORE: 'классический метод', PA: 'прайс экшн', NEWS: 'новости', ECON: 'экономика', CHAOS: 'случайность и хаос', QUANT: 'квантовые формулы', FOOT: 'кластеры', FLOW: 'поток заявок', PRINTS: 'лента'};
 const TF = {'1M': '1м', '15M': '15м', '1H': '1ч', '4H': '4ч', '1D': '1д', '1W': '1н'}, SCALP = {BO_BREAK: 'пробой уровня', BO_EATEN: 'пробой разъеденной заявки', RV_TURN: 'возврат после рывка', RV_GRID: 'возврат после рывка, вход частями'};
 const UNTOUCHED = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)(?:_(BOUNCE|BREAK))?$/, NAME = new RegExp(`^WL_(?:(${Object.keys(FROM).join('|')})_([A-Z0-9_]+)|(U[TR]_[A-Z0-9_]+))$`);
 const num = (v, d) => v.toFixed(d).replace('.', ','), count = v => (v || 0).toLocaleString('ru-RU'), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v) / 100, 3) + ' %' : '—';
@@ -37,6 +38,7 @@ function method(p) {
   if (p.winners === 'NEWS') return news(c)?.[0] || c;
   if (p.winners === 'ECON') return economy(c)?.[0] || c;
   if (p.winners === 'CHAOS') return chaos(c)?.[0] || c;
+  if (p.winners === 'QUANT') return quantum(c)?.[0] || c;
   if (p.winners === 'SMC') return SETUPS[c.replace(/^(SMC|GAP)_/, '')]?.[0] || c;
   if (p.winners === 'FOOT') return FOOTPRINT[c]?.[0] || c;
   if (p.winners === 'FLOW') return FLOW[c]?.[0] || c;

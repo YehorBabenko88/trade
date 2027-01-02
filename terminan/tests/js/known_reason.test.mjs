@@ -6,6 +6,7 @@ import {MORE} from '../../terminan/static/more_words.js';
 import {TRIGGERS, CONTEXTS} from '../../terminan/static/price_words.js';
 import {NEWS_LINES, NEWS_RULES} from '../../terminan/static/news_words.js';
 import {CHAOS} from '../../terminan/static/chaos_words.js';
+import {KINDLESS, SIDED} from '../../terminan/static/quantum_words.js';
 import {ECONOMY_LINES, ECONOMY_OWN, ECONOMY_RULES, ECONOMY_TOLD} from '../../terminan/static/economy_words.js';
 import {LINES as CHART_LINES} from '../../terminan/static/news_events.js';
 import '../../terminan/static/strategy_reason.js';
@@ -93,6 +94,16 @@ test('the news have words for every line and rule, and no other', () => {
   assert.equal(R.title('NEWS_1H_WAR_FADE_WF'), 'Новости о войне: вход против цены · 1ч · параметры по прошлому');
   assert.equal(R.title('NEWS_1D_HEADLINES_WITH_BASE'), 'Заголовки о крипте · 1д · заданные параметры'); assert.equal(R.title('WL_NEWS_FED_PEAK'), 'новости: Новости о ставках и центробанках: разворот на пике новостей · отбор по прошлым сделкам');
   for (const bad of ['NEWS_1H_WAR_WF', 'NEWS_1H_toString_FADE_WF', 'NEWS_1H_WAR_valueOf_WF', 'KNOWN_1H_WAR_FADE_WF']) assert.equal(parse(bad), null);
+});
+test('quantum formulas have words for every number, and no other', () => {
+  const source = readFileSync(new URL('../../../math/scripts/strategy_audit/quantum.py', import.meta.url), 'utf8');
+  const take = re => [...source.match(re)[1].matchAll(/"([a-z]+)"/g)].map(m => m[1].toUpperCase()).sort();
+  const all = take(/^FIELDS = (\{[\s\S]+?\})$/m), sided = take(/^SIGNED = \(([\s\S]+?)\)$/m);
+  assert.deepEqual(sided, Object.keys(SIDED).sort()); assert.deepEqual(all, [...Object.keys(SIDED), ...Object.keys(KINDLESS)].sort());
+  assert.equal(R.title('QUANT_5M_TUNNEL_WF'), 'Туннелирование · 5м · параметры по прошлому');
+  assert.equal(R.title('QUANT_1H_GAP_LOW_FADE_BASE'), 'Щель Хюккеля: мало, наоборот · 1ч · заданные параметры');
+  assert.equal(R.title('WL_QUANT_CONDENSATE_HIGH'), 'квантовые формулы: Конденсат: много · отбор по прошлым сделкам');
+  for (const bad of ['QUANT_1H_GAP_WF', 'QUANT_1H_toString_HIGH_WF', 'QUANT_1H_TUNNEL_HIGH_WF']) assert.equal(parse(bad), null);
 });
 test('chance and chaos have words for every rule, and no other', () => {
   const source = readFileSync(new URL('../../../math/scripts/strategy_audit/chaos_methods.py', import.meta.url), 'utf8');

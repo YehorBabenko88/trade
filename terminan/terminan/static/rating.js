@@ -8,6 +8,8 @@ export const money = v => fin(v) ? (Math.round(v) < 0 ? '−' : '') + count(Math
 export const gain = v => fin(v) ? (Math.round(v) > 0 ? '+' : '') + money(v) : 'нет данных';
 export const share = (part, whole) => { const v = whole ? 100 * part / whole : 0; return (v > 0 && v < 1 ? v.toFixed(v < .1 ? 2 : 1).replace('.', ',') : String(Math.round(v))) + ' %'; };
 export const family = id => (FAMILIES[id] || EARLY[id] || [id])[0];
+/** The name without the role: a row of this table is one setting, and the setting stands under the name. */
+export const plainName = t => t.replace(/ · (заданные параметры|параметры по прошлому)$/, '');
 const FRAME = {m: 'мин', h: 'ч', d: 'д', w: 'нед', mo: 'мес', s: 'с'};
 export function frame(tf) {
   const m = /^(\d+)(mo|[mhdws])$/.exec(tf || '');
@@ -33,10 +35,38 @@ export function chosen(r) {
 export const VIEWS = Object.freeze({
   steady: ['Выдержали отбор', r => r.steady, r => r.steady.length ? `Прибыль и до 2026 года, и в 2026 году, не меньше ${r.rules.least_trades} сделок, просадка до ${r.rules.deepest_fall_pct} %, в плюсе хотя бы половина соседних настроек. Прошли ${count(r.steady_settings)} из ${count(r.total.settings)}, показана одна настройка на стратегию. 2026 год участвовал в отборе, поэтому это кандидаты для наблюдения, а не доказанная прибыль.`
     : 'Ни одна настройка не прошла отбор.'],
+  safe: ['Без единой ликвидации', r => r.safe?.leaders || [], r => `Из ${count(r.total.settings)} счетов ликвидаций не было на ${count(r.safe.never)}, но в плюсе из них закончили ${count(r.safe.never_in_profit)}, а ${count(r.safe.never_ruined)} всё равно разорились на обычных убытках. Ликвидации нет, когда стоп ближе 9,5 %. Здесь те, кто заработал и до 2026 года, и в 2026 году, по одной настройке на стратегию.`],
   leaders: ['Самые большие счета', r => r.leaders, () => 'Лучшая настройка каждой стратегии. Лучший из многих тысяч всегда выглядит хорошо, поэтому смотрите на 2026 год и на соседей: если в плюсе только одна настройка из шестидесяти, это везение.'],
   walked: ['Параметры выбраны по прошлому', r => r.walked?.leaders || [], r => r.walked ? `Здесь настройку каждые полгода выбирали только по прошлым сделкам, как в жизни. В плюсе ${count(r.walked.in_profit)} из ${count(r.walked.settings)}, разорились ${count(r.walked.ruined)}.` : ''],
   burnt: ['Больше всего ликвидаций', r => r.most_liquidated, () => 'Ликвидация наступает, когда цена проходит против сделки 9,5 %: теряется вся маржа, 100 USDT.'],
 });
+
+const signed = v => fin(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace('.', ',') : 'нет данных';
+/** Entering only when the conditions are no worse than those of the winning trades (math/scripts/strategy_audit/winners_gate.py): did it help? */
+export function gateTold(g) {
+  const a = g.total.REAL, b = g.total.LUCK, more = a.methods_that_can > b.methods_that_can * 1.5 && a.methods_that_can - b.methods_that_can > 3 * Math.sqrt(Math.max(b.methods_that_can, 1));
+  return `Для ${count(a.settings)} ${plural(a.settings, 'настройки', 'настроек', 'настроек')} нашли, при каких условиях сделки до 2024 года были удачными, и входили только при условиях не хуже: до ${g.rules.rounds} кругов отбора, ${g.conditions} условий на каждый вход. ` +
+    `Параметры и число кругов выбраны по 2024–2025 годам. Выйти в плюс во всех трёх периодах, включая 2026 год, смогли ${count(a.methods_that_can)} из ${count(a.methods)} стратегий. ` +
+    `Когда те же результаты перемешали по времени и условия ничего не значили, таких оказалось ${count(b.methods_that_can)}: ${more ? 'меньше, значит в условиях есть польза' : 'примерно столько же даёт везение'}.`;
+}
+export const gateRounds = g => g.rounds.REAL.map((x, k) => ({round: k, choice: x.choice, sealed: x.sealed, luck: g.rounds.LUCK[k]}));
+function gate(g, {el, row, cell, link, W}) {
+  const $ = id => document.getElementById(id);
+  $('gate-text').textContent = gateTold(g);
+  $('gate-rounds').replaceChildren(...gateRounds(g).map(x => row(cell(x.round ? String(x.round) : 'без отбора', ''), cell(signed(x.choice.mean_bp)), cell(signed(x.luck.choice.mean_bp)), cell(signed(x.sealed.mean_bp)), cell(signed(x.luck.sealed.mean_bp)),
+    cell(share(x.sealed.in_profit, x.sealed.settings)), cell(share(x.luck.sealed.in_profit, x.luck.sealed.settings)))));
+  const a = g.again;
+  if (a?.rows.length) {
+    $('gate-again').textContent = `${count(a.methods)} лучших стратегий прошли историю заново уже с отбором на входе. В 2026 году в плюсе ${count(a.in_profit_2026)} из ${count(a.seen_2026)}, обычный итог ${signed(a.median_2026_bp)} б.п. на сделку.`;
+    $('gate-rows').replaceChildren(...a.rows.slice(0, 15).map(r => {
+      const name = el('td', 'words'), title = W?.title(r.name), q = link(tradesLink(r.strategy, title ? r.name : undefined), title ? plainName(title) : r.name); q.classList.remove('open-link'); q.title = r.name;
+      name.append(q, el('div', 'muted', `${family(r.strategy)}, ${setting(r.config)}; кругов отбора: ${r.turn}`));
+      return row(name, cell(frame(r.timeframe), ''), cell(money(r.account.balance)), cell(count(r.account.trades)), cell(count(r.account.liquidations)), cell(share(r.account.drawdown_pct, 100)), cell(gain(r.account.before_2026)), cell(gain(r.account.in_2026)));
+    }));
+    $('gate-walk').hidden = false;
+  }
+  $('gate').hidden = false;
+}
 
 export async function show({el, link, W, record}) {
   const r = await record(), $ = id => document.getElementById(id);
@@ -46,7 +76,7 @@ export async function show({el, link, W, record}) {
   $('rating-text').textContent = told(r); $('rating-choice').textContent = chosen(r);
   const line = x => {
     const journal = x.name.endsWith(' (journal)'), run = journal ? x.name.slice(0, -10) : runOf(x.strategy, x.name), title = W?.title(run), name = el('td', 'words');
-    const a = link(tradesLink(x.strategy, title ? run : undefined), title || x.name); a.classList.remove('open-link'); a.title = x.name; name.append(a);
+    const a = link(tradesLink(x.strategy, title ? run : undefined), title ? (journal ? title : plainName(title)) : x.name); a.classList.remove('open-link'); a.title = x.name; name.append(a);
     name.append(el('div', 'muted', family(x.strategy) + (x.config === 'journal' ? '' : ', ' + setting(x.config))));
     const end = cell(money(x.balance), 'num ' + tone(x.balance - r.rules.deposit)); if (x.ruined) end.append(el('div', 'muted', 'разорён ' + x.ruined.split('-').reverse().join('.')));
     return row(name, cell(frame(x.timeframe), ''), end, cell(count(x.trades)), cell(count(x.liquidations)), cell(share(x.drawdown_pct, 100)), cell(gain(x.before_2026), 'num ' + tone(x.before_2026)), cell(x.trades_2026 ? gain(x.in_2026) : 'сделок не было', 'num ' + (x.trades_2026 ? tone(x.in_2026) : '')),
@@ -66,5 +96,6 @@ export async function show({el, link, W, record}) {
   const order = ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w', '1mo'], at = x => { const k = order.indexOf(x.timeframe); return k < 0 ? 99 : k; };
   $('rating-families').replaceChildren(...group([...r.families].sort((a, b) => b.in_profit / b.settings - a.in_profit / a.settings), x => family(x.strategy)));
   $('rating-frames').replaceChildren(...group([...r.timeframes].sort((a, b) => at(a) - at(b)), x => frame(x.timeframe)));
+  if (r.gate) gate(r.gate, {el, row, cell, link, W});
   $('rating').hidden = false;
 }
