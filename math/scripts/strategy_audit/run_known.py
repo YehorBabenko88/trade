@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import data, engine, evaluate, known as kn, known_classic, more_methods, stats               # noqa: F401 (known_classic adds its methods)
+from . import data, engine, evaluate, known as kn, known_classic, more_methods, price_action, stats               # noqa: F401 (known_classic adds its methods)
 from .engine import njit
 
 STRATEGY = ("known_methods", "1.0")
@@ -48,6 +48,8 @@ class Suite(NamedTuple):
 
 KNOWN = Suite(STRATEGY, kn.METHODS, "KNOWN", "known")
 MORE = Suite(("more_methods", "1.0"), more_methods.METHODS, "MORE", "more")                       # ``run_more``
+PRICE = Suite(("price_action", "1.0"), price_action.METHODS, "PA", "price")                       # ``run_price``
+SUITES = (KNOWN, MORE, PRICE)                                                                     # in the order they ran
 FRAMES = {"15M": 15, "1H": 60, "4H": 240, "1D": 1440}
 HOLD, LONG, WAIT, PAD, LEAST = 96, 300, 5, .1, .002
 ENTRIES, STOPS, TARGETS = ("now", "confirm", "pullback"), ("own", "atr"), ("1r", "2r", "3r", "own", "flip")
@@ -63,8 +65,8 @@ def title(frame, name, suite=KNOWN):
 
 
 def looks(suite):
-    """Every look is counted: those of the other bars, and of the suite that ran before."""
-    return sum(len(s.methods) for s in {KNOWN.file: KNOWN, suite.file: suite}.values()) * len(FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)
+    """Every look is counted: those of the other bars, and of the suites that ran before."""
+    return sum(len(s.methods) for s in SUITES[:SUITES.index(suite) + 1]) * len(FRAMES) * len(ENTRIES) * len(STOPS) * len(TARGETS)
 
 
 # ------------------------------------------------------------------ trades
