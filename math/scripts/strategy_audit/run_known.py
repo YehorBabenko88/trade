@@ -167,6 +167,16 @@ def _reread(o, h, l, c, entry, exit_, side, reason, gross, stop, goal, hold):
     return bad
 
 
+_PAID = {}
+
+
+def _paid(m):
+    """Funding of one coin summed from the first minute on; kept for the minutes read last, as it is asked once per setting."""
+    if _PAID.get("of") is not m["funding"] or _PAID.get("at") is not m["o"]:
+        _PAID.update(of=m["funding"], at=m["o"], sum=np.cumsum(np.nan_to_num(m["funding"]) * m["o"]))
+    return _PAID["sum"]
+
+
 def verify(m, x, z, tr, signal, setting):
     """Every trade read again from the raw minutes with other code: {check: failures}."""
     i, j, s = tr.entry, tr.exit, tr.side
@@ -181,7 +191,7 @@ def verify(m, x, z, tr, signal, setting):
         want = x.c[z["i"][signal]] - s * .5 * x.atr[z["i"][signal]]
         bad["fill_is_next_open"] = int((~np.where(s > 0, m["l"][i - 1] <= want, m["h"][i - 1] >= want)).sum())
     bad["exit_matches_prices"] = int(_reread(m["o"], m["h"], m["l"], m["c"], i, j, s, tr.reason, tr.gross, px * (1 - s * tr.stop_dist), px * (1 + s * tr.tp_dist), tr.hold))
-    c, F = engine.COSTS, np.cumsum(np.nan_to_num(m["funding"]) * m["o"])
+    c, F = engine.COSTS, _paid(m)
     slip = c.slip_bps / 1e4
     fee = c.taker + slip + np.where(tr.reason == engine.TP, c.maker, c.taker + slip) * (1 + s * tr.gross) + s * (F[j] - F[i]) / px
     bad["result_adds_up"] = int((np.abs(tr.gross - fee - tr.net) > 1e-9).sum())

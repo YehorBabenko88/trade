@@ -140,9 +140,16 @@ def history(bar_minutes, bars=20):
     return (bars + 1) * bar_minutes
 
 
+_STARTS = (None, None)                      # the minutes read last, and the rows after their holes
+
+
 def unbroken(t, idx, least=1):
     """Whether the ``least`` minutes before each row ``idx`` are stored without a hole (the start of the data is none)."""
-    starts = np.r_[0, np.flatnonzero(np.diff(t) != MIN) + 1]
+    global _STARTS
+    of, starts = _STARTS
+    if of is not t:
+        starts = np.r_[0, np.flatnonzero(np.diff(t) != MIN) + 1]
+        _STARTS = t, starts
     start = starts[np.searchsorted(starts, idx, side="right") - 1]
     return (start == 0) | (idx - start >= least)
 
