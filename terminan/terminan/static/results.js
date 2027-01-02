@@ -22,6 +22,7 @@ export const FAMILIES = Object.freeze({
   knowledge_globe: ['Сфера знаний', 'Вход, когда участки разных областей математики на одном глобусе совпали или их точки встретились.'],
   chaos_trading: ['Случайность, неопределённость и хаос', 'Вход, когда математика говорит, что рынок сейчас ведёт себя не как монета: серии, энтропия, размерность, показатель Ляпунова. Рядом настоящая монета для сравнения.'],
   news_trading: ['Торговля на новостях', 'Вход, когда мир вдруг стал писать о чём-то больше обычного: за ценой, против неё, по тону статей (данные GDELT).'],
+  designed_strategies: ['Собранные стратегии', 'Пять стратегий, собранных из того, что держалось до 2024 года почти при любых настройках, и их общее голосование.'],
   conductor: ['Дирижёр: все стратегии сразу', 'В каждый момент брать сигнал той стратегии, которая раньше лучше всего работала в такой же обстановке.'],
   accounts: ['Ведение позиции', 'Не отдельные входы, а вся позиция: тренд с заданным риском, заявки с двух сторон, спот против фьючерса, вслед за другими биржами.'],
   footprint_scalp: ['Кластеры (футпринт)', 'Входить, когда внутри свечи явно сильнее покупатели или продавцы.'],
@@ -239,6 +240,21 @@ function start() {
     const {show} = await import('./rating.js');
     await show({el, link, W: window.TerminanStrategyReason, record: async () => (await patient('/api/rating?symbol=BTCUSDT')).record});
   }
+  async function designed() {
+    const r = (await patient('/api/designed?symbol=BTCUSDT')).record;
+    if (!r?.portfolio) return;
+    const [{rows, told}, {money, gain, share}] = await Promise.all([import('./designed_reason.js'), import('./rating.js')]);
+    const sum = x => el('td', 'num ' + (x.sum_usdt > 0 ? 'good' : x.sum_usdt < 0 ? 'bad' : ''), x.trades ? gain(x.sum_usdt) : 'сделок не было');
+    $('designed-text').textContent = told(r);
+    $('designed-rows').replaceChildren(...rows(r).map(x => {
+      const tr = el('tr'), name = el('td', 'words'), a = x.account;
+      name.append(el('strong', '', x.name), el('div', 'muted', x.idea), el('div', 'muted', x.setting[0].toUpperCase() + x.setting.slice(1) + '.'));
+      tr.append(name, el('td', 'num', money(a.balance)), el('td', 'num', count(a.trades)), el('td', 'num', count(a.liquidations)), el('td', 'num', share(a.drawdown_pct, 100)),
+        sum(x.periods.taught), sum(x.periods.check), sum(x.periods.in_2026), el('td', 'num', x.luck ? `${Math.round(100 * x.luck.p)} из 100` : '—'));
+      return tr;
+    }));
+    $('designed').hidden = false;
+  }
   async function early(known) {
     for (const [id, [name, idea]] of Object.entries(EARLY)) {
       if (known.has(id)) continue;
@@ -260,6 +276,7 @@ function start() {
       const journals = d.journals || [];
       total(journals); families(journals); if (!journals.length) $('family-list').replaceChildren(el('p', 'wait', 'Проверенных семейств пока нет.'));
       accounts().catch(() => { /* hidden until the rating is there */ });
+      designed().catch(() => { /* hidden until they are stored */ });
       search().catch(() => { /* hidden until the first look is over */ });
       models().catch(() => { /* each of the three sections appears with its record */ });
       winners().catch(() => { /* the section stays hidden until the comparison is there */ });

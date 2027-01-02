@@ -464,6 +464,14 @@ def account_rating(symbol):
     return grid_get("strategy-journal/configs", wait=20, symbol=symbol, strategy="every_trade", name="RATING")
 
 
+def designed(symbol):
+    """The built strategies with their portfolio: one record."""
+    validate(symbol)
+    if grid_endpoint() is None:
+        return {"configured": False, "symbol": symbol, "trading_authorized": False}
+    return grid_get("strategy-journal/configs", wait=20, symbol=symbol, strategy="designed_strategies", name="PORTFOLIO")
+
+
 def globe(symbol, layer=None):
     """The globe of knowledge: everything common, or the points of one field of mathematics."""
     validate(symbol)
@@ -496,7 +504,7 @@ JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "po
                       "moving_exits", "learned_filter", "smart_money", "known_methods",
                       "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search",
                       "tape_patterns", "market_models", "phase_sphere", "more_methods", "price_action", "accounts",
-                      "news_trading", "conductor", "economy_trading", "chaos_trading", "quantum_trading", "channel_sweep", "pattern_timeframes")
+                      "news_trading", "conductor", "economy_trading", "chaos_trading", "quantum_trading", "channel_sweep", "pattern_timeframes", "designed_strategies")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

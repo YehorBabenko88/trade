@@ -315,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == '/api/strategy-view/configs':
                     result=strategy_view.configs(symbol,q.get('source',[''])[0],q.get('name',[''])[0])
                 elif url.path == '/api/rating':result=strategy_view.rating(symbol)
+                elif url.path == '/api/designed':result=strategy_view.designed(symbol)
                 elif url.path == '/api/globe':result=strategy_view.globe(symbol,q.get('layer',[None])[0])
                 elif url.path == '/api/math-view':result=strategy_view.engine(symbol)
                 elif url.path == '/api/strategy-view/layers':
@@ -414,6 +415,7 @@ STATIC_FILES = {
     "/static/globe_math.js": ("static/globe_math.js", _JS, "no-cache"),
     "/static/globe.css": ("static/globe.css", "text/css; charset=utf-8", "no-cache"),
     "/static/conductor_reason.js": ("static/conductor_reason.js", _JS, "no-cache"),
+    "/static/designed_reason.js": ("static/designed_reason.js", _JS, "no-cache"),
     "/static/accounts_reason.js": ("static/accounts_reason.js", _JS, "no-cache"),
     "/static/sphere_reason.js": ("static/sphere_reason.js", _JS, "no-cache"),
     "/static/tape_reason.js": ("static/tape_reason.js", _JS, "no-cache"),

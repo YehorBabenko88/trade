@@ -143,7 +143,7 @@ export function verdict([taught, test, sealed], tried = 1) {
   const p = chance(test.t), need = .05 / Math.max(1, tried);
   if (test.trades < 30 || sealed.trades < 20) return ['few', 'Мало сделок, чтобы судить.'];
   if (test.mean <= 0) return ['bad', 'На проверке 2024–2025 годов сочетание теряет деньги.'];
-  if (p >= need) return ['open', `На проверке плюс, но такой же даёт случай с вероятностью ${percent(p)}. Вы посмотрели ${count(tried)} ${tried === 1 ? 'сочетание' : 'сочетаний'}, поэтому нужно меньше ${percent(need)}.`];
+  if (p >= need) return ['open', `На проверке плюс, но такой же даёт случай с вероятностью ${percent(p)}. Просмотрено сочетаний: ${count(tried)}, поэтому нужно меньше ${percent(need)}.`];
   if (sealed.mean <= 0) return ['bad', 'Проверку сочетание прошло, но в 2026 году потеряло деньги.'];
   return ['good', 'Прошло проверку и заработало в 2026 году. Это повод наблюдать за ним на новых данных, а не готовая стратегия.'];
 }

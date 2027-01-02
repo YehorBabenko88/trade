@@ -79,6 +79,8 @@ JOURNAL_COSTS = {
                      "числа считаются по 96 закрытым свечам, исполнение по открытию следующей минуты; параметры на каждые полгода выбраны только по прошлому",
     "quantum_trading": "100 $ в сделке, одна позиция за раз; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
                      "числа считаются по 96 закрытым свечам, исполнение по открытию следующей минуты; параметры на каждые полгода выбраны только по прошлому",
+    "designed_strategies": "100 $ в сделке, одна позиция за раз; комиссия 0,055 % рыночная / 0,02 % лимитная, проскальзывание 0,02 %, фандинг биржи; "
+                     "решение на закрытии свечи 4 часа, исполнение по открытию следующей минуты; настройка выбрана по данным до 2024 года",
     "conductor": "100 $ в сделке; входы, выходы и издержки те же, что у выбранной стратегии; учитываются только сделки, которые к этому моменту уже закрыты; "
                  "настройки на каждые полгода выбраны только по прошлому",
     "accounts": "позиция меняется одинаковыми шагами по 100 $, одна строка — один шаг от открытия до закрытия; в конце полугодия позиция закрывается; "
@@ -137,6 +139,7 @@ SOURCES = (
     {"id": "journal:chaos_trading", "kind": "journal", "label": "Журнал · Случайность, неопределённость и хаос", "mode": "SIMULATION"},
     {"id": "journal:quantum_trading", "kind": "journal", "label": "Журнал · Квантовые формулы и статистика", "mode": "SIMULATION"},
     {"id": "journal:news_trading", "kind": "journal", "label": "Журнал · Торговля на новостях (GDELT)", "mode": "SIMULATION"},
+    {"id": "journal:designed_strategies", "kind": "journal", "label": "Журнал · Собранные стратегии", "mode": "SIMULATION"},
     {"id": "journal:conductor", "kind": "journal", "label": "Журнал · Дирижёр: все стратегии сразу", "mode": "SIMULATION"},
     {"id": "journal:accounts", "kind": "journal", "label": "Журнал · Ведение позиции: тренд, заявки с двух сторон, другие биржи", "mode": "SIMULATION"},
     {"id": "journal:footprint_scalp", "kind": "journal", "label": "Журнал · Футпринт: кластеры, дисбаланс, поглощение", "mode": "SIMULATION"},
@@ -731,6 +734,16 @@ def rating(symbol):
         raise data.GridUnavailable("rating without trading_authorized=false")
     record = found.get("record")
     return {**base, "record": record if type(record) is dict else None}
+
+
+def designed(symbol):
+    """The strategies built from what had worked before 2024, and their portfolio: one record, counted by the math side."""
+    data.validate(symbol)
+    found = data.designed(symbol)
+    if found.get("trading_authorized") is not False:
+        raise data.GridUnavailable("designed without trading_authorized=false")
+    record = found.get("record")
+    return {"schema": SCHEMA, "symbol": symbol, "record": record if type(record) is dict else None, "trading_authorized": False, "execution_authority": False}
 
 
 def engine(symbol):

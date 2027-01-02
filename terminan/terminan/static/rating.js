@@ -1,7 +1,10 @@
 // «Счёт 1 000 USDT»: what an account became under every setting of every strategy (math/scripts/strategy_audit/every_rating.py, the record RATING).
 // The numbers are counted there; here they are put into words. Used by results.js; tests/js/rating.test.mjs checks it.
 import {FAMILIES, EARLY, count, plural, runOf, tradesLink} from './results.js';
-import {setting} from './known_reason.js';
+import {setting as known} from './known_reason.js';
+import {parse as designed, setting as ofDesigned} from './designed_reason.js';
+
+const setting = (config, name) => designed(name) ? ofDesigned(config) : known(config);
 
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 export const money = v => fin(v) ? (Math.round(v) < 0 ? '−' : '') + count(Math.round(Math.abs(v))) : 'нет данных';
@@ -60,7 +63,7 @@ function gate(g, {el, row, cell, link, W}) {
     $('gate-again').textContent = `${count(a.methods)} лучших стратегий прошли историю заново уже с отбором на входе. В 2026 году в плюсе ${count(a.in_profit_2026)} из ${count(a.seen_2026)}, обычный итог ${signed(a.median_2026_bp)} б.п. на сделку.`;
     $('gate-rows').replaceChildren(...a.rows.slice(0, 15).map(r => {
       const name = el('td', 'words'), title = W?.title(r.name), q = link(tradesLink(r.strategy, title ? r.name : undefined), title ? plainName(title) : r.name); q.classList.remove('open-link'); q.title = r.name;
-      name.append(q, el('div', 'muted', `${family(r.strategy)}, ${setting(r.config)}; кругов отбора: ${r.turn}`));
+      name.append(q, el('div', 'muted', `${family(r.strategy)}, ${setting(r.config, r.name)}; кругов отбора: ${r.turn}`));
       return row(name, cell(frame(r.timeframe), ''), cell(money(r.account.balance)), cell(count(r.account.trades)), cell(count(r.account.liquidations)), cell(share(r.account.drawdown_pct, 100)), cell(gain(r.account.before_2026)), cell(gain(r.account.in_2026)));
     }));
     $('gate-walk').hidden = false;
@@ -77,7 +80,7 @@ export async function show({el, link, W, record}) {
   const line = x => {
     const journal = x.name.endsWith(' (journal)'), run = journal ? x.name.slice(0, -10) : runOf(x.strategy, x.name), title = W?.title(run), name = el('td', 'words');
     const a = link(tradesLink(x.strategy, title ? run : undefined), title ? (journal ? title : plainName(title)) : x.name); a.classList.remove('open-link'); a.title = x.name; name.append(a);
-    name.append(el('div', 'muted', family(x.strategy) + (x.config === 'journal' ? '' : ', ' + setting(x.config))));
+    name.append(el('div', 'muted', family(x.strategy) + (x.config === 'journal' ? '' : ', ' + setting(x.config, x.name))));
     const end = cell(money(x.balance), 'num ' + tone(x.balance - r.rules.deposit)); if (x.ruined) end.append(el('div', 'muted', 'разорён ' + x.ruined.split('-').reverse().join('.')));
     return row(name, cell(frame(x.timeframe), ''), end, cell(count(x.trades)), cell(count(x.liquidations)), cell(share(x.drawdown_pct, 100)), cell(gain(x.before_2026), 'num ' + tone(x.before_2026)), cell(x.trades_2026 ? gain(x.in_2026) : 'сделок не было', 'num ' + (x.trades_2026 ? tone(x.in_2026) : '')),
       cell(x.settings > 1 ? `${count(x.settings_in_profit)} из ${count(x.settings)}` : 'одна'));

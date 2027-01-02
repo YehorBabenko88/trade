@@ -281,12 +281,13 @@ class Routes(unittest.TestCase):
             return {"schema": "grid.strategy-journal.v1", "simulation": True, "trading_authorized": False, "record": now["record"], "rows": []}
         fake.body = body
         with fake.serve(token="read-secret"), terminan_server() as get:
-            for record, shown in (({"total": {"settings": 2}}, {"total": {"settings": 2}}), (None, None), ("x", None)):
-                now["record"] = record
-                status, _, d = get("/api/rating?symbol=BTCUSDT")
-                self.assertEqual((status, d["record"], d["trading_authorized"]), (200, shown, False))
-                self.assertEqual(asked[-1], ("strategy-journal/configs", {"symbol": "BTCUSDT", "strategy": "every_trade", "name": "RATING"}))
-            self.assertGreaterEqual(get("/api/rating?symbol=bad%20one")[0], 400)
+            for page, strategy, name in (("rating", "every_trade", "RATING"), ("designed", "designed_strategies", "PORTFOLIO")):
+                for record, shown in (({"total": {"settings": 2}}, {"total": {"settings": 2}}), (None, None), ("x", None)):
+                    now["record"] = record
+                    status, _, d = get(f"/api/{page}?symbol=BTCUSDT")
+                    self.assertEqual((status, d["record"], d["trading_authorized"]), (200, shown, False))
+                    self.assertEqual(asked[-1], ("strategy-journal/configs", {"symbol": "BTCUSDT", "strategy": strategy, "name": name}))
+                self.assertGreaterEqual(get(f"/api/{page}?symbol=bad%20one")[0], 400)
 
     def test_the_globe_has_one_record_and_its_layers(self):
         fake, asked = FakeGrid(), []

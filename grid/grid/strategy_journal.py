@@ -66,7 +66,7 @@ RESEARCH = (("level_situations", "1.0"), ("grid_baskets", "1.0"), ("neural_walk"
             ("footprint_scalp", "1.0"), ("flow_scalp", "1.0"), ("level_liquidation", "1.0"), ("trader_rules", "1.0"),
             ("winners_losers", "1.0"), ("hedge_pairs", "1.0"), ("auto_search", "1.0"), ("tape_patterns", "1.0"), ("market_models", "1.0"), ("phase_sphere", "1.0"),
             ("more_methods", "1.0"), ("price_action", "1.0"), ("accounts", "1.0"), ("news_trading", "1.0"), ("conductor", "1.0"), ("economy_trading", "1.0"),
-            ("channel_sweep", "1.0"), ("pattern_timeframes", "1.0"), ("chaos_trading", "1.0"), ("quantum_trading", "1.0"))
+            ("channel_sweep", "1.0"), ("pattern_timeframes", "1.0"), ("chaos_trading", "1.0"), ("quantum_trading", "1.0"), ("designed_strategies", "1.0"))
 # The accounts of all settings (math/scripts/strategy_audit/every_rating.py): one record, no journal of its own.
 RATING = ("every_trade", "1.0")
 GLOBE = ("knowledge_globe", "1.0")                                  # layers for a page; no verdicts of strategies
@@ -475,7 +475,7 @@ KEPT_SQL = "SELECT mark,variants FROM strategy_journal_summaries WHERE strategy_
 KEEP_SQL = """INSERT INTO strategy_journal_summaries(strategy_id,strategy_version,symbol,mark,variants) VALUES($1,$2,$3,$4,$5::jsonb)
   ON CONFLICT(strategy_id,strategy_version,symbol) DO UPDATE SET mark=EXCLUDED.mark,variants=EXCLUDED.variants,counted_at=now()"""
 RECORDS_SQL = """SELECT strategy_id,name,metrics->>'verdict' verdict,metrics->>'words' words,metrics->'walk_forward' walk,metrics->'holdout' sealed
-  FROM strategy_config_stats WHERE symbol=$1 AND config='*' AND name NOT IN ('ENGINE','RATING') AND strategy_id<>'knowledge_globe' AND (strategy_id,strategy_version) IN (SELECT * FROM unnest($2::text[],$3::text[]))"""
+  FROM strategy_config_stats WHERE symbol=$1 AND config='*' AND name NOT IN ('ENGINE','RATING','PORTFOLIO') AND strategy_id<>'knowledge_globe' AND (strategy_id,strategy_version) IN (SELECT * FROM unnest($2::text[],$3::text[]))"""
 BEST = 5
 
 
