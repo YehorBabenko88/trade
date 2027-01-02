@@ -70,6 +70,19 @@ def test_a_planted_combination_is_found_and_luck_has_nothing_like_it():
     assert got["check"]["p"] < A.needed(1) and got["check"]["net_bps"] > 60 and got["sealed"]["trades"] > 0 and got["fresh"] == {"trades": 0}
 
 
+def test_original_exit_must_be_known_before_the_period_boundary():
+    w = world(0)
+    row = w.methods["S"]
+    a = np.flatnonzero(row["enter"] < A.SEARCH_END - A.HORIZON - A.GAP)[-1]
+    b = np.flatnonzero((row["enter"] >= A.SEARCH_END) & (row["enter"] < A.CHECK_END - A.HORIZON - A.GAP))[-1]
+    row["leave"][[a, b]] = A.SEARCH_END + DAY, A.CHECK_END + DAY
+    own = ("OWN",)
+    scan = A.Method(w, "S", A.fresh_memory("x"), state_of(w), False)
+    assert np.isnan(scan.result(own)[np.where(scan.r["at"] == a)[0][0]])
+    kept, _, _ = A.chosen(w, "S", own, [], A.SEARCH_END, A.CHECK_END - A.HORIZON - A.GAP, A.CHECK_END - A.GAP)
+    assert b not in kept["at"]
+
+
 def test_every_kind_of_exit_is_measured_against_its_own_luck():
     find = lambda score, e: [score, score, e, [], 100]                            # noqa: E731
     s = {"methods": {"A": {"best": [find(12, ["LIQ", .01]), find(4, ["TRAIL", .01])]}, "B": {"best": [find(9, ["PAIR", .01])]}, "C": {"best": [find(10, ["OWN"])]}},

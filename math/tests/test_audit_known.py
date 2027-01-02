@@ -134,7 +134,11 @@ def test_the_opposite_signal_ends_a_trade():
     for k in timed:
         q = signal[k]
         later = np.flatnonzero((z["i"] > z["i"][q]) & (z["side"] != z["side"][q]))[0]
-        assert tr.exit[k] == min(x.close_row[z["i"][later]], tr.entry[k] + rk.LONG * 60 - 1)
+        opening = x.close_row[z["i"][later]] + 1
+        deadline = tr.entry[k] + rk.LONG * 60 - 1
+        assert tr.exit[k] == min(opening, deadline)
+        price = M["o"][opening] if opening <= deadline else M["c"][deadline]
+        assert tr.gross[k] == pytest.approx((price / M["o"][tr.entry[k]] - 1) * tr.side[k])
 
 
 def test_numbers_of_chance_are_not_special():
