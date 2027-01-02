@@ -249,3 +249,35 @@ def test_a_journal_younger_than_the_table_of_parameters_gets_its_own():
     one = lambda source, fill: {"source": (source, "1.0"), "fill": np.array(fill), "side": np.ones(len(fill), "i8")}          # noqa: E731
     methods = {"CLOCK": one("clock", [5]), "OLD": one("old", [10, 20]), "NEW": one("phase_sphere", [20, 30])}
     assert A.wanted(methods, np.array([21, 41])).tolist() == [11, 61]
+
+
+def test_rare_methods_of_a_journal_are_searched_together():
+    def rare(n, source, seed, start=START):
+        rng = np.random.default_rng(seed)
+        enter = np.sort(rng.choice(np.arange(start, A.CHECK_END + 200 * DAY, 3_600_000), n, replace=False))
+        return {"source": (source, "1.0"), "fill": np.arange(n), "side": np.ones(n, "i8"), "enter": enter, "leave": enter + 60_000, "net": np.zeros(n), "variant": np.zeros(n, "i8"),
+                "variants": np.array(["A", "B"]), "id": np.arange(n)}
+    methods = {"KNOWN_A": rare(150, "known_methods", 1), "KNOWN_B": rare(120, "known_methods", 2), "KNOWN_C": rare(5_000, "known_methods", 3), "SMC_X": rare(90, "smart_money", 4), "CLOCK": rare(9, "clock", 5)}
+    methods["KNOWN_B"]["enter"][:3] = methods["KNOWN_A"]["enter"][:3]                                 # the same moments once
+    got, used = A.pools(methods)
+    assert list(got) == ["POOL_KNOWN"] and used == {"KNOWN_A", "KNOWN_B"}                              # one rare method alone is no pool
+    q = got["POOL_KNOWN"]
+    both = set(methods["KNOWN_A"]["enter"].tolist()) | set(methods["KNOWN_B"]["enter"].tolist())
+    assert len(both) <= 267 and q["enter"].tolist() == sorted(both)
+    later = {k: {**v, **{c: v[c][v["enter"] < A.CHECK_END] for c in ("fill", "side", "enter", "leave", "net", "variant", "id")}} for k, v in methods.items()}
+    old, _ = A.pools(later)
+    n = len(old["POOL_KNOWN"]["enter"])
+    assert np.array_equal(old["POOL_KNOWN"]["id"], q["id"][:n])
+
+
+def test_the_board_hears_why_the_search_failed(tmp_path, monkeypatch, capsys):
+    import subprocess
+    from strategy_audit import needs
+
+    def broken(*a, **k):
+        raise subprocess.CalledProcessError(1, "search", stderr="Traceback\nValueError: no such file\n")
+    monkeypatch.setattr(A, "due", lambda d: True)
+    monkeypatch.setattr(subprocess, "run", broken)
+    assert A.step(tmp_path) and A.load(tmp_path)["failed"] > 0
+    assert needs.load(tmp_path)["failures"][-1]["text"] == "RuntimeError: CalledProcessError: ValueError: no such file"
+    assert "Traceback" in capsys.readouterr().err

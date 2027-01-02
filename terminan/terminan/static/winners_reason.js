@@ -8,7 +8,7 @@ import {SETUPS} from './smart_reason.js';
 import {FOOTPRINT, FLOW} from './flow_reason.js';
 import {TAPE, WAY} from './tape_reason.js';
 
-const FROM = {SIT: 'уровни без стопов', GRID: 'сетки', NN: 'нейросеть', MATH: 'гипотеза движка', AUD: 'ранний аудит', LEV: 'вход у уровней', VOL: 'сбор волатильности', DENS: 'отскок от крупной заявки',
+export const FROM = {SIT: 'уровни без стопов', GRID: 'сетки', NN: 'нейросеть', MATH: 'гипотеза движка', AUD: 'ранний аудит', LEV: 'вход у уровней', VOL: 'сбор волатильности', DENS: 'отскок от крупной заявки',
   POC: 'возврат к главной цене', TAPE: 'стакан и лента', SCALP: 'скальпинг', SMC: 'смарт-мани', KNOWN: 'классический метод', MORE: 'классический метод', FOOT: 'кластеры', FLOW: 'поток заявок', PRINTS: 'лента'};
 const TF = {'1M': '1м', '15M': '15м', '1H': '1ч', '4H': '4ч', '1D': '1д', '1W': '1н'}, SCALP = {BO_BREAK: 'пробой уровня', BO_EATEN: 'пробой разъеденной заявки', RV_TURN: 'возврат после рывка', RV_GRID: 'возврат после рывка, вход частями'};
 const UNTOUCHED = /^(UT|UR)_(POC|LVL)_(1M|15M|1H|4H|1D|1W)(?:_(BOUNCE|BREAK))?$/, NAME = new RegExp(`^WL_(?:(${Object.keys(FROM).join('|')})_([A-Z0-9_]+)|(U[TR]_[A-Z0-9_]+))$`);

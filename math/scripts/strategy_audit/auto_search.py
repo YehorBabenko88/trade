@@ -244,6 +244,29 @@ def extra(directory, m, want):
     return key, x, names
 
 
+def pools(methods, until=SEARCH_END - HORIZON - GAP):
+    """{name: columns} of the methods of one journal that are too rare to be searched alone, taken together; and the names that went in.
+    Chosen by their number of entries before the search ends, never by results. One moment and side counts once."""
+    rare = {}
+    for name, q in methods.items():
+        old = q["enter"] < until
+        if q["source"][0] not in ("clock", "math_hypotheses") and (old.sum() < LEAST_TRADES * 2 or len(np.unique(q["enter"][old] // WEEK)) < LEAST_WEEKS):
+            rare.setdefault(q["source"], []).append(name)
+    out, used = {}, set()
+    for source, names in rare.items():
+        if len(names) < 2:
+            continue
+        parts = [methods[n] for n in names]
+        q = {k: np.concatenate([p[k] for p in parts]) for k in ("fill", "side", "enter", "leave", "net", "variant", "id")}
+        cut = np.searchsorted(np.sort(q["enter"]), (SEARCH_END, CHECK_END))
+        order = np.lexsort((q["id"], q["variant"], q["side"], q["enter"]))                       # later entries must not change which ones stand for the earlier
+        pieces = np.split(order, cut)
+        k = np.concatenate([p[W.by_lot(q["enter"][p], q["side"][p])] for p in pieces])
+        out[f"POOL_{W.SHORT.get(source[0], 'UT' if source[0] == 'untouched_levels' else source[0][:4].upper())}"] = {"source": source, "variants": parts[0]["variants"], **{c: v[k] for c, v in q.items()}}
+        used.update(names)
+    return out, used
+
+
 class World:
     """Entries of all methods and everything known at them."""
 
@@ -277,6 +300,8 @@ class World:
                     self.methods[f"MATH_{name}"] = {"source": ("math_hypotheses", "1.0"), "fill": fill[ok], "side": z["side"][q][ok].astype("i8"), "enter": z["enter"][q][ok], "leave": z["leave"][q][ok],
                                                     "net": z["net"][q][ok], "variant": np.zeros(n, "i8"), "variants": np.array([f"{name}_BASE"]), "id": np.arange(n)}
                     self.words[f"FORMULA.{name}"] = (z["when"], z["values"][k])
+        together, self.pooled = pools(self.methods)
+        self.methods.update(together)
         with np.load(d / "winners-inputs.npz") as z:
             first = z["key"], z["x"]
             self.inputs = z["names"].tolist()
@@ -629,7 +654,7 @@ def run(directory, minutes=25, log=print):
     for name in world.methods:
         sign, n, weeks = signature(world, name)
         if n < LEAST_TRADES * 2 or weeks < LEAST_WEEKS:
-            few += 1
+            few += name not in world.pooled                                      # those are searched together with others of their journal
             continue
         old = state["methods"].get(name)
         if old is None or old["signature"] != sign:
@@ -807,13 +832,17 @@ def step(directory, minutes=25):
     if not due(directory):
         return False
     try:
-        subprocess.run([sys.executable, "-m", "strategy_audit.auto_search", "run", str(directory), str(minutes)], check=True, timeout=3 * 3600)
+        subprocess.run([sys.executable, "-m", "strategy_audit.auto_search", "run", str(directory), str(minutes)], check=True, timeout=3 * 3600,
+                       stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except (subprocess.SubprocessError, OSError) as exc:
         from . import needs
         state = load(directory)
         state["failed"] = time.time()
         put(folder(directory) / "state.json", state)
-        needs.fail(directory, "автопоиск", RuntimeError(type(exc).__name__))
+        told = exc.stderr if isinstance(getattr(exc, "stderr", None), str) else ""
+        print(told, file=sys.stderr, flush=True)                                     # the whole of it for the log of the service, its last line for the board
+        last = (told.strip().splitlines() or [f"код {getattr(exc, 'returncode', '?')}"])[-1]
+        needs.fail(directory, "автопоиск", RuntimeError(f"{type(exc).__name__}: {last[:200]}"))
     return True
 
 
