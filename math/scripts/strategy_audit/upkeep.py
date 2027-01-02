@@ -9,6 +9,7 @@
 ``observer``  once a day: ``observer.look``
 ``traders``   once a day, ten minutes: public positions of other traders (``traders``)
 ``winners``   every ``WINNERS`` days, twenty minutes: winners laid over losers for every strategy again (``winners_losers``)
+``learning``  every ``LESSON`` days, hours: the model of all trades (``run_learning``); each round of the engine changes a journal, and a lesson a day left no time for rounds
 ``sources``   every ``WINNERS`` days, a quarter of an hour: news at the turning points, the strategies on news and on economics (``run_news``, ``run_economy``)
 ``conductor`` every ``WINNERS`` days, some hours: the choice among all strategies and its lessons again (``conductor``); a lesson cut off goes on where it was
 ``copying``   once a week: ``run_traders.assess`` again; only the days after a trader was first seen are an honest test, and they accumulate
@@ -25,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-DAY, HISTORY, AGAIN, WINNERS = 86_400, 6, 4, 30
+DAY, HISTORY, AGAIN, WINNERS, LESSON = 86_400, 6, 4, 30, 3
 
 
 def archive_of(directory):
@@ -37,7 +38,7 @@ def steps(directory):
     d, archive = str(directory), archive_of(directory)
     return {"history": (HISTORY * DAY, [("data", "export", d), ("footprint_bars", "export", d, "1H")]),
             "channels": (HISTORY * DAY, [("run_channel_sweep", "publish", d)]),
-            "learning": (DAY, [("run_learning", "refresh", d)]),
+            "learning": (LESSON * DAY, [("run_learning", "refresh", d)]),
             "book": (DAY, [("books", str(archive / "orderbook-history/BTCUSDT"), d, "1"), ("store_book", d), ("seconds", str(archive), d, "1")]),
             "news": (DAY, [("gdelt", "fetch", d), ("gdelt", "join", d)]),
             "economy": (DAY, [("economy", "fetch", d)]),

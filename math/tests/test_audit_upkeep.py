@@ -26,7 +26,7 @@ def test_steps_are_done_when_due_and_a_failure_waits(tmp_path):
     assert go(1e9 + 3600) == [] and called == []
     assert go(1e9 + 5 * 3600) == [] and called == ["books"]                       # only what failed
     called.clear()
-    assert go(1e9 + 90_000) == ["learning", "news", "economy", "observer", "traders"]
+    assert go(1e9 + 90_000) == ["news", "economy", "observer", "traders"]
 
 
 def bars(n, seed=1):
