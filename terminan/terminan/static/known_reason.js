@@ -5,8 +5,9 @@ import {MORE} from './more_words.js';
 import {price as priceAction} from './price_words.js';
 import {news} from './news_words.js';
 import {economy} from './economy_words.js';
+import {chaos} from './chaos_words.js';
 
-const TF = {'15M': ['15м', 9e5], '1H': ['1ч', 36e5], '4H': ['4ч', 144e5], '1D': ['1д', 864e5]};
+const TF = {'1M': ['1м', 6e4], '3M': ['3м', 18e4], '5M': ['5м', 3e5], '15M': ['15м', 9e5], '30M': ['30м', 18e5], '1H': ['1ч', 36e5], '4H': ['4ч', 144e5], '1D': ['1д', 864e5]};
 /** method: [name, why the trade is entered]; «long / short» are mirrored, the text tells the long side. */
 export const METHODS = Object.freeze({
   DELTA_DIVERGENCE: ['дивергенция дельты', 'цена сделала новый экстремум, а накопленная дельта его не подтвердила: вход против движения'],
@@ -93,8 +94,8 @@ export const METHODS = Object.freeze({
   DAY_ASIA: ['азиатский диапазон', 'закрытие за диапазоном 00:00–07:00 UTC в часы Лондона: вход по пробою'],
   DAY_ROUND: ['круглая цена', 'первое за день касание круглой тысячи и возврат: вход на отбой'],
 });
-const NAME = /^(KNOWN|MORE|PA|NEWS|ECON)_(15M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
-const of = (suite, method) => suite === 'PA' ? priceAction(method) : suite === 'NEWS' ? news(method) : suite === 'ECON' ? economy(method) : Object.hasOwn(suite === 'MORE' ? MORE : METHODS, method) ? (suite === 'MORE' ? MORE : METHODS)[method] : null;
+const NAME = /^(KNOWN|MORE|PA|NEWS|ECON|CHAOS)_(1M|3M|5M|15M|30M|1H|4H|1D)_([A-Z0-9_]+)_(BASE|WF)$/;
+const of = (suite, method) => suite === 'PA' ? priceAction(method) : suite === 'NEWS' ? news(method) : suite === 'ECON' ? economy(method) : suite === 'CHAOS' ? chaos(method) : Object.hasOwn(suite === 'MORE' ? MORE : METHODS, method) ? (suite === 'MORE' ? MORE : METHODS)[method] : null;
 const words = p => of(p.suite, p.method);
 const num = (v, d) => v.toFixed(d).replace('.', ','), bp = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + num(v / 100, 3) + ' %' : '—', count = v => (v || 0).toLocaleString('ru-RU');
 const price = v => v.toLocaleString('ru-RU', {maximumFractionDigits: 1}), when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';

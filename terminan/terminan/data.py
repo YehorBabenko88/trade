@@ -456,6 +456,14 @@ def strategy_journal(symbol, part=None, strategy="legacy_grid", **params):
                     **{k: v for k, v in params.items() if v is not None})
 
 
+def account_rating(symbol):
+    """The accounts of 1,000 USDT of all settings (Grid, one record counted by the math side)."""
+    validate(symbol)
+    if grid_endpoint() is None:
+        return {"configured": False, "symbol": symbol, "trading_authorized": False}
+    return grid_get("strategy-journal/configs", wait=20, symbol=symbol, strategy="every_trade", name="RATING")
+
+
 def level_reactions(symbol, horizon=60):
     validate(symbol)
     if grid_endpoint() is None:
@@ -478,7 +486,7 @@ JOURNAL_STRATEGIES = ("legacy_grid", "volatility_harvest", "density_bounce", "po
                       "moving_exits", "learned_filter", "smart_money", "known_methods",
                       "footprint_scalp", "flow_scalp", "level_liquidation", "trader_rules", "winners_losers", "hedge_pairs", "auto_search",
                       "tape_patterns", "market_models", "phase_sphere", "more_methods", "price_action", "accounts",
-                      "news_trading", "conductor", "economy_trading", "channel_sweep", "pattern_timeframes")
+                      "news_trading", "conductor", "economy_trading", "chaos_trading", "channel_sweep", "pattern_timeframes")
 MINUTE_MS = 60_000
 FRONTIER_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 

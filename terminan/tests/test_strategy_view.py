@@ -266,6 +266,21 @@ class Routes(unittest.TestCase):
             for strategy in data.JOURNAL_STRATEGIES:  # every strategy of the journal is a source here
                 self.assertIn("journal:" + strategy, ids)
             self.assertTrue({"simulation", "paper"} <= set(ids))
+
+    def test_the_rating_of_the_accounts_is_one_record_or_nothing(self):
+        fake, asked, now = FakeGrid(), [], {}
+
+        def body(path, query):
+            asked.append((path, {k: v[0] for k, v in query.items()}))
+            return {"schema": "grid.strategy-journal.v1", "simulation": True, "trading_authorized": False, "record": now["record"], "rows": []}
+        fake.body = body
+        with fake.serve(token="read-secret"), terminan_server() as get:
+            for record, shown in (({"total": {"settings": 2}}, {"total": {"settings": 2}}), (None, None), ("x", None)):
+                now["record"] = record
+                status, _, d = get("/api/rating?symbol=BTCUSDT")
+                self.assertEqual((status, d["record"], d["trading_authorized"]), (200, shown, False))
+                self.assertEqual(asked[-1], ("strategy-journal/configs", {"symbol": "BTCUSDT", "strategy": "every_trade", "name": "RATING"}))
+            self.assertGreaterEqual(get("/api/rating?symbol=bad%20one")[0], 400)
             status, _, err = get("/api/strategy-view/trades?symbol=BTCUSDT&source=orders&run=V1")
             self.assertEqual(status, 400)
         self.assertTrue(fake.requests)

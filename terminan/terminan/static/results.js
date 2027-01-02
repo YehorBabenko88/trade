@@ -18,6 +18,7 @@ export const FAMILIES = Object.freeze({
   channel_sweep: ['Пробои канала и возвраты', 'Пробой диапазона закрытых свечей и возврат после ложного пробоя, со сравнением фильтров дельты.'],
   pattern_timeframes: ['Фрактал и внутренний бар', 'Пробой подтверждённого фрактала и пробой материнской свечи против тренда на нескольких таймфреймах.'],
   economy_trading: ['Торговля на экономике', 'Вход, когда меняются доходности, доллар, индекс страха или долларовая ликвидность; отдельно, вместе с новостями и по небольшой модели.'],
+  chaos_trading: ['Случайность, неопределённость и хаос', 'Вход, когда математика говорит, что рынок сейчас ведёт себя не как монета: серии, энтропия, размерность, показатель Ляпунова. Рядом настоящая монета для сравнения.'],
   news_trading: ['Торговля на новостях', 'Вход, когда мир вдруг стал писать о чём-то больше обычного: за ценой, против неё, по тону статей (данные GDELT).'],
   conductor: ['Дирижёр: все стратегии сразу', 'В каждый момент брать сигнал той стратегии, которая раньше лучше всего работала в такой же обстановке.'],
   accounts: ['Ведение позиции', 'Не отдельные входы, а вся позиция: тренд с заданным риском, заявки с двух сторон, спот против фьючерса, вслед за другими биржами.'],
@@ -232,6 +233,10 @@ function start() {
     const {show} = await import('./market_model.js');
     await show({el, link, tradesLink, hint, W: window.TerminanStrategyReason, record: async name => (await patient('/api/strategy-view/configs?' + new URLSearchParams({symbol: 'BTCUSDT', source: 'journal:market_models', name}))).record});
   }
+  async function accounts() {
+    const {show} = await import('./rating.js');
+    await show({el, link, W: window.TerminanStrategyReason, record: async () => (await patient('/api/rating?symbol=BTCUSDT')).record});
+  }
   async function early(known) {
     for (const [id, [name, idea]] of Object.entries(EARLY)) {
       if (known.has(id)) continue;
@@ -252,6 +257,7 @@ function start() {
       const d = await patient('/api/math-view?symbol=BTCUSDT', () => { $('answer-note').textContent = 'База ещё просыпается после запуска, подождите до минуты.'; });
       const journals = d.journals || [];
       total(journals); families(journals); if (!journals.length) $('family-list').replaceChildren(el('p', 'wait', 'Проверенных семейств пока нет.'));
+      accounts().catch(() => { /* hidden until the rating is there */ });
       search().catch(() => { /* hidden until the first look is over */ });
       models().catch(() => { /* each of the three sections appears with its record */ });
       winners().catch(() => { /* the section stays hidden until the comparison is there */ });

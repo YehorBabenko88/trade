@@ -32,7 +32,7 @@ from .known import before, highest, lowest, once
 from .known_classic import with_nan
 
 USUAL, FEW, BURST, TONE, SOME = 30, 3, 3.0, 2.5, 2.0
-WINDOW = {15: 4, 60: 4, 240: 16, 1440: 96}                     # quarters of an hour
+WINDOW = {1: 4, 3: 4, 5: 4, 15: 4, 30: 4, 60: 4, 240: 16, 1440: 96}                     # quarters of an hour
 LINES = (*gdelt.TOPICS[1:], "WORLD", "CONFLICT")
 RULES = ("FOLLOW", "FADE", "GOODBAD", "CONTRARY", "TONEWITH", "TONEAGAINST", "PEAK", "BREAK", "EMPTY", "DEAF", "RELIEF")
 OPPOSITE = {"FADE": "FOLLOW", "CONTRARY": "GOODBAD", "TONEAGAINST": "TONEWITH"}
