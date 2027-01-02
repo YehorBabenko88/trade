@@ -105,7 +105,7 @@ def _run(t, o, h, l, c, fund, idx, side, sl, tp, hold, exit_at_open, taker, make
             best = max(best, ((h[j] if s > 0 else l[j]) / px - 1) * s)
             worst = min(worst, ((l[j] if s > 0 else h[j]) / px - 1) * s)
             j += 1
-        free = j + 1
+        free = j + (j != exit_at_open[k])              # out at the open: the signal that ended the trade may enter at the same open
         gross = (out_px / px - 1) * s
         cost = taker + slip + (maker if reason == 1 else taker + slip) * out_px / px + paid
         out[k, 0], out[k, 1], out[k, 2], out[k, 3] = i, j, s, reason

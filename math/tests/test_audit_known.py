@@ -118,7 +118,9 @@ def test_trades_follow_from_the_minutes():
         for k, (tr, signal) in v.items():
             seen.add(k)
             assert rk.verify(M, x, z, tr, signal, k) == {}, (name, k)
-            assert (tr.entry[1:] > tr.exit[:-1]).all()
+            again = tr.entry[1:] == tr.exit[:-1]                                                # only a reversal: out and in at one open
+            assert (tr.entry[1:] >= tr.exit[:-1]).all() and (k.endswith("/flip") or not again.any())
+            assert (tr.side[1:][again] == -tr.side[:-1][again]).all()
     assert len(seen) == 30
     tr, signal = v["now/own/2r"]
     tr.gross[0] += 1e-3
@@ -139,6 +141,14 @@ def test_the_opposite_signal_ends_a_trade():
         assert tr.exit[k] == min(opening, deadline)
         price = M["o"][opening] if opening <= deadline else M["c"][deadline]
         assert tr.gross[k] == pytest.approx((price / M["o"][tr.entry[k]] - 1) * tr.side[k])
+
+
+def test_the_opposite_signal_opens_its_own_trade():
+    """The signal that ends a trade is a signal too: out and in at the same open."""
+    x = kn.Frame(M, 60)
+    tr, _ = rk.variants(M, x, kn.METHODS["TREND_EMA9_21"](x))["now/atr/flip"]
+    ended = np.flatnonzero((tr.reason[:-1] == engine.TIME) & (tr.exit[:-1] - tr.entry[:-1] + 1 < rk.LONG * 60))
+    assert len(ended) and (tr.entry[ended + 1] == tr.exit[ended]).all() and (tr.side[ended + 1] == -tr.side[ended]).all()
 
 
 def test_numbers_of_chance_are_not_special():
