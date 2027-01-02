@@ -10,7 +10,7 @@ METHODS are the functions of ``known`` and ``known_classic``, each on closed bar
 ENTRY at the open of a minute: ``now`` after the bar of the signal; ``confirm`` after the next bar, when it closes further in
 the direction; ``pullback`` after the first minute of the next ``WAIT`` bars that came back by half an ATR.
 STOP ``own``: the method's (else the extreme of the last ten bars) and ``PAD`` ATR; ``atr``: two ATR; at least ``LEAST`` away.
-TARGET one, two or three times the distance of the stop; ``own``: the method's; ``flip``: none, out at the close that brings the
+TARGET one, two or three times the distance of the stop; ``own``: the method's; ``flip``: none, out at the open after the
 opposite signal. A trade lives ``HOLD`` bars at most, ``flip`` ``LONG``. One position at a time per strategy.
 
 CHOICE. Up to 30 settings per strategy; the one for each half year is chosen on the years before it, 2026 is sealed
