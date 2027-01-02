@@ -36,7 +36,7 @@ def made(n=60_000, seed=1, good=True):
 
 def test_the_past_is_what_was_over():
     o = made(3000)
-    mean, error, many, own = co.past_of(o.enter, o.over, o.by_over, o.unit, o.cells["VOL"], o.net, 6, 3, 90 * data.DAY, 50)
+    mean, error, many, own = co.past_of(o.enter, o.over, o.by_over, o.unit, o.cells["VOL"], o.net, 6, 3, 90 * data.DAY, 50, o.unit)
     for i in (10, 500, 2999):
         old = o.over < o.enter[i]
         w = .5 ** ((o.enter[i] - o.over) / (90 * data.DAY)) * old
@@ -101,5 +101,9 @@ def test_surroundings():
 
 
 def test_every_method_gets_the_past_of_another():
+    o = made()
+    s = (90, 50, 0, 0, 1)
+    own, other = o.taken("VOL", s), o.taken("VOL", s, co.strangers(o.names)[o.unit])
+    assert o.net[own].mean() > o.net[other].mean() + .001                       # new names for both the memory and the question would change nothing
     p = co.strangers([str(k) for k in range(50)])
     assert sorted(p) == list(range(50)) and (p != np.arange(50)).all() and len(co.settings()) == 192

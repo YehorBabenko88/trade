@@ -187,8 +187,10 @@ def offers(directory):
 # ------------------------------------------------------------------ the past of a method in its surroundings
 
 @njit(cache=True)
-def past_of(enter, over, by_over, unit, cell, net, units, cells, half, k):
-    """At every offer: mean (drawn in), its standard error, number (aged) of the trades known before its minute; and the method's own mean."""
+def past_of(enter, over, by_over, unit, cell, net, units, cells, half, k, asked):
+    """At every offer: mean (drawn in), its standard error, number (aged) of the trades known before its minute; and the method's own mean.
+
+    Trades are remembered under ``unit``; the past that is looked up is that of ``asked``, the same except for LUCK."""
     n = len(enter)
     us, un, uq = np.zeros(units), np.zeros(units), np.zeros(units)
     cs, cn, cq = np.zeros((units, cells)), np.zeros((units, cells)), np.zeros((units, cells))
@@ -205,7 +207,7 @@ def past_of(enter, over, by_over, unit, cell, net, units, cells, half, k):
             cn[u, c] += w
             cq[u, c] += w * y * y
             p += 1
-        age, u, c = 2.0 ** (-(enter[i] - t0) / half), unit[i], cell[i]
+        age, u, c = 2.0 ** (-(enter[i] - t0) / half), asked[i], cell[i]
         a, b, s = un[u] * age, cn[u, c] * age, us[u] * age
         mu = s / (a + k)
         m = (cs[u, c] * age + k * mu) / (b + k)
@@ -277,7 +279,7 @@ class Offers:
         for c, count in CONTEXTS.items():
             if only and only not in (c, "ALL") and not (only == "RULES" and c == "NONE"):
                 continue
-            mean, error, _, own = past_of(self.enter, self.over, self.by_over, unit, self.cells[c], self.net, len(self.names), count, half * data.DAY, k)
+            mean, error, _, own = past_of(self.enter, self.over, self.by_over, self.unit, self.cells[c], self.net, len(self.names), count, half * data.DAY, k, unit)
             if c == "NONE":
                 first, total = (mean, error), mean.copy()
             elif first and c in ("VOL", "TREND", "PLACE", "FLOW", "SESSION", "CROWD", "DERIV", "NEWS", "ECON"):
@@ -477,7 +479,7 @@ def teach(directory):
     del x, news, told
     own = [o.unit, o.q["side"], o.q["tp"], o.q["sl"]]
     for c in MEMORY:
-        mean, error, many, _ = past_of(o.enter, o.over, o.by_over, o.unit, o.cells[c], o.net, len(o.names), CONTEXTS[c], 90 * data.DAY, 50)
+        mean, error, many, _ = past_of(o.enter, o.over, o.by_over, o.unit, o.cells[c], o.net, len(o.names), CONTEXTS[c], 90 * data.DAY, 50, o.unit)
         own += [mean * 1e4, mean / np.maximum(error, 1e-9), np.log1p(many)]
     own = np.column_stack(own).astype("f4")
     own_names = ["strategy", "side", "take_profit_bp", "stop_bp", *(f"past_{c.lower()}_{w}" for c in MEMORY for w in ("bp", "t", "trades"))]
