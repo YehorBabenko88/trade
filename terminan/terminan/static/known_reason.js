@@ -111,7 +111,7 @@ const CHECKS = {signal_before_fill: 'сигнал известен до вход
 
 export function reason(p, d) {
   const text = words(p)[1], seen = (d.points || []).map(([t, y]) => `${price(y)} (${when(t)})`).join(' → ');
-  return {setup: `${text[0].toUpperCase() + text.slice(1)}. ${d.side > 0 ? 'Лонг' : 'Шорт'}, свечи ${TF[p.tf][0]}, сигнал ${when(d.signal_ms)}.${seen ? ` Точки: ${seen}.` : ''}`,
+  return {setup: `${text[0].toUpperCase() + text.slice(1)}. ${d.side > 0 ? 'Лонг' : 'Шорт'}, свечи ${TF[p.tf][0]}, сигнал ${when(d.signal_ms)}.${d.side > 0 ? '' : ' Правило описано для лонга, для шорта оно зеркальное.'}${seen ? ` Точки: ${seen}.` : ''}`,
     rule: `${ENTRY[d.entry] || 'вход сразу'}; стоп выставлен при входе`, conditions: [], met: true, checks: (d.checks || []).length, checkNames: (d.checks || []).map(c => CHECKS[c] || c), others: []};
 }
 

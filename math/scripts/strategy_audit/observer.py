@@ -334,6 +334,29 @@ def judge_row(p, key, r, told):
     return faults(p, r, told.get("signal_ms"), moving or origin in MOVED, origin in BASKET, (told.get("setting") or "").endswith("/half"), True if moving else None if origin == "learned_filter" else origin not in NO_FUNDING, told.get("free_ms"), "source" in told)
 
 
+def told_of(con, key, symbol, ids):
+    return dict(con.execute("""SELECT signal_id,jsonb_build_object('signal_ms',detail->'signal_ms','setting',detail->'setting','source',detail->'source','source_variant',detail->'source_variant',
+                               'source_version',detail->'source_version','source_id',detail->'source_id','legs',detail->'legs','free_ms',detail->'free_ms') FROM strategy_signal_details
+                               WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'""", (*key, symbol, ids)).fetchall()) if ids else {}
+
+
+def same_trade(a, b):
+    """Two rows of one trade: entry, side, exit moment and result before costs; the price of the exit may be told as the mean of two halves."""
+    return a[2:5] == b[2:5] and a[8] == b[8] and abs(a[11] / a[5] - b[11] / b[5]) < 1e-6
+
+
+def by_origin(con, p, symbol, r, told):
+    """Faults of a trade that a journal only chose, read from the journal it comes from, where its setting is known; None when it is not there."""
+    told = told or {}
+    if not (told.get("source") and told.get("source_version") and str(told.get("source_id") or "").isdigit()):
+        return None
+    key, number = (told["source"], told["source_version"]), int(told["source_id"])
+    row = con.execute(f"SELECT {COLUMNS} FROM strategy_journal_trades WHERE (strategy_id,strategy_version,symbol,variant,level_id)=(%s,%s,%s,%s,%s)", (*key, symbol, told.get("source_variant"), number)).fetchone()
+    if row is None or not same_trade(row, r):
+        return None
+    return judge_row(p, key, row, told_of(con, key, symbol, [number]).get(number))
+
+
 def of_trades(con, p, symbol, rng):
     from .journal_export import _distinct
     for key in journals(con, symbol):
@@ -342,12 +365,13 @@ def of_trades(con, p, symbol, rng):
             continue
         rows = [r for r in drawn(con, key, symbol, variants, rng) if r[8] is not None and r[9] is not None and r[11] is not None and p.knows(r[8])]
         ids = [r[1] for r in rows]
-        told = dict(con.execute("""SELECT signal_id,jsonb_build_object('signal_ms',detail->'signal_ms','setting',detail->'setting','source',detail->'source','source_variant',detail->'source_variant',
-                                   'legs',detail->'legs','free_ms',detail->'free_ms') FROM strategy_signal_details WHERE (strategy_id,strategy_version,symbol)=(%s,%s,%s) AND signal_id=ANY(%s) AND detail ? 'signal_ms'""",
-                                (*key, symbol, ids)).fetchall()) if ids else {}
+        told = told_of(con, key, symbol, ids)
         found, example, quick = {}, {}, [0, 0]                                   # rows told by the second, and those of them that passed an exit
         for r in rows:
             wrong, by_second = judge_row(p, key, r, told.get(r[1])), ((told.get(r[1]) or {}).get("source") or key[0]) in SECONDS
+            if wrong and set(wrong) <= {"exit", "passed", "result"}:              # its own costs and times are judged here in any case
+                origin = by_origin(con, p, symbol, r, told.get(r[1]))
+                wrong = wrong if origin is None else origin
             quick[0] += by_second
             quick[1] += by_second and "passed" in wrong
             for f in wrong:

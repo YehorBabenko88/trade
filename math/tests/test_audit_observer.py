@@ -180,3 +180,28 @@ def test_a_record_is_compared_with_the_part_it_speaks_of():
     assert look([("whole_history", 796, -3.76, 90), ("holdout", 204, 1., 90)], told(1542, -.93), told(400, 0.)) == []                 # a thousand of them: chance
     assert look([("whole_history", 796, -30., 90), ("holdout", 204, 1., 90)], told(1542, -.93), told(400, 0.))
     assert look([], told(5, 1.), None) is None
+
+
+def test_a_chosen_trade_is_read_from_its_origin():
+    class Con:
+        def __init__(self, row, told):
+            self.answers = [row, told]
+
+        def execute(self, *_):
+            self.now = self.answers.pop(0)
+            return self
+
+        def fetchone(self):
+            return self.now
+
+        def fetchall(self):
+            return self.now
+
+    p = prices([10000, 10000, 10100, 10000, 10000, 10000])
+    mean, real = trade(a=1, b=4, out=10050., gross=.5), trade(a=1, b=4, out=10000., gross=.5)             # half at 10100, half at 10000
+    told = {"source": "flow_scalp", "source_version": "1.0", "source_id": "7", "source_variant": "X"}
+    assert "exit" in O.judge_row(p, ("learned_filter", "1.0"), mean, told)
+    assert O.by_origin(Con(real, [(7, {"setting": "a/half"})]), p, "B", mean, told) == []
+    assert "result" in O.by_origin(Con(real, [(7, {"setting": "a/whole"})]), p, "B", mean, told)
+    assert O.by_origin(Con(trade(a=1, b=3, out=10000., gross=.5), []), p, "B", mean, told) is None        # another trade excuses nothing
+    assert O.by_origin(Con(None, []), p, "B", mean, told) is None and O.by_origin(None, p, "B", mean, {}) is None
