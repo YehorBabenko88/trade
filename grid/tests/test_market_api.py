@@ -406,3 +406,37 @@ def test_pocs_are_read_newest_first_within_the_budget_and_closed_ones_once(monke
     stale = asyncio.run(go(cache))
     assert set(stale) == set(hours) - {hours[20]}                                          # an old value stays until it is read again
     assert all(list(stale[b]) == [Decimal(hours.index(b) + 1)] for b in stale)
+
+
+def test_requests_for_the_same_long_candles_roll_up_once(monkeypatch):
+    step, latest, rolled = timedelta(days=1), T0 + timedelta(hours=5), []
+
+    class Con:
+        async def fetchval(self, sql, symbol, bound):
+            return min(latest, bound)
+
+    async def rows(con, symbol, step, count, end=None):
+        rolled.append(count)
+        await asyncio.sleep(0.01)
+        return [count]
+
+    monkeypatch.setattr(market_api, "fetch_candle_rows", rows)
+
+    async def go():
+        cache = {}
+        ask = lambda count: market_api.fetch_candle_rows_cached(Con(), "BTCUSDT", step, count, cache)
+        answers = await asyncio.gather(ask(1000), ask(1000), ask(1000), ask(300))
+        return answers, await ask(1000)
+
+    answers, again = asyncio.run(go())
+    assert answers == [[998, 2]] * 3 + [[298, 2]] and again == [998, 2]
+    assert rolled.count(998) == 1 and rolled.count(298) == 1
+
+
+def test_profiles_are_left_for_the_next_request_when_the_time_is_spent():
+    class Con:
+        async def fetch(self, *args):
+            raise AssertionError("no time left")
+
+    for left in (0, -3.0):
+        assert asyncio.run(market_api.fetch_pocs(Con(), "q", "BTCUSDT", timedelta(hours=1), T0, T0 + timedelta(days=1), {}, left)) == {}

@@ -332,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/instruments": result = data.instruments()
                 elif url.path == "/api/candles":
                     result = data.candles(symbol,timeframe,limit=_int_param(q,'limit',300),
-                                          poc=q.get('poc',['1'])[0]!='0',end_ms=_int_param(q,'end_ms'))
+                                          poc=q.get('poc',['1'])[0]!='0',end_ms=_int_param(q,'end_ms'),
+                                          wait=CANDLES_WAIT_SECONDS)
                 elif url.path == "/api/paper/overview": result = terminal.overview(symbol)
                 elif url.path == "/api/paper/stats": result = terminal.statistics(q["symbol"][0] if "symbol" in q else None)
                 elif url.path == "/api/paper/strategies": result = terminal.strategy_history(symbol)
@@ -478,6 +479,7 @@ def system_view(path, query):
 
 
 LEVELS_DEADLINE_SECONDS = 15
+CANDLES_WAIT_SECONDS = 12  # Grid rolls 1000 days up in several seconds after a start; the browser waits 15
 
 
 def levels_for(symbol, now_ms=None):

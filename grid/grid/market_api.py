@@ -105,7 +105,9 @@ async def fetch_candle_rows_cached(con, symbol, step, count, cache):
     """``fetch_candle_rows`` up to the newest minute, with the closed buckets of
     long timeframes kept for ``CLOSED_BUCKETS_TTL`` seconds: 1000 days are 1.4M
     minutes and take several seconds to roll up. The newest two buckets are
-    always read, so only a late correction of an older day shows up delayed."""
+    always read, so only a late correction of an older day shows up delayed.
+    One request rolls up at a time: a client that gave up and asks again waits
+    for the first answer instead of starting the same work beside it."""
     if step < CLOSED_BUCKETS_STEP or count <= 2:
         return await fetch_candle_rows(con, symbol, step, count)
     latest = await con.fetchval(LATEST_CANDLE_SQL, symbol, _FAR_FUTURE)
@@ -113,16 +115,17 @@ async def fetch_candle_rows_cached(con, symbol, step, count, cache):
         return []
     cut = _bucket_start(latest, step) - step
     key = (symbol, step, count)
-    hit = cache.get(key)
-    if hit is None or hit[0] != cut or hit[1] < time.monotonic():
-        last_closed = cut - minute_source.MINUTE
-        if await con.fetchval(LATEST_CANDLE_SQL, symbol, last_closed) != last_closed:
-            return await fetch_candle_rows(con, symbol, step, count)  # a gap at the seam: one pass decides
-        if len(cache) >= 64:
-            cache.clear()
-        hit = cut, time.monotonic() + CLOSED_BUCKETS_TTL, await fetch_candle_rows(
-            con, symbol, step, count - 2, last_closed)
-        cache[key] = hit
+    if len(cache) >= 128:
+        cache.clear()
+    async with cache.setdefault(("lock", *key), asyncio.Lock()):
+        hit = cache.get(key)
+        if hit is None or hit[0] != cut or hit[1] < time.monotonic():
+            last_closed = cut - minute_source.MINUTE
+            if await con.fetchval(LATEST_CANDLE_SQL, symbol, last_closed) != last_closed:
+                return await fetch_candle_rows(con, symbol, step, count)  # a gap at the seam: one pass decides
+            hit = cut, time.monotonic() + CLOSED_BUCKETS_TTL, await fetch_candle_rows(
+                con, symbol, step, count - 2, last_closed)
+            cache[key] = hit
     return hit[2] + await fetch_candle_rows(con, symbol, step, 2)
 
 
@@ -153,6 +156,7 @@ ORDER BY bucket, volume DESC, price
 """
 POC_TTL = 3600.0          # a closed bucket is read again after an hour (late minutes from the archive)
 POC_BUDGET = 1.5          # seconds of reading per request and source; older buckets follow with the next request
+POC_ALL = 2.5             # seconds after which a request reads no more profiles, the candles themselves included
 POC_CHUNK = timedelta(hours=6)
 
 
@@ -160,8 +164,8 @@ async def fetch_pocs(con, sql, symbol, step, start, end, cache, budget=POC_BUDGE
     """``{bucket: {price: volume}}`` of ``sql`` for the buckets from ``start`` to ``end``, the newest first.
 
     ``cache`` keeps closed buckets (empty ones too). A week of footprint takes longer to read than a
-    client waits: a request reads for about ``budget`` seconds, at least one chunk, and leaves what is
-    older for the next one; until then those candles have no POC or their last known one."""
+    client waits: a request reads for about ``budget`` seconds, at least one chunk (none when nothing is left of the
+    budget), and leaves what is older for the next one; until then those candles have no POC or their last known one."""
     known = cache.setdefault((sql, symbol, step), {})
     began, settled = time.monotonic(), datetime.now(timezone.utc) - step - timedelta(minutes=2)
     chunk = max(1, POC_CHUNK // step)
@@ -171,7 +175,7 @@ async def fetch_pocs(con, sql, symbol, step, start, end, cache, budget=POC_BUDGE
         part = buckets[max(0, i - chunk):i]
         now = time.monotonic()
         need = [b for b in part if b not in known or known[b][0] < now]
-        if need and (not found or now - began < budget):
+        if need and budget > 0 and (not found or now - began < budget):
             fresh = group_profiles(await con.fetch(sql, symbol, step, need[0], need[-1] + step))
             for b in part:
                 if need[0] <= b <= need[-1]:
@@ -511,7 +515,7 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
         if end_ms is not None and not 0 <= end_ms <= 253402300799999:
             raise HTTPException(400, "invalid end_ms")
         end = None if end_ms is None else _ts(end_ms)
-        step = timedelta(minutes=minutes)
+        step, began = timedelta(minutes=minutes), time.monotonic()
         async with get_pool().acquire() as con:
             async with con.transaction(isolation="repeatable_read", readonly=True):
                 rows = (await fetch_candle_rows_cached(con, symbol, step, count, closed_buckets) if end is None
@@ -521,12 +525,14 @@ def build_router(get_pool, authenticate, results_path=None, live_hub=None):
                     end = rows[-1]["bucket"] + step
                     # Trim by whole buckets, including gaps between stored candles.
                     start = max(rows[0]["bucket"], end - step * (MAX_POC_MINUTES // minutes))
-                    profiles = await fetch_pocs(con, FOOTPRINT_PROFILE_SQL, symbol, step, start, end, closed_pocs)
+                    profiles = await fetch_pocs(con, FOOTPRINT_PROFILE_SQL, symbol, step, start, end, closed_pocs,
+                                                 min(POC_BUDGET, POC_ALL - (time.monotonic() - began)))
                     if minutes >= 60 and minutes % 60 == 0:
                         # Whole-hour profiles cover the same buckets exactly. They fill
                         # older buckets and days whose minutes retention has deleted
                         # (always whole days, so stored minutes are never partial).
-                        hourly = await fetch_pocs(con, HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], end, closed_pocs, 1.0)
+                        hourly = await fetch_pocs(con, HOURLY_PROFILE_SQL, symbol, step, rows[0]["bucket"], end, closed_pocs,
+                                                   min(1.0, POC_ALL - (time.monotonic() - began)))
                         profiles = {**hourly, **profiles}
         return {"api": API_VERSION, "symbol": symbol, "timeframe": timeframe,
                 "candles": shape_candles(rows[-count:], minutes, profiles)}
